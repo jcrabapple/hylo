@@ -75,14 +75,16 @@
     <LinearLayout
         android:id="@+id/widget_teammates_row_1"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="0dp"
         android:layout_marginTop="8dp"
+        android:layout_weight="1"
+        android:minHeight="48dp"
         android:orientation="horizontal">
 
         <LinearLayout
             android:id="@+id/widget_teammates_tile_1"
             android:layout_width="0dp"
-            android:layout_height="48dp"
+            android:layout_height="match_parent"
             android:layout_marginEnd="3dp"
             android:layout_weight="1"
             android:background="@drawable/widget_m3e_tonal_pill"
@@ -134,7 +136,7 @@
         <LinearLayout
             android:id="@+id/widget_teammates_tile_2"
             android:layout_width="0dp"
-            android:layout_height="48dp"
+            android:layout_height="match_parent"
             android:layout_marginStart="3dp"
             android:layout_weight="1"
             android:background="@drawable/widget_m3e_tonal_pill"
@@ -187,14 +189,16 @@
     <LinearLayout
         android:id="@+id/widget_teammates_row_2"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="0dp"
         android:layout_marginTop="6dp"
+        android:layout_weight="1"
+        android:minHeight="48dp"
         android:orientation="horizontal">
 
         <LinearLayout
             android:id="@+id/widget_teammates_tile_3"
             android:layout_width="0dp"
-            android:layout_height="48dp"
+            android:layout_height="match_parent"
             android:layout_marginEnd="3dp"
             android:layout_weight="1"
             android:background="@drawable/widget_m3e_tonal_pill"
@@ -246,7 +250,7 @@
         <LinearLayout
             android:id="@+id/widget_teammates_tile_4"
             android:layout_width="0dp"
-            android:layout_height="48dp"
+            android:layout_height="match_parent"
             android:layout_marginStart="3dp"
             android:layout_weight="1"
             android:background="@drawable/widget_m3e_tonal_pill"
