@@ -10,7 +10,8 @@
 [![Compose M3E](https://img.shields.io/badge/Compose%20M3E-1.5.0-6750A4?logo=jetpackcompose&logoColor=white)](gradle/libs.versions.toml)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.3.20-7F52FF?logo=kotlin&logoColor=white)](gradle/libs.versions.toml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/Release-v1.7.0-purple)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/Release-v1.8.0-purple)](CHANGELOG.md)
+[![Privacy Policy](https://img.shields.io/badge/Privacy-PRIVACY.md-blue)](PRIVACY.md)
 
 </div>
 
@@ -172,5 +173,6 @@ Expected result:
 ## License & Notices
 
 - Licensed under the [MIT License](LICENSE).
+- Privacy policy is documented in [PRIVACY.md](PRIVACY.md).
 - Release history is tracked in [CHANGELOG.md](CHANGELOG.md).
 - Bundled SIL Open Font License typefaces (`Google Sans Flex`, `JetBrains Mono`) are documented in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

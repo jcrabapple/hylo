@@ -2,6 +2,24 @@
 
 All notable changes to Hylo are documented in this file.
 
+## [1.8.0] - 2026-12-18
+
+### Added
+- **Minimalist Editorial Chat Redesign**:
+  - Replaced stacked top bars with a single bot-first chat header highlighting the active teammate, provider brand mark badge (`ProviderBrandMark`), and quick access to the unified Session & Model / Context sheet (including `×N` compaction count pill).
+  - Replaced card-wrapped assistant replies with wider edge-to-edge editorial prose, added structured prompt card parsing (`StructuredPromptParser`), unified reasoning + tool progress into a single live process rail, and added a minimalist hairline context-usage bar along the top of the composer dock.
+- **Readmorph-Inspired Markdown Typography & Reading Settings**:
+  - Added `LocalChatReadingTypography` and `resolveReadingMetrics` in `MarkdownContent` for proportional `H1`–`H4` heading scale, asymmetric vertical rhythm, calm inline code/link colors, per-card code block line-wrap toggles (`CHAT_CODE_WRAP_PREFIX`), and GFM table TSV `Copy` actions (`formatGfmTableForClipboard`), alternating row striping, and right-edge scroll fade cues.
+  - Added DataStore-persisted **Reading & Typography** preferences (`ReadingFontFamily`, text scale 85%–135%, `ReadingLineSpacing`, `ReadingParagraphSpacing`, code scale, default code wrapping, WCAG wide prose spacing) and a **READING & TYPOGRAPHY** live Markdown preview section with `Reset` in `ChatSettingsSubScreen`.
+- **Play Store Readiness, Privacy Policy & About Screen**:
+  - Added [`PRIVACY.md`](PRIVACY.md), **Host > Config > Settings > About Hylo** (`AboutHyloSubScreen` with version info, Privacy Policy, Source Code & Support links, and in-app Open-Source Licenses & Font Notices sheet), and a **Privacy Policy** link on `OnboardingScreen`.
+  - Generated Play Store listing assets ([`docs/play-store/icon-512x512.png`](docs/play-store/icon-512x512.png), [`docs/play-store/feature-graphic-1024x500.png`](docs/play-store/feature-graphic-1024x500.png)) and submission checklist ([`docs/play-store/PLAY_STORE_SUBMISSION.md`](docs/play-store/PLAY_STORE_SUBMISSION.md)).
+
+### Changed
+- **Battery & Foreground Service Policy Alignment**:
+  - Removed the restricted `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` manifest permission and intent; battery optimization links now open Android App Info (`ACTION_APPLICATION_DETAILS_SETTINGS`) or system unrestricted battery settings directly.
+  - Migrated `HyloTeammateKeepAliveService` to `FOREGROUND_SERVICE_REMOTE_MESSAGING` and implemented Android 15/16 `onTimeout` cleanup.
+
 ## [1.7.0] - 2026-12-17
 
 ### Added
