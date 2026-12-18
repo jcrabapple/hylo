@@ -2,6 +2,16 @@
 
 All notable changes to Hylo are documented in this file.
 
+## [1.8.2] - 2026-12-18
+
+### Fixed
+- **False Queued / Steering Prompts When Idle**:
+  - Fixed a race condition in `ChatThreadViewModel.dispatchOutboxEntity` where a `prompt.submit` response returning `status = "queued"` after `message.start` had already fired misclassified the active turn as a queued admission and displayed `"Queued (1)"` / `"Steer now"`.
+  - Stopped `session.info` from pinning `isRunning = true` when `queue_held == true`, cleared single-entry `optimisticTurnAdmissionIds` when `message.start` arrives without `admission_id`, and cleared blank-text (image-only) pending admissions cleanly when `message.start` omits `admission_id` and `display_text`.
+  - Kept `isRunning = false` when queueing while idle, and reconciled `pendingAdmissions` through `filterDisplayableQueuedAdmissions` on `message.complete` so stale queued entries are removed when a turn finishes.
+  - Gated `QueuedAdmissionsStrip` in `ChatThreadScreen` on `queueHeld == true || (isRunning && pendingAdmissions.isNotEmpty())` and hid `"Queue prompt"` and `"Steer mid-turn"` in the composer long-press menu when no agent turn is active.
+  - Added regression tests in `ChatThreadViewModelTest` and `ChatThreadRedesignTest`.
+
 ## [1.8.1] - 2026-12-18
 
 ### Changed
