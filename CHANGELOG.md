@@ -2,6 +2,23 @@
 
 All notable changes to Hylo are documented in this file.
 
+## [1.7.0] - 2026-12-17
+
+### Added
+- **Show-Once Browser Workflow Capture ("Teach Routine", Phase 3B, `browser_record_v1`)**:
+  - Added semantic step capture protocol DTOs (`BrowserStreamRecordCommand`, `BrowserStreamRecordStateEvent`, `BrowserStreamRecordStepEvent`, `BrowserRecordedStep`, `BrowserSessionCreateRequest`, `BrowserRecordingSynthesizeRequest`, `BrowserRecordingSynthesizeResponse`) and client-side fail-closed secret/PII scrubbing (`BrowserRecordRedactor`) replacing passwords, OTP codes, payment fields, and raw secret patterns with `{{vault:<host>}}` and `{{ask_user:<field>}}` placeholders.
+  - Added live recording controls inside `FLAG_SECURE` `LiveBrowserSheet` (`Record` switch pill, active/paused recording banner with step & scrubbed counters, `Pause`/`Resume` toggle, and `Stop & Draft Skill` handoff) backed by `BrowserStreamClient` recording state management and instant wipe on close.
+  - Added **Teach Routine** entry point in `CronRoutinesPane`, `TeachRoutineLauncherSheet` (launch a new browser session with starting URL/goal or attach to an open session), and `FLAG_SECURE` `DraftSkillReviewSheet` (preserving unsaved edits across rotation via `rememberSaveable`, collapsible steps/schedule sections, explicit **Save Skill** / **Save & Schedule Routine** confirmation, and local scrubbed draft fallback when the gateway synthesis endpoint returns HTTP `400`/`404`/`405`/`501`).
+- **Standalone `hylo-browser` Hermes Plugin Fallback & Specification**:
+  - Added transparent `/api/plugins/hylo-browser/*` REST & ticket-authenticated WebSocket fallback on HTTP `404`/`405`/`501` in `HermesGatewayWave4HostRestExtensions` and `BrowserStreamClient` using `?target_profile=` and JSON body `profile` (avoiding Hermes's `?profile=` plugin route interception) alongside [`docs/specs/hylo-browser-plugin-spec.md`](docs/specs/hylo-browser-plugin-spec.md).
+
+### Changed
+- **Home Screen Widgets**: Applied system widget corner radii on API 31+, removed clipped outer stroke borders, and balanced the Teammates widget grid height with a `4x2` default size.
+
+### Fixed
+- **Stock Hermes v1.0.6 Compatibility (`session.list`)**: Added legacy `session.list` fallback (`#1` by `@Ichiro786`, plus follow-up guards for `-32602`/`4000`, skipping redundant `scope="live"` / paginated `cursor` retries, client-side search `query` filtering, and `ChatsHubLegacySessionListTest`).
+- **Test Stability**: Resolved `GenUiBoardHost` height-settlement race in `Phase5PinnedBoardsUiTest`.
+
 ## [1.6.0] - 2026-12-17
 
 ### Added
