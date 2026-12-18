@@ -1,0 +1,1624 @@
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+
+package app.pixelmark.hylo.ui.agents
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
+import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator
+import app.pixelmark.hylo.core.designsystem.component.HyloQuotaRing
+import app.pixelmark.hylo.core.designsystem.component.LocalHyloFloatingBarInset
+import app.pixelmark.hylo.core.designsystem.motion.HyloHapticEvent
+import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
+import app.pixelmark.hylo.core.designsystem.motion.rememberHyloHaptics
+import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
+import app.pixelmark.hylo.core.designsystem.type.HyloMonoFontFamily
+import app.pixelmark.hylo.core.protocol.MoaModelSlot
+import app.pixelmark.hylo.core.protocol.ModelOptionProvider
+
+@Composable
+fun ModelRoutingStudioPane(
+    uiState: AgentsStudioUiState,
+    viewModel: AgentsStudioViewModel,
+    modifier: Modifier = Modifier,
+    onLaunchExternalUrl: (String) -> Unit = {},
+) {
+    var pickerTargetScope by remember { mutableStateOf<Pair<String, String>?>(null) } // (scope, task)
+    var showAddCredentialDialog by remember { mutableStateOf(false) }
+    var pendingDeleteCredential by remember { mutableStateOf<Pair<String, Int>?>(null) }
+    var showAddFallbackDialog by remember { mutableStateOf(false) }
+
+    val moa = uiState.moaConfig
+    var moaEnabled by remember(moa) { mutableStateOf(moa?.enabled ?: false) }
+    var moaAggProvider by remember(moa) { mutableStateOf(moa?.aggregator?.provider.orEmpty()) }
+    var moaAggModel by remember(moa) { mutableStateOf(moa?.aggregator?.model.orEmpty()) }
+    var moaDegradedPolicy by remember(moa) { mutableStateOf(moa?.degradedReferencePolicy ?: "loud") }
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            top = 12.dp,
+            end = 16.dp,
+            bottom = 12.dp + LocalHyloFloatingBarInset.current,
+        ),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        // Header + Refresh
+        item(key = "models_header") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Routing Studio · @${uiState.activeProfileName}",
+                        style = MaterialTheme.typography.titleMediumEmphasized,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "Profile defaults, quotas, MoA, fallbacks & key pools",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                IconButton(
+                    onClick = { viewModel.refreshModelRouting(forceModelRefresh = true) },
+                    modifier = Modifier.defaultMinSize(
+                        minWidth = HyloMotion.MinimumTouchTarget,
+                        minHeight = HyloMotion.MinimumTouchTarget,
+                    ),
+                ) {
+                    if (uiState.isLoadingModels) {
+                        HyloLoadingIndicator(modifier = Modifier.size(20.dp), contentDescription = "Refreshing models")
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Refresh models and quotas",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Fitbit-inspired Live Quota Rings Card
+        item(key = "quota_rings_hero") {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag(AgentsStudioTestTags.QUOTA_RINGS_CARD),
+                shape = HyloShapeTokens.ExtraLargeIncreased,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Live Account Quotas",
+                                style = MaterialTheme.typography.titleSmallEmphasized,
+                            )
+                            val planSummary = listOfNotNull(
+                                uiState.usageBars?.planName?.trim()?.takeIf { it.isNotEmpty() },
+                                uiState.usageBars?.renewsDisplay?.trim()?.takeIf { it.isNotEmpty() },
+                            ).joinToString(" · ")
+                            if (planSummary.isNotEmpty()) {
+                                Text(
+                                    text = planSummary,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        val spendable = uiState.usageBars?.totalSpendableDisplay
+                        val showTopRightTotal = !spendable.isNullOrBlank() &&
+                            !(uiState.quotaRings.size == 1 && uiState.quotaRings.first().valueLabel.trim() == spendable.trim())
+                        if (showTopRightTotal) {
+                            Text(
+                                text = "Total $spendable",
+                                style = MaterialTheme.typography.labelMedium.copy(fontFamily = HyloMonoFontFamily),
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+
+                    if (uiState.quotaRings.isEmpty()) {
+                        Text(
+                            text = "No metered quota windows reported for the active providers.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            uiState.quotaRings.forEach { ring ->
+                                HyloQuotaRing(
+                                    progress = ring.progress,
+                                    valueLabel = ring.valueLabel,
+                                    caption = ring.label,
+                                    activeColor = if (ring.isWarning) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.primary
+                                    },
+                                    modifier = Modifier.testTag("${AgentsStudioTestTags.QUOTA_RING_PREFIX}${ring.id}"),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (uiState.nousGatewayAccount.supported) {
+            item(key = "nous_portal_subscription") {
+                NousGatewayAccountCard(
+                    account = uiState.nousGatewayAccount,
+                    machineDisplayName = uiState.machineDisplayName,
+                    onStartSignIn = { viewModel.startGatewayNousLogin(onLaunchExternalUrl) },
+                    onOpenBrowser = { url -> onLaunchExternalUrl(url) },
+                    onCancelSignIn = viewModel::cancelGatewayNousLogin,
+                    onDisconnect = viewModel::disconnectGatewayNousAccount,
+                )
+            }
+        }
+
+        // Profile Default Model & Capabilities Card
+        item(key = "main_model_card") {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = HyloShapeTokens.LargeIncreased,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Default Profile Model", style = MaterialTheme.typography.titleSmallEmphasized)
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = uiState.activeProviderSlug.ifBlank { "auto" },
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = uiState.activeModelId.ifBlank { "unconfigured" },
+                                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = HyloMonoFontFamily),
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        FilledTonalButton(
+                            onClick = { pickerTargetScope = "main" to "" },
+                            shape = HyloShapeTokens.Full,
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                .testTag(AgentsStudioTestTags.MODELS_MAIN_PICKER_BUTTON),
+                        ) {
+                            Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Change", style = MaterialTheme.typography.labelLargeEmphasized)
+                        }
+                    }
+
+                    val info = uiState.modelInfo
+                    if (info != null && info.effectiveContextLength > 0L) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            CapabilityPill(formatContextWindowLabel(info.effectiveContextLength))
+                            if (info.capabilities.supportsTools == true) CapabilityPill("tools")
+                            if (info.capabilities.supportsVision == true) CapabilityPill("vision")
+                            if (info.capabilities.supportsReasoning == true) CapabilityPill("reasoning")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Auxiliary Model Slots Card
+        item(key = "auxiliary_models_card") {
+            var showAllAuxTasks by rememberSaveable { mutableStateOf(false) }
+            val allSlots = uiState.auxiliaryTasks
+            val customSlots = remember(allSlots) {
+                allSlots.filter { slot ->
+                    formatAuxiliarySlotTarget(
+                        provider = slot.provider,
+                        model = slot.model,
+                        effectiveProvider = slot.effective?.provider,
+                        effectiveModel = slot.effective?.model,
+                    ).second
+                }
+            }
+            val collapsedSlots = remember(allSlots, customSlots) {
+                if (customSlots.isNotEmpty() && customSlots.size < allSlots.size) {
+                    customSlots
+                } else {
+                    allSlots.take(6)
+                }
+            }
+            val canCollapse = allSlots.size > 6 && collapsedSlots.size < allSlots.size
+            val visibleSlots = if (!canCollapse || showAllAuxTasks) allSlots else collapsedSlots
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = HyloShapeTokens.LargeIncreased,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "Auxiliary Task Models",
+                            style = MaterialTheme.typography.titleSmallEmphasized,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (canCollapse) {
+                            TextButton(
+                                onClick = { showAllAuxTasks = !showAllAuxTasks },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            ) {
+                                Text(
+                                    text = if (showAllAuxTasks) {
+                                        if (customSlots.isNotEmpty() && customSlots.size < allSlots.size) {
+                                            "Custom only (${customSlots.size})"
+                                        } else {
+                                            "Show less"
+                                        }
+                                    } else {
+                                        "Show all (${allSlots.size})"
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    if (allSlots.isEmpty()) {
+                        Text(
+                            text = "All auxiliary tasks inherit the main profile model.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        visibleSlots.forEachIndexed { idx, slot ->
+                            if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                            val (targetDisplay, isCustomized) = formatAuxiliarySlotTarget(
+                                provider = slot.provider,
+                                model = slot.model,
+                                effectiveProvider = slot.effective?.provider,
+                                effectiveModel = slot.effective?.model,
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = formatAuxiliaryTaskTitle(slot.label, slot.task),
+                                        style = MaterialTheme.typography.bodyMediumEmphasized,
+                                    )
+                                    Text(
+                                        text = targetDisplay,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = if (isCustomized) HyloMonoFontFamily else MaterialTheme.typography.labelSmall.fontFamily,
+                                        ),
+                                        color = if (isCustomized) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                TextButton(
+                                    onClick = { pickerTargetScope = "auxiliary" to slot.task },
+                                    modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+                                ) {
+                                    Text("Set")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Mixture of Agents (MoA) Card
+        item(key = "moa_routing_card") {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = HyloShapeTokens.LargeIncreased,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Mixture of Agents (MoA)", style = MaterialTheme.typography.titleSmallEmphasized)
+                            Text(
+                                text = "Fan out to reference models & synthesize via aggregator",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = moaEnabled,
+                            onCheckedChange = { moaEnabled = it },
+                            modifier = Modifier.testTag(AgentsStudioTestTags.MODELS_MOA_TOGGLE),
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = moaAggProvider,
+                        onValueChange = { moaAggProvider = it },
+                        label = { Text("Aggregator provider") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = moaAggModel,
+                        onValueChange = { moaAggModel = it },
+                        label = { Text("Aggregator model") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Degraded policy:", style = MaterialTheme.typography.labelMedium)
+                        listOf("loud" to "Loud", "silent" to "Silent").forEach { (policy, label) ->
+                            FilterChip(
+                                selected = moaDegradedPolicy == policy,
+                                onClick = { moaDegradedPolicy = policy },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+
+                    val referenceModels = moa?.referenceModels.orEmpty()
+                    Text(
+                        text = "Reference models (${referenceModels.size})",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (referenceModels.isEmpty()) {
+                        Text(
+                            text = "No reference models configured.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            referenceModels.forEach { ref ->
+                                val modelLabel = when {
+                                    ref.provider.isBlank() -> ref.model
+                                    ref.model.startsWith("${ref.provider}/", ignoreCase = true) -> ref.model
+                                    else -> "${ref.provider} / ${ref.model}"
+                                }
+                                Surface(
+                                    shape = HyloShapeTokens.ExtraSmall,
+                                    color = if (ref.enabled) {
+                                        MaterialTheme.colorScheme.secondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    },
+                                    contentColor = if (ref.enabled) {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                                    },
+                                ) {
+                                    Text(
+                                        text = if (ref.enabled) modelLabel else "$modelLabel (off)",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Button(
+                        onClick = {
+                            viewModel.saveMoaConfig(
+                                enabled = moaEnabled,
+                                referenceModels = moa?.referenceModels.orEmpty(),
+                                aggregator = MoaModelSlot(
+                                    provider = moaAggProvider.trim(),
+                                    model = moaAggModel.trim(),
+                                    enabled = true,
+                                ),
+                                degradedPolicy = moaDegradedPolicy,
+                            )
+                        },
+                        enabled = !uiState.isSavingModels,
+                        shape = HyloShapeTokens.Full,
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                            .testTag(AgentsStudioTestTags.MODELS_MOA_SAVE_BUTTON),
+                    ) {
+                        Text("Save MoA config", style = MaterialTheme.typography.labelLargeEmphasized)
+                    }
+                }
+            }
+        }
+
+        // Fallback Routing Chain Card
+        item(key = "fallback_chain_card") {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = HyloShapeTokens.LargeIncreased,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text("Fallback Providers", style = MaterialTheme.typography.titleSmallEmphasized)
+                        TextButton(onClick = { showAddFallbackDialog = true }) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Add")
+                        }
+                    }
+                    if (uiState.fallbackProviders.isEmpty()) {
+                        Text(
+                            text = "No fallback chain configured in config.yaml.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        var fallbackPendingRemoval by remember { mutableStateOf<Pair<Int, String>?>(null) }
+                        uiState.fallbackProviders.forEachIndexed { idx, entry ->
+                            if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                ) {
+                                    Text(
+                                        text = "#${idx + 1}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = entry.provider.ifBlank { "auto" },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                    Text(
+                                        text = entry.model,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = HyloMonoFontFamily),
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        fallbackPendingRemoval = idx to "${entry.provider} / ${entry.model}"
+                                    },
+                                    modifier = Modifier.defaultMinSize(
+                                        minWidth = HyloMotion.MinimumTouchTarget,
+                                        minHeight = HyloMotion.MinimumTouchTarget,
+                                    ),
+                                ) {
+                                    Icon(Icons.Rounded.Delete, contentDescription = "Remove fallback")
+                                }
+                            }
+                        }
+                        fallbackPendingRemoval?.let { (removeIdx, label) ->
+                            AlertDialog(
+                                onDismissRequest = { fallbackPendingRemoval = null },
+                                title = { Text("Remove fallback provider?") },
+                                text = { Text("Remove $label from the fallback routing chain?") },
+                                confirmButton = {
+                                    TextButton(
+                                        onClick = {
+                                            fallbackPendingRemoval = null
+                                            val next = uiState.fallbackProviders.filterIndexed { i, _ -> i != removeIdx }
+                                            viewModel.saveFallbackProviders(next)
+                                        },
+                                    ) {
+                                        Text(
+                                            text = "Remove",
+                                            color = MaterialTheme.colorScheme.error,
+                                        )
+                                    }
+                                },
+                                dismissButton = {
+                                    TextButton(onClick = { fallbackPendingRemoval = null }) {
+                                        Text("Cancel")
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Credential Pool Status Card
+        item(key = "credential_pool_card") {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = HyloShapeTokens.LargeIncreased,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Text("Credential Pool", style = MaterialTheme.typography.titleSmallEmphasized)
+                        }
+                        FilledTonalButton(
+                            onClick = { showAddCredentialDialog = true },
+                            shape = HyloShapeTokens.Full,
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                .testTag(AgentsStudioTestTags.MODELS_CRED_POOL_ADD_BUTTON),
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Add key")
+                        }
+                    }
+
+                    if (uiState.credentialPool.isEmpty()) {
+                        Text(
+                            text = "No pooled credentials configured yet.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        uiState.credentialPool.forEachIndexed { providerIdx, poolProvider ->
+                            if (providerIdx > 0) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                            }
+                            Text(
+                                text = poolProvider.provider,
+                                style = MaterialTheme.typography.labelLargeEmphasized,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            poolProvider.entries.forEach { entry ->
+                                val statusRaw = entry.lastStatus.ifBlank { "ready" }
+                                val (statusBg, statusFg) = credentialPoolStatusColors(statusRaw)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                                    ) {
+                                        Text(
+                                            text = "#${entry.index} ${entry.label.ifBlank { entry.tokenPreview }}",
+                                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = HyloMonoFontFamily),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = statusBg,
+                                                contentColor = statusFg,
+                                            ) {
+                                                Text(
+                                                    text = statusRaw.lowercase(),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                                )
+                                            }
+                                            Text(
+                                                text = "${entry.requestCount} reqs",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = { pendingDeleteCredential = poolProvider.provider to entry.index },
+                                        modifier = Modifier.defaultMinSize(
+                                            minWidth = HyloMotion.MinimumTouchTarget,
+                                            minHeight = HyloMotion.MinimumTouchTarget,
+                                        ),
+                                    ) {
+                                        Icon(Icons.Rounded.Delete, contentDescription = "Remove pooled key")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val target = pickerTargetScope
+    if (target != null) {
+        RoutingModelPickerSheet(
+            title = if (target.first == "main") "Profile Default Model" else "Auxiliary: ${target.second}",
+            providers = uiState.modelProviders,
+            onSelect = { provider, model ->
+                pickerTargetScope = null
+                viewModel.assignModel(
+                    scope = target.first,
+                    provider = provider,
+                    model = model,
+                    task = target.second,
+                )
+            },
+            onDismiss = { pickerTargetScope = null },
+        )
+    }
+
+    if (showAddCredentialDialog) {
+        AddCredentialPoolDialog(
+            onConfirm = { provider, key, label ->
+                showAddCredentialDialog = false
+                viewModel.addCredentialPoolKey(provider, key, label)
+            },
+            onDismiss = { showAddCredentialDialog = false },
+        )
+    }
+
+    if (showAddFallbackDialog) {
+        AddFallbackDialog(
+            onConfirm = { provider, model ->
+                showAddFallbackDialog = false
+                viewModel.saveFallbackProviders(
+                    uiState.fallbackProviders + FallbackProviderEntry(provider, model),
+                )
+            },
+            onDismiss = { showAddFallbackDialog = false },
+        )
+    }
+
+    val credToDelete = pendingDeleteCredential
+    if (credToDelete != null) {
+        AlertDialog(
+            onDismissRequest = { pendingDeleteCredential = null },
+            title = { Text("Remove pooled API key?", style = MaterialTheme.typography.titleLargeEmphasized) },
+            text = {
+                Text(
+                    text = "Remove key #${credToDelete.second} from ${credToDelete.first}?",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingDeleteCredential = null
+                        viewModel.deleteCredentialPoolKey(credToDelete.first, credToDelete.second)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                    modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+                ) {
+                    Text("Remove")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingDeleteCredential = null },
+                    modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+                ) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+
+    val pendingConfirm = uiState.pendingModelConfirm
+    if (pendingConfirm != null) {
+        AlertDialog(
+            onDismissRequest = viewModel::dismissPendingModelAssignment,
+            title = { Text("Confirm model change", style = MaterialTheme.typography.titleLargeEmphasized) },
+            text = { Text(pendingConfirm.message) },
+            confirmButton = {
+                Button(onClick = viewModel::confirmPendingModelAssignment) {
+                    Text("Switch model")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::dismissPendingModelAssignment) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+}
+
+private val AUX_TASK_ACRONYMS = setOf(
+    "MCP", "QA", "UI", "UX", "AI", "ML", "API", "DB", "CI", "CD", "JSON", "SQL", "LLM", "MOA",
+)
+
+internal fun formatContextWindowLabel(contextLength: Long): String {
+    if (contextLength >= 1_000_000L) {
+        val binaryMegs = (contextLength / 1_048_576.0).roundToInt()
+        val nearestMillion = (contextLength / 1_000_000.0).roundToInt()
+        return when {
+            binaryMegs > 0 && abs(contextLength - binaryMegs * 1_048_576L) <= 65_536L ->
+                "ctx ${binaryMegs}M"
+            contextLength % 1_000_000L == 0L ->
+                "ctx ${nearestMillion}M"
+            else -> {
+                val tenths = ((contextLength / 1_000_000.0) * 10.0).roundToInt()
+                if (tenths % 10 == 0) "ctx ${tenths / 10}M" else "ctx ${tenths / 10}.${tenths % 10}M"
+            }
+        }
+    }
+    return "ctx ${contextLength / 1000}k"
+}
+
+internal fun formatAuxiliaryTaskTitle(label: String?, taskKey: String): String {
+    val trimmedLabel = label?.trim().orEmpty()
+    if (trimmedLabel.isNotEmpty() && !trimmedLabel.contains('_') && trimmedLabel.any { it.isUpperCase() || it == ' ' }) {
+        return trimmedLabel
+    }
+    val raw = trimmedLabel.ifBlank { taskKey.trim() }
+    if (raw.isEmpty()) return "Auxiliary"
+    return raw.split(Regex("[_\\-\\s]+"))
+        .filter { it.isNotBlank() }
+        .joinToString(" ") { token ->
+            val upper = token.uppercase()
+            if (upper in AUX_TASK_ACRONYMS) upper else token.lowercase().replaceFirstChar { it.uppercase() }
+        }
+}
+
+internal fun formatAuxiliarySlotTarget(
+    provider: String,
+    model: String,
+    effectiveProvider: String?,
+    effectiveModel: String?,
+): Pair<String, Boolean> {
+    val p = provider.trim().ifBlank { effectiveProvider?.trim().orEmpty() }
+    val m = model.trim().ifBlank { effectiveModel?.trim().orEmpty() }
+    val pAuto = p.isBlank() || p.equals("auto", ignoreCase = true)
+    val mAuto = m.isBlank() || m.equals("auto", ignoreCase = true)
+    return when {
+        pAuto && mAuto -> "Auto (inherits default)" to false
+        pAuto -> m to true
+        mAuto -> "$p · auto" to true
+        m.startsWith("$p/", ignoreCase = true) -> m to true
+        else -> "$p / $m" to true
+    }
+}
+
+@Composable
+private fun credentialPoolStatusColors(status: String): Pair<androidx.compose.ui.graphics.Color, androidx.compose.ui.graphics.Color> {
+    return when (status.trim().lowercase()) {
+        "dead", "error", "failed", "invalid" ->
+            MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
+        "exhausted", "rate_limited", "cooldown", "throttled" ->
+            MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
+        else ->
+            MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
+    }
+}
+
+@Composable
+private fun CapabilityPill(label: String) {
+    Surface(
+        shape = HyloShapeTokens.ExtraSmall,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+        )
+    }
+}
+
+@Composable
+private fun RoutingModelPickerSheet(
+    title: String,
+    providers: List<ModelOptionProvider>,
+    onSelect: (provider: String, model: String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    val haptics = rememberHyloHaptics()
+    HyloBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberBottomSheetState(
+            initialValue = SheetValue.Hidden,
+            enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+        ),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.headlineSmallEmphasized,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text("Filter models or providers...") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            val needle = query.trim().lowercase()
+            providers.forEach { provider ->
+                val allModels = (provider.featuredModels.orEmpty() + provider.models).distinct()
+                    .filter { needle.isEmpty() || it.lowercase().contains(needle) || provider.name.lowercase().contains(needle) }
+                if (allModels.isNotEmpty()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = provider.name.ifBlank { provider.slug },
+                            style = MaterialTheme.typography.labelLargeEmphasized,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        if (provider.slug.equals("nous", ignoreCase = true)) {
+                            Surface(
+                                shape = HyloShapeTokens.ExtraSmall,
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            ) {
+                                Text(
+                                    text = "Subscription",
+                                    style = MaterialTheme.typography.labelSmallEmphasized,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
+                    allModels.take(12).forEach { modelId ->
+                        OutlinedButton(
+                            onClick = {
+                                haptics(HyloHapticEvent.TICK)
+                                onSelect(provider.slug, modelId)
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                .testTag("routing_model_opt_${provider.slug}_$modelId"),
+                        ) {
+                            Text(
+                                text = modelId,
+                                style = MaterialTheme.typography.labelMedium.copy(fontFamily = HyloMonoFontFamily),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AddCredentialPoolDialog(
+    onConfirm: (provider: String, apiKey: String, label: String?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var provider by remember { mutableStateOf("openrouter") }
+    var apiKey by remember { mutableStateOf("") }
+    var label by remember { mutableStateOf("") }
+    val haptics = rememberHyloHaptics()
+
+    HyloBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberBottomSheetState(
+            initialValue = SheetValue.Hidden,
+            enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+        ),
+        secure = true,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = "Add pooled API key",
+                style = MaterialTheme.typography.headlineSmallEmphasized,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = provider,
+                onValueChange = { provider = it },
+                label = { Text("Provider slug") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = apiKey,
+                onValueChange = { apiKey = it },
+                label = { Text("API key") },
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Password,
+                    autoCorrectEnabled = false,
+                ),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = label,
+                onValueChange = { label = it },
+                label = { Text("Label (optional)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+            ) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+                ) {
+                    Text("Cancel")
+                }
+                Button(
+                    onClick = {
+                        haptics(HyloHapticEvent.CONFIRM)
+                        onConfirm(provider, apiKey, label.trim().takeIf { it.isNotEmpty() })
+                    },
+                    enabled = provider.trim().isNotEmpty() && apiKey.trim().isNotEmpty(),
+                    shape = HyloShapeTokens.Full,
+                    modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+                ) {
+                    Text("Add key", style = MaterialTheme.typography.labelLargeEmphasized)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AddFallbackDialog(
+    onConfirm: (provider: String, model: String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var provider by remember { mutableStateOf("") }
+    var model by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Add fallback model", style = MaterialTheme.typography.titleLargeEmphasized) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = provider,
+                    onValueChange = { provider = it },
+                    label = { Text("Provider slug") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = model,
+                    onValueChange = { model = it },
+                    label = { Text("Model ID") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(provider, model) },
+                enabled = provider.trim().isNotEmpty() && model.trim().isNotEmpty(),
+            ) {
+                Text("Add")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
+}
+
+@Composable
+internal fun NousGatewayAccountCard(
+    account: NousGatewayAccountState,
+    onStartSignIn: () -> Unit,
+    onOpenBrowser: (String) -> Unit,
+    onCancelSignIn: () -> Unit,
+    onDisconnect: () -> Unit,
+    modifier: Modifier = Modifier,
+    machineDisplayName: String = "this gateway",
+) {
+    val context = LocalContext.current
+    var copiedCode by remember(account.userCode) { mutableStateOf(false) }
+    var showDisconnectConfirm by remember { mutableStateOf(false) }
+    val cleanHostName = machineDisplayName.trim().ifBlank { "this gateway" }
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag(AgentsStudioTestTags.MODELS_NOUS_ACCOUNT_CARD),
+        shape = HyloShapeTokens.LargeIncreased,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Column {
+                        Text(
+                            text = "Nous Portal",
+                            style = MaterialTheme.typography.titleSmallEmphasized,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (account.loggedIn) {
+                            Text(
+                                text = account.accountEmail
+                                    ?: account.sourceLabel
+                                    ?: "Authorized",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = cleanHostName,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        } else {
+                            val subtitle = if (!account.phoneAccountLabel.isNullOrBlank()) {
+                                "Not authorized on $cleanHostName yet"
+                            } else {
+                                "Authorize $cleanHostName for Nous models & quotas"
+                            }
+                            Text(
+                                text = subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+
+                val plan = account.planName
+                if (!plan.isNullOrBlank()) {
+                    Surface(
+                        shape = HyloShapeTokens.ExtraSmall,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ) {
+                        Text(
+                            text = plan,
+                            style = MaterialTheme.typography.labelSmallEmphasized,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+            }
+
+            if (account.loggedIn && account.inheritedFromDefault) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    CapabilityPill(label = "Inherited from default")
+                }
+            }
+
+            if (!account.loggedIn &&
+                !account.phoneAccountLabel.isNullOrBlank() &&
+                account.activeSessionId == null &&
+                !account.isStartingLogin
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag(AgentsStudioTestTags.MODELS_NOUS_PHONE_CONTEXT_BANNER),
+                    shape = HyloShapeTokens.Medium,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                ) {
+                    Text(
+                        text = "Hylo is signed into Nous Portal (${account.phoneAccountLabel}) on this phone for Hermes Cloud. " +
+                            "Self-hosted servers use a separate token grant so rotating refresh tokens don't conflict — tap below to approve $cleanHostName.",
+                        modifier = Modifier.padding(12.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            if (!account.errorMessage.isNullOrBlank()) {
+                Surface(
+                    shape = HyloShapeTokens.Small,
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                ) {
+                    Text(
+                        text = account.errorMessage,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(10.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+
+            if (account.loggedIn && account.grantExpiring) {
+                Surface(
+                    shape = HyloShapeTokens.Small,
+                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Warning,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = buildString {
+                                append("Portal grant expiring")
+                                val exp = account.grantExpiresAt
+                                if (!exp.isNullOrBlank()) {
+                                    append(" (")
+                                    append(exp)
+                                    append(")")
+                                }
+                                append(". Re-sign in soon.")
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = onStartSignIn,
+                            enabled = !account.isStartingLogin,
+                            modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+                        ) {
+                            Text("Re-sign in")
+                        }
+                    }
+                }
+            }
+
+            val userCode = account.userCode
+            if (account.activeSessionId != null && !userCode.isNullOrBlank()) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag(AgentsStudioTestTags.MODELS_NOUS_DEVICE_CODE_CARD),
+                    shape = HyloShapeTokens.Medium,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = "Approve Gateway Nous Portal sign-in",
+                            style = MaterialTheme.typography.labelLargeEmphasized,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = userCode,
+                                style = MaterialTheme.typography.headlineSmall.copy(fontFamily = HyloMonoFontFamily),
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            IconButton(
+                                onClick = {
+                                    val clipboard =
+                                        context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    clipboard?.setPrimaryClip(
+                                        ClipData.newPlainText("Nous verification code", userCode),
+                                    )
+                                    copiedCode = true
+                                },
+                                modifier = Modifier.defaultMinSize(
+                                    minWidth = HyloMotion.MinimumTouchTarget,
+                                    minHeight = HyloMotion.MinimumTouchTarget,
+                                ),
+                            ) {
+                                Icon(
+                                    imageVector = if (copiedCode) {
+                                        Icons.Rounded.CheckCircle
+                                    } else {
+                                        Icons.Rounded.ContentCopy
+                                    },
+                                    contentDescription = if (copiedCode) "Copied code" else "Copy verification code",
+                                )
+                            }
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            HyloLoadingIndicator(
+                                modifier = Modifier.size(16.dp),
+                                contentDescription = "Waiting for Nous Portal approval",
+                            )
+                            Text(
+                                text = "Waiting for approval in Nous Portal...",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = onCancelSignIn,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Cancel")
+                            }
+
+                            Button(
+                                onClick = {
+                                    val url = account.launchUrl
+                                    if (!url.isNullOrBlank()) {
+                                        onOpenBrowser(url)
+                                    }
+                                },
+                                enabled = !account.launchUrl.isNullOrBlank(),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Open browser")
+                            }
+                        }
+                    }
+                }
+            } else if (account.isStartingLogin || account.activeSessionId != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    HyloLoadingIndicator(
+                        modifier = Modifier.size(20.dp),
+                        contentDescription = "Starting Nous Portal sign-in",
+                    )
+                    Text(
+                        text = "Waiting for Nous Portal authorization...",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedButton(
+                        onClick = onCancelSignIn,
+                        modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+                    ) {
+                        Text("Cancel")
+                    }
+                }
+            } else if (account.loggedIn) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val leftLabel = when {
+                        !account.tokenPreview.isNullOrBlank() -> "Token ${account.tokenPreview}"
+                        !account.disconnectable && !account.disconnectHint.isNullOrBlank() -> account.disconnectHint
+                        else -> ""
+                    }
+                    if (leftLabel.isNotEmpty()) {
+                        Text(
+                            text = leftLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                    } else {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+
+                    if (account.disconnectable) {
+                        TextButton(
+                            onClick = { showDisconnectConfirm = true },
+                            enabled = !account.isDisconnecting,
+                            colors = ButtonDefaults.textButtonColors(
+                                contentColor = MaterialTheme.colorScheme.error,
+                            ),
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                .testTag(AgentsStudioTestTags.MODELS_NOUS_DISCONNECT_BUTTON),
+                        ) {
+                            Text(
+                                text = if (account.isDisconnecting) "Disconnecting..." else "Disconnect",
+                                style = MaterialTheme.typography.labelLargeEmphasized,
+                            )
+                        }
+                    }
+                }
+                if (!account.disconnectable &&
+                    !account.tokenPreview.isNullOrBlank() &&
+                    !account.disconnectHint.isNullOrBlank()
+                ) {
+                    Text(
+                        text = account.disconnectHint,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else {
+                FilledTonalButton(
+                    onClick = onStartSignIn,
+                    shape = HyloShapeTokens.Full,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                        .testTag(AgentsStudioTestTags.MODELS_NOUS_SIGN_IN_BUTTON),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (!account.phoneAccountLabel.isNullOrBlank()) {
+                            "Authorize $cleanHostName"
+                        } else {
+                            "Sign in on $cleanHostName"
+                        },
+                        style = MaterialTheme.typography.labelLargeEmphasized,
+                    )
+                }
+            }
+        }
+    }
+
+    if (showDisconnectConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDisconnectConfirm = false },
+            title = {
+                Text(
+                    text = "Disconnect Nous Portal?",
+                    style = MaterialTheme.typography.titleLargeEmphasized,
+                )
+            },
+            text = {
+                Text(
+                    text = "Remove Nous Portal authorization from $cleanHostName? " +
+                        "Your phone's Nous Portal sign-in for Hermes Cloud will stay intact.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDisconnectConfirm = false
+                        onDisconnect()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                        .testTag(AgentsStudioTestTags.MODELS_NOUS_DISCONNECT_CONFIRM_BUTTON),
+                ) {
+                    Text("Disconnect", style = MaterialTheme.typography.labelLargeEmphasized)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showDisconnectConfirm = false },
+                    modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+                ) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+}

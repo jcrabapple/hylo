@@ -1,0 +1,1225 @@
+package app.pixelmark.hylo.core.database
+
+import android.content.Context
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.room.useReaderConnection
+import androidx.sqlite.execSQL
+import androidx.test.core.app.ApplicationProvider
+import app.cash.turbine.test
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import app.pixelmark.hylo.core.database.dao.AgentProfileDao
+import app.pixelmark.hylo.core.database.dao.MachineDao
+import app.pixelmark.hylo.core.database.dao.PendingSubmissionDao
+import app.pixelmark.hylo.core.database.dao.SessionSummaryDao
+import app.pixelmark.hylo.core.database.entity.AgentIdentityDefaults
+import app.pixelmark.hylo.core.database.entity.AgentProfileEntity
+import app.pixelmark.hylo.core.database.entity.MachineEntity
+import app.pixelmark.hylo.core.database.entity.PendingSubmissionEntity
+import app.pixelmark.hylo.core.database.entity.PendingSubmissionStatus
+import app.pixelmark.hylo.core.database.entity.SessionSummaryEntity
+import app.pixelmark.hylo.core.database.prefs.AppExperienceMode
+import app.pixelmark.hylo.core.database.prefs.ChatDisplayOverrides
+import app.pixelmark.hylo.core.database.prefs.ChatStyle
+import app.pixelmark.hylo.core.database.prefs.EffectiveChatDisplaySettings
+import app.pixelmark.hylo.core.database.prefs.HyloPreferencesRepository
+import app.pixelmark.hylo.core.database.prefs.PaletteSourceMode
+import app.pixelmark.hylo.core.database.prefs.RoutineAlertOverride
+import app.pixelmark.hylo.core.database.prefs.RoutineNotificationKey
+import app.pixelmark.hylo.core.database.prefs.RoutineNotificationMode
+import app.pixelmark.hylo.core.database.prefs.ThemeMode
+import app.pixelmark.hylo.core.database.prefs.UserPreferences
+import app.pixelmark.hylo.core.protocol.AuthKind
+import app.pixelmark.hylo.core.protocol.CanonicalSessionListRow
+import app.pixelmark.hylo.core.protocol.ProfileCanonicalSession
+import app.pixelmark.hylo.core.protocol.ProfileDescriptor
+import java.io.File
+
+@RunWith(RobolectricTestRunner::class)
+class HyloDatabaseTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    private lateinit var db: HyloDatabase
+    private lateinit var machineDao: MachineDao
+    private lateinit var agentProfileDao: AgentProfileDao
+    private lateinit var sessionSummaryDao: SessionSummaryDao
+    private lateinit var pendingSubmissionDao: PendingSubmissionDao
+
+    @Before
+    fun setUp() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        db = HyloDatabase.buildInMemory(context)
+        machineDao = db.machineDao()
+        agentProfileDao = db.agentProfileDao()
+        sessionSummaryDao = db.sessionSummaryDao()
+        pendingSubmissionDao = db.pendingSubmissionDao()
+    }
+
+    @After
+    fun tearDown() {
+        db.close()
+    }
+
+    @Test
+    fun schema_containsExactExpectedV2TablesAndZeroSecretColumns() = runTest {
+        val userTables = mutableSetOf<String>()
+        val machineColumns = mutableSetOf<String>()
+        val profileColumns = mutableSetOf<String>()
+        val sessionSummaryColumns = mutableSetOf<String>()
+        val pendingSubmissionColumns = mutableSetOf<String>()
+
+        db.useReaderConnection { transactor ->
+            transactor.usePrepared(
+                "SELECT name FROM sqlite_master WHERE type = 'table' " +
+                    "AND name NOT LIKE 'sqlite_%' " +
+                    "AND name NOT LIKE 'room_%' " +
+                    "AND name NOT LIKE 'android_%'",
+            ) { stmt ->
+                while (stmt.step()) {
+                    userTables.add(stmt.getText(0))
+                }
+            }
+            transactor.usePrepared("PRAGMA table_info(`machines`)") { stmt ->
+                while (stmt.step()) {
+                    machineColumns.add(stmt.getText(1))
+                }
+            }
+            transactor.usePrepared("PRAGMA table_info(`agent_profiles`)") { stmt ->
+                while (stmt.step()) {
+                    profileColumns.add(stmt.getText(1))
+                }
+            }
+            transactor.usePrepared("PRAGMA table_info(`session_summaries`)") { stmt ->
+                while (stmt.step()) {
+                    sessionSummaryColumns.add(stmt.getText(1))
+                }
+            }
+            transactor.usePrepared("PRAGMA table_info(`pending_submissions`)") { stmt ->
+                while (stmt.step()) {
+                    pendingSubmissionColumns.add(stmt.getText(1))
+                }
+            }
+        }
+
+        assertEquals(
+            setOf("machines", "agent_profiles", "session_summaries", "pending_submissions"),
+            userTables,
+        )
+        assertEquals(
+            setOf(
+                "machineId",
+                "displayName",
+                "baseUrl",
+                "authKind",
+                "authProviderName",
+                "allowPrivateCleartext",
+                "activeProfileName",
+                "isPrimary",
+                "lastConnectedAtEpochMs",
+                "createdAtEpochMs",
+            ),
+            machineColumns,
+        )
+        assertEquals(
+            setOf(
+                "machineId",
+                "profileName",
+                "displayName",
+                "description",
+                "modelName",
+                "providerName",
+                "seedColorArgb",
+                "shapeId",
+                "isActiveOnHost",
+                "updatedAtEpochMs",
+                "canonicalSessionId",
+                "canonicalSessionTitle",
+                "canonicalSessionLastActiveMs",
+                "botTitle",
+                "pinnedBoardId",
+                "isPinned",
+                "isHidden",
+            ),
+            profileColumns,
+        )
+        assertEquals(
+            setOf(
+                "machineId",
+                "profileName",
+                "sessionId",
+                "title",
+                "preview",
+                "lastReply",
+                "model",
+                "source",
+                "gitBranch",
+                "cwd",
+                "messageCount",
+                "isRunning",
+                "isPinned",
+                "isArchived",
+                "lastActiveAtEpochMs",
+                "updatedAtEpochMs",
+                "workspace",
+                "lastReadAtEpochMs",
+            ),
+            sessionSummaryColumns,
+        )
+        assertEquals(
+            setOf(
+                "submissionId",
+                "machineId",
+                "profileName",
+                "sessionId",
+                "text",
+                "attachmentPathsJson",
+                "queued",
+                "status",
+                "admissionId",
+                "createdAtEpochMs",
+            ),
+            pendingSubmissionColumns,
+        )
+
+        val allColumnsLower = (
+            machineColumns +
+                profileColumns +
+                sessionSummaryColumns +
+                pendingSubmissionColumns
+            ).map { it.lowercase() }
+        assertTrue(allColumnsLower.none { "token" in it || "secret" in it || "ticket" in it || "verifier" in it })
+    }
+
+    @Test
+    fun migration1To2_preservesV1MachinesAndCustomProfilesAndEnablesSessionSummariesAndOutbox() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbFile = File(tempFolder.newFolder("room-migration"), "hylo-v1-upgrade.db")
+        val driver = HyloDatabase.defaultDriver()
+
+        // 1. Bootstrap an exact Room v1 database file matching schemas/.../1.json and seed v1 rows
+        driver.open(dbFile.absolutePath).use { conn ->
+            conn.execSQL("PRAGMA foreign_keys = ON")
+            conn.execSQL(
+                "CREATE TABLE IF NOT EXISTS `machines` (`machineId` TEXT NOT NULL, `displayName` TEXT NOT NULL, `baseUrl` TEXT NOT NULL, `authKind` TEXT NOT NULL, `authProviderName` TEXT NOT NULL, `allowPrivateCleartext` INTEGER NOT NULL, `activeProfileName` TEXT NOT NULL, `isPrimary` INTEGER NOT NULL, `lastConnectedAtEpochMs` INTEGER, `createdAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`machineId`))",
+            )
+            conn.execSQL(
+                "CREATE TABLE IF NOT EXISTS `agent_profiles` (`machineId` TEXT NOT NULL, `profileName` TEXT NOT NULL, `displayName` TEXT NOT NULL, `description` TEXT NOT NULL, `modelName` TEXT NOT NULL, `providerName` TEXT NOT NULL, `seedColorArgb` INTEGER NOT NULL, `shapeId` TEXT NOT NULL, `isActiveOnHost` INTEGER NOT NULL, `updatedAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`machineId`, `profileName`), FOREIGN KEY(`machineId`) REFERENCES `machines`(`machineId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+            )
+            conn.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_agent_profiles_machineId` ON `agent_profiles` (`machineId`)",
+            )
+            conn.execSQL("CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)")
+            conn.execSQL(
+                "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'c22e7561903561a57b53cd3df4a56316')",
+            )
+            conn.execSQL(
+                "INSERT INTO `machines` VALUES ('machine-aurora', 'Aurora Studio', 'https://aurora.snakepit.us', 'NATIVE_PKCE', 'nous', 0, 'coder', 1, 1797200000000, 1797100000000)",
+            )
+            conn.execSQL(
+                "INSERT INTO `agent_profiles` VALUES ('machine-aurora', 'coder', 'Software Engineer', 'Builder', 'gemini-4-carbon', 'google-ai-ultra', ${AgentIdentityDefaults.PLUM_EDITORIAL_ARGB}, 'GEM', 1, 1797200000000)",
+            )
+            conn.execSQL("PRAGMA user_version = 1")
+        }
+
+        // 2. Open with Room v2 HyloDatabase.build (runs MIGRATION_1_2 + Room v2 schema validation!)
+        val migratedDb = HyloDatabase.build(
+            context = context,
+            databaseName = dbFile.absolutePath,
+            driver = driver,
+        )
+        try {
+            val machine = migratedDb.machineDao().getMachineById("machine-aurora")
+            assertNotNull("v1 machine must survive 1 -> 2 migration", machine)
+            assertEquals("Aurora Studio", machine?.displayName)
+            assertEquals("coder", machine?.activeProfileName)
+
+            val coderProfile = migratedDb.agentProfileDao().getProfile("machine-aurora", "coder")
+            assertNotNull("v1 customized agent profile must survive 1 -> 2 migration", coderProfile)
+            assertEquals(AgentIdentityDefaults.PLUM_EDITORIAL_ARGB, coderProfile?.seedColorArgb)
+            assertEquals("GEM", coderProfile?.shapeId)
+
+            migratedDb.sessionSummaryDao().upsert(
+                SessionSummaryEntity(
+                    machineId = "machine-aurora",
+                    profileName = "coder",
+                    sessionId = "sess-migrated-1",
+                    title = "Wave 2 Migration Chat",
+                    preview = "Verify Room v2",
+                    lastReply = "Migration succeeded",
+                    model = "gemini-4-carbon",
+                    gitBranch = "main",
+                    cwd = "/var/home/jason/projects/Hylo",
+                    messageCount = 4,
+                    isRunning = true,
+                    isPinned = true,
+                    isArchived = false,
+                    lastActiveAtEpochMs = 1_797_270_000_000L,
+                    updatedAtEpochMs = 1_797_270_001_000L,
+                ),
+            )
+            migratedDb.pendingSubmissionDao().enqueueIdempotent(
+                PendingSubmissionEntity(
+                    submissionId = "sub-migrated-uuid-1",
+                    machineId = "machine-aurora",
+                    profileName = "coder",
+                    sessionId = "sess-migrated-1",
+                    text = "Ship Sub-Wave 2A",
+                    createdAtEpochMs = 1_797_270_002_000L,
+                ),
+            )
+
+            assertEquals(
+                1,
+                migratedDb.sessionSummaryDao().listForProfile("machine-aurora", "coder").size,
+            )
+            assertEquals(
+                1,
+                migratedDb.pendingSubmissionDao().listPendingForMachine("machine-aurora").size,
+            )
+
+            // Verify FK ON DELETE CASCADE applies cleanly on migrated tables too
+            migratedDb.machineDao().deleteById("machine-aurora")
+            assertTrue(migratedDb.sessionSummaryDao().listForProfile("machine-aurora", "coder").isEmpty())
+            assertTrue(migratedDb.pendingSubmissionDao().listPendingForMachine("machine-aurora").isEmpty())
+        } finally {
+            migratedDb.close()
+        }
+    }
+
+    @Test
+    fun migration2To3_addsSourceColumnPreservingExistingSummaries() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbFile = File(tempFolder.newFolder("room-migration-v2"), "hylo-v2-upgrade.db")
+        val driver = HyloDatabase.defaultDriver()
+
+        driver.open(dbFile.absolutePath).use { conn ->
+            conn.execSQL("PRAGMA foreign_keys = ON")
+            conn.execSQL(
+                "CREATE TABLE IF NOT EXISTS `machines` (`machineId` TEXT NOT NULL, `displayName` TEXT NOT NULL, `baseUrl` TEXT NOT NULL, `authKind` TEXT NOT NULL, `authProviderName` TEXT NOT NULL, `allowPrivateCleartext` INTEGER NOT NULL, `activeProfileName` TEXT NOT NULL, `isPrimary` INTEGER NOT NULL, `lastConnectedAtEpochMs` INTEGER, `createdAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`machineId`))",
+            )
+            conn.execSQL(
+                "CREATE TABLE IF NOT EXISTS `agent_profiles` (`machineId` TEXT NOT NULL, `profileName` TEXT NOT NULL, `displayName` TEXT NOT NULL, `description` TEXT NOT NULL, `modelName` TEXT NOT NULL, `providerName` TEXT NOT NULL, `seedColorArgb` INTEGER NOT NULL, `shapeId` TEXT NOT NULL, `isActiveOnHost` INTEGER NOT NULL, `updatedAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`machineId`, `profileName`), FOREIGN KEY(`machineId`) REFERENCES `machines`(`machineId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+            )
+            conn.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_agent_profiles_machineId` ON `agent_profiles` (`machineId`)",
+            )
+            HyloDatabase.MIGRATION_1_2.migrate(conn)
+            conn.execSQL(
+                "INSERT INTO `machines` VALUES ('machine-v2', 'Aurora Bench', 'https://aurora.snakepit.us', 'NATIVE_PKCE', 'nous', 0, 'default', 1, 1797200000000, 1797100000000)",
+            )
+            conn.execSQL(
+                "INSERT INTO `session_summaries` (`machineId`, `profileName`, `sessionId`, `title`, `preview`, `lastReply`, `model`, `gitBranch`, `cwd`, `messageCount`, `isRunning`, `isPinned`, `isArchived`, `lastActiveAtEpochMs`, `updatedAtEpochMs`) " +
+                    "VALUES ('machine-v2', 'default', 'sess-v2-row', 'Existing V2 Chat', 'Hello', 'World', 'claude-opus-4-6', 'main', '/tmp', 2, 0, 1, 0, 1797250000000, 1797250000000)",
+            )
+            conn.execSQL("PRAGMA user_version = 2")
+        }
+
+        val migratedDb = HyloDatabase.build(
+            context = context,
+            databaseName = dbFile.absolutePath,
+            driver = driver,
+        )
+        try {
+            val row = migratedDb.sessionSummaryDao().getSession("machine-v2", "default", "sess-v2-row")
+            assertNotNull("Existing v2 session summary must survive 2 -> 3 migration", row)
+            assertEquals("Existing V2 Chat", row?.title)
+            assertNull(row?.source)
+
+            migratedDb.sessionSummaryDao().upsert(row!!.copy(source = "cron"))
+            val updated = migratedDb.sessionSummaryDao().getSession("machine-v2", "default", "sess-v2-row")
+            assertEquals("cron", updated?.source)
+        } finally {
+            migratedDb.close()
+        }
+    }
+
+    @Test
+    fun migration3To4_addsCanonicalTeammateAndPinnedBoardColumnsPreservingProfiles() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbFile = File(tempFolder.newFolder("room-migration-v3"), "hylo-v3-upgrade.db")
+        val driver = HyloDatabase.defaultDriver()
+
+        driver.open(dbFile.absolutePath).use { conn ->
+            conn.execSQL("PRAGMA foreign_keys = ON")
+            conn.execSQL(
+                "CREATE TABLE IF NOT EXISTS `machines` (`machineId` TEXT NOT NULL, `displayName` TEXT NOT NULL, `baseUrl` TEXT NOT NULL, `authKind` TEXT NOT NULL, `authProviderName` TEXT NOT NULL, `allowPrivateCleartext` INTEGER NOT NULL, `activeProfileName` TEXT NOT NULL, `isPrimary` INTEGER NOT NULL, `lastConnectedAtEpochMs` INTEGER, `createdAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`machineId`))",
+            )
+            conn.execSQL(
+                "CREATE TABLE IF NOT EXISTS `agent_profiles` (`machineId` TEXT NOT NULL, `profileName` TEXT NOT NULL, `displayName` TEXT NOT NULL, `description` TEXT NOT NULL, `modelName` TEXT NOT NULL, `providerName` TEXT NOT NULL, `seedColorArgb` INTEGER NOT NULL, `shapeId` TEXT NOT NULL, `isActiveOnHost` INTEGER NOT NULL, `updatedAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`machineId`, `profileName`), FOREIGN KEY(`machineId`) REFERENCES `machines`(`machineId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+            )
+            conn.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_agent_profiles_machineId` ON `agent_profiles` (`machineId`)",
+            )
+            HyloDatabase.MIGRATION_1_2.migrate(conn)
+            HyloDatabase.MIGRATION_2_3.migrate(conn)
+            conn.execSQL(
+                "INSERT INTO `machines` VALUES ('machine-v3', 'Aurora V3', 'https://aurora.snakepit.us', 'NATIVE_PKCE', 'nous', 0, 'research', 1, 1797200000000, 1797100000000)",
+            )
+            conn.execSQL(
+                "INSERT INTO `agent_profiles` VALUES ('machine-v3', 'research', 'Research Lead', 'Deep dives', 'gemini-4-carbon', 'google', ${AgentIdentityDefaults.PETROL_TEAL_ARGB}, 'SUNNY', 1, 1797200000000)",
+            )
+            conn.execSQL("PRAGMA user_version = 3")
+        }
+
+        val migratedDb = HyloDatabase.build(
+            context = context,
+            databaseName = dbFile.absolutePath,
+            driver = driver,
+        )
+        try {
+            val profile = migratedDb.agentProfileDao().getProfile("machine-v3", "research")
+            assertNotNull("Existing v3 profile must survive 3 -> 4 migration", profile)
+            assertEquals("Research Lead", profile?.displayName)
+            assertEquals(AgentIdentityDefaults.PETROL_TEAL_ARGB, profile?.seedColorArgb)
+            assertEquals("SUNNY", profile?.shapeId)
+            assertNull(profile?.canonicalSessionId)
+            assertNull(profile?.pinnedBoardId)
+
+            migratedDb.agentProfileDao().updateCanonicalSession(
+                machineId = "machine-v3",
+                profileName = "research",
+                sessionId = "sess-canon-research",
+                title = "Research DM",
+                lastActiveMs = 1_797_300_000_000L,
+            )
+            migratedDb.agentProfileDao().updatePinnedBoard(
+                machineId = "machine-v3",
+                profileName = "research",
+                pinnedBoardId = "7f3a09bc",
+            )
+            val updated = migratedDb.agentProfileDao().getProfile("machine-v3", "research")
+            assertEquals("sess-canon-research", updated?.canonicalSessionId)
+            assertEquals("Research DM", updated?.canonicalSessionTitle)
+            assertEquals(1_797_300_000_000L, updated?.canonicalSessionLastActiveMs)
+            assertEquals("7f3a09bc", updated?.pinnedBoardId)
+
+            // Syncing descriptors without canonicalSession must preserve cached canonicalSessionId & pinnedBoardId
+            migratedDb.agentProfileDao().syncDescriptorsForMachine(
+                machineId = "machine-v3",
+                descriptors = listOf(
+                    ProfileDescriptor(
+                        name = "research",
+                        displayName = "Research Lead",
+                        description = "Deep dives",
+                        model = "gemini-4-carbon",
+                        provider = "google",
+                        gatewayRunning = true,
+                        canonicalSession = null,
+                    ),
+                ),
+            )
+            val afterPartialSync = migratedDb.agentProfileDao().getProfile("machine-v3", "research")
+            assertEquals("sess-canon-research", afterPartialSync?.canonicalSessionId)
+            assertEquals("7f3a09bc", afterPartialSync?.pinnedBoardId)
+
+            // Syncing descriptors with fresh canonicalSession updates canonicalSessionId while keeping pinnedBoardId
+            migratedDb.agentProfileDao().syncDescriptorsForMachine(
+                machineId = "machine-v3",
+                descriptors = listOf(
+                    ProfileDescriptor(
+                        name = "research",
+                        displayName = "Research Lead",
+                        description = "Deep dives",
+                        model = "gemini-4-carbon",
+                        provider = "google",
+                        gatewayRunning = true,
+                        botTitle = "Research Desk",
+                        canonicalSession = ProfileCanonicalSession(
+                            id = "sess-canon-research-2",
+                            title = "Research Desk",
+                            lastActive = 1_797_400_000.0,
+                        ),
+                    ),
+                ),
+            )
+            val afterFullSync = migratedDb.agentProfileDao().getProfile("machine-v3", "research")
+            assertEquals("sess-canon-research-2", afterFullSync?.canonicalSessionId)
+            assertEquals("Research Desk", afterFullSync?.botTitle)
+            assertEquals("7f3a09bc", afterFullSync?.pinnedBoardId)
+        } finally {
+            migratedDb.close()
+        }
+    }
+
+    @Test
+    fun migration4To5_addsBotPinHideAndSessionReadTrackingPreservingRows() = runTest {
+        val dbFile = kotlin.io.path.createTempFile("hylo-mig-4-5-", ".db").toFile()
+        dbFile.deleteOnExit()
+        val sqliteDriver = androidx.sqlite.driver.AndroidSQLiteDriver()
+
+        fun execSql(conn: androidx.sqlite.SQLiteConnection, sql: String) {
+            conn.prepare(sql).use { stmt -> stmt.step() }
+        }
+
+        val rawConn = sqliteDriver.open(dbFile.absolutePath)
+        try {
+            execSql(
+                rawConn,
+                "CREATE TABLE IF NOT EXISTS `machines` (`machineId` TEXT NOT NULL, `displayName` TEXT NOT NULL, `baseUrl` TEXT NOT NULL, `authKind` TEXT NOT NULL, `authProviderName` TEXT NOT NULL, `allowPrivateCleartext` INTEGER NOT NULL, `activeProfileName` TEXT NOT NULL, `isPrimary` INTEGER NOT NULL, `lastConnectedAtEpochMs` INTEGER, `createdAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`machineId`))",
+            )
+            execSql(
+                rawConn,
+                "CREATE TABLE IF NOT EXISTS `agent_profiles` (`machineId` TEXT NOT NULL, `profileName` TEXT NOT NULL, `displayName` TEXT NOT NULL, `description` TEXT NOT NULL, `modelName` TEXT NOT NULL, `providerName` TEXT NOT NULL, `seedColorArgb` INTEGER NOT NULL, `shapeId` TEXT NOT NULL, `isActiveOnHost` INTEGER NOT NULL, `updatedAtEpochMs` INTEGER NOT NULL, `canonicalSessionId` TEXT, `canonicalSessionTitle` TEXT, `canonicalSessionLastActiveMs` INTEGER, `botTitle` TEXT, `pinnedBoardId` TEXT, PRIMARY KEY(`machineId`, `profileName`), FOREIGN KEY(`machineId`) REFERENCES `machines`(`machineId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+            )
+            execSql(
+                rawConn,
+                "CREATE INDEX IF NOT EXISTS `index_agent_profiles_machineId` ON `agent_profiles` (`machineId`)",
+            )
+            execSql(
+                rawConn,
+                "CREATE TABLE IF NOT EXISTS `session_summaries` (`machineId` TEXT NOT NULL, `profileName` TEXT NOT NULL, `sessionId` TEXT NOT NULL, `title` TEXT NOT NULL, `preview` TEXT NOT NULL, `lastReply` TEXT NOT NULL, `model` TEXT NOT NULL, `source` TEXT, `gitBranch` TEXT, `cwd` TEXT, `messageCount` INTEGER NOT NULL, `isRunning` INTEGER NOT NULL, `isPinned` INTEGER NOT NULL, `isArchived` INTEGER NOT NULL, `lastActiveAtEpochMs` INTEGER NOT NULL, `updatedAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`machineId`, `profileName`, `sessionId`), FOREIGN KEY(`machineId`) REFERENCES `machines`(`machineId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+            )
+            execSql(
+                rawConn,
+                "CREATE INDEX IF NOT EXISTS `index_session_summaries_machineId` ON `session_summaries` (`machineId`)",
+            )
+            execSql(
+                rawConn,
+                "CREATE INDEX IF NOT EXISTS `index_session_summaries_machineId_profileName_isArchived` ON `session_summaries` (`machineId`, `profileName`, `isArchived`)",
+            )
+            execSql(
+                rawConn,
+                "CREATE TABLE IF NOT EXISTS `pending_submissions` (`submissionId` TEXT NOT NULL, `machineId` TEXT NOT NULL, `profileName` TEXT NOT NULL, `sessionId` TEXT NOT NULL, `text` TEXT NOT NULL, `attachmentPathsJson` TEXT NOT NULL, `queued` INTEGER NOT NULL, `status` TEXT NOT NULL, `admissionId` TEXT, `createdAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`submissionId`), FOREIGN KEY(`machineId`) REFERENCES `machines`(`machineId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+            )
+            execSql(
+                rawConn,
+                "CREATE INDEX IF NOT EXISTS `index_pending_submissions_machineId` ON `pending_submissions` (`machineId`)",
+            )
+            execSql(
+                rawConn,
+                "CREATE INDEX IF NOT EXISTS `index_pending_submissions_machineId_profileName_sessionId` ON `pending_submissions` (`machineId`, `profileName`, `sessionId`)",
+            )
+            execSql(
+                rawConn,
+                "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+            )
+            execSql(
+                rawConn,
+                "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'd473c169245136a53ad1768c17b16865')",
+            )
+            execSql(
+                rawConn,
+                """
+                INSERT INTO machines (
+                    machineId, displayName, baseUrl, authKind, authProviderName,
+                    allowPrivateCleartext, activeProfileName, isPrimary, lastConnectedAtEpochMs, createdAtEpochMs
+                ) VALUES (
+                    'machine-mig45', 'Aurora Workstation', 'https://aurora.example.ts.net',
+                    'BEARER_STATIC', 'tailscale', 0, 'coder', 1, 1797300000000, 1797000000000
+                )
+                """.trimIndent(),
+            )
+            execSql(
+                rawConn,
+                """
+                INSERT INTO agent_profiles (
+                    machineId, profileName, displayName, description, modelName, providerName,
+                    seedColorArgb, shapeId, isActiveOnHost, updatedAtEpochMs,
+                    canonicalSessionId, canonicalSessionTitle, canonicalSessionLastActiveMs, botTitle, pinnedBoardId
+                ) VALUES (
+                    'machine-mig45', 'coder', 'Coder', 'Software Engineer', 'gemini-4-carbon', 'google',
+                    4284898809, 'SUNNY', 1, 1797300000000,
+                    'sess-canonical-1', 'Repo triage', 1797300000000, 'Staff Engineer', 'board-1'
+                )
+                """.trimIndent(),
+            )
+            execSql(
+                rawConn,
+                """
+                INSERT INTO session_summaries (
+                    machineId, profileName, sessionId, title, preview, lastReply, model,
+                    source, gitBranch, cwd, messageCount, isRunning, isPinned, isArchived,
+                    lastActiveAtEpochMs, updatedAtEpochMs
+                ) VALUES (
+                    'machine-mig45', 'coder', 'sess-1', 'Fix Room Migration', 'Check v4 -> v5', 'Ready', 'gemini-4-carbon',
+                    'cli', 'main', '/var/home/jason/projects/Hylo', 8, 0, 1, 0,
+                    1797300000000, 1797300000000
+                )
+                """.trimIndent(),
+            )
+            execSql(rawConn, "PRAGMA user_version = 4")
+        } finally {
+            rawConn.close()
+        }
+
+        val appContext = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val migratedDb = HyloDatabase.build(appContext, dbFile.absolutePath, sqliteDriver)
+        try {
+            val migratedProfile = migratedDb.agentProfileDao().getProfile("machine-mig45", "coder")!!
+            assertFalse(migratedProfile.isPinned)
+            assertFalse(migratedProfile.isHidden)
+            assertEquals("Staff Engineer", migratedProfile.botTitle)
+            assertEquals("board-1", migratedProfile.pinnedBoardId)
+
+            var migratedSession: SessionSummaryEntity? = null
+            migratedDb.sessionSummaryDao().observeActiveRoster("machine-mig45", "coder").test {
+                migratedSession = awaitItem().single()
+                cancelAndIgnoreRemainingEvents()
+            }
+            assertEquals(null, migratedSession!!.workspace)
+            assertEquals(1_797_300_000_000L, migratedSession!!.lastReadAtEpochMs)
+
+            migratedDb.agentProfileDao().setPinned("machine-mig45", "coder", isPinned = true, updatedAtEpochMs = 1_797_300_100_000L)
+            migratedDb.agentProfileDao().setHidden("machine-mig45", "coder", isHidden = true, updatedAtEpochMs = 1_797_300_100_000L)
+            migratedDb.sessionSummaryDao().markRead("machine-mig45", "coder", "sess-1", readAtEpochMs = 1_797_300_200_000L)
+
+            val pinnedAndHidden = migratedDb.agentProfileDao().getProfile("machine-mig45", "coder")!!
+            assertTrue(pinnedAndHidden.isPinned)
+            assertTrue(pinnedAndHidden.isHidden)
+
+            migratedDb.agentProfileDao().syncDescriptorsForMachine(
+                machineId = "machine-mig45",
+                descriptors = listOf(
+                    ProfileDescriptor(
+                        name = "coder",
+                        displayName = "Coder Updated",
+                        description = "Updated description",
+                        model = "gemini-4-hydrogen",
+                        provider = "gemini",
+                        gatewayRunning = true,
+                    ),
+                ),
+                updatedAtEpochMs = 1_797_300_300_000L,
+            )
+            val afterSync = migratedDb.agentProfileDao().getProfile("machine-mig45", "coder")!!
+            assertTrue("isPinned must survive host descriptor sync", afterSync.isPinned)
+            assertTrue("isHidden must survive host descriptor sync", afterSync.isHidden)
+            assertEquals("Coder Updated", afterSync.displayName)
+
+            migratedDb.sessionSummaryDao().observeActiveRoster("machine-mig45", "coder").test {
+                val readUpdated = awaitItem().single()
+                assertEquals(1_797_300_200_000L, readUpdated.lastReadAtEpochMs)
+                cancelAndIgnoreRemainingEvents()
+            }
+        } finally {
+            migratedDb.close()
+        }
+    }
+
+    @Test
+    fun agentProfileEntity_preservesAcronymCapitalization() {
+        val qaEntity = AgentProfileEntity.fromProtocolDescriptor(
+            machineId = "m1",
+            descriptor = ProfileDescriptor(name = "qa", displayName = "Qa"),
+        )
+        assertEquals("QA", qaEntity.displayName)
+        assertEquals("QA", qaEntity.displayLabel())
+
+        val qaFromBlank = AgentProfileEntity.fromProtocolDescriptor(
+            machineId = "m1",
+            descriptor = ProfileDescriptor(name = "qa", displayName = ""),
+        )
+        assertEquals("QA", qaFromBlank.displayName)
+
+        val archEntity = AgentProfileEntity.fromProtocolDescriptor(
+            machineId = "m1",
+            descriptor = ProfileDescriptor(name = "architect", displayName = ""),
+        )
+        assertEquals("Architect", archEntity.displayName)
+
+        assertEquals("Idea Lab", AgentProfileEntity.formatDefaultProfileDisplayName("idea-lab"))
+        assertEquals("Idea Lab", AgentProfileEntity.formatDefaultProfileDisplayName("idea-lab", "Idea-lab"))
+        assertEquals("UX Research", AgentProfileEntity.formatDefaultProfileDisplayName("ux-research"))
+        assertEquals("My Coder", AgentProfileEntity.formatDefaultProfileDisplayName("coder", "My Coder"))
+    }
+
+    @Test
+    fun sessionSummaryDao_ordersPinnedRunningAndRecentSessionsAndSupportsSearchAndArchive() = runTest {
+        machineDao.upsert(sampleMachine(id = "machine-a", name = "Aurora Studio", isPrimary = true))
+
+        val olderPinned = SessionSummaryEntity.fromCanonicalListRow(
+            machineId = "machine-a",
+            profileName = "default",
+            row = CanonicalSessionListRow(
+                sessionId = "sess-pinned",
+                title = "Architecture Roadmap",
+                preview = "Wave 2 plan",
+                lastReply = "Approved",
+                model = "gemini-4-carbon",
+                gitBranch = "main",
+                messageCount = 20,
+                running = false,
+                pinned = true,
+                lastActiveAt = 1_000.0,
+            ),
+            updatedAtEpochMs = 1_000_000L,
+        )
+        val liveSession = SessionSummaryEntity.fromCanonicalListRow(
+            machineId = "machine-a",
+            profileName = "default",
+            row = CanonicalSessionListRow(
+                sessionId = "sess-live",
+                title = "GenUI Dashboard Build",
+                preview = "Draw KPI sparklines",
+                lastReply = "::blocks{id=\"7f3a09bc\"}",
+                model = "gemini-4-carbon",
+                gitBranch = "feat/genui",
+                messageCount = 6,
+                running = true,
+                pinned = false,
+                lastActiveAt = 2_000.0,
+            ),
+            updatedAtEpochMs = 2_000_000L,
+        )
+        val recentIdle = SessionSummaryEntity.fromCanonicalListRow(
+            machineId = "machine-a",
+            profileName = "default",
+            row = CanonicalSessionListRow(
+                sessionId = "sess-recent",
+                title = "Quick Note",
+                preview = "Check tailscale",
+                lastReply = "All healthy",
+                model = "claude-opus-4-7",
+                messageCount = 2,
+                running = false,
+                pinned = false,
+                lastActiveAt = 3_000.0,
+            ),
+            updatedAtEpochMs = 3_000_000L,
+        )
+        sessionSummaryDao.upsertAll(listOf(recentIdle, liveSession, olderPinned))
+
+        sessionSummaryDao.observeActiveRoster("machine-a", "default").test {
+            val orderedIds = awaitItem().map { it.sessionId }
+            assertEquals(listOf("sess-pinned", "sess-live", "sess-recent"), orderedIds)
+
+            sessionSummaryDao.setArchived("machine-a", "default", "sess-recent", isArchived = true, updatedAtEpochMs = 4_000_000L)
+            assertEquals(listOf("sess-pinned", "sess-live"), awaitItem().map { it.sessionId })
+            cancelAndIgnoreRemainingEvents()
+        }
+
+        sessionSummaryDao.searchActiveRoster("machine-a", "default", "sparklines").test {
+            val matches = awaitItem()
+            assertEquals(listOf("sess-live"), matches.map { it.sessionId })
+            cancelAndIgnoreRemainingEvents()
+        }
+
+        sessionSummaryDao.observeArchivedRoster("machine-a", "default").test {
+            assertEquals(listOf("sess-recent"), awaitItem().map { it.sessionId })
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun pendingSubmissionDao_enforcesIdempotentRetryInvariantWithoutResettingAdmittedTurns() = runTest {
+        machineDao.upsert(sampleMachine(id = "machine-a", name = "Aurora Studio", isPrimary = true))
+
+        val initial = PendingSubmissionEntity(
+            submissionId = "sub-fixed-uuid-42",
+            machineId = "machine-a",
+            profileName = "coder",
+            sessionId = "sess-1",
+            text = "Generate GenUI KPI board",
+            attachmentPathsJson = """["/tmp/img1.jpg"]""",
+            queued = false,
+            status = PendingSubmissionStatus.PENDING,
+            admissionId = null,
+            createdAtEpochMs = 10_000L,
+        )
+
+        val enqueuedFirst = pendingSubmissionDao.enqueueIdempotent(initial)
+        assertEquals("sub-fixed-uuid-42", enqueuedFirst.submissionId)
+        assertEquals(PendingSubmissionStatus.PENDING, enqueuedFirst.status)
+
+        // Network drop & reconnect retry reuses the EXACT submissionId: must not duplicate row
+        val retryAttempt = initial.copy(createdAtEpochMs = 25_000L)
+        val enqueuedRetry = pendingSubmissionDao.enqueueIdempotent(retryAttempt)
+        assertEquals("sub-fixed-uuid-42", enqueuedRetry.submissionId)
+        assertEquals("Original createdAtEpochMs must be preserved on retry", 10_000L, enqueuedRetry.createdAtEpochMs)
+        assertEquals(1, pendingSubmissionDao.listForSession("machine-a", "coder", "sess-1").size)
+
+        // Gateway admits prompt -> status transitions to ADMITTED with admissionId
+        pendingSubmissionDao.markAdmitted(submissionId = "sub-fixed-uuid-42", admissionId = "adm-777")
+        val admitted = pendingSubmissionDao.getById("sub-fixed-uuid-42")
+        assertNotNull(admitted)
+        assertEquals(PendingSubmissionStatus.ADMITTED, admitted?.status)
+        assertEquals("adm-777", admitted?.admissionId)
+        assertTrue(pendingSubmissionDao.listPendingForMachine("machine-a").isEmpty())
+
+        // Duplicate enqueueIdempotent call after admission MUST NOT regress ADMITTED back to PENDING!
+        val afterAdmittedRetry = pendingSubmissionDao.enqueueIdempotent(initial.copy(createdAtEpochMs = 30_000L))
+        assertEquals(PendingSubmissionStatus.ADMITTED, afterAdmittedRetry.status)
+        assertEquals("adm-777", afterAdmittedRetry.admissionId)
+
+        // Second submission fails with non-admission error -> marked FAILED_NON_ADMITTED and deletable for draft restore
+        val second = PendingSubmissionEntity(
+            submissionId = "sub-fixed-uuid-43",
+            machineId = "machine-a",
+            profileName = "coder",
+            sessionId = "sess-1",
+            text = "Rejected prompt",
+            createdAtEpochMs = 40_000L,
+        )
+        pendingSubmissionDao.enqueueIdempotent(second)
+        pendingSubmissionDao.markFailedNonAdmitted("sub-fixed-uuid-43")
+        assertEquals(PendingSubmissionStatus.FAILED_NON_ADMITTED, pendingSubmissionDao.getById("sub-fixed-uuid-43")?.status)
+
+        pendingSubmissionDao.deleteById("sub-fixed-uuid-43")
+        assertNull(pendingSubmissionDao.getById("sub-fixed-uuid-43"))
+
+        pendingSubmissionDao.clearSettledForSession("machine-a", "coder", "sess-1")
+        assertTrue(pendingSubmissionDao.listForSession("machine-a", "coder", "sess-1").isEmpty())
+    }
+
+    @Test
+    fun primaryMachineSwitching_atomicallyDemotesPreviousPrimary() = runTest {
+        val machineA = sampleMachine(id = "machine-a", name = "Aurora Studio", isPrimary = true, createdAt = 100L)
+        val machineB = sampleMachine(id = "machine-b", name = "Cloud Relay", isPrimary = false, createdAt = 200L)
+
+        machineDao.upsert(machineA)
+        machineDao.upsert(machineB)
+
+        machineDao.observePrimaryMachine().test {
+            assertEquals("machine-a", awaitItem()?.machineId)
+
+            machineDao.switchPrimaryMachine("machine-b")
+            assertEquals("machine-b", awaitItem()?.machineId)
+
+            cancelAndIgnoreRemainingEvents()
+        }
+
+        val all = machineDao.listMachines().associateBy { it.machineId }
+        assertFalse(all.getValue("machine-a").isPrimary)
+        assertTrue(all.getValue("machine-b").isPrimary)
+
+        machineDao.updateActiveProfile("machine-b", "coder")
+        assertEquals("coder", machineDao.getMachineById("machine-b")?.activeProfileName)
+    }
+
+    @Test
+    fun replaceForMachine_preservesCustomSeedColorAndShapeAcrossHostRefreshes() = runTest {
+        machineDao.upsert(sampleMachine(id = "machine-a", name = "Aurora Studio", isPrimary = true))
+
+        val initialHostRoster = listOf(
+            ProfileDescriptor(
+                name = "default",
+                displayName = "Hermes",
+                description = "Default assistant",
+                model = "claude-opus-4-7",
+                provider = "anthropic",
+                gatewayRunning = true,
+            ),
+            ProfileDescriptor(
+                name = "coder",
+                displayName = "Software Engineer",
+                description = "Initial builder",
+                model = "claude-sonnet-4-6",
+                provider = "anthropic",
+                gatewayRunning = false,
+            ),
+            ProfileDescriptor(
+                name = "legacy",
+                displayName = "Old Bot",
+                description = "To be deleted on host",
+                model = "gpt-4o",
+                provider = "openrouter",
+            ),
+        )
+        agentProfileDao.syncDescriptorsForMachine(
+            machineId = "machine-a",
+            descriptors = initialHostRoster,
+            updatedAtEpochMs = 1_000L,
+        )
+
+        val defaultInitial = agentProfileDao.getProfile("machine-a", "default")
+        assertNotNull(defaultInitial)
+        assertEquals(AgentIdentityDefaults.IRIS_RELAY_ARGB, defaultInitial?.seedColorArgb)
+        assertEquals(AgentIdentityDefaults.DEFAULT_SHAPE_ID, defaultInitial?.shapeId)
+
+        // User customizes "coder" to PlumEditorial + GEM
+        val customColor = 0xFF9E2A6B.toInt()
+        val customShape = "GEM"
+        agentProfileDao.updateAppearance(
+            machineId = "machine-a",
+            profileName = "coder",
+            seedColorArgb = customColor,
+            shapeId = customShape,
+            updatedAtEpochMs = 2_000L,
+        )
+
+        // Host refreshes: "coder" changed model & description, "legacy" removed, "researcher" added
+        val refreshedHostRoster = listOf(
+            ProfileDescriptor(
+                name = "default",
+                displayName = "Hermes",
+                description = "Default assistant",
+                model = "claude-opus-4-7",
+                provider = "anthropic",
+                gatewayRunning = true,
+            ),
+            ProfileDescriptor(
+                name = "coder",
+                displayName = "Software Engineer v2",
+                description = "Updated builder description",
+                model = "gemini-4-carbon",
+                provider = "google-ai-ultra",
+                gatewayRunning = true,
+            ),
+            ProfileDescriptor(
+                name = "researcher",
+                displayName = "Deep Researcher",
+                description = "Citations & synthesis",
+                model = "o3",
+                provider = "openrouter",
+                gatewayRunning = false,
+            ),
+        )
+        agentProfileDao.syncDescriptorsForMachine(
+            machineId = "machine-a",
+            descriptors = refreshedHostRoster,
+            updatedAtEpochMs = 3_000L,
+        )
+
+        val profiles = agentProfileDao.getProfilesForMachine("machine-a").associateBy { it.profileName }
+        assertEquals(setOf("default", "coder", "researcher"), profiles.keys)
+
+        val refreshedCoder = profiles.getValue("coder")
+        assertEquals("Software Engineer v2", refreshedCoder.displayName)
+        assertEquals("Updated builder description", refreshedCoder.description)
+        assertEquals("gemini-4-carbon", refreshedCoder.modelName)
+        assertEquals("google-ai-ultra", refreshedCoder.providerName)
+        assertTrue(refreshedCoder.isActiveOnHost)
+        assertEquals("Custom seedColorArgb must survive host sync", customColor, refreshedCoder.seedColorArgb)
+        assertEquals("Custom shapeId must survive host sync", customShape, refreshedCoder.shapeId)
+
+        // Empty host roster guard: must NOT wipe cached profiles or user customizations
+        agentProfileDao.syncDescriptorsForMachine(
+            machineId = "machine-a",
+            descriptors = emptyList(),
+            updatedAtEpochMs = 4_000L,
+        )
+        val afterEmptyRoster = agentProfileDao.getProfilesForMachine("machine-a").associateBy { it.profileName }
+        assertEquals(setOf("default", "coder", "researcher"), afterEmptyRoster.keys)
+        assertEquals(customColor, afterEmptyRoster.getValue("coder").seedColorArgb)
+        assertEquals(customShape, afterEmptyRoster.getValue("coder").shapeId)
+    }
+
+    @Test
+    fun deletingMachine_cascadesToProfilesSessionsAndOutboxWithoutTouchingSiblingMachines() = runTest {
+        machineDao.upsert(sampleMachine(id = "machine-1", name = "Host One", isPrimary = true))
+        machineDao.upsert(sampleMachine(id = "machine-2", name = "Host Two", isPrimary = false))
+
+        agentProfileDao.upsertAll(
+            listOf(
+                sampleProfile(machineId = "machine-1", profileName = "default"),
+                sampleProfile(machineId = "machine-1", profileName = "coder"),
+                sampleProfile(machineId = "machine-2", profileName = "default"),
+            ),
+        )
+        sessionSummaryDao.upsertAll(
+            listOf(
+                SessionSummaryEntity(
+                    machineId = "machine-1",
+                    profileName = "default",
+                    sessionId = "s-1",
+                    title = "Host 1 Chat",
+                    preview = "hi",
+                    lastReply = "hello",
+                    model = "gemini-4-carbon",
+                    updatedAtEpochMs = 1_000L,
+                ),
+                SessionSummaryEntity(
+                    machineId = "machine-2",
+                    profileName = "default",
+                    sessionId = "s-2",
+                    title = "Host 2 Chat",
+                    preview = "hi",
+                    lastReply = "hello",
+                    model = "gemini-4-carbon",
+                    updatedAtEpochMs = 1_000L,
+                ),
+            ),
+        )
+        pendingSubmissionDao.enqueueIdempotent(
+            PendingSubmissionEntity(
+                submissionId = "sub-1",
+                machineId = "machine-1",
+                profileName = "default",
+                sessionId = "s-1",
+                text = "pending",
+                createdAtEpochMs = 1_000L,
+            ),
+        )
+        pendingSubmissionDao.enqueueIdempotent(
+            PendingSubmissionEntity(
+                submissionId = "sub-2",
+                machineId = "machine-2",
+                profileName = "default",
+                sessionId = "s-2",
+                text = "pending",
+                createdAtEpochMs = 1_000L,
+            ),
+        )
+
+        machineDao.deleteById("machine-1")
+
+        assertEquals(emptyList<AgentProfileEntity>(), agentProfileDao.getProfilesForMachine("machine-1"))
+        assertEquals(1, agentProfileDao.getProfilesForMachine("machine-2").size)
+        assertTrue(sessionSummaryDao.listForProfile("machine-1", "default").isEmpty())
+        assertEquals(1, sessionSummaryDao.listForProfile("machine-2", "default").size)
+        assertTrue(pendingSubmissionDao.listPendingForMachine("machine-1").isEmpty())
+        assertEquals(1, pendingSubmissionDao.listPendingForMachine("machine-2").size)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun preferencesRepository_emitsDefaultsAndPersistsMutationsViaTurbine() = runTest {
+        val dsScope = TestScope(UnconfinedTestDispatcher(testScheduler) + Job())
+        val dsFile = File(tempFolder.newFolder("datastore"), "test_prefs.preferences_pb")
+        val dataStore = PreferenceDataStoreFactory.create(
+            scope = dsScope,
+            produceFile = { dsFile },
+        )
+        val repository = HyloPreferencesRepository(dataStore)
+
+        repository.preferences.test {
+            assertEquals(
+                UserPreferences(
+                    themeMode = ThemeMode.SYSTEM,
+                    paletteSource = PaletteSourceMode.AGENT_SEED,
+                    amoledDark = false,
+                    calmerMotion = false,
+                    linkPreviewsEnabled = true,
+                    cronNotificationsEnabled = true,
+                    appMode = AppExperienceMode.CLASSIC,
+                ),
+                awaitItem(),
+            )
+
+            repository.setThemeMode(ThemeMode.DARK)
+            assertEquals(ThemeMode.DARK, awaitItem().themeMode)
+
+            repository.setPaletteSource(PaletteSourceMode.DYNAMIC_WALLPAPER)
+            assertEquals(PaletteSourceMode.DYNAMIC_WALLPAPER, awaitItem().paletteSource)
+
+            repository.setAmoledDark(true)
+            assertTrue(awaitItem().amoledDark)
+
+            repository.setCalmerMotion(true)
+            assertTrue(awaitItem().calmerMotion)
+
+            repository.setLinkPreviewsEnabled(false)
+            assertFalse(awaitItem().linkPreviewsEnabled)
+
+            repository.setCronNotificationsEnabled(false)
+            val afterDisableCron = awaitItem()
+            assertFalse(afterDisableCron.cronNotificationsEnabled)
+            assertEquals(RoutineNotificationMode.OFF, afterDisableCron.routineNotificationMode)
+            assertTrue(afterDisableCron.chatRepliesNotificationsEnabled)
+            assertTrue(afterDisableCron.chatApprovalsNotificationsEnabled)
+            assertTrue(afterDisableCron.routineApprovalsNotificationsEnabled)
+
+            repository.setAppMode(AppExperienceMode.BOT_FIRST)
+            assertEquals(AppExperienceMode.BOT_FIRST, awaitItem().appMode)
+
+            repository.setChatStyle(ChatStyle.BUBBLES)
+            assertEquals(ChatStyle.BUBBLES, awaitItem().chatStyle)
+
+            repository.setDismissKeyboardOnSend(false)
+            assertFalse(awaitItem().dismissKeyboardOnSend)
+
+            repository.setShowWorkspaceLocationInHeader(false)
+            assertFalse(awaitItem().showWorkspaceLocationInHeader)
+
+            repository.setStreamReplies(false)
+            assertFalse(awaitItem().streamReplies)
+
+            repository.setDefaultShowToolCalls(false)
+            assertFalse(awaitItem().defaultShowToolCalls)
+
+            repository.setDefaultShowThinking(false)
+            assertFalse(awaitItem().defaultShowThinking)
+
+            repository.setDefaultFoldFinishedTurns(false)
+            assertFalse(awaitItem().defaultFoldFinishedTurns)
+
+            repository.setDefaultShowMemoryUpdates(true)
+            assertTrue(awaitItem().defaultShowMemoryUpdates)
+
+            repository.setOpenLinksInApp(false)
+            assertFalse(awaitItem().openLinksInApp)
+
+            repository.setShowRoomActivityEmoji(false)
+            assertFalse(awaitItem().showRoomActivityEmoji)
+
+            val customOverrides = ChatDisplayOverrides(
+                showToolCalls = true,
+                showMemoryUpdates = false,
+            )
+            repository.setChatDisplayOverrides("m1::default::sess-custom", customOverrides)
+            val withOverride = awaitItem()
+            assertEquals(customOverrides, withOverride.chatDisplayOverrides["m1::default::sess-custom"])
+            assertEquals(
+                EffectiveChatDisplaySettings(
+                    showToolCalls = true,
+                    showThinking = false,
+                    foldFinishedTurns = false,
+                    showLinkPreviews = false,
+                    showMemoryUpdates = false,
+                    hasCustomOverrides = true,
+                ),
+                withOverride.resolveChatDisplay("m1::default::sess-custom"),
+            )
+            assertEquals(
+                EffectiveChatDisplaySettings(
+                    showToolCalls = false,
+                    showThinking = false,
+                    foldFinishedTurns = false,
+                    showLinkPreviews = false,
+                    showMemoryUpdates = true,
+                    hasCustomOverrides = false,
+                ),
+                withOverride.resolveChatDisplay("m1::default::sess-untouched"),
+            )
+
+            repository.clearChatDisplayOverrides("m1::default::sess-custom")
+            val finalSnapshot = awaitItem()
+            assertEquals(
+                UserPreferences(
+                    themeMode = ThemeMode.DARK,
+                    paletteSource = PaletteSourceMode.DYNAMIC_WALLPAPER,
+                    amoledDark = true,
+                    calmerMotion = true,
+                    linkPreviewsEnabled = false,
+                    cronNotificationsEnabled = false,
+                    chatRepliesNotificationsEnabled = true,
+                    chatApprovalsNotificationsEnabled = true,
+                    routineNotificationMode = RoutineNotificationMode.OFF,
+                    routineApprovalsNotificationsEnabled = true,
+                    routineAlertOverrides = emptyMap(),
+                    appMode = AppExperienceMode.BOT_FIRST,
+                    chatStyle = ChatStyle.BUBBLES,
+                    dismissKeyboardOnSend = false,
+                    showWorkspaceLocationInHeader = false,
+                    streamReplies = false,
+                    defaultShowToolCalls = false,
+                    defaultShowThinking = false,
+                    defaultFoldFinishedTurns = false,
+                    defaultShowMemoryUpdates = true,
+                    openLinksInApp = false,
+                    showRoomActivityEmoji = false,
+                    chatDisplayOverrides = emptyMap(),
+                ),
+                finalSnapshot,
+            )
+
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun notificationPreferences_separateChatVsRoutineAndEvaluateOverridesAccurately() = runTest {
+        val dsScope = TestScope(UnconfinedTestDispatcher(testScheduler) + Job())
+        val dsFile = File(tempFolder.newFolder("datastore_notif"), "notif_prefs.preferences_pb")
+        val dataStore = PreferenceDataStoreFactory.create(
+            scope = dsScope,
+            produceFile = { dsFile },
+        )
+        val repository = HyloPreferencesRepository(dataStore)
+        val briefKey = RoutineNotificationKey.cron("ops", "job-brief")
+        val cleanupKey = RoutineNotificationKey.cron("ops", "job-cleanup")
+
+        repository.preferences.test {
+            val initial = awaitItem()
+            assertEquals(RoutineNotificationMode.SELECTED_ONLY, initial.routineNotificationMode)
+            assertTrue(initial.chatRepliesNotificationsEnabled)
+            assertTrue(initial.chatApprovalsNotificationsEnabled)
+            assertTrue(initial.routineApprovalsNotificationsEnabled)
+            // Silent by default in SELECTED_ONLY
+            assertFalse(initial.shouldNotifyRoutine(briefKey, isFailure = false))
+            assertFalse(initial.shouldNotifyRoutine(briefKey, isFailure = true))
+
+            repository.setChatRepliesNotificationsEnabled(false)
+            assertFalse(awaitItem().chatRepliesNotificationsEnabled)
+
+            repository.setChatApprovalsNotificationsEnabled(false)
+            val afterChatApprovalsOff = awaitItem()
+            assertFalse(afterChatApprovalsOff.chatApprovalsNotificationsEnabled)
+            assertTrue(afterChatApprovalsOff.routineApprovalsNotificationsEnabled)
+
+            repository.setRoutineApprovalsNotificationsEnabled(false)
+            assertFalse(awaitItem().routineApprovalsNotificationsEnabled)
+
+            repository.setRoutineAlertOverride(briefKey, RoutineAlertOverride.ALWAYS)
+            val withAlways = awaitItem()
+            assertTrue(withAlways.shouldNotifyRoutine(briefKey, isFailure = false))
+            assertTrue(withAlways.shouldNotifyRoutine(briefKey, isFailure = true))
+            assertFalse(withAlways.shouldNotifyRoutine(cleanupKey, isFailure = false))
+
+            repository.setRoutineAlertOverride(cleanupKey, RoutineAlertOverride.FAILURES_ONLY)
+            val withFailures = awaitItem()
+            assertFalse(withFailures.shouldNotifyRoutine(cleanupKey, isFailure = false))
+            assertTrue(withFailures.shouldNotifyRoutine(cleanupKey, isFailure = true))
+
+            repository.setRoutineNotificationMode(RoutineNotificationMode.ALL)
+            val modeAll = awaitItem()
+            assertTrue(modeAll.shouldNotifyRoutine(RoutineNotificationKey.cron("ops", "job-new"), isFailure = false))
+
+            repository.setRoutineAlertOverride(cleanupKey, RoutineAlertOverride.SILENT)
+            val withSilent = awaitItem()
+            assertFalse(withSilent.shouldNotifyRoutine(cleanupKey, isFailure = false))
+            assertFalse(withSilent.shouldNotifyRoutine(cleanupKey, isFailure = true))
+
+            repository.setRoutineNotificationMode(RoutineNotificationMode.OFF)
+            val modeOff = awaitItem()
+            assertFalse(modeOff.shouldNotifyRoutine(briefKey, isFailure = true))
+
+            repository.clearAllRoutineAlertOverrides()
+            assertTrue(awaitItem().routineAlertOverrides.isEmpty())
+
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    private fun sampleMachine(
+        id: String,
+        name: String,
+        isPrimary: Boolean,
+        createdAt: Long = 1_000L,
+    ): MachineEntity = MachineEntity(
+        machineId = id,
+        displayName = name,
+        baseUrl = "https://$id.snakepit.us",
+        authKind = AuthKind.NATIVE_PKCE,
+        authProviderName = "nous",
+        allowPrivateCleartext = false,
+        activeProfileName = "default",
+        isPrimary = isPrimary,
+        lastConnectedAtEpochMs = null,
+        createdAtEpochMs = createdAt,
+    )
+
+    private fun sampleProfile(
+        machineId: String,
+        profileName: String,
+    ): AgentProfileEntity = AgentProfileEntity(
+        machineId = machineId,
+        profileName = profileName,
+        displayName = profileName.replaceFirstChar { it.uppercase() },
+        description = "Profile $profileName",
+        modelName = "claude-opus-4-7",
+        providerName = "anthropic",
+        seedColorArgb = AgentIdentityDefaults.defaultSeedArgbForProfile(profileName),
+        shapeId = AgentIdentityDefaults.defaultShapeIdForProfile(profileName),
+        isActiveOnHost = true,
+        updatedAtEpochMs = 1_000L,
+    )
+}

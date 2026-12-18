@@ -1,0 +1,279 @@
+package app.pixelmark.hylo.core.database.dao
+
+import androidx.room.Dao
+import androidx.room.Query
+import androidx.room.Transaction
+import androidx.room.Upsert
+import kotlinx.coroutines.flow.Flow
+import app.pixelmark.hylo.core.database.entity.SessionSummaryEntity
+
+@Dao
+interface SessionSummaryDao {
+
+    @Query(
+        "SELECT * FROM session_summaries " +
+            "WHERE machineId = :machineId AND profileName = :profileName AND isArchived = 0 " +
+            "ORDER BY isPinned DESC, isRunning DESC, lastActiveAtEpochMs DESC, sessionId ASC",
+    )
+    fun observeActiveRoster(
+        machineId: String,
+        profileName: String,
+    ): Flow<List<SessionSummaryEntity>>
+
+    @Query(
+        "SELECT * FROM session_summaries " +
+            "WHERE machineId = :machineId AND isArchived = 0 " +
+            "ORDER BY isPinned DESC, isRunning DESC, lastActiveAtEpochMs DESC, sessionId ASC",
+    )
+    fun observeActiveRosterAllProfiles(
+        machineId: String,
+    ): Flow<List<SessionSummaryEntity>>
+
+    @Query(
+        "SELECT * FROM session_summaries " +
+            "WHERE machineId = :machineId AND profileName = :profileName AND isArchived = 1 " +
+            "ORDER BY lastActiveAtEpochMs DESC, sessionId ASC",
+    )
+    fun observeArchivedRoster(
+        machineId: String,
+        profileName: String,
+    ): Flow<List<SessionSummaryEntity>>
+
+    @Query(
+        "SELECT * FROM session_summaries " +
+            "WHERE machineId = :machineId AND isArchived = 1 " +
+            "ORDER BY lastActiveAtEpochMs DESC, sessionId ASC",
+    )
+    fun observeArchivedRosterAllProfiles(
+        machineId: String,
+    ): Flow<List<SessionSummaryEntity>>
+
+    @Query(
+        "SELECT * FROM session_summaries " +
+            "WHERE machineId = :machineId AND profileName = :profileName AND isArchived = 0 " +
+            "AND (title LIKE '%' || :query || '%' OR preview LIKE '%' || :query || '%' " +
+            "OR lastReply LIKE '%' || :query || '%' OR sessionId LIKE '%' || :query || '%') " +
+            "ORDER BY isPinned DESC, isRunning DESC, lastActiveAtEpochMs DESC, sessionId ASC",
+    )
+    fun searchActiveRoster(
+        machineId: String,
+        profileName: String,
+        query: String,
+    ): Flow<List<SessionSummaryEntity>>
+
+    @Query(
+        "SELECT * FROM session_summaries " +
+            "WHERE machineId = :machineId AND profileName = :profileName " +
+            "AND (:includeArchived = 1 OR isArchived = 0) " +
+            "ORDER BY isPinned DESC, isRunning DESC, lastActiveAtEpochMs DESC, sessionId ASC",
+    )
+    suspend fun listForProfile(
+        machineId: String,
+        profileName: String,
+        includeArchived: Boolean = false,
+    ): List<SessionSummaryEntity>
+
+    @Query(
+        "SELECT * FROM session_summaries " +
+            "WHERE machineId = :machineId AND profileName = :profileName AND sessionId = :sessionId " +
+            "LIMIT 1",
+    )
+    suspend fun getSession(
+        machineId: String,
+        profileName: String,
+        sessionId: String,
+    ): SessionSummaryEntity?
+
+    @Query(
+        "SELECT * FROM session_summaries " +
+            "WHERE machineId = :machineId AND profileName = :profileName AND sessionId = :sessionId " +
+            "LIMIT 1",
+    )
+    fun observeSession(
+        machineId: String,
+        profileName: String,
+        sessionId: String,
+    ): Flow<SessionSummaryEntity?>
+
+    @Query(
+        "UPDATE session_summaries " +
+            "SET title = :title, updatedAtEpochMs = :updatedAtEpochMs " +
+            "WHERE machineId = :machineId AND sessionId = :sessionId",
+    )
+    suspend fun updateTitleAcrossProfiles(
+        machineId: String,
+        sessionId: String,
+        title: String,
+        updatedAtEpochMs: Long = System.currentTimeMillis(),
+    )
+
+    @Upsert
+    suspend fun upsert(summary: SessionSummaryEntity)
+
+    @Upsert
+    suspend fun upsertAll(summaries: List<SessionSummaryEntity>)
+
+    @Query(
+        "UPDATE session_summaries " +
+            "SET isPinned = :isPinned, updatedAtEpochMs = :updatedAtEpochMs " +
+            "WHERE machineId = :machineId AND profileName = :profileName AND sessionId = :sessionId",
+    )
+    suspend fun setPinned(
+        machineId: String,
+        profileName: String,
+        sessionId: String,
+        isPinned: Boolean,
+        updatedAtEpochMs: Long = System.currentTimeMillis(),
+    )
+
+    @Query(
+        "UPDATE session_summaries " +
+            "SET lastReadAtEpochMs = CASE WHEN lastReadAtEpochMs < :readAtEpochMs THEN :readAtEpochMs ELSE lastReadAtEpochMs END " +
+            "WHERE machineId = :machineId AND profileName = :profileName AND sessionId = :sessionId",
+    )
+    suspend fun markRead(
+        machineId: String,
+        profileName: String,
+        sessionId: String,
+        readAtEpochMs: Long = System.currentTimeMillis(),
+    )
+
+    @Query(
+        "UPDATE session_summaries " +
+            "SET isArchived = :isArchived, updatedAtEpochMs = :updatedAtEpochMs " +
+            "WHERE machineId = :machineId AND profileName = :profileName AND sessionId = :sessionId",
+    )
+    suspend fun setArchived(
+        machineId: String,
+        profileName: String,
+        sessionId: String,
+        isArchived: Boolean,
+        updatedAtEpochMs: Long = System.currentTimeMillis(),
+    )
+
+    @Query(
+        "UPDATE session_summaries " +
+            "SET title = :title, updatedAtEpochMs = :updatedAtEpochMs " +
+            "WHERE machineId = :machineId AND profileName = :profileName AND sessionId = :sessionId",
+    )
+    suspend fun updateTitle(
+        machineId: String,
+        profileName: String,
+        sessionId: String,
+        title: String,
+        updatedAtEpochMs: Long = System.currentTimeMillis(),
+    )
+
+    @Query(
+        "UPDATE session_summaries " +
+            "SET model = :model, updatedAtEpochMs = :updatedAtEpochMs " +
+            "WHERE machineId = :machineId AND profileName = :profileName AND sessionId = :sessionId",
+    )
+    suspend fun updateModel(
+        machineId: String,
+        profileName: String,
+        sessionId: String,
+        model: String,
+        updatedAtEpochMs: Long = System.currentTimeMillis(),
+    )
+
+    @Query(
+        "UPDATE session_summaries " +
+            "SET isRunning = :isRunning, updatedAtEpochMs = :updatedAtEpochMs " +
+            "WHERE machineId = :machineId AND profileName = :profileName AND sessionId = :sessionId",
+    )
+    suspend fun setRunning(
+        machineId: String,
+        profileName: String,
+        sessionId: String,
+        isRunning: Boolean,
+        updatedAtEpochMs: Long = System.currentTimeMillis(),
+    )
+
+    @Query(
+        "UPDATE session_summaries " +
+            "SET isRunning = :isRunning, updatedAtEpochMs = :updatedAtEpochMs " +
+            "WHERE machineId = :machineId AND sessionId = :sessionId",
+    )
+    suspend fun setRunningAcrossProfiles(
+        machineId: String,
+        sessionId: String,
+        isRunning: Boolean,
+        updatedAtEpochMs: Long = System.currentTimeMillis(),
+    )
+
+    @Query(
+        "DELETE FROM session_summaries " +
+            "WHERE machineId = :machineId AND profileName = :profileName AND sessionId = :sessionId",
+    )
+    suspend fun deleteSession(
+        machineId: String,
+        profileName: String,
+        sessionId: String,
+    )
+
+    @Query("DELETE FROM session_summaries WHERE machineId = :machineId AND profileName = :profileName")
+    suspend fun deleteAllForProfile(
+        machineId: String,
+        profileName: String,
+    )
+
+    @Query(
+        "DELETE FROM session_summaries " +
+            "WHERE machineId = :machineId AND profileName = :profileName AND sessionId IN (:sessionIds)",
+    )
+    suspend fun deleteSessionsByIds(
+        machineId: String,
+        profileName: String,
+        sessionIds: List<String>,
+    )
+
+    @Transaction
+    suspend fun mergeProfileSync(
+        machineId: String,
+        profileName: String,
+        pruneMissing: Boolean,
+        maxRetainedUnpinned: Int = 500,
+        transform: (Map<String, SessionSummaryEntity>) -> List<SessionSummaryEntity>,
+    ) {
+        val existingList = listForProfile(machineId, profileName, includeArchived = true)
+        val existingById = existingList.associateBy { it.sessionId }
+        val mapped = transform(existingById)
+        if (mapped.isNotEmpty()) {
+            upsertAll(mapped)
+        }
+        val mappedById = mapped.associateBy { it.sessionId }
+        val toDelete = HashSet<String>()
+        if (pruneMissing && mapped.isNotEmpty()) {
+            for (row in existingList) {
+                if (row.sessionId !in mappedById && !row.isPinned && !row.isRunning) {
+                    toDelete.add(row.sessionId)
+                }
+            }
+        }
+        if (maxRetainedUnpinned > 0) {
+            val retainedUnpinned = ArrayList<SessionSummaryEntity>()
+            for (row in existingList) {
+                if (row.sessionId in toDelete) continue
+                val effective = mappedById[row.sessionId] ?: row
+                if (!effective.isPinned && !effective.isRunning) {
+                    retainedUnpinned.add(effective)
+                }
+            }
+            for (row in mapped) {
+                if (row.sessionId !in existingById && !row.isPinned && !row.isRunning) {
+                    retainedUnpinned.add(row)
+                }
+            }
+            if (retainedUnpinned.size > maxRetainedUnpinned) {
+                retainedUnpinned.sortByDescending { maxOf(it.lastActiveAtEpochMs, it.updatedAtEpochMs) }
+                retainedUnpinned.drop(maxRetainedUnpinned).forEach { toDelete.add(it.sessionId) }
+            }
+        }
+        if (toDelete.isNotEmpty()) {
+            toDelete.chunked(500).forEach { batch ->
+                deleteSessionsByIds(machineId, profileName, batch)
+            }
+        }
+    }
+}

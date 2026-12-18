@@ -9,11 +9,11 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 
--keep,includedescriptorclasses class us.snakepit.hylo.**$$serializer { *; }
--keepclassmembers class us.snakepit.hylo.** {
+-keep,includedescriptorclasses class app.pixelmark.hylo.**$$serializer { *; }
+-keepclassmembers class app.pixelmark.hylo.** {
     *** Companion;
 }
--keepclasseswithmembers class us.snakepit.hylo.** {
+-keepclasseswithmembers class app.pixelmark.hylo.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
--keep class us.snakepit.hylo.** implements kotlinx.serialization.KSerializer { *; }
+-keep class app.pixelmark.hylo.** implements kotlinx.serialization.KSerializer { *; }

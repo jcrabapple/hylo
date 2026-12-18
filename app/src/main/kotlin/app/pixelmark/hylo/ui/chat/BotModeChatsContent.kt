@@ -1,0 +1,1368 @@
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+
+package app.pixelmark.hylo.ui.chat
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.AddComment
+import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Dashboard
+import androidx.compose.material.icons.rounded.FilterList
+import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Unarchive
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import app.pixelmark.hylo.core.database.entity.AgentProfileEntity
+import app.pixelmark.hylo.core.database.entity.SessionSummaryEntity
+import app.pixelmark.hylo.core.database.prefs.AppExperienceMode
+import app.pixelmark.hylo.core.designsystem.color.HyloPaletteEngine
+import app.pixelmark.hylo.core.designsystem.component.AgentPolygonAvatar
+import app.pixelmark.hylo.core.designsystem.component.AgentShapeId
+import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
+import app.pixelmark.hylo.core.designsystem.component.HyloConnectedButtonGroup
+import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator
+import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedCardGroup
+import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedCardItem
+import app.pixelmark.hylo.core.designsystem.component.LocalHyloFloatingBarInset
+import app.pixelmark.hylo.core.designsystem.motion.HyloHapticEvent
+import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
+import app.pixelmark.hylo.core.designsystem.motion.rememberHyloHaptics
+import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
+
+@Composable
+internal fun BotModeChatsContent(
+    uiState: ChatsHubUiState,
+    containerColor: Color,
+    snackbarHostState: SnackbarHostState,
+    onSearchQueryChanged: (String) -> Unit,
+    onClearSearchQuery: () -> Unit,
+    onRefresh: () -> Unit,
+    onDismissStatusNotice: () -> Unit,
+    onOpenAttentionItem: (AttentionSessionItem) -> Unit,
+    onOpenTeammate: (AgentProfileEntity) -> Unit,
+    onOpenSession: (SessionSummaryEntity) -> Unit,
+    onCreateNewChat: (profileOverride: String?) -> Unit,
+    onTogglePinSession: (SessionSummaryEntity) -> Unit,
+    onArchiveSession: (SessionSummaryEntity) -> Unit,
+    onUnarchiveSession: (SessionSummaryEntity) -> Unit,
+    onRequestRenameSession: (SessionSummaryEntity) -> Unit,
+    onRequestDeleteSession: (SessionSummaryEntity) -> Unit,
+    onToggleBotPinned: (String) -> Unit,
+    onToggleBotHidden: (String) -> Unit,
+    onToggleBotCollapsed: (String) -> Unit,
+    onToggleShowHiddenBots: () -> Unit,
+    onToggleShowCronSessions: () -> Unit,
+    onToggleShowArchivedSessions: () -> Unit,
+    onToggleShowAttentionOnly: () -> Unit,
+    onFocusBotSessions: (String?) -> Unit,
+    onViewBotRoutines: (String) -> Unit,
+    onSelectAppMode: (AppExperienceMode) -> Unit,
+    modifier: Modifier = Modifier,
+    showTodayEntry: Boolean = false,
+    todayLiveDot: Boolean = false,
+    onOpenToday: () -> Unit = {},
+) {
+    val floatingBarInset = LocalHyloFloatingBarInset.current
+    val haptics = rememberHyloHaptics()
+    var actionSheetGroup by remember { mutableStateOf<BotRosterGroup?>(null) }
+    var showFilterSheet by remember { mutableStateOf(false) }
+    var showNewChatBotPicker by remember { mutableStateOf(false) }
+    var sessionMenuTarget by remember { mutableStateOf<SessionSummaryEntity?>(null) }
+
+    val hasActiveFilter = uiState.showHiddenBots ||
+        uiState.showCronSessions ||
+        uiState.showArchivedSessions ||
+        uiState.showAttentionOnly
+
+    Box(modifier = modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ChatsSearchPill(
+                    query = uiState.searchQuery,
+                    isSearchingRemote = uiState.isSearchingRemote,
+                    onQueryChange = onSearchQueryChanged,
+                    onClear = onClearSearchQuery,
+                    modifier = Modifier.weight(1f),
+                )
+                AnimatedVisibility(
+                    visible = showTodayEntry,
+                    enter = expandHorizontally(HyloMotion.spatialFast()) + fadeIn(HyloMotion.effectsFast()),
+                    exit = shrinkHorizontally(HyloMotion.spatialFast()) + fadeOut(HyloMotion.effectsFast()),
+                ) {
+                    Box {
+                        FilledTonalIconButton(
+                            onClick = {
+                                haptics(HyloHapticEvent.TICK)
+                                onOpenToday()
+                            },
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            ),
+                            modifier = Modifier
+                                .size(HyloMotion.MinimumTouchTarget)
+                                .testTag(ChatTestTags.BOT_MODE_TODAY_BUTTON),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Dashboard,
+                                contentDescription = "Open Today living board",
+                            )
+                        }
+                        if (todayLiveDot) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(8.dp)
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.tertiary),
+                            )
+                        }
+                    }
+                }
+                Box {
+                    FilledTonalIconButton(
+                        onClick = {
+                            haptics(HyloHapticEvent.TICK)
+                            showFilterSheet = true
+                        },
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = if (hasActiveFilter) {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            contentColor = if (hasActiveFilter) {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        ),
+                        modifier = Modifier
+                            .size(HyloMotion.MinimumTouchTarget)
+                            .testTag(ChatTestTags.BOT_MODE_FILTER_BUTTON),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FilterList,
+                            contentDescription = "Filter bots and chats",
+                        )
+                    }
+                    if (hasActiveFilter) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(8.dp)
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary),
+                        )
+                    }
+                }
+            }
+
+            if (!uiState.statusNotice.isNullOrBlank()) {
+                Surface(
+                    shape = HyloShapeTokens.Medium,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .testTag(ChatTestTags.CHATS_STATUS_BANNER),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = uiState.statusNotice,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(
+                            onClick = onDismissStatusNotice,
+                            modifier = Modifier.defaultMinSize(
+                                minWidth = HyloMotion.MinimumTouchTarget,
+                                minHeight = HyloMotion.MinimumTouchTarget,
+                            ),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Dismiss status notice",
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            PullToRefreshBox(
+                isRefreshing = uiState.isLoading,
+                onRefresh = onRefresh,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+            ) {
+                if (uiState.botGroups.isEmpty() && uiState.isLoading) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        HyloLoadingIndicator(
+                            modifier = Modifier.size(36.dp),
+                            contentDescription = "Loading bots and sessions",
+                        )
+                    }
+                } else if (uiState.botGroups.isEmpty()) {
+                    BotModeEmptyState(
+                        searchQuery = uiState.searchQuery,
+                        hiddenBotCount = uiState.hiddenBotCount,
+                        hasActiveFilter = hasActiveFilter,
+                        onClearSearch = onClearSearchQuery,
+                        onShowHiddenBots = onToggleShowHiddenBots,
+                        onOpenFilters = { showFilterSheet = true },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(containerColor)
+                            .testTag(ChatTestTags.BOT_MODE_LIST),
+                        contentPadding = PaddingValues(top = 4.dp, bottom = 140.dp + floatingBarInset),
+                    ) {
+                        if (uiState.attentionItems.isNotEmpty()) {
+                            item(key = "bot_mode_attention") {
+                                ChatsAttentionStrip(
+                                    items = uiState.attentionItems,
+                                    onOpenAttentionItem = onOpenAttentionItem,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+
+                        uiState.botGroups.forEach { group ->
+                            val profile = group.profile
+                            item(key = "bot_header_${profile.profileName}") {
+                                BotTreeHeaderRow(
+                                    group = group,
+                                    onOpenBotThread = { onOpenTeammate(profile) },
+                                    onLongClick = {
+                                        haptics(HyloHapticEvent.LONG_PRESS)
+                                        actionSheetGroup = group
+                                    },
+                                    onToggleCollapse = {
+                                        haptics(HyloHapticEvent.TICK)
+                                        onToggleBotCollapsed(profile.profileName)
+                                    },
+                                )
+                            }
+
+                            if (!group.isCollapsed && group.recentSessions.isNotEmpty()) {
+                                val showMoreRow = group.remainingSessionCount > 0 && uiState.searchQuery.isBlank()
+                                itemsIndexed(
+                                    items = group.recentSessions,
+                                    key = { _, sess -> "bot_sess_${profile.profileName}_${sess.sessionId}" },
+                                ) { idx, session ->
+                                    val continueTrunkBelow = showMoreRow || idx < group.recentSessions.lastIndex
+                                    BotTreeSessionRow(
+                                        session = session,
+                                        continueTrunkBelow = continueTrunkBelow,
+                                        onClick = { onOpenSession(session) },
+                                        onLongClick = {
+                                            haptics(HyloHapticEvent.LONG_PRESS)
+                                            sessionMenuTarget = session
+                                        },
+                                    )
+                                }
+                                if (showMoreRow) {
+                                    item(key = "bot_more_${profile.profileName}") {
+                                        BotTreeMoreSessionsRow(
+                                            profileName = profile.profileName,
+                                            remainingCount = group.remainingSessionCount,
+                                            onClick = {
+                                                haptics(HyloHapticEvent.TICK)
+                                                onFocusBotSessions(profile.profileName)
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+
+                            item(key = "bot_spacer_${profile.profileName}") {
+                                Spacer(modifier = Modifier.height(8.dp))
+                            }
+                        }
+
+                        if (uiState.hiddenBotCount > 0 && !uiState.showHiddenBots) {
+                            item(key = "bot_mode_hidden_footer") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    TextButton(
+                                        onClick = {
+                                            haptics(HyloHapticEvent.TICK)
+                                            onToggleShowHiddenBots()
+                                        },
+                                        shape = HyloShapeTokens.Full,
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                            .testTag(ChatTestTags.BOT_MODE_HIDDEN_FOOTER),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Visibility,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "${uiState.hiddenBotCount} hidden ${if (uiState.hiddenBotCount == 1) "bot" else "bots"} · Show",
+                                            style = MaterialTheme.typography.labelLarge,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        FloatingActionButton(
+            onClick = {
+                haptics(HyloHapticEvent.TAP)
+                val visibleBots = uiState.profiles.filter { uiState.showHiddenBots || !it.isHidden }
+                if (visibleBots.size <= 1) {
+                    onCreateNewChat(visibleBots.firstOrNull()?.profileName)
+                } else {
+                    showNewChatBotPicker = true
+                }
+            },
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 16.dp + floatingBarInset)
+                .defaultMinSize(minWidth = 56.dp, minHeight = 56.dp)
+                .testTag(ChatTestTags.CHATS_FAB_NEW_CHAT),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Edit,
+                contentDescription = "New chat",
+                modifier = Modifier.size(24.dp),
+            )
+        }
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(start = 16.dp, end = 88.dp, bottom = 16.dp + floatingBarInset),
+        )
+    }
+
+    actionSheetGroup?.let { group ->
+        BotActionSheet(
+            group = group,
+            onDismiss = { actionSheetGroup = null },
+            onNewSession = {
+                actionSheetGroup = null
+                onCreateNewChat(group.profile.profileName)
+            },
+            onAllSessions = {
+                actionSheetGroup = null
+                onFocusBotSessions(group.profile.profileName)
+            },
+            onViewRoutines = {
+                actionSheetGroup = null
+                onViewBotRoutines(group.profile.profileName)
+            },
+            onTogglePin = {
+                actionSheetGroup = null
+                onToggleBotPinned(group.profile.profileName)
+            },
+            onToggleHide = {
+                actionSheetGroup = null
+                onToggleBotHidden(group.profile.profileName)
+            },
+        )
+    }
+
+    if (showFilterSheet) {
+        BotModeFilterSheet(
+            uiState = uiState,
+            onDismiss = { showFilterSheet = false },
+            onSelectAppMode = { mode ->
+                showFilterSheet = false
+                onSelectAppMode(mode)
+            },
+            onToggleShowHiddenBots = onToggleShowHiddenBots,
+            onToggleShowCronSessions = onToggleShowCronSessions,
+            onToggleShowArchivedSessions = onToggleShowArchivedSessions,
+            onToggleShowAttentionOnly = onToggleShowAttentionOnly,
+        )
+    }
+
+    if (showNewChatBotPicker) {
+        NewChatBotPickerSheet(
+            profiles = uiState.profiles.filter { uiState.showHiddenBots || !it.isHidden },
+            onDismiss = { showNewChatBotPicker = false },
+            onSelectBot = { profileName ->
+                showNewChatBotPicker = false
+                onCreateNewChat(profileName)
+            },
+        )
+    }
+
+    sessionMenuTarget?.let { session ->
+        BotSessionQuickActionSheet(
+            session = session,
+            onDismiss = { sessionMenuTarget = null },
+            onTogglePin = {
+                sessionMenuTarget = null
+                onTogglePinSession(session)
+            },
+            onRename = {
+                sessionMenuTarget = null
+                onRequestRenameSession(session)
+            },
+            onArchiveOrRestore = {
+                sessionMenuTarget = null
+                if (session.isArchived) {
+                    onUnarchiveSession(session)
+                } else {
+                    onArchiveSession(session)
+                }
+            },
+            onDelete = {
+                sessionMenuTarget = null
+                onRequestDeleteSession(session)
+            },
+        )
+    }
+}
+
+@Composable
+internal fun BotDrillDownHeader(
+    profile: AgentProfileEntity?,
+    botDisplayName: String,
+    profileName: String,
+    onBack: () -> Unit,
+    onOpenRoutines: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val isDark = colorScheme.surface.luminance() < 0.5f || isSystemInDarkTheme()
+    val seedArgb = profile?.seedColorArgb ?: colorScheme.primary.hashCode()
+    val shapeId = profile?.let { AgentShapeId.fromIdOrDefault(it.shapeId) } ?: AgentShapeId.DEFAULT
+    val agentScheme = remember(seedArgb, isDark) {
+        HyloPaletteEngine.buildColorScheme(
+            seed = Color(seedArgb),
+            darkTheme = isDark,
+            amoledBlack = false,
+        )
+    }
+
+    Surface(
+        color = colorScheme.surfaceContainerLow,
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag(ChatTestTags.BOT_MODE_DRILLDOWN_HEADER),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 6.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier
+                        .defaultMinSize(
+                            minWidth = HyloMotion.MinimumTouchTarget,
+                            minHeight = HyloMotion.MinimumTouchTarget,
+                        )
+                        .testTag(ChatTestTags.BOT_MODE_DRILLDOWN_BACK),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back to all bots",
+                    )
+                }
+                AgentPolygonAvatar(
+                    shapeId = shapeId,
+                    contentDescription = null,
+                    monogram = botDisplayName.take(1).uppercase(),
+                    visualSize = 32.dp,
+                    containerColor = agentScheme.primary,
+                    contentColor = agentScheme.onPrimary,
+                    modifier = Modifier.size(34.dp),
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = botDisplayName,
+                        style = MaterialTheme.typography.titleMediumEmphasized,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "@$profileName",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                OutlinedButton(
+                    onClick = onOpenRoutines,
+                    shape = HyloShapeTokens.Full,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Schedule,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Routines", style = MaterialTheme.typography.labelMediumEmphasized)
+                }
+            }
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = colorScheme.outlineVariant.copy(alpha = 0.5f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun BotTreeHeaderRow(
+    group: BotRosterGroup,
+    onOpenBotThread: () -> Unit,
+    onLongClick: () -> Unit,
+    onToggleCollapse: () -> Unit,
+) {
+    val profile = group.profile
+    val colorScheme = MaterialTheme.colorScheme
+    val isDark = colorScheme.surface.luminance() < 0.5f || isSystemInDarkTheme()
+    val agentScheme = remember(profile.seedColorArgb, isDark) {
+        HyloPaletteEngine.buildColorScheme(
+            seed = Color(profile.seedColorArgb),
+            darkTheme = isDark,
+            amoledBlack = false,
+        )
+    }
+    val displayName = profile.displayLabel()
+    val hasSessions = group.recentSessions.isNotEmpty()
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 54.dp)
+            .padding(start = 10.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .clip(HyloShapeTokens.Medium)
+                .combinedClickable(
+                    role = Role.Button,
+                    onClick = onOpenBotThread,
+                    onLongClick = onLongClick,
+                )
+                .padding(horizontal = 6.dp, vertical = 8.dp)
+                .testTag("${ChatTestTags.BOT_MODE_ROW_PREFIX}${profile.profileName}"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            AgentPolygonAvatar(
+                shapeId = AgentShapeId.fromIdOrDefault(profile.shapeId),
+                contentDescription = null,
+                monogram = displayName.take(1).uppercase(),
+                active = group.isRunning,
+                visualSize = 36.dp,
+                containerColor = agentScheme.primary,
+                contentColor = agentScheme.onPrimary,
+                modifier = Modifier.size(38.dp),
+            )
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = displayName,
+                    style = MaterialTheme.typography.titleMediumEmphasized,
+                    color = colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (profile.isHidden) {
+                    Surface(
+                        shape = HyloShapeTokens.Full,
+                        color = colorScheme.surfaceContainerHighest,
+                        contentColor = colorScheme.onSurfaceVariant,
+                    ) {
+                        Text(
+                            text = "Hidden",
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+            }
+            if (profile.isPinned) {
+                Icon(
+                    imageVector = Icons.Rounded.PushPin,
+                    contentDescription = "Pinned bot",
+                    tint = colorScheme.tertiary,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            if (group.hasUnread || group.pendingAttentionCount > 0 || group.isRunning) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(colorScheme.primary),
+                )
+            }
+            if (group.latestActivityMs > 0L) {
+                Text(
+                    text = formatRelativeTime(group.latestActivityMs),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        if (hasSessions) {
+            IconButton(
+                onClick = onToggleCollapse,
+                modifier = Modifier
+                    .defaultMinSize(
+                        minWidth = HyloMotion.MinimumTouchTarget,
+                        minHeight = HyloMotion.MinimumTouchTarget,
+                    )
+                    .testTag("${ChatTestTags.BOT_MODE_COLLAPSE_PREFIX}${profile.profileName}"),
+            ) {
+                Icon(
+                    imageVector = if (group.isCollapsed) {
+                        Icons.AutoMirrored.Rounded.KeyboardArrowRight
+                    } else {
+                        Icons.Rounded.KeyboardArrowDown
+                    },
+                    contentDescription = if (group.isCollapsed) "Expand $displayName sessions" else "Collapse $displayName sessions",
+                    tint = colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BotTreeSessionRow(
+    session: SessionSummaryEntity,
+    continueTrunkBelow: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val trunkColor = colorScheme.outlineVariant.copy(alpha = 0.72f)
+    val isUnread = session.lastReadAtEpochMs > 0L && session.lastActiveAtEpochMs > session.lastReadAtEpochMs
+    val title = session.title.ifBlank { session.preview }.ifBlank { "Untitled chat" }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min)
+            .combinedClickable(
+                role = Role.Button,
+                onClick = onClick,
+                onLongClick = onLongClick,
+            )
+            .padding(start = 16.dp, end = 16.dp)
+            .testTag("${ChatTestTags.BOT_MODE_SESSION_PREFIX}${session.sessionId}"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .width(38.dp)
+                .fillMaxHeight()
+                .drawBehind {
+                    drawTreeBranch(
+                        trunkX = 19.dp.toPx(),
+                        branchEndX = 33.dp.toPx(),
+                        strokeColor = trunkColor,
+                        strokeWidthPx = 1.5.dp.toPx(),
+                        continueTrunkBelow = continueTrunkBelow,
+                    )
+                },
+        )
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .defaultMinSize(minHeight = 42.dp)
+                .padding(start = 6.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (session.isRunning || isUnread) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(colorScheme.primary),
+                )
+            }
+            if (session.isPinned) {
+                Icon(
+                    imageVector = Icons.Rounded.PushPin,
+                    contentDescription = "Pinned",
+                    tint = colorScheme.tertiary,
+                    modifier = Modifier.size(13.dp),
+                )
+            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                color = colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = formatRelativeTime(session.lastActiveAtEpochMs),
+                style = MaterialTheme.typography.labelSmall,
+                color = colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun BotTreeMoreSessionsRow(
+    profileName: String,
+    remainingCount: Int,
+    onClick: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val trunkColor = colorScheme.outlineVariant.copy(alpha = 0.72f)
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(start = 16.dp, end = 14.dp)
+            .testTag("${ChatTestTags.BOT_MODE_MORE_SESSIONS_PREFIX}$profileName"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .width(38.dp)
+                .fillMaxHeight()
+                .drawBehind {
+                    drawTreeBranch(
+                        trunkX = 19.dp.toPx(),
+                        branchEndX = 33.dp.toPx(),
+                        strokeColor = trunkColor,
+                        strokeWidthPx = 1.5.dp.toPx(),
+                        continueTrunkBelow = false,
+                    )
+                },
+        )
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .defaultMinSize(minHeight = 40.dp)
+                .padding(start = 6.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "$remainingCount more ${if (remainingCount == 1) "session" else "sessions"}",
+                style = MaterialTheme.typography.bodySmall,
+                color = colorScheme.onSurfaceVariant,
+            )
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+private fun DrawScope.drawTreeBranch(
+    trunkX: Float,
+    branchEndX: Float,
+    strokeColor: Color,
+    strokeWidthPx: Float,
+    continueTrunkBelow: Boolean,
+) {
+    val centerY = size.height * 0.5f
+    val cornerRadius = (branchEndX - trunkX).coerceAtMost(size.height * 0.35f).coerceAtLeast(4f)
+    if (continueTrunkBelow) {
+        drawLine(
+            color = strokeColor,
+            start = Offset(trunkX, 0f),
+            end = Offset(trunkX, size.height),
+            strokeWidth = strokeWidthPx,
+            cap = StrokeCap.Round,
+        )
+        val branchPath = Path().apply {
+            moveTo(trunkX, (centerY - cornerRadius).coerceAtLeast(0f))
+            quadraticTo(trunkX, centerY, trunkX + cornerRadius, centerY)
+            lineTo(branchEndX, centerY)
+        }
+        drawPath(
+            path = branchPath,
+            color = strokeColor,
+            style = Stroke(width = strokeWidthPx, cap = StrokeCap.Round),
+        )
+    } else {
+        val branchPath = Path().apply {
+            moveTo(trunkX, 0f)
+            lineTo(trunkX, (centerY - cornerRadius).coerceAtLeast(0f))
+            quadraticTo(trunkX, centerY, trunkX + cornerRadius, centerY)
+            lineTo(branchEndX, centerY)
+        }
+        drawPath(
+            path = branchPath,
+            color = strokeColor,
+            style = Stroke(width = strokeWidthPx, cap = StrokeCap.Round),
+        )
+    }
+}
+
+@Composable
+private fun BotModeEmptyState(
+    searchQuery: String,
+    hiddenBotCount: Int,
+    hasActiveFilter: Boolean,
+    onClearSearch: () -> Unit,
+    onShowHiddenBots: () -> Unit,
+    onOpenFilters: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Text(
+            text = when {
+                searchQuery.isNotBlank() -> "No bots or chats match \"$searchQuery\""
+                hasActiveFilter -> "No bots match your active filters"
+                hiddenBotCount > 0 -> "All bots are currently hidden"
+                else -> "No bots available yet"
+            },
+            style = MaterialTheme.typography.titleMediumEmphasized,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (searchQuery.isNotBlank()) {
+                OutlinedButton(onClick = onClearSearch, shape = HyloShapeTokens.Full) {
+                    Text("Clear search")
+                }
+            } else if (hiddenBotCount > 0) {
+                OutlinedButton(onClick = onShowHiddenBots, shape = HyloShapeTokens.Full) {
+                    Text("Show hidden bots")
+                }
+            } else if (hasActiveFilter) {
+                OutlinedButton(onClick = onOpenFilters, shape = HyloShapeTokens.Full) {
+                    Text("Filters")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BotActionSheet(
+    group: BotRosterGroup,
+    onDismiss: () -> Unit,
+    onNewSession: () -> Unit,
+    onAllSessions: () -> Unit,
+    onViewRoutines: () -> Unit,
+    onTogglePin: () -> Unit,
+    onToggleHide: () -> Unit,
+) {
+    val profile = group.profile
+    val colorScheme = MaterialTheme.colorScheme
+    val isDark = colorScheme.surface.luminance() < 0.5f || isSystemInDarkTheme()
+    val agentScheme = remember(profile.seedColorArgb, isDark) {
+        HyloPaletteEngine.buildColorScheme(
+            seed = Color(profile.seedColorArgb),
+            darkTheme = isDark,
+            amoledBlack = false,
+        )
+    }
+    val displayName = profile.displayLabel()
+
+    HyloBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 8.dp)
+                .testTag(ChatTestTags.BOT_MODE_ACTION_SHEET),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                AgentPolygonAvatar(
+                    shapeId = AgentShapeId.fromIdOrDefault(profile.shapeId),
+                    contentDescription = null,
+                    monogram = displayName.take(1).uppercase(),
+                    visualSize = 40.dp,
+                    containerColor = agentScheme.primary,
+                    contentColor = agentScheme.onPrimary,
+                    modifier = Modifier.size(42.dp),
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = displayName,
+                        style = MaterialTheme.typography.titleLargeEmphasized,
+                    )
+                    Text(
+                        text = "@${profile.profileName}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            HyloSegmentedCardGroup {
+                HyloSegmentedCardItem {
+                    BotActionRow(
+                        icon = Icons.Rounded.AddComment,
+                        title = "New session",
+                        onClick = onNewSession,
+                    )
+                }
+                HyloSegmentedCardItem {
+                    BotActionRow(
+                        icon = Icons.Rounded.Forum,
+                        title = "All sessions (${group.totalSessionCount})",
+                        onClick = onAllSessions,
+                    )
+                }
+                HyloSegmentedCardItem {
+                    BotActionRow(
+                        icon = Icons.Rounded.Schedule,
+                        title = "View routines",
+                        onClick = onViewRoutines,
+                    )
+                }
+                HyloSegmentedCardItem {
+                    BotActionRow(
+                        icon = Icons.Rounded.PushPin,
+                        title = if (profile.isPinned) "Unpin bot" else "Pin bot",
+                        onClick = onTogglePin,
+                    )
+                }
+                HyloSegmentedCardItem {
+                    BotActionRow(
+                        icon = if (profile.isHidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                        title = if (profile.isHidden) "Unhide bot" else "Hide bot",
+                        onClick = onToggleHide,
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+        }
+    }
+}
+
+@Composable
+private fun BotActionRow(
+    icon: ImageVector,
+    title: String,
+    onClick: () -> Unit,
+    tint: Color = MaterialTheme.colorScheme.onSurface,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(role = Role.Button, onClick = onClick)
+            .defaultMinSize(minHeight = 52.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Icon(imageVector = icon, contentDescription = null, tint = tint)
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyLarge,
+            color = tint,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun BotModeFilterSheet(
+    uiState: ChatsHubUiState,
+    onDismiss: () -> Unit,
+    onSelectAppMode: (AppExperienceMode) -> Unit,
+    onToggleShowHiddenBots: () -> Unit,
+    onToggleShowCronSessions: () -> Unit,
+    onToggleShowArchivedSessions: () -> Unit,
+    onToggleShowAttentionOnly: () -> Unit,
+) {
+    HyloBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 8.dp)
+                .testTag(ChatTestTags.BOT_MODE_FILTER_SHEET),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = "View & Filters",
+                style = MaterialTheme.typography.titleLargeEmphasized,
+            )
+
+            HyloConnectedButtonGroup(
+                items = listOf(AppExperienceMode.CLASSIC, AppExperienceMode.BOT_FIRST),
+                selectedItem = uiState.appMode,
+                onSelect = onSelectAppMode,
+                labelProvider = {
+                    when (it) {
+                        AppExperienceMode.CLASSIC -> "Classic Mode"
+                        AppExperienceMode.BOT_FIRST -> "Bot Mode"
+                    }
+                },
+            )
+
+            HyloSegmentedCardGroup {
+                HyloSegmentedCardItem {
+                    FilterSwitchRow(
+                        icon = Icons.Rounded.Visibility,
+                        title = "Show hidden bots",
+                        subtitle = if (uiState.hiddenBotCount > 0) "${uiState.hiddenBotCount} hidden" else "None hidden",
+                        checked = uiState.showHiddenBots,
+                        onCheckedChange = { onToggleShowHiddenBots() },
+                    )
+                }
+                HyloSegmentedCardItem {
+                    FilterSwitchRow(
+                        icon = Icons.Rounded.NotificationsActive,
+                        title = "Unread & attention only",
+                        subtitle = "Focus on bots with new activity or pending approvals",
+                        checked = uiState.showAttentionOnly,
+                        onCheckedChange = { onToggleShowAttentionOnly() },
+                    )
+                }
+                HyloSegmentedCardItem {
+                    FilterSwitchRow(
+                        icon = Icons.Rounded.Schedule,
+                        title = "Show cron sessions",
+                        subtitle = "Include scheduled routine runs under each bot",
+                        checked = uiState.showCronSessions,
+                        onCheckedChange = { onToggleShowCronSessions() },
+                    )
+                }
+                HyloSegmentedCardItem {
+                    FilterSwitchRow(
+                        icon = Icons.Rounded.Archive,
+                        title = "Show archived sessions",
+                        subtitle = "Browse archived threads under each bot",
+                        checked = uiState.showArchivedSessions,
+                        onCheckedChange = { onToggleShowArchivedSessions() },
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+        }
+    }
+}
+
+@Composable
+private fun FilterSwitchRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(role = Role.Switch) { onCheckedChange(!checked) }
+            .defaultMinSize(minHeight = 56.dp)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = title, style = MaterialTheme.typography.titleSmallEmphasized)
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+        )
+    }
+}
+
+@Composable
+private fun NewChatBotPickerSheet(
+    profiles: List<AgentProfileEntity>,
+    onDismiss: () -> Unit,
+    onSelectBot: (String) -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val isDark = colorScheme.surface.luminance() < 0.5f || isSystemInDarkTheme()
+    val sortedProfiles = remember(profiles) {
+        profiles.sortedWith(
+            compareBy<AgentProfileEntity>(
+                { !it.isPinned },
+                { it.profileName != "default" },
+                { it.displayLabel().lowercase() },
+            ),
+        )
+    }
+
+    HyloBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 8.dp)
+                .testTag(ChatTestTags.BOT_MODE_NEW_CHAT_PICKER),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = "New chat with…",
+                style = MaterialTheme.typography.titleLargeEmphasized,
+            )
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height((sortedProfiles.size.coerceAtMost(6) * 58).dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                items(sortedProfiles, key = { it.profileName }) { profile ->
+                    val agentScheme = remember(profile.seedColorArgb, isDark) {
+                        HyloPaletteEngine.buildColorScheme(
+                            seed = Color(profile.seedColorArgb),
+                            darkTheme = isDark,
+                            amoledBlack = false,
+                        )
+                    }
+                    val displayName = profile.displayLabel()
+                    Surface(
+                        shape = HyloShapeTokens.Large,
+                        color = colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                        onClick = { onSelectBot(profile.profileName) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 52.dp)
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            AgentPolygonAvatar(
+                                shapeId = AgentShapeId.fromIdOrDefault(profile.shapeId),
+                                contentDescription = null,
+                                monogram = displayName.take(1).uppercase(),
+                                visualSize = 32.dp,
+                                containerColor = agentScheme.primary,
+                                contentColor = agentScheme.onPrimary,
+                                modifier = Modifier.size(34.dp),
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = displayName,
+                                    style = MaterialTheme.typography.titleSmallEmphasized,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "@${profile.profileName}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (profile.isPinned) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PushPin,
+                                    contentDescription = "Pinned",
+                                    tint = colorScheme.tertiary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+        }
+    }
+}
+
+@Composable
+private fun BotSessionQuickActionSheet(
+    session: SessionSummaryEntity,
+    onDismiss: () -> Unit,
+    onTogglePin: () -> Unit,
+    onRename: () -> Unit,
+    onArchiveOrRestore: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    HyloBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = session.title.ifBlank { session.preview }.ifBlank { "Session actions" },
+                style = MaterialTheme.typography.titleMediumEmphasized,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            HyloSegmentedCardGroup {
+                HyloSegmentedCardItem {
+                    BotActionRow(
+                        icon = if (session.isPinned) Icons.Rounded.Check else Icons.Rounded.PushPin,
+                        title = if (session.isPinned) "Unpin session" else "Pin session",
+                        onClick = onTogglePin,
+                    )
+                }
+                HyloSegmentedCardItem {
+                    BotActionRow(
+                        icon = Icons.Rounded.Edit,
+                        title = "Rename session",
+                        onClick = onRename,
+                    )
+                }
+                HyloSegmentedCardItem {
+                    BotActionRow(
+                        icon = if (session.isArchived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
+                        title = if (session.isArchived) "Restore session" else "Archive session",
+                        onClick = onArchiveOrRestore,
+                    )
+                }
+                HyloSegmentedCardItem {
+                    BotActionRow(
+                        icon = Icons.Rounded.DeleteOutline,
+                        title = "Delete session",
+                        onClick = onDelete,
+                        tint = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+        }
+    }
+}

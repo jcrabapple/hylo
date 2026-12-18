@@ -1,0 +1,1825 @@
+package app.pixelmark.hylo.ui.routines
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import app.pixelmark.hylo.core.database.dao.AgentProfileDao
+import app.pixelmark.hylo.core.database.dao.MachineDao
+import app.pixelmark.hylo.core.database.entity.AgentProfileEntity
+import app.pixelmark.hylo.core.database.entity.MachineEntity
+import app.pixelmark.hylo.core.database.prefs.HyloPreferencesRepository
+import app.pixelmark.hylo.core.database.prefs.RoutineAlertOverride
+import app.pixelmark.hylo.core.database.prefs.RoutineNotificationMode
+import app.pixelmark.hylo.core.database.prefs.UserPreferences
+import app.pixelmark.hylo.core.network.BrowserStreamClientFactory
+import app.pixelmark.hylo.core.network.ConnectionStatus
+import app.pixelmark.hylo.core.network.GatewayNetworkError
+import app.pixelmark.hylo.core.network.GatewayNetworkException
+import app.pixelmark.hylo.core.network.GatewaySessionEngine
+import app.pixelmark.hylo.core.network.HermesGatewayRestClient
+import app.pixelmark.hylo.core.network.addKanbanTaskComment
+import app.pixelmark.hylo.core.network.cancelCronJob
+import app.pixelmark.hylo.core.network.createBrowserSession
+import app.pixelmark.hylo.core.network.createCronJob
+import app.pixelmark.hylo.core.network.createEventTrigger
+import app.pixelmark.hylo.core.network.createKanbanBoard
+import app.pixelmark.hylo.core.network.createKanbanTask
+import app.pixelmark.hylo.core.network.createSkill
+import app.pixelmark.hylo.core.network.deleteCronJob
+import app.pixelmark.hylo.core.network.deleteEventTrigger
+import app.pixelmark.hylo.core.network.deleteKanbanTask
+import app.pixelmark.hylo.core.network.dispatchKanbanBoard
+import app.pixelmark.hylo.core.network.getCronJobRuns
+import app.pixelmark.hylo.core.network.getKanbanBoard
+import app.pixelmark.hylo.core.network.getKanbanTaskDetail
+import app.pixelmark.hylo.core.network.getKanbanTaskLog
+import app.pixelmark.hylo.core.network.getKanbanWorkflow
+import app.pixelmark.hylo.core.network.instantiateCronBlueprint
+import app.pixelmark.hylo.core.network.listBrowserSessions
+import app.pixelmark.hylo.core.network.listCronBlueprints
+import app.pixelmark.hylo.core.network.listCronDeliveryTargets
+import app.pixelmark.hylo.core.network.listCronJobs
+import app.pixelmark.hylo.core.network.listEventTriggerDeliveries
+import app.pixelmark.hylo.core.network.listEventTriggers
+import app.pixelmark.hylo.core.network.listKanbanBoards
+import app.pixelmark.hylo.core.network.pauseCronJob
+import app.pixelmark.hylo.core.network.pauseEventTrigger
+import app.pixelmark.hylo.core.network.resumeCronJob
+import app.pixelmark.hylo.core.network.resumeEventTrigger
+import app.pixelmark.hylo.core.network.rotateEventTriggerSecret
+import app.pixelmark.hylo.core.network.sendRpc
+import app.pixelmark.hylo.core.network.switchKanbanBoard
+import app.pixelmark.hylo.core.network.synthesizeBrowserRecording
+import app.pixelmark.hylo.core.network.testEventTrigger
+import app.pixelmark.hylo.core.network.triggerCronJob
+import app.pixelmark.hylo.core.network.updateCronJob
+import app.pixelmark.hylo.core.network.updateEventTrigger
+import app.pixelmark.hylo.core.network.updateKanbanTask
+import app.pixelmark.hylo.core.protocol.BrowserRecordRedactor
+import app.pixelmark.hylo.core.protocol.BrowserRecordedStep
+import app.pixelmark.hylo.core.protocol.BrowserRecordingSynthesizeRequest
+import app.pixelmark.hylo.core.protocol.BrowserSessionDescriptor
+import app.pixelmark.hylo.core.protocol.CronJobCreateRequest
+import app.pixelmark.hylo.core.protocol.CronJobItem
+import app.pixelmark.hylo.core.protocol.EventTriggerFilter
+import app.pixelmark.hylo.core.protocol.EventTriggerItem
+import app.pixelmark.hylo.core.protocol.EventTriggerTestRequest
+import app.pixelmark.hylo.core.protocol.EventTriggerUpsertRequest
+import app.pixelmark.hylo.core.protocol.GatewayEvent
+import app.pixelmark.hylo.core.protocol.GatewayMethods
+import app.pixelmark.hylo.core.protocol.HyloJson
+import app.pixelmark.hylo.core.protocol.InboxListParams
+import app.pixelmark.hylo.core.protocol.InboxListResult
+import app.pixelmark.hylo.core.protocol.InboxReadParams
+import app.pixelmark.hylo.core.protocol.InboxReadResult
+import app.pixelmark.hylo.core.protocol.KanbanCreateBoardRequest
+import app.pixelmark.hylo.core.protocol.KanbanCreateTaskRequest
+import app.pixelmark.hylo.core.protocol.KanbanUpdateTaskRequest
+import javax.inject.Inject
+
+private class RoutinesBrowserFactoryHolder(
+    val factory: BrowserStreamClientFactory?,
+)
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@HiltViewModel
+class RoutinesViewModel private constructor(
+    private val machineDao: MachineDao,
+    private val agentProfileDao: AgentProfileDao,
+    private val restClient: HermesGatewayRestClient,
+    private val gatewaySessionEngine: GatewaySessionEngine,
+    private val preferencesRepository: HyloPreferencesRepository?,
+    browserFactoryHolder: RoutinesBrowserFactoryHolder,
+) : ViewModel() {
+
+    val browserStreamClientFactory: BrowserStreamClientFactory? = browserFactoryHolder.factory
+
+    @Inject
+    constructor(
+        machineDao: MachineDao,
+        agentProfileDao: AgentProfileDao,
+        restClient: HermesGatewayRestClient,
+        gatewaySessionEngine: GatewaySessionEngine,
+        preferencesRepository: HyloPreferencesRepository,
+        browserStreamClientFactory: BrowserStreamClientFactory,
+    ) : this(
+        machineDao = machineDao,
+        agentProfileDao = agentProfileDao,
+        restClient = restClient,
+        gatewaySessionEngine = gatewaySessionEngine,
+        preferencesRepository = preferencesRepository,
+        browserFactoryHolder = RoutinesBrowserFactoryHolder(browserStreamClientFactory),
+    )
+
+    internal constructor(
+        machineDao: MachineDao,
+        agentProfileDao: AgentProfileDao,
+        restClient: HermesGatewayRestClient,
+        gatewaySessionEngine: GatewaySessionEngine,
+        browserStreamClientFactory: BrowserStreamClientFactory? = null,
+    ) : this(
+        machineDao = machineDao,
+        agentProfileDao = agentProfileDao,
+        restClient = restClient,
+        gatewaySessionEngine = gatewaySessionEngine,
+        preferencesRepository = null,
+        browserFactoryHolder = RoutinesBrowserFactoryHolder(browserStreamClientFactory),
+    )
+
+    private val primaryMachineFlow = machineDao.observePrimaryMachine()
+    private val fallbackPreferences = MutableStateFlow(UserPreferences())
+    private val preferencesFlow = preferencesRepository?.preferences ?: fallbackPreferences
+
+    private val profilesFlow = primaryMachineFlow
+        .map { it?.machineId }
+        .distinctUntilChanged()
+        .flatMapLatest { machineId ->
+            if (machineId == null) flowOf(emptyList()) else agentProfileDao.observeProfilesForMachine(machineId)
+        }
+
+    private val _state = MutableStateFlow(RoutinesUiState())
+
+    val uiState: StateFlow<RoutinesUiState> = combine(
+        primaryMachineFlow,
+        profilesFlow,
+        preferencesFlow,
+        _state,
+    ) { machine, profiles, prefs, local ->
+        val activeProfile = machine?.activeProfileName?.takeIf { it.isNotBlank() } ?: "default"
+        local.copy(
+            machine = machine,
+            activeProfileName = activeProfile,
+            profiles = profiles,
+            routineNotificationMode = prefs.routineNotificationMode,
+            routineApprovalsNotificationsEnabled = prefs.routineApprovalsNotificationsEnabled,
+            routineAlertOverrides = prefs.routineAlertOverrides,
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = RoutinesUiState(),
+    )
+
+    private var currentMachine: MachineEntity? = null
+    private var tabRefreshJob: Job? = null
+
+    init {
+        viewModelScope.launch {
+            var previousMachineId: String? = null
+            var previousProfile: String? = null
+            primaryMachineFlow
+                .distinctUntilChanged { a, b ->
+                    a?.machineId == b?.machineId && a?.activeProfileName == b?.activeProfileName
+                }
+                .collectLatest { machine ->
+                    val nextMachineId = machine?.machineId
+                    val nextProfile = machine?.activeProfileName?.takeIf { it.isNotBlank() } ?: "default"
+                    if (previousMachineId != null &&
+                        (previousMachineId != nextMachineId || previousProfile != nextProfile)
+                    ) {
+                        tabRefreshJob?.cancel()
+                        _state.update { prev ->
+                            RoutinesUiState(
+                                selectedTab = prev.selectedTab,
+                                routineFilter = prev.routineFilter,
+                            )
+                        }
+                    }
+                    previousMachineId = nextMachineId
+                    previousProfile = nextProfile
+                    currentMachine = machine
+                    if (machine != null) {
+                        refreshActiveTab(machine)
+                    }
+                }
+        }
+
+        // Refresh WS-backed Inbox whenever WebSocket transitions to Connected.
+        viewModelScope.launch {
+            gatewaySessionEngine.connectionState
+                .map { it is ConnectionStatus.Connected }
+                .distinctUntilChanged()
+                .collect { connected ->
+                    val machine = currentMachine
+                    if (connected && machine != null) {
+                        refreshInbox(silent = true)
+                    }
+                }
+        }
+
+        // Live refresh Cron Jobs, Triggers & Inbox when server pushes `cron.changed` or `triggers.changed`.
+        viewModelScope.launch {
+            var cronRefreshJob: Job? = null
+            gatewaySessionEngine.events.collect { envelope ->
+                if (envelope.event is GatewayEvent.CronChanged ||
+                    envelope.event is GatewayEvent.TriggersChanged
+                ) {
+                    val machine = currentMachine ?: return@collect
+                    cronRefreshJob?.cancel()
+                    cronRefreshJob = viewModelScope.launch {
+                        delay(350L)
+                        refreshCronJobs(machine, silent = true)
+                        refreshInbox(silent = true)
+                    }
+                }
+            }
+        }
+    }
+
+    fun selectTab(tab: RoutinesHubTab) {
+        _state.update { it.copy(selectedTab = tab, errorMessage = null) }
+        val machine = currentMachine ?: return
+        tabRefreshJob?.cancel()
+        tabRefreshJob = viewModelScope.launch {
+            when (tab) {
+                RoutinesHubTab.CRON -> refreshCronJobs(machine)
+                RoutinesHubTab.BLUEPRINTS -> refreshBlueprints(machine)
+                RoutinesHubTab.INBOX -> refreshInbox()
+                RoutinesHubTab.KANBAN -> refreshKanban(machine)
+            }
+        }
+    }
+
+    fun refreshCurrentTab() {
+        val machine = currentMachine ?: return
+        tabRefreshJob?.cancel()
+        tabRefreshJob = viewModelScope.launch { refreshActiveTab(machine) }
+    }
+
+    fun clearBanner() {
+        _state.update { it.copy(bannerMessage = null, errorMessage = null) }
+    }
+
+    fun setRoutineNotificationMode(mode: RoutineNotificationMode) {
+        if (preferencesRepository != null) {
+            viewModelScope.launch {
+                preferencesRepository.setRoutineNotificationMode(mode)
+            }
+        } else {
+            fallbackPreferences.update {
+                it.copy(
+                    routineNotificationMode = mode,
+                    cronNotificationsEnabled = mode != RoutineNotificationMode.OFF,
+                )
+            }
+        }
+    }
+
+    fun setRoutineApprovalsNotificationsEnabled(enabled: Boolean) {
+        if (preferencesRepository != null) {
+            viewModelScope.launch {
+                preferencesRepository.setRoutineApprovalsNotificationsEnabled(enabled)
+            }
+        } else {
+            fallbackPreferences.update {
+                it.copy(routineApprovalsNotificationsEnabled = enabled)
+            }
+        }
+    }
+
+    fun setRoutineAlertOverride(
+        routineKey: String,
+        override: RoutineAlertOverride?,
+    ) {
+        val trimmed = routineKey.trim()
+        if (trimmed.isEmpty()) return
+        if (preferencesRepository != null) {
+            viewModelScope.launch {
+                preferencesRepository.setRoutineAlertOverride(trimmed, override)
+            }
+        } else {
+            fallbackPreferences.update { current ->
+                val next = LinkedHashMap(current.routineAlertOverrides)
+                if (override == null) {
+                    next.remove(trimmed)
+                } else {
+                    next[trimmed] = override
+                }
+                current.copy(routineAlertOverrides = next)
+            }
+        }
+    }
+
+    private suspend fun refreshActiveTab(machine: MachineEntity) {
+        when (_state.value.selectedTab) {
+            RoutinesHubTab.CRON -> {
+                refreshCronJobs(machine)
+                refreshInbox(silent = true)
+            }
+            RoutinesHubTab.BLUEPRINTS -> refreshBlueprints(machine)
+            RoutinesHubTab.INBOX -> refreshInbox()
+            RoutinesHubTab.KANBAN -> refreshKanban(machine)
+        }
+    }
+
+    // ── Pillar 1: Cron Routines CRUD, Controls & Runs ────────────────────────────────────────────
+
+    private suspend fun refreshCronJobs(
+        machine: MachineEntity,
+        silent: Boolean = false,
+    ) {
+        if (!silent) {
+            _state.update { it.copy(isLoading = true, errorMessage = null) }
+        }
+        try {
+            val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
+            coroutineScope {
+                val jobsDeferred = async { restClient.listCronJobs(machine, profile = "all") }
+                val targetsDeferred = async {
+                    runCatching { restClient.listCronDeliveryTargets(machine, profile = profile) }.getOrNull()
+                }
+                val triggersDeferred = async { fetchEventTriggersSafely(machine) }
+                val jobs = jobsDeferred.await()
+                val targets = targetsDeferred.await()?.targets.orEmpty()
+                val (triggersResult, triggersUnavailable) = triggersDeferred.await()
+                _state.update { current ->
+                    current.copy(
+                        isLoading = false,
+                        cronJobs = jobs,
+                        deliveryTargets = if (targets.isNotEmpty()) targets else current.deliveryTargets,
+                        eventTriggers = triggersResult ?: current.eventTriggers,
+                        eventTriggersUnavailableReason = when {
+                            triggersResult != null && triggersUnavailable == null -> null
+                            triggersUnavailable != null -> triggersUnavailable
+                            else -> current.eventTriggersUnavailableReason
+                        },
+                    )
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (err: Throwable) {
+            _state.update {
+                it.copy(
+                    isLoading = false,
+                    errorMessage = if (silent) it.errorMessage else (err.message ?: "Failed to load cron jobs."),
+                )
+            }
+        }
+    }
+
+    private suspend fun fetchEventTriggersSafely(
+        machine: MachineEntity,
+    ): Pair<List<EventTriggerItem>?, String?> = try {
+        restClient.listEventTriggers(machine, profile = "all").triggers to null
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (netEx: GatewayNetworkException) {
+        val status = (netEx.error as? GatewayNetworkError.HttpStatus)?.statusCode
+        if (status == 404 || status == 501 || status == 503) {
+            emptyList<EventTriggerItem>() to
+                "Event triggers require a Hermes Gateway host with event_triggers_v1 enabled."
+        } else {
+            null to null
+        }
+    } catch (_: Throwable) {
+        null to null
+    }
+
+    fun setRoutineFilter(filter: RoutineListFilter) {
+        _state.update { it.copy(routineFilter = filter) }
+    }
+
+    fun setRoutineSearchQuery(query: String) {
+        _state.update { it.copy(routineSearchQuery = query) }
+    }
+
+    fun setRoutineProfileFilter(profile: String?) {
+        _state.update { current ->
+            val normalized = profile?.trim()?.takeIf { it.isNotBlank() }
+            current.copy(
+                routineProfileFilter = if (current.routineProfileFilter.equals(normalized, ignoreCase = true)) {
+                    null
+                } else {
+                    normalized
+                },
+            )
+        }
+    }
+
+    fun openRoutinesForProfile(profile: String) {
+        val normalized = profile.trim().takeIf { it.isNotBlank() }
+        _state.update { current ->
+            current.copy(
+                selectedTab = RoutinesHubTab.CRON,
+                routineProfileFilter = normalized,
+                routineSearchQuery = "",
+                errorMessage = null,
+            )
+        }
+        val machine = currentMachine ?: return
+        viewModelScope.launch { refreshCronJobs(machine, silent = true) }
+    }
+
+    fun createEventTrigger(
+        name: String,
+        source: String,
+        profile: String,
+        filterExpr: EventTriggerFilter,
+        prompt: String,
+        deliver: String,
+        cooldownSeconds: Int,
+        maxRunsPerDay: Int,
+        onComplete: () -> Unit = {},
+    ) {
+        val machine = currentMachine ?: return
+        val cleanName = name.trim()
+        val cleanPrompt = prompt.trim()
+        if (cleanName.isBlank()) {
+            _state.update { it.copy(errorMessage = "Trigger name is required.") }
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            try {
+                val created = restClient.createEventTrigger(
+                    machine = machine,
+                    request = EventTriggerUpsertRequest(
+                        name = cleanName,
+                        source = source.trim().ifBlank { EventTriggerItem.SOURCE_WEBHOOK },
+                        profile = profile.trim().ifBlank { "default" },
+                        enabled = true,
+                        filterExpr = filterExpr,
+                        prompt = cleanPrompt,
+                        deliver = deliver.trim().ifBlank { "teammate" },
+                        cooldownSeconds = cooldownSeconds.coerceAtLeast(0),
+                        maxRunsPerDay = maxRunsPerDay.coerceIn(1, 500),
+                    ),
+                )
+                val secret = created.signingSecret?.trim()?.takeIf { it.isNotEmpty() }
+                _state.update {
+                    it.copy(
+                        isBusy = false,
+                        bannerMessage = "Created trigger '${created.displayTitle}'.",
+                        revealedTriggerSecret = secret?.let { s -> s to created.webhookUrl },
+                    )
+                }
+                refreshCronJobs(machine, silent = true)
+                onComplete()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
+                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Could not create trigger.") }
+            }
+        }
+    }
+
+    fun updateEventTrigger(
+        trigger: EventTriggerItem,
+        name: String,
+        source: String,
+        profile: String,
+        filterExpr: EventTriggerFilter,
+        prompt: String,
+        deliver: String,
+        cooldownSeconds: Int,
+        maxRunsPerDay: Int,
+        onComplete: () -> Unit = {},
+    ) {
+        val machine = currentMachine ?: return
+        viewModelScope.launch {
+            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            try {
+                val updated = restClient.updateEventTrigger(
+                    machine = machine,
+                    triggerId = trigger.id,
+                    request = EventTriggerUpsertRequest(
+                        name = name.trim().ifBlank { trigger.displayTitle },
+                        source = source.trim().ifBlank { trigger.source },
+                        profile = profile.trim().ifBlank { trigger.effectiveProfile },
+                        enabled = trigger.enabled,
+                        filterExpr = filterExpr,
+                        prompt = prompt.trim(),
+                        skills = trigger.skills,
+                        deliver = deliver.trim().ifBlank { trigger.deliver },
+                        cooldownSeconds = cooldownSeconds.coerceAtLeast(0),
+                        maxRunsPerDay = maxRunsPerDay.coerceIn(1, 500),
+                    ),
+                )
+                _state.update {
+                    it.copy(
+                        isBusy = false,
+                        bannerMessage = "Updated trigger '${updated.displayTitle}'.",
+                    )
+                }
+                refreshCronJobs(machine, silent = true)
+                onComplete()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
+                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Could not update trigger.") }
+            }
+        }
+    }
+
+    fun pauseOrResumeEventTrigger(trigger: EventTriggerItem) {
+        val machine = currentMachine ?: return
+        val shouldResume = !trigger.enabled
+        viewModelScope.launch {
+            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            try {
+                val updated = if (shouldResume) {
+                    restClient.resumeEventTrigger(machine, trigger.id)
+                } else {
+                    restClient.pauseEventTrigger(machine, trigger.id)
+                }
+                _state.update {
+                    it.copy(
+                        isBusy = false,
+                        bannerMessage = if (shouldResume) {
+                            "Resumed trigger '${updated.displayTitle}'."
+                        } else {
+                            "Paused trigger '${updated.displayTitle}'."
+                        },
+                    )
+                }
+                refreshCronJobs(machine, silent = true)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
+                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Trigger update failed.") }
+            }
+        }
+    }
+
+    fun deleteEventTrigger(trigger: EventTriggerItem) {
+        val machine = currentMachine ?: return
+        viewModelScope.launch {
+            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            try {
+                restClient.deleteEventTrigger(machine, trigger.id)
+                _state.update {
+                    it.copy(
+                        isBusy = false,
+                        bannerMessage = "Deleted trigger '${trigger.displayTitle}'.",
+                    )
+                }
+                refreshCronJobs(machine, silent = true)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
+                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Could not delete trigger.") }
+            }
+        }
+    }
+
+    fun openTriggerTestDialog(trigger: EventTriggerItem) {
+        _state.update {
+            it.copy(
+                activeTestTrigger = trigger,
+                lastTriggerTestResult = null,
+                errorMessage = null,
+            )
+        }
+    }
+
+    fun runEventTriggerTest(
+        trigger: EventTriggerItem,
+        sampleJsonText: String,
+    ) {
+        val machine = currentMachine ?: return
+        val parsedObj = try {
+            val trimmed = sampleJsonText.trim().ifBlank { "{}" }
+            HyloJson.parseToJsonElement(trimmed) as? JsonObject
+        } catch (_: Throwable) {
+            null
+        }
+        if (parsedObj == null) {
+            _state.update { it.copy(errorMessage = "Sample payload must be a valid JSON object.") }
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(isBusy = true, errorMessage = null) }
+            try {
+                val result = restClient.testEventTrigger(
+                    machine = machine,
+                    triggerId = trigger.id,
+                    request = EventTriggerTestRequest(samplePayload = parsedObj),
+                )
+                _state.update {
+                    it.copy(
+                        isBusy = false,
+                        lastTriggerTestResult = result,
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
+                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Dry-run test failed.") }
+            }
+        }
+    }
+
+    fun dismissTriggerTestDialog() {
+        _state.update {
+            it.copy(
+                activeTestTrigger = null,
+                lastTriggerTestResult = null,
+            )
+        }
+    }
+
+    fun openTriggerDeliveries(trigger: EventTriggerItem) {
+        val machine = currentMachine ?: return
+        _state.update {
+            it.copy(
+                selectedTriggerForDeliveries = trigger,
+                selectedTriggerDeliveries = emptyList(),
+                isLoadingTriggerDeliveries = true,
+                errorMessage = null,
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val response = restClient.listEventTriggerDeliveries(machine, trigger.id, limit = 25)
+                _state.update {
+                    it.copy(
+                        isLoadingTriggerDeliveries = false,
+                        selectedTriggerDeliveries = response.deliveries,
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
+                _state.update {
+                    it.copy(
+                        isLoadingTriggerDeliveries = false,
+                        errorMessage = err.message ?: "Failed to load trigger deliveries.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissTriggerDeliveries() {
+        _state.update {
+            it.copy(
+                selectedTriggerForDeliveries = null,
+                selectedTriggerDeliveries = emptyList(),
+                isLoadingTriggerDeliveries = false,
+            )
+        }
+    }
+
+    fun rotateTriggerSecret(trigger: EventTriggerItem) {
+        val machine = currentMachine ?: return
+        viewModelScope.launch {
+            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            try {
+                val rotated = restClient.rotateEventTriggerSecret(machine, trigger.id)
+                val secret = rotated.signingSecret.trim()
+                _state.update {
+                    it.copy(
+                        isBusy = false,
+                        revealedTriggerSecret = if (secret.isNotEmpty()) {
+                            secret to (rotated.webhookUrl ?: trigger.webhookUrl)
+                        } else {
+                            null
+                        },
+                        bannerMessage = "Rotated signing secret for '${trigger.displayTitle}'.",
+                    )
+                }
+                refreshCronJobs(machine, silent = true)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
+                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Could not rotate secret.") }
+            }
+        }
+    }
+
+    fun clearRevealedTriggerSecret() {
+        _state.update { it.copy(revealedTriggerSecret = null) }
+    }
+
+    fun createCronRoutine(
+        name: String,
+        schedule: String,
+        prompt: String,
+        deliver: String,
+        model: String? = null,
+        workdir: String? = null,
+        onComplete: () -> Unit = {},
+    ) {
+        val machine = currentMachine ?: return
+        val trimmedSchedule = schedule.trim()
+        if (trimmedSchedule.isBlank()) {
+            _state.update { it.copy(errorMessage = "Schedule expression is required.") }
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            try {
+                val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
+                val created = restClient.createCronJob(
+                    machine = machine,
+                    profile = profile,
+                    request = CronJobCreateRequest(
+                        schedule = trimmedSchedule,
+                        prompt = prompt.trim(),
+                        name = name.trim(),
+                        deliver = deliver.trim().ifBlank { "local" },
+                        model = model?.trim()?.takeIf { it.isNotBlank() },
+                        workdir = workdir?.trim()?.takeIf { it.isNotBlank() },
+                    ),
+                )
+                _state.update {
+                    it.copy(
+                        isBusy = false,
+                        bannerMessage = "Created routine '${created.displayTitle}'.",
+                    )
+                }
+                refreshCronJobs(machine, silent = true)
+                onComplete()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
+                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Could not create routine.") }
+            }
+        }
+    }
+
+    fun updateCronRoutine(
+        job: CronJobItem,
+        name: String,
+        schedule: String,
+        prompt: String,
+        deliver: String,
+        onComplete: () -> Unit = {},
+    ) {
+        val machine = currentMachine ?: return
+        viewModelScope.launch {
+            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            try {
+                val updates = buildJsonObject {
+                    put("name", JsonPrimitive(name.trim()))
+                    if (schedule.isNotBlank()) put("schedule", JsonPrimitive(schedule.trim()))
+                    put("prompt", JsonPrimitive(prompt.trim()))
+                    if (deliver.isNotBlank()) put("deliver", JsonPrimitive(deliver.trim()))
+                }
+                val updated = restClient.updateCronJob(
+                    machine = machine,
+                    jobId = job.id,
+                    profile = job.effectiveProfile,
+                    updates = updates,
+                )
+                _state.update {
+                    it.copy(
+                        isBusy = false,
+                        bannerMessage = "Updated '${updated.displayTitle}'.",
+                    )
+                }
+                refreshCronJobs(machine, silent = true)
+                onComplete()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
+                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Could not update routine.") }
+            }
+        }
+    }
+
+    fun pauseOrResumeCronRoutine(job: CronJobItem) {
+        val machine = currentMachine ?: return
+        val shouldResume = !job.enabled || job.state.equals("paused", ignoreCase = true)
+        viewModelScope.launch {
+            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            try {
+                val updated = if (shouldResume) {
+                    restClient.resumeCronJob(machine, job.id, job.effectiveProfile)
+                } else {
+                    restClient.pauseCronJob(machine, job.id, job.effectiveProfile)
+                }
+                _state.update {
+                    it.copy(
+                        isBusy = false,
+                        bannerMessage = if (shouldResume) {
+                            "Resumed '${updated.displayTitle}'."
+                        } else {
+                            "Paused '${updated.displayTitle}'."
+                        },
+                    )
+                }
+                refreshCronJobs(machine, silent = true)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
+                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Routine state update failed.") }
+            }
+        }
+    }
+
+    fun triggerCronRoutine(job: CronJobItem) {
+        val machine = currentMachine ?: return
+        viewModelScope.launch {
+            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            try {
+                val updated = restClient.triggerCronJob(machine, job.id, job.effectiveProfile)
+                _state.update {
+                    it.copy(
+                        isBusy = false,
+                        bannerMessage = "Triggered '${updated.displayTitle}'.",
+                    )
+                }
+                refreshCronJobs(machine, silent = true)
+                refreshInbox(silent = true)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
+                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Could not trigger routine.") }
+            }
+        }
+    }
+
+    fun cancelCronRoutine(job: CronJobItem) {
+        val machine = currentMachine ?: return
+        viewModelScope.launch {
+            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            try {
+                val result = restClient.cancelCronJob(machine, job.id, job.effectiveProfile)
+                _state.update {
+                    it.copy(
+                        isBusy = false,
+                        bannerMessage = result.detail.ifBlank {
+                            if (result.cancelled) "Cancelled running execution." else "No active run to cancel."
+                        },
+                    )
+                }
+                refreshCronJobs(machine, silent = true)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
+                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Cancel request failed.") }
+            }
+        }
+    }
+
+    fun deleteCronRoutine(job: CronJobItem) {
+        val machine = currentMachine ?: return
+        viewModelScope.launch {
+            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            try {
+                restClient.deleteCronJob(machine, job.id, job.effectiveProfile)
+                _state.update {
+                    it.copy(
+                        isBusy = false,
+                        bannerMessage = "Deleted '${job.displayTitle}'.",
+                    )
+                }
+                refreshCronJobs(machine, silent = true)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
+                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Could not delete routine.") }
+            }
+        }
+    }
+
+    fun openCronJobRuns(job: CronJobItem) {
+        val machine = currentMachine ?: return
+        _state.update {
+            it.copy(
+                selectedJobForRuns = job,
+                selectedJobRuns = emptyList(),
+                isLoadingRuns = true,
+                errorMessage = null,
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val response = restClient.getCronJobRuns(
+                    machine = machine,
+                    jobId = job.id,
+                    profile = job.effectiveProfile,
+                    limit = 25,
+                )
+                _state.update {
+                    it.copy(
+                        selectedJobRuns = response.runs,
+                        isLoadingRuns = false,
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
+                _state.update {
+                    it.copy(
+                        isLoadingRuns = false,
+                        errorMessage = err.message ?: "Failed to load run history.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun closeCronJobRuns() {
+        _state.update { it.copy(selectedJobForRuns = null, selectedJobRuns = emptyList(), isLoadingRuns = false) }
+    }
+
+    // ── Pillar 1B: Automation Blueprints ─────────────────────────────────────────────────────────
+
+    private suspend fun refreshBlueprints(machine: MachineEntity) {
+        _state.update { it.copy(isLoading = true, errorMessage = null) }
+        try {
+            val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
+            val response = restClient.listCronBlueprints(machine, profile = profile)
+            _state.update {
+                it.copy(
+                    isLoading = false,
+                    blueprints = response.blueprints,
+                )
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (err: Throwable) {
+            _state.update {
+                it.copy(
+                    isLoading = false,
+                    errorMessage = err.message ?: "Failed to load automation blueprints.",
+                )
+            }
+        }
+    }
+
+    fun setBlueprintCategoryFilter(category: String?) {
+        _state.update { it.copy(blueprintCategoryFilter = category) }
+    }
+
+    fun instantiateBlueprint(
+        blueprintKey: String,
+        values: Map<String, String>,
+        onComplete: () -> Unit = {},
+    ) {
+        val machine = currentMachine ?: return
+        viewModelScope.launch {
+            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            try {
+                val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
+                val jsonValues = JsonObject(
+                    values
+                        .filterValues { it.isNotBlank() }
+                        .mapValues { (_, v) -> JsonPrimitive(v.trim()) },
+                )
+                val created = restClient.instantiateCronBlueprint(
+                    machine = machine,
+                    profile = profile,
+                    blueprintKey = blueprintKey,
+                    values = jsonValues,
+                )
+                _state.update {
+                    it.copy(
+                        isBusy = false,
+                        bannerMessage = "Scheduled blueprint '${created.displayTitle}'.",
+                        selectedTab = RoutinesHubTab.CRON,
+                    )
+                }
+                refreshCronJobs(machine, silent = true)
+                onComplete()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
+                _state.update {
+                    it.copy(
+                        isBusy = false,
+                        errorMessage = err.message ?: "Could not instantiate blueprint.",
+                    )
+                }
+            }
+        }
+    }
+
+    // ── Pillar 1C: Execution Inbox (WS `inbox.list` / `inbox.read`) ──────────────────────────────
+
+    private suspend fun refreshInbox(silent: Boolean = false) {
+        val machine = currentMachine ?: return
+        if (!silent) {
+            _state.update { it.copy(isLoading = true, errorMessage = null) }
+        }
+        try {
+            val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
+            val result = gatewaySessionEngine.sendRpc<InboxListParams, InboxListResult>(
+                machineId = machine.machineId,
+                method = GatewayMethods.INBOX_LIST,
+                params = InboxListParams(profile = profile, limit = 50),
+            )
+            _state.update {
+                it.copy(
+                    isLoading = false,
+                    inboxItems = result.items,
+                    unreadInboxCount = result.unreadCount,
+                )
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (err: Throwable) {
+            _state.update {
+                it.copy(
+                    isLoading = false,
+                    errorMessage = if (silent) it.errorMessage else (err.message ?: "Failed to load inbox."),
+                )
+            }
+        }
+    }
+
+    fun markInboxItemRead(sessionId: String, read: Boolean = true) {
+        val machine = currentMachine ?: return
+        viewModelScope.launch {
+            try {
+                val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
+                val result = gatewaySessionEngine.sendRpc<InboxReadParams, InboxReadResult>(
+                    machineId = machine.machineId,
+                    method = GatewayMethods.INBOX_READ,
+                    params = InboxReadParams(profile = profile, sessionId = sessionId, read = read),
+                )
+                _state.update { current ->
+                    val updatedItems = current.inboxItems.map { item ->
+                        if (item.sessionId == result.sessionId) item.copy(unread = result.unread) else item
+                    }
+                    current.copy(
+                        inboxItems = updatedItems,
+                        unreadInboxCount = updatedItems.count { it.unread },
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
+                _state.update { it.copy(errorMessage = err.message ?: "Could not update inbox state.") }
+            }
+        }
+    }
+
+    // ── Pillar 2: Native Kanban Board (`/api/plugins/kanban/*`) ──────────────────────────────────
+
+    private suspend fun refreshKanban(
+        machine: MachineEntity,
+        boardOverride: String? = null,
+        silent: Boolean = false,
+    ) {
+        if (!silent) {
+            _state.update { it.copy(isLoading = true, errorMessage = null, kanbanUnavailableReason = null) }
+        }
+        try {
+            val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
+            val boardsResp = restClient.listKanbanBoards(machine, profile = profile)
+            val resolvedBoard = boardOverride
+                ?: _state.value.activeBoardSlug.takeIf { slug ->
+                    boardsResp.boards.any { it.slug == slug }
+                }
+                ?: boardsResp.current.ifBlank { "default" }
+
+            coroutineScope {
+                val workflowDeferred = async {
+                    runCatching { restClient.getKanbanWorkflow(machine, profile = profile) }.getOrNull()
+                }
+                val snapshotDeferred = async {
+                    restClient.getKanbanBoard(machine, board = resolvedBoard, profile = profile)
+                }
+                val workflow = workflowDeferred.await()
+                val snapshot = snapshotDeferred.await()
+                _state.update {
+                    it.copy(
+                        isLoading = false,
+                        kanbanBoards = boardsResp.boards,
+                        activeBoardSlug = resolvedBoard,
+                        kanbanWorkflow = workflow ?: it.kanbanWorkflow,
+                        kanbanColumns = snapshot.columns,
+                        kanbanAssignees = snapshot.assignees,
+                        kanbanUnavailableReason = null,
+                    )
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (netEx: GatewayNetworkException) {
+            val http = netEx.error as? GatewayNetworkError.HttpStatus
+            if (http != null && (http.statusCode == 404 || http.statusCode == 503)) {
+                _state.update {
+                    it.copy(
+                        isLoading = false,
+                        kanbanUnavailableReason = "Kanban plugin is not enabled on this Hermes host.",
+                    )
+                }
+            } else {
+                _state.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = netEx.message ?: "Failed to load Kanban board.",
+                    )
+                }
+            }
+        } catch (err: Throwable) {
+            _state.update {
+                it.copy(
+                    isLoading = false,
+                    errorMessage = err.message ?: "Failed to load Kanban board.",
+                )
+            }
+        }
+    }
+
+    fun selectKanbanBoard(slug: String) {
+        val machine = currentMachine ?: return
+        viewModelScope.launch {
+            _state.update { current ->
+                val boardChanged = current.activeBoardSlug != slug
+                current.copy(
+                    isBusy = true,
+                    isLoading = if (boardChanged) true else current.isLoading,
+                    errorMessage = null,
+                    activeBoardSlug = slug,
+                    kanbanColumns = if (boardChanged) emptyList() else current.kanbanColumns,
+                    kanbanAssignees = if (boardChanged) emptyList() else current.kanbanAssignees,
+                    selectedTaskDetail = if (boardChanged) null else current.selectedTaskDetail,
+                    selectedTaskLog = if (boardChanged) null else current.selectedTaskLog,
+                )
+            }
+            try {
+                val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
+                restClient.switchKanbanBoard(machine, slug = slug, profile = profile)
+                _state.update { it.copy(isBusy = false, activeBoardSlug = slug) }
+                refreshKanban(machine, boardOverride = slug)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
+                _state.update {
+                    it.copy(
+                        isBusy = false,
+                        isLoading = false,
+                        errorMessage = err.message ?: "Could not switch board.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun createKanbanBoard(
+        slug: String,
+        name: String,
+        description: String,
+        onComplete: () -> Unit = {},
+    ) {
+        val machine = currentMachine ?: return
+        val normalizedSlug = slug.trim().lowercase().replace(Regex("[^a-z0-9_-]"), "-")
+        if (normalizedSlug.isBlank()) {
+            _state.update { it.copy(errorMessage = "Board slug is required.") }
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            try {
+                val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
+                val created = restClient.createKanbanBoard(
+                    machine = machine,
+                    profile = profile,
+                    request = KanbanCreateBoardRequest(
+                        slug = normalizedSlug,
+                        name = name.trim().takeIf { it.isNotBlank() },
+                        description = description.trim().takeIf { it.isNotBlank() },
+                        switch = true,
+                    ),
+                )
+                val nextBoard = created.current.ifBlank { normalizedSlug }
+                _state.update {
+                    it.copy(
+                        isBusy = false,
+                        activeBoardSlug = nextBoard,
+                        bannerMessage = "Created board '$nextBoard'.",
+                    )
+                }
+                refreshKanban(machine, boardOverride = nextBoard, silent = true)
+                onComplete()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
+                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Could not create board.") }
+            }
+        }
+    }
+
+    fun createKanbanTask(
+        title: String,
+        body: String,
+        assignee: String?,
+        priority: Int,
+        onComplete: () -> Unit = {},
+    ) {
+        val machine = currentMachine ?: return
+        val trimmedTitle = title.trim()
+        if (trimmedTitle.isBlank()) {
+            _state.update { it.copy(errorMessage = "Task title is required.") }
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            try {
+                val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
+                val board = _state.value.activeBoardSlug
+                val created = restClient.createKanbanTask(
+                    machine = machine,
+                    board = board,
+                    profile = profile,
+                    request = KanbanCreateTaskRequest(
+                        title = trimmedTitle,
+                        body = body.trim().takeIf { it.isNotBlank() },
+                        assignee = assignee?.trim()?.takeIf { it.isNotBlank() },
+                        priority = priority,
+                    ),
+                )
+                _state.update {
+                    it.copy(
+                        isBusy = false,
+                        bannerMessage = created.warning?.takeIf { w -> w.isNotBlank() }
+                            ?: "Added task '${created.task?.title ?: trimmedTitle}'.",
+                    )
+                }
+                refreshKanban(machine, boardOverride = board, silent = true)
+                onComplete()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
+                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Could not create task.") }
+            }
+        }
+    }
+
+    fun moveKanbanTask(taskId: String, targetStatus: String) {
+        val machine = currentMachine ?: return
+        viewModelScope.launch {
+            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            try {
+                val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
+                val board = _state.value.activeBoardSlug
+                val updated = restClient.updateKanbanTask(
+                    machine = machine,
+                    taskId = taskId,
+                    board = board,
+                    profile = profile,
+                    request = KanbanUpdateTaskRequest(status = targetStatus),
+                )
+                _state.update {
+                    it.copy(
+                        isBusy = false,
+                        bannerMessage = "Moved task to '$targetStatus'.",
+                        selectedTaskDetail = it.selectedTaskDetail?.let { detail ->
+                            if (detail.task?.id == taskId && updated.task != null) {
+                                detail.copy(task = updated.task)
+                            } else {
+                                detail
+                            }
+                        },
+                    )
+                }
+                refreshKanban(machine, boardOverride = board, silent = true)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
+                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Could not move task.") }
+            }
+        }
+    }
+
+    fun updateKanbanTaskDetails(
+        taskId: String,
+        title: String,
+        body: String,
+        assignee: String?,
+        priority: Int,
+    ) {
+        val machine = currentMachine ?: return
+        viewModelScope.launch {
+            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            try {
+                val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
+                val board = _state.value.activeBoardSlug
+                restClient.updateKanbanTask(
+                    machine = machine,
+                    taskId = taskId,
+                    board = board,
+                    profile = profile,
+                    request = KanbanUpdateTaskRequest(
+                        title = title.trim(),
+                        body = body.trim(),
+                        assignee = assignee?.trim().orEmpty(),
+                        priority = priority,
+                    ),
+                )
+                _state.update { it.copy(isBusy = false, bannerMessage = "Saved task changes.") }
+                openKanbanTaskDetail(taskId)
+                refreshKanban(machine, boardOverride = board, silent = true)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
+                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Could not update task.") }
+            }
+        }
+    }
+
+    fun deleteKanbanTask(taskId: String) {
+        val machine = currentMachine ?: return
+        viewModelScope.launch {
+            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            try {
+                val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
+                val board = _state.value.activeBoardSlug
+                restClient.deleteKanbanTask(machine, taskId = taskId, board = board, profile = profile)
+                _state.update {
+                    it.copy(
+                        isBusy = false,
+                        selectedTaskDetail = null,
+                        selectedTaskLog = null,
+                        bannerMessage = "Deleted task.",
+                    )
+                }
+                refreshKanban(machine, boardOverride = board, silent = true)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
+                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Could not delete task.") }
+            }
+        }
+    }
+
+    fun openKanbanTaskDetail(taskId: String) {
+        val machine = currentMachine ?: return
+        _state.update { it.copy(isLoadingTaskDetail = true, selectedTaskLog = null, errorMessage = null) }
+        viewModelScope.launch {
+            try {
+                val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
+                val board = _state.value.activeBoardSlug
+                val detail = restClient.getKanbanTaskDetail(
+                    machine = machine,
+                    taskId = taskId,
+                    board = board,
+                    profile = profile,
+                )
+                _state.update {
+                    it.copy(
+                        selectedTaskDetail = detail,
+                        isLoadingTaskDetail = false,
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
+                _state.update {
+                    it.copy(
+                        isLoadingTaskDetail = false,
+                        errorMessage = err.message ?: "Failed to load task details.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun closeKanbanTaskDetail() {
+        _state.update {
+            it.copy(
+                selectedTaskDetail = null,
+                selectedTaskLog = null,
+                isLoadingTaskDetail = false,
+                isLoadingTaskLog = false,
+            )
+        }
+    }
+
+    fun addKanbanComment(taskId: String, commentBody: String) {
+        val machine = currentMachine ?: return
+        val trimmed = commentBody.trim()
+        if (trimmed.isBlank()) return
+        viewModelScope.launch {
+            _state.update { it.copy(isBusy = true, errorMessage = null) }
+            try {
+                val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
+                val board = _state.value.activeBoardSlug
+                restClient.addKanbanTaskComment(
+                    machine = machine,
+                    taskId = taskId,
+                    board = board,
+                    profile = profile,
+                    body = trimmed,
+                )
+                _state.update { it.copy(isBusy = false, bannerMessage = "Comment added.") }
+                openKanbanTaskDetail(taskId)
+                refreshKanban(machine, boardOverride = board, silent = true)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
+                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Failed to post comment.") }
+            }
+        }
+    }
+
+    fun loadKanbanTaskLog(taskId: String) {
+        val machine = currentMachine ?: return
+        _state.update { it.copy(isLoadingTaskLog = true, errorMessage = null) }
+        viewModelScope.launch {
+            try {
+                val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
+                val board = _state.value.activeBoardSlug
+                val log = restClient.getKanbanTaskLog(
+                    machine = machine,
+                    taskId = taskId,
+                    board = board,
+                    profile = profile,
+                )
+                _state.update { it.copy(selectedTaskLog = log, isLoadingTaskLog = false) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
+                _state.update {
+                    it.copy(
+                        isLoadingTaskLog = false,
+                        errorMessage = err.message ?: "Failed to load task worker log.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun dispatchKanbanBoard() {
+        val machine = currentMachine ?: return
+        viewModelScope.launch {
+            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            try {
+                val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
+                val board = _state.value.activeBoardSlug
+                val result = restClient.dispatchKanbanBoard(machine, board = board, profile = profile)
+                _state.update {
+                    it.copy(
+                        isBusy = false,
+                        bannerMessage = if (result.spawnedCount > 0) {
+                            "Dispatched ${result.spawnedCount} ready task(s)."
+                        } else {
+                            "Dispatch tick completed (no new tasks spawned)."
+                        },
+                    )
+                }
+                refreshKanban(machine, boardOverride = board, silent = true)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
+                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Dispatch failed.") }
+            }
+        }
+    }
+
+    // ── Phase 3B: Show-Once Browser Workflow Capture ("Teach Routine", browser_record_v1) ────────
+
+    fun loadTeachBrowserSessions() {
+        val machine = currentMachine ?: return
+        _state.update {
+            it.copy(
+                isLoadingTeachSessions = true,
+                teachRoutineUnavailableReason = null,
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val resp = restClient.listBrowserSessions(machine = machine, profile = "all")
+                _state.update {
+                    it.copy(
+                        isLoadingTeachSessions = false,
+                        teachBrowserSessions = resp.sessions,
+                        teachRoutineUnavailableReason = null,
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (netEx: GatewayNetworkException) {
+                val httpErr = netEx.error as? GatewayNetworkError.HttpStatus
+                if (httpErr != null && httpErr.statusCode in setOf(404, 405, 501)) {
+                    _state.update {
+                        it.copy(
+                            isLoadingTeachSessions = false,
+                            teachBrowserSessions = emptyList(),
+                            teachRoutineUnavailableReason = "Live browser capture requires a Hermes Gateway host with browser_stream_v1 or the hylo-browser plugin enabled.",
+                        )
+                    }
+                } else {
+                    _state.update {
+                        it.copy(
+                            isLoadingTeachSessions = false,
+                            teachRoutineUnavailableReason = netEx.message ?: "Unable to inspect remote browser sessions.",
+                        )
+                    }
+                }
+            } catch (err: Throwable) {
+                _state.update {
+                    it.copy(
+                        isLoadingTeachSessions = false,
+                        teachRoutineUnavailableReason = err.message ?: "Unable to inspect remote browser sessions.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun startTeachBrowserSession(
+        profileName: String,
+        startUrl: String,
+        goalHint: String,
+        onLaunched: () -> Unit = {},
+    ) {
+        val machine = currentMachine ?: return
+        val cleanProfile = profileName.trim().ifBlank {
+            machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
+        }
+        val cleanUrl = startUrl.trim()
+        val cleanGoal = goalHint.trim()
+        viewModelScope.launch {
+            _state.update {
+                it.copy(
+                    isBusy = true,
+                    errorMessage = null,
+                    teachRoutineUnavailableReason = null,
+                )
+            }
+            try {
+                val created = restClient.createBrowserSession(
+                    machine = machine,
+                    profile = cleanProfile,
+                    url = cleanUrl.takeIf { it.isNotEmpty() },
+                    goal = cleanGoal.takeIf { it.isNotEmpty() },
+                )
+                _state.update {
+                    it.copy(
+                        isBusy = false,
+                        activeTeachBrowserSession = created,
+                        teachGoalHint = cleanGoal,
+                        teachTargetProfile = cleanProfile,
+                        teachBrowserSessions = (listOf(created) + it.teachBrowserSessions)
+                            .distinctBy { s -> s.sessionId },
+                    )
+                }
+                onLaunched()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (netEx: GatewayNetworkException) {
+                val httpErr = netEx.error as? GatewayNetworkError.HttpStatus
+                val reason = if (httpErr != null && httpErr.statusCode in setOf(404, 405, 501)) {
+                    "This host does not expose browser session creation (POST /api/browser/sessions or hylo-browser plugin); attach to an existing browser session below or start one from a chat turn."
+                } else {
+                    netEx.message ?: "Unable to start remote browser session."
+                }
+                _state.update {
+                    it.copy(
+                        isBusy = false,
+                        teachRoutineUnavailableReason = reason,
+                    )
+                }
+            } catch (err: Throwable) {
+                _state.update {
+                    it.copy(
+                        isBusy = false,
+                        teachRoutineUnavailableReason = err.message ?: "Unable to start remote browser session.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun attachTeachBrowserSession(
+        session: BrowserSessionDescriptor,
+        goalHint: String = "",
+        onAttached: () -> Unit = {},
+    ) {
+        val cleanProfile = session.profile.trim().ifBlank {
+            currentMachine?.activeProfileName?.takeIf { it.isNotBlank() } ?: "default"
+        }
+        _state.update {
+            it.copy(
+                activeTeachBrowserSession = session,
+                teachGoalHint = goalHint.trim(),
+                teachTargetProfile = cleanProfile,
+                errorMessage = null,
+            )
+        }
+        onAttached()
+    }
+
+    fun dismissTeachBrowserSession() {
+        _state.update { it.copy(activeTeachBrowserSession = null) }
+    }
+
+    fun synthesizeRecordedWorkflow(
+        recordingId: String,
+        origin: String,
+        steps: List<BrowserRecordedStep>,
+        profileName: String,
+        goalHint: String,
+    ) {
+        val machine = currentMachine ?: return
+        val cleanProfile = profileName.trim().ifBlank {
+            machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
+        }
+        val cleanGoal = goalHint.trim()
+        val scrubbedSteps = steps.map { BrowserRecordRedactor.scrubStep(it, fallbackOrigin = origin) }
+        val safeRecordingId = recordingId.trim().ifBlank { "rec_local" }
+
+        _state.update {
+            it.copy(
+                activeTeachBrowserSession = null,
+                isSynthesizingDraftSkill = true,
+                errorMessage = null,
+            )
+        }
+
+        viewModelScope.launch {
+            val resolved = try {
+                val remote = restClient.synthesizeBrowserRecording(
+                    machine = machine,
+                    recordingId = safeRecordingId,
+                    request = BrowserRecordingSynthesizeRequest(
+                        profile = cleanProfile,
+                        titleHint = cleanGoal.takeIf { it.isNotEmpty() },
+                        goalHint = cleanGoal.takeIf { it.isNotEmpty() },
+                        steps = scrubbedSteps,
+                    ),
+                    profile = cleanProfile,
+                )
+                val sanitized = BrowserRecordRedactor.sanitizeDraftMarkdown(
+                    markdown = remote.skillMarkdown,
+                    fallbackOrigin = origin,
+                )
+                val sanitizedSteps = (remote.steps.ifEmpty { scrubbedSteps })
+                    .map { BrowserRecordRedactor.scrubStep(it, fallbackOrigin = origin) }
+                val allPlaceholders = (remote.placeholders + sanitized.placeholders +
+                    sanitizedSteps.mapNotNull { it.redactedPlaceholder }).distinct()
+                val extraWarnings = if (sanitized.redactedRawSecretCount > 0) {
+                    listOf(
+                        "Hylo scrubbed ${sanitized.redactedRawSecretCount} credential token(s) from the synthesized draft.",
+                    )
+                } else {
+                    emptyList()
+                }
+                remote.copy(
+                    skillMarkdown = sanitized.sanitizedMarkdown,
+                    steps = sanitizedSteps,
+                    placeholders = allPlaceholders,
+                    warnings = (remote.warnings + extraWarnings).distinct(),
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (netEx: GatewayNetworkException) {
+                val httpErr = netEx.error as? GatewayNetworkError.HttpStatus
+                if (httpErr != null && httpErr.statusCode in setOf(400, 404, 405, 501)) {
+                    BrowserRecordRedactor.synthesizeLocalFallbackDraft(
+                        recordingId = safeRecordingId,
+                        origin = origin,
+                        steps = scrubbedSteps,
+                        goalHint = cleanGoal.takeIf { it.isNotEmpty() },
+                    )
+                } else {
+                    _state.update {
+                        it.copy(
+                            isSynthesizingDraftSkill = false,
+                            errorMessage = netEx.message ?: "Could not synthesize workflow draft.",
+                        )
+                    }
+                    return@launch
+                }
+            } catch (err: Throwable) {
+                _state.update {
+                    it.copy(
+                        isSynthesizingDraftSkill = false,
+                        errorMessage = err.message ?: "Could not synthesize workflow draft.",
+                    )
+                }
+                return@launch
+            }
+
+            _state.update {
+                it.copy(
+                    isSynthesizingDraftSkill = false,
+                    activeDraftSkill = DraftSkillReviewState(
+                        recordingId = resolved.recordingId.ifBlank { safeRecordingId },
+                        origin = origin,
+                        profileName = cleanProfile,
+                        skillName = resolved.skillName.ifBlank { "browser-workflow" },
+                        skillCategory = resolved.skillCategory.ifBlank { "browser" },
+                        skillMarkdown = resolved.skillMarkdown,
+                        suggestedRoutineName = resolved.suggestedRoutineName.ifBlank { "Browser Routine" },
+                        suggestedSchedule = resolved.suggestedSchedule.ifBlank { "every 1 day" },
+                        suggestedPrompt = resolved.suggestedPrompt.ifBlank {
+                            "Run the `${resolved.skillName}` skill and report results."
+                        },
+                        steps = resolved.steps,
+                        placeholders = resolved.placeholders,
+                        warnings = resolved.warnings,
+                    ),
+                )
+            }
+        }
+    }
+
+    fun dismissDraftSkillReview() {
+        _state.update { it.copy(activeDraftSkill = null, isSynthesizingDraftSkill = false) }
+    }
+
+    fun saveDraftSkill(
+        skillName: String,
+        skillCategory: String,
+        skillMarkdown: String,
+        alsoCreateRoutine: Boolean,
+        routineName: String,
+        routineSchedule: String,
+        routinePrompt: String,
+        routineDeliver: String,
+    ) {
+        val machine = currentMachine ?: return
+        val draft = _state.value.activeDraftSkill ?: return
+        val cleanSkillName = skillName.trim()
+        if (cleanSkillName.isEmpty()) {
+            _state.update { it.copy(errorMessage = "Skill name cannot be blank.") }
+            return
+        }
+        val cleanSchedule = routineSchedule.trim()
+        if (alsoCreateRoutine && cleanSchedule.isEmpty()) {
+            _state.update { it.copy(errorMessage = "Schedule expression is required when creating a routine.") }
+            return
+        }
+        val sanitized = BrowserRecordRedactor.sanitizeDraftMarkdown(
+            markdown = skillMarkdown,
+            fallbackOrigin = draft.origin,
+        )
+        if (sanitized.sanitizedMarkdown.trim().isEmpty()) {
+            _state.update { it.copy(errorMessage = "SKILL.md content cannot be blank.") }
+            return
+        }
+
+        viewModelScope.launch {
+            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            try {
+                restClient.createSkill(
+                    machine = machine,
+                    profile = draft.profileName,
+                    name = cleanSkillName,
+                    content = sanitized.sanitizedMarkdown,
+                    category = skillCategory.trim().ifBlank { "browser" },
+                )
+                if (alsoCreateRoutine) {
+                    val cleanPrompt = routinePrompt.trim().ifBlank {
+                        "Run the `$cleanSkillName` skill and summarize the outcome."
+                    }
+                    val createdJob = restClient.createCronJob(
+                        machine = machine,
+                        profile = draft.profileName,
+                        request = CronJobCreateRequest(
+                            schedule = cleanSchedule,
+                            prompt = cleanPrompt,
+                            name = routineName.trim().ifBlank { cleanSkillName },
+                            deliver = routineDeliver.trim().ifBlank { "local" },
+                            skills = listOf(cleanSkillName),
+                        ),
+                    )
+                    _state.update {
+                        it.copy(
+                            isBusy = false,
+                            activeDraftSkill = null,
+                            bannerMessage = "Saved skill '$cleanSkillName' and scheduled '${createdJob.displayTitle}'.",
+                        )
+                    }
+                    refreshCronJobs(machine, silent = true)
+                } else {
+                    _state.update {
+                        it.copy(
+                            isBusy = false,
+                            activeDraftSkill = null,
+                            bannerMessage = "Saved skill '$cleanSkillName' to @${draft.profileName}.",
+                        )
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
+                _state.update {
+                    it.copy(
+                        isBusy = false,
+                        errorMessage = err.message ?: "Failed to save drafted skill.",
+                    )
+                }
+            }
+        }
+    }
+}

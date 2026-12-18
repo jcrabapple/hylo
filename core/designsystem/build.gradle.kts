@@ -7,7 +7,7 @@ plugins {
 }
 
 android {
-    namespace = "us.snakepit.hylo.core.designsystem"
+    namespace = "app.pixelmark.hylo.core.designsystem"
     compileSdk = 36
 
     defaultConfig {

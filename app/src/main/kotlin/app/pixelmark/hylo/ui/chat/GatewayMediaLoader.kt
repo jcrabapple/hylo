@@ -1,0 +1,454 @@
+package app.pixelmark.hylo.ui.chat
+
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.Base64
+import android.util.LruCache
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ProvidableCompositionLocal
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.FileProvider
+import androidx.core.net.toUri
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import app.pixelmark.hylo.core.database.dao.MachineDao
+import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
+import app.pixelmark.hylo.core.network.HermesGatewayRestClient
+import app.pixelmark.hylo.core.network.getGatewayMediaDataUrl
+import app.pixelmark.hylo.core.network.getGatewayMediaProxyDataUrl
+import java.io.File
+import java.util.Locale
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+/**
+ * Decoded image asset fetched over Hylo's authenticated gateway endpoints (`/api/media`,
+ * `/api/media/proxy`) or inline `data:image/...;base64,...` URIs.
+ *
+ * Completely separate from `LocalLinkPreviewImageLoader` / `PublicOnlyDns`.
+ */
+@Immutable
+data class DecodedGatewayMedia(
+    val bitmap: ImageBitmap,
+    val rawBytes: ByteArray,
+    val mime: String,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is DecodedGatewayMedia) return false
+        return bitmap == other.bitmap && mime == other.mime && rawBytes.contentEquals(other.rawBytes)
+    }
+
+    override fun hashCode(): Int {
+        var result = bitmap.hashCode()
+        result = 31 * result + mime.hashCode()
+        result = 31 * result + rawBytes.contentHashCode()
+        return result
+    }
+
+    override fun toString(): String =
+        "DecodedGatewayMedia(mime=$mime, byteSize=${rawBytes.size}, width=${bitmap.width}, height=${bitmap.height})"
+}
+
+fun interface GatewayMediaLoader {
+    suspend fun loadMedia(source: String): DecodedGatewayMedia?
+}
+
+val LocalGatewayMediaLoader: ProvidableCompositionLocal<GatewayMediaLoader?> =
+    staticCompositionLocalOf { null }
+
+@Singleton
+class AuthenticatedGatewayMediaLoader private constructor(
+    private val machineDao: MachineDao,
+    private val restClient: HermesGatewayRestClient,
+    private val ioDispatcher: CoroutineDispatcher,
+) : GatewayMediaLoader {
+
+    @Inject
+    constructor(
+        machineDao: MachineDao,
+        restClient: HermesGatewayRestClient,
+    ) : this(
+        machineDao = machineDao,
+        restClient = restClient,
+        ioDispatcher = Dispatchers.IO,
+    )
+
+    private val cacheLock = Any()
+    private val cache = object : LruCache<String, DecodedGatewayMedia>(MAX_CACHE_KB) {
+        override fun sizeOf(key: String, value: DecodedGatewayMedia): Int {
+            val bitmapBytes = value.bitmap.width.toLong() * value.bitmap.height.toLong() * 4L
+            val totalKb = (bitmapBytes + value.rawBytes.size.toLong()) / 1024L
+            return totalKb.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+        }
+    }
+
+    override suspend fun loadMedia(source: String): DecodedGatewayMedia? {
+        val trimmed = source.trim()
+        if (trimmed.isEmpty()) return null
+
+        synchronized(cacheLock) {
+            cache.get(trimmed)
+        }?.let { return it }
+
+        val dataUrl = resolveDataUrl(trimmed) ?: return null
+        val decoded = decodeImageDataUrl(dataUrl) ?: return null
+
+        if (decoded.rawBytes.size <= MAX_CACHEABLE_BYTES) {
+            synchronized(cacheLock) {
+                cache.put(trimmed, decoded)
+            }
+        }
+        return decoded
+    }
+
+    private suspend fun resolveDataUrl(source: String): String? {
+        if (source.startsWith("data:image/", ignoreCase = true)) {
+            return source
+        }
+        val machine = machineDao.getPrimaryMachine() ?: return null
+        return try {
+            when {
+                source.startsWith("/api/media/proxy", ignoreCase = true) -> {
+                    val targetUrl = source.toUri().getQueryParameter("url")?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: return null
+                    restClient.getGatewayMediaProxyDataUrl(machine, targetUrl).dataUrl
+                }
+
+                source.startsWith("/api/media", ignoreCase = true) -> {
+                    val remotePath = source.toUri().getQueryParameter("path")?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: return null
+                    restClient.getGatewayMediaDataUrl(machine, remotePath).dataUrl
+                }
+
+                source.startsWith("https://", ignoreCase = true) ||
+                    source.startsWith("http://", ignoreCase = true) -> {
+                    val parsed = source.toUri()
+                    val remotePath = if (parsed.path.equals("/api/media", ignoreCase = true)) {
+                        parsed.getQueryParameter("path")?.trim()?.takeIf { it.isNotEmpty() }
+                    } else {
+                        null
+                    }
+                    val sourceHttpUrl = source.toHttpUrlOrNull()
+                    val pairedHttpUrl = machine.baseUrl.trim().toHttpUrlOrNull()
+                    val samePairedOrigin = sourceHttpUrl != null &&
+                        pairedHttpUrl != null &&
+                        sourceHttpUrl.scheme.equals(pairedHttpUrl.scheme, ignoreCase = true) &&
+                        sourceHttpUrl.host.equals(pairedHttpUrl.host, ignoreCase = true) &&
+                        sourceHttpUrl.port == pairedHttpUrl.port
+                    if (remotePath != null) {
+                        restClient.getGatewayMediaDataUrl(machine, remotePath).dataUrl
+                    } else if (
+                        source.startsWith("https://", ignoreCase = true) ||
+                        (machine.allowPrivateCleartext && samePairedOrigin)
+                    ) {
+                        restClient.getGatewayMediaProxyDataUrl(machine, source).dataUrl
+                    } else {
+                        null
+                    }
+                }
+
+                else -> {
+                    restClient.getGatewayMediaDataUrl(machine, source).dataUrl
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private suspend fun decodeImageDataUrl(dataUrl: String): DecodedGatewayMedia? = withContext(ioDispatcher) {
+        val match = DATA_URL_REGEX.matchEntire(dataUrl.trim()) ?: return@withContext null
+        val mime = match.groupValues[1].trim().lowercase(Locale.ROOT)
+        if (!mime.startsWith("image/") || mime == "image/svg+xml") {
+            return@withContext null
+        }
+        val encodedBody = match.groupValues[2]
+        if (encodedBody.length.toLong() > MAX_BASE64_CHARS) {
+            return@withContext null
+        }
+        val rawBytes = runCatching {
+            Base64.decode(encodedBody, Base64.DEFAULT)
+        }.getOrNull()?.takeIf { it.isNotEmpty() && it.size <= MAX_DECODE_BYTES } ?: return@withContext null
+
+        val boundsOpts = BitmapFactory.Options().apply {
+            inJustDecodeBounds = true
+        }
+        BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, boundsOpts)
+        val width = boundsOpts.outWidth
+        val height = boundsOpts.outHeight
+        if (width <= 0 || height <= 0) {
+            return@withContext null
+        }
+
+        var sampleSize = 1
+        while (max(width / sampleSize, height / sampleSize) > MAX_DECODE_DIMENSION_PX) {
+            sampleSize *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        var bitmap = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts)
+            ?: return@withContext null
+        val decodedMax = max(bitmap.width, bitmap.height)
+        if (decodedMax > MAX_DECODE_DIMENSION_PX) {
+            val ratio = MAX_DECODE_DIMENSION_PX.toFloat() / decodedMax.toFloat()
+            val targetW = (bitmap.width * ratio).roundToInt().coerceAtLeast(1)
+            val targetH = (bitmap.height * ratio).roundToInt().coerceAtLeast(1)
+            val scaled = Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
+            if (scaled !== bitmap) {
+                bitmap.recycle()
+            }
+            bitmap = scaled
+        }
+
+        DecodedGatewayMedia(
+            bitmap = bitmap.asImageBitmap(),
+            rawBytes = rawBytes,
+            mime = mime,
+        )
+    }
+
+    companion object {
+        private const val MAX_CACHE_KB = 24 * 1024
+        private const val MAX_CACHEABLE_BYTES = 4 * 1024 * 1024
+        private const val MAX_DECODE_BYTES = 25 * 1024 * 1024
+        private const val MAX_BASE64_CHARS = (MAX_DECODE_BYTES.toLong() * 4L / 3L) + 16L
+        private const val MAX_DECODE_DIMENSION_PX = 2048
+        private val DATA_URL_REGEX = Regex(
+            "^data:([^;,\\s]+)(?:;[^,;\\s]+)*;base64,([A-Za-z0-9+/=\\r\\n]+)$",
+            RegexOption.IGNORE_CASE,
+        )
+    }
+}
+
+internal fun saveImageToShareCache(
+    context: Context,
+    media: DecodedGatewayMedia,
+    suggestedName: String,
+): Uri? = runCatching {
+    val dir = CameraCaptureStorage.sharedMediaDir(context)
+    val cutoff = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
+    dir.listFiles()?.forEach { child ->
+        if (child.isFile && child.lastModified() < cutoff) {
+            runCatching { child.delete() }
+        }
+    }
+    val ext = when (media.mime.lowercase(Locale.ROOT)) {
+        "image/png" -> "png"
+        "image/webp" -> "webp"
+        "image/gif" -> "gif"
+        else -> "jpg"
+    }
+    val safeStem = suggestedName
+        .substringBeforeLast('.')
+        .replace(Regex("[^A-Za-z0-9._-]"), "_")
+        .trim('_', '.')
+        .take(48)
+        .ifBlank { "hylo_media" }
+    val outFile = File(dir, "${safeStem}_${System.currentTimeMillis()}.$ext")
+    outFile.writeBytes(media.rawBytes)
+    FileProvider.getUriForFile(context, CameraCaptureStorage.fileProviderAuthority(context), outFile)
+}.getOrNull()
+
+@Composable
+internal fun ChatMediaLightboxDialog(
+    media: DecodedGatewayMedia,
+    title: String,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var scale by remember { mutableFloatStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .testTag(ChatTestTags.CHAT_MEDIA_LIGHTBOX),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onDoubleTap = {
+                                if (scale > 1.05f) {
+                                    scale = 1f
+                                    offset = Offset.Zero
+                                } else {
+                                    scale = 2.2f
+                                }
+                            },
+                        )
+                    }
+                    .pointerInput(Unit) {
+                        detectTransformGestures { _, pan, zoom, _ ->
+                            val nextScale = (scale * zoom).coerceIn(1f, 4f)
+                            scale = nextScale
+                            offset = if (nextScale <= 1.01f) {
+                                Offset.Zero
+                            } else {
+                                offset + pan
+                            }
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(
+                    bitmap = media.bitmap,
+                    contentDescription = title.ifBlank { "Full size image" },
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                            translationX = offset.x
+                            translationY = offset.y
+                        },
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (title.isNotBlank()) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+
+                IconButton(
+                    onClick = {
+                        scope.launch {
+                            val shareUri = withContext(Dispatchers.IO) {
+                                saveImageToShareCache(context, media, title)
+                            }
+                            if (shareUri != null) {
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = media.mime
+                                    putExtra(Intent.EXTRA_STREAM, shareUri)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                try {
+                                    context.startActivity(Intent.createChooser(shareIntent, "Share image"))
+                                } catch (_: ActivityNotFoundException) {
+                                    // Ignore when no share target handles image intents.
+                                }
+                            }
+                        }
+                    },
+                    colors = IconButtonDefaults.iconButtonColors(contentColor = Color.White),
+                    modifier = Modifier
+                        .defaultMinSize(
+                            minWidth = HyloMotion.MinimumTouchTarget,
+                            minHeight = HyloMotion.MinimumTouchTarget,
+                        )
+                        .testTag(ChatTestTags.CHAT_MEDIA_LIGHTBOX_SHARE),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Share,
+                        contentDescription = "Share image",
+                    )
+                }
+
+                IconButton(
+                    onClick = onDismiss,
+                    colors = IconButtonDefaults.iconButtonColors(contentColor = Color.White),
+                    modifier = Modifier
+                        .defaultMinSize(
+                            minWidth = HyloMotion.MinimumTouchTarget,
+                            minHeight = HyloMotion.MinimumTouchTarget,
+                        )
+                        .testTag(ChatTestTags.CHAT_MEDIA_LIGHTBOX_CLOSE),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Close lightbox",
+                    )
+                }
+            }
+        }
+    }
+}

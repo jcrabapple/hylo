@@ -2,6 +2,12 @@
 
 All notable changes to Hylo are documented in this file.
 
+## [1.8.1] - 2026-12-18
+
+### Changed
+- **Package & Application ID Migration (`app.pixelmark.hylo`)**:
+  - Migrated Android `applicationId`, all Gradle module `namespace`s, Kotlin source/test packages (`:app` and all `:core:*` modules), Room schema directory (`app.pixelmark.hylo.core.database.HyloDatabase`), ProGuard serialization rules, PKCE callback intent URI, and Play Store metadata/documentation from `us.snakepit.hylo` to `app.pixelmark.hylo`.
+
 ## [1.8.0] - 2026-12-18
 
 ### Added

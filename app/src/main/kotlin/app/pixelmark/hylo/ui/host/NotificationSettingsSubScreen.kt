@@ -1,0 +1,1065 @@
+@file:OptIn(ExperimentalMaterial3Api::class)
+
+package app.pixelmark.hylo.ui.host
+
+import android.Manifest
+import android.os.Build
+import androidx.activity.BackEventCompat
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import app.pixelmark.hylo.core.database.prefs.RoutineAlertOverride
+import app.pixelmark.hylo.core.database.prefs.RoutineNotificationKey
+import app.pixelmark.hylo.core.database.prefs.RoutineNotificationMode
+import app.pixelmark.hylo.core.database.prefs.UserPreferences
+import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
+import app.pixelmark.hylo.core.designsystem.component.HyloCategoryIconBadge
+import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedCardGroup
+import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedCardItem
+import app.pixelmark.hylo.core.designsystem.component.HyloSplitSwitchDivider
+import app.pixelmark.hylo.core.designsystem.component.LocalHyloFloatingBarInset
+import app.pixelmark.hylo.core.designsystem.motion.HyloHapticEvent
+import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
+import app.pixelmark.hylo.core.designsystem.motion.rememberHyloHaptics
+import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
+import app.pixelmark.hylo.core.designsystem.type.HyloMonoFontFamily
+import app.pixelmark.hylo.core.protocol.CronJobItem
+import app.pixelmark.hylo.core.protocol.EventTriggerItem
+import app.pixelmark.hylo.system.notifications.HyloLiveUpdateManager
+
+internal data class RoutineNotificationListEntry(
+    val routineKey: String,
+    val title: String,
+    val profileName: String,
+    val metadataLine: String,
+    val isEventTrigger: Boolean,
+)
+
+@Composable
+internal fun NotificationSettingsSubScreen(
+    preferences: UserPreferences,
+    cronJobs: List<CronJobItem>,
+    eventTriggers: List<EventTriggerItem>,
+    isLoadingRoutines: Boolean,
+    onAction: (NotificationSettingsAction) -> Unit,
+    onBack: () -> Unit,
+    calmerMotion: Boolean,
+    categoryBackEdge: Int,
+    categoryBackProgress: Float,
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val haptics = rememberHyloHaptics()
+    val colorScheme = MaterialTheme.colorScheme
+
+    var notificationsGranted by remember {
+        mutableStateOf(HyloLiveUpdateManager.canPostNotifications(context))
+    }
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                notificationsGranted = HyloLiveUpdateManager.canPostNotifications(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        notificationsGranted = granted
+    }
+
+    var routineSearch by rememberSaveable { mutableStateOf("") }
+    var editingRoutine by remember { mutableStateOf<RoutineNotificationListEntry?>(null) }
+
+    val routineEntries = remember(cronJobs, eventTriggers) {
+        buildList {
+            cronJobs.forEach { job ->
+                val profile = job.effectiveProfile
+                add(
+                    RoutineNotificationListEntry(
+                        routineKey = RoutineNotificationKey.cron(profile, job.id),
+                        title = job.displayTitle,
+                        profileName = profile,
+                        metadataLine = buildString {
+                            append("@").append(profile)
+                            if (job.scheduleDisplay.isNotBlank()) {
+                                append(" · ").append(job.scheduleDisplay)
+                            }
+                            append(" · ").append(job.deliverDisplay)
+                        },
+                        isEventTrigger = false,
+                    ),
+                )
+            }
+            eventTriggers.forEach { trigger ->
+                val profile = trigger.effectiveProfile
+                add(
+                    RoutineNotificationListEntry(
+                        routineKey = RoutineNotificationKey.trigger(profile, trigger.id),
+                        title = trigger.displayTitle,
+                        profileName = profile,
+                        metadataLine = "@$profile · ${trigger.sourceDisplayLabel.lowercase()} · ${trigger.deliver}",
+                        isEventTrigger = true,
+                    ),
+                )
+            }
+        }.sortedWith(compareBy<RoutineNotificationListEntry> { it.profileName.lowercase() }.thenBy { it.title.lowercase() })
+    }
+
+    val filteredRoutineEntries = remember(routineEntries, routineSearch) {
+        val q = routineSearch.trim()
+        if (q.isEmpty()) {
+            routineEntries
+        } else {
+            routineEntries.filter { entry ->
+                entry.title.contains(q, ignoreCase = true) ||
+                    entry.profileName.contains(q, ignoreCase = true) ||
+                    entry.metadataLine.contains(q, ignoreCase = true)
+            }
+        }
+    }
+
+    val detailScale = if (calmerMotion) 1f else 1f - 0.06f * categoryBackProgress
+    val detailCornerDp = if (calmerMotion) 0.dp else (24f * categoryBackProgress).dp
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                if (!calmerMotion && categoryBackProgress > 0f) {
+                    val direction = if (categoryBackEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
+                    translationX = direction * size.width * 0.08f * categoryBackProgress
+                    scaleX = detailScale
+                    scaleY = detailScale
+                    shape = RoundedCornerShape(detailCornerDp)
+                    clip = true
+                }
+            },
+    ) {
+        Surface(
+            color = colorScheme.surface,
+            contentColor = colorScheme.onSurface,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 6.dp, end = 16.dp, top = 2.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier
+                        .defaultMinSize(
+                            minWidth = HyloMotion.MinimumTouchTarget,
+                            minHeight = HyloMotion.MinimumTouchTarget,
+                        )
+                        .testTag(HostControlTestTags.CONFIG_CATEGORY_BACK),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back to settings categories",
+                        tint = colorScheme.onSurface,
+                    )
+                }
+                HyloCategoryIconBadge(
+                    categoryKey = "updates",
+                    icon = Icons.Rounded.Notifications,
+                    size = 34.dp,
+                )
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(start = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                ) {
+                    Text(
+                        text = "Notifications",
+                        style = MaterialTheme.typography.titleLargeEmphasized,
+                        color = colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "Separate controls for live chats vs routines",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .testTag(HostControlTestTags.NOTIFICATIONS_SETTINGS_SCREEN),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                top = 8.dp,
+                end = 16.dp,
+                bottom = 16.dp + LocalHyloFloatingBarInset.current,
+            ),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            if (!notificationsGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                item(key = "notif_permission_banner") {
+                    HyloSegmentedCardGroup {
+                        HyloSegmentedCardItem {
+                            NotificationNavRow(
+                                categoryKey = "security",
+                                icon = Icons.Rounded.NotificationsActive,
+                                title = "Allow Hylo notifications",
+                                subtitle = "Required by Android to post chat replies, approvals & routine alerts",
+                                onClick = {
+                                    haptics(HyloHapticEvent.TICK)
+                                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+
+            item(key = "notif_live_chats_section") {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    NotificationSectionLabel("LIVE ACTIVE CHATS")
+                    HyloSegmentedCardGroup {
+                        HyloSegmentedCardItem {
+                            NotificationSwitchRow(
+                                categoryKey = "general",
+                                icon = Icons.Rounded.Forum,
+                                title = "Chat replies",
+                                subtitle = "Notify when an agent replies or finishes a side task in an active chat while Hylo is backgrounded",
+                                checked = preferences.chatRepliesNotificationsEnabled,
+                                onCheckedChange = { enabled ->
+                                    onAction(NotificationSettingsAction.SetChatRepliesEnabled(enabled))
+                                },
+                                testTag = HostControlTestTags.NOTIF_CHAT_REPLIES_SWITCH,
+                            )
+                        }
+                        HyloSegmentedCardItem {
+                            NotificationSwitchRow(
+                                categoryKey = "security",
+                                icon = Icons.Rounded.Security,
+                                title = "Chat approvals & prompts",
+                                subtitle = "Alert when an active chat waits for command approval, clarification, credentials, or browser takeover",
+                                checked = preferences.chatApprovalsNotificationsEnabled,
+                                onCheckedChange = { enabled ->
+                                    onAction(NotificationSettingsAction.SetChatApprovalsEnabled(enabled))
+                                },
+                                testTag = HostControlTestTags.NOTIF_CHAT_APPROVALS_SWITCH,
+                            )
+                        }
+                    }
+                }
+            }
+
+            item(key = "notif_routines_policy_section") {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    NotificationSectionLabel("ROUTINES & TRIGGERS")
+                    HyloSegmentedCardGroup {
+                        RoutineNotificationMode.entries.forEach { mode ->
+                            val selected = preferences.routineNotificationMode == mode
+                            HyloSegmentedCardItem {
+                                RoutineModeRadioRow(
+                                    mode = mode,
+                                    selected = selected,
+                                    onSelect = {
+                                        haptics(HyloHapticEvent.TICK)
+                                        onAction(NotificationSettingsAction.SetRoutineNotificationMode(mode))
+                                    },
+                                    modifier = Modifier.testTag("${HostControlTestTags.NOTIF_ROUTINE_MODE_PREFIX}${mode.name}"),
+                                )
+                            }
+                        }
+                        HyloSegmentedCardItem {
+                            NotificationSwitchRow(
+                                categoryKey = "agent",
+                                icon = Icons.Rounded.Shield,
+                                title = "Routine approvals & prompts",
+                                subtitle = "Handled separately from live chats — alert when a routine or trigger pauses for human approval",
+                                checked = preferences.routineApprovalsNotificationsEnabled,
+                                onCheckedChange = { enabled ->
+                                    onAction(NotificationSettingsAction.SetRoutineApprovalsEnabled(enabled))
+                                },
+                                testTag = HostControlTestTags.NOTIF_ROUTINE_APPROVALS_SWITCH,
+                            )
+                        }
+                    }
+                }
+            }
+
+            item(key = "notif_per_routine_section") {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        NotificationSectionLabel("PER-ROUTINE ALERTS")
+                        if (preferences.routineAlertOverrides.isNotEmpty()) {
+                            TextButton(
+                                onClick = {
+                                    haptics(HyloHapticEvent.TICK)
+                                    onAction(NotificationSettingsAction.ClearAllRoutineAlertOverrides)
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                    .testTag(HostControlTestTags.NOTIF_ROUTINE_RESET_OVERRIDES),
+                            ) {
+                                Text("Reset overrides")
+                            }
+                        }
+                    }
+
+                    if (routineEntries.size >= 4 || routineSearch.isNotBlank()) {
+                        OutlinedTextField(
+                            value = routineSearch,
+                            onValueChange = { routineSearch = it },
+                            placeholder = { Text("Filter routines…") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            },
+                            trailingIcon = if (routineSearch.isNotEmpty()) {
+                                {
+                                    IconButton(
+                                        onClick = { routineSearch = "" },
+                                        modifier = Modifier.defaultMinSize(
+                                            minWidth = HyloMotion.MinimumTouchTarget,
+                                            minHeight = HyloMotion.MinimumTouchTarget,
+                                        ),
+                                    ) {
+                                        Icon(Icons.Rounded.Close, contentDescription = "Clear routine filter")
+                                    }
+                                }
+                            } else {
+                                null
+                            },
+                            singleLine = true,
+                            shape = HyloShapeTokens.Full,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+
+                    HyloSegmentedCardGroup {
+                        if (isLoadingRoutines && routineEntries.isEmpty()) {
+                            HyloSegmentedCardItem {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(18.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = "Loading routines from host…",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        } else if (filteredRoutineEntries.isEmpty()) {
+                            HyloSegmentedCardItem {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(18.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = if (routineEntries.isEmpty()) {
+                                            "No scheduled routines or event triggers on this host yet."
+                                        } else {
+                                            "No routines match \"$routineSearch\"."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        } else {
+                            filteredRoutineEntries.forEach { entry ->
+                                val override = preferences.routineAlertOverrideFor(entry.routineKey)
+                                val effective = preferences.effectiveRoutineBehavior(entry.routineKey)
+                                HyloSegmentedCardItem {
+                                    PerRoutineNotificationRow(
+                                        entry = entry,
+                                        override = override,
+                                        effective = effective,
+                                        globalMode = preferences.routineNotificationMode,
+                                        onClick = {
+                                            haptics(HyloHapticEvent.TICK)
+                                            editingRoutine = entry
+                                        },
+                                        modifier = Modifier.testTag(
+                                            "${HostControlTestTags.NOTIF_ROUTINE_ROW_PREFIX}${entry.routineKey}",
+                                        ),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Text(
+                        text = "Tip: You can also tap the bell icon on any routine card in the Routines tab to customize its alerts.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                }
+            }
+
+            item(key = "notif_android_channels_section") {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    NotificationSectionLabel("ANDROID NOTIFICATION CHANNELS")
+                    HyloSegmentedCardGroup {
+                        listOf(
+                            Triple(
+                                HyloLiveUpdateManager.CHANNEL_CHAT_REPLIES,
+                                "Chat Replies channel",
+                                "Customize sound, vibration & importance for live chat replies",
+                            ),
+                            Triple(
+                                HyloLiveUpdateManager.CHANNEL_APPROVALS,
+                                "Chat Approvals channel",
+                                "Customize alerts for active chat approval & prompt requests",
+                            ),
+                            Triple(
+                                HyloLiveUpdateManager.CHANNEL_ROUTINES,
+                                "Routine Updates channel",
+                                "Customize sound & priority for scheduled routine and trigger alerts",
+                            ),
+                            Triple(
+                                HyloLiveUpdateManager.CHANNEL_ROUTINE_APPROVALS,
+                                "Routine Approvals channel",
+                                "Customize alerts when a background routine waits for approval",
+                            ),
+                        ).forEach { (channelId, title, subtitle) ->
+                            HyloSegmentedCardItem {
+                                NotificationNavRow(
+                                    categoryKey = "updates",
+                                    icon = Icons.Rounded.NotificationsActive,
+                                    title = title,
+                                    subtitle = subtitle,
+                                    onClick = {
+                                        haptics(HyloHapticEvent.TICK)
+                                        runCatching {
+                                            context.startActivity(
+                                                HyloLiveUpdateManager.buildChannelSettingsIntent(context, channelId),
+                                            )
+                                        }.onFailure {
+                                            runCatching {
+                                                context.startActivity(
+                                                    HyloLiveUpdateManager.buildAppNotificationsSettingsIntent(context),
+                                                )
+                                            }
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val targetRoutine = editingRoutine
+    if (targetRoutine != null) {
+        RoutineAlertOverrideSheet(
+            routineTitle = targetRoutine.title,
+            profileName = targetRoutine.profileName,
+            globalMode = preferences.routineNotificationMode,
+            currentOverride = preferences.routineAlertOverrideFor(targetRoutine.routineKey),
+            onSelectOverride = { nextOverride ->
+                editingRoutine = null
+                onAction(
+                    NotificationSettingsAction.SetRoutineAlertOverride(
+                        routineKey = targetRoutine.routineKey,
+                        override = nextOverride,
+                    ),
+                )
+            },
+            onDismiss = { editingRoutine = null },
+        )
+    }
+}
+
+@Composable
+internal fun RoutineAlertOverrideSheet(
+    routineTitle: String,
+    profileName: String,
+    globalMode: RoutineNotificationMode,
+    currentOverride: RoutineAlertOverride?,
+    onSelectOverride: (RoutineAlertOverride?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val haptics = rememberHyloHaptics()
+    val sheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+    )
+    HyloBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Routine Notifications",
+                    style = MaterialTheme.typography.titleLargeEmphasized,
+                )
+                Text(
+                    text = "@$profileName · $routineTitle",
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = HyloMonoFontFamily),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            if (globalMode == RoutineNotificationMode.OFF) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "Routine run notifications are currently set to Off globally. Your choice here will apply once you switch Routine alerts to Selected, Failures only, or All.",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(12.dp),
+                    )
+                }
+            }
+
+            val defaultEffectLabel = when (globalMode) {
+                RoutineNotificationMode.OFF -> "Off"
+                RoutineNotificationMode.SELECTED_ONLY -> "Silent"
+                RoutineNotificationMode.FAILURES_ONLY -> "Failures only"
+                RoutineNotificationMode.ALL -> "Always notify"
+            }
+
+            HyloSegmentedCardGroup {
+                listOf<Triple<RoutineAlertOverride?, String, String>>(
+                    Triple(
+                        null,
+                        "Use global default ($defaultEffectLabel)",
+                        "Follow your default Routine alerts setting",
+                    ),
+                    Triple(
+                        RoutineAlertOverride.ALWAYS,
+                        "Always notify",
+                        "Notify whenever this routine finishes or fails",
+                    ),
+                    Triple(
+                        RoutineAlertOverride.FAILURES_ONLY,
+                        "Failures only",
+                        "Stay silent on normal runs; alert only if this routine errors",
+                    ),
+                    Triple(
+                        RoutineAlertOverride.SILENT,
+                        "Silent",
+                        "Never send run notifications for this routine",
+                    ),
+                ).forEach { (option, title, subtitle) ->
+                    val selected = currentOverride == option
+                    HyloSegmentedCardItem {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 56.dp)
+                                .selectable(
+                                    selected = selected,
+                                    role = Role.RadioButton,
+                                    onClick = {
+                                        haptics(HyloHapticEvent.TICK)
+                                        onSelectOverride(option)
+                                    },
+                                )
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            RadioButton(
+                                selected = selected,
+                                onClick = null,
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = title,
+                                    style = MaterialTheme.typography.titleSmallEmphasized,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.size(8.dp))
+        }
+    }
+}
+
+@Composable
+internal fun RoutineGlobalPolicySheet(
+    currentMode: RoutineNotificationMode,
+    routineApprovalsEnabled: Boolean,
+    onSelectMode: (RoutineNotificationMode) -> Unit,
+    onToggleRoutineApprovals: (Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val haptics = rememberHyloHaptics()
+    val sheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+    )
+    HyloBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Routine Alert Settings",
+                    style = MaterialTheme.typography.titleLargeEmphasized,
+                )
+                Text(
+                    text = "Live active chat replies & approvals are managed separately in Host > Config > Notifications.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            HyloSegmentedCardGroup {
+                RoutineNotificationMode.entries.forEach { mode ->
+                    HyloSegmentedCardItem {
+                        RoutineModeRadioRow(
+                            mode = mode,
+                            selected = currentMode == mode,
+                            onSelect = {
+                                haptics(HyloHapticEvent.TICK)
+                                onSelectMode(mode)
+                            },
+                        )
+                    }
+                }
+            }
+
+            HyloSegmentedCardGroup {
+                HyloSegmentedCardItem {
+                    NotificationSwitchRow(
+                        categoryKey = "agent",
+                        icon = Icons.Rounded.Shield,
+                        title = "Routine approvals & prompts",
+                        subtitle = "Alert when a routine or trigger pauses for human approval",
+                        checked = routineApprovalsEnabled,
+                        onCheckedChange = onToggleRoutineApprovals,
+                        testTag = "routines_sheet_approvals_switch",
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.size(8.dp))
+        }
+    }
+}
+
+@Composable
+private fun RoutineModeRadioRow(
+    mode: RoutineNotificationMode,
+    selected: Boolean,
+    onSelect: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val (title, subtitle) = routineNotificationModeCopy(mode)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 60.dp)
+            .selectable(
+                selected = selected,
+                role = Role.RadioButton,
+                onClick = onSelect,
+            )
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        RadioButton(
+            selected = selected,
+            onClick = null,
+        )
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmallEmphasized,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PerRoutineNotificationRow(
+    entry: RoutineNotificationListEntry,
+    override: RoutineAlertOverride?,
+    effective: RoutineAlertOverride,
+    globalMode: RoutineNotificationMode,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val pillLabel = formatRoutineAlertBadgeLabel(override = override, effective = effective, globalMode = globalMode)
+    val (pillBg, pillFg, pillIcon) = routineAlertBadgeStyle(effective)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 60.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(HyloShapeTokens.Medium)
+                .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = if (entry.isEventTrigger) Icons.Rounded.Bolt else Icons.Rounded.Schedule,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = entry.title,
+                style = MaterialTheme.typography.titleSmallEmphasized,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = entry.metadataLine,
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Surface(
+            shape = CircleShape,
+            color = pillBg,
+            contentColor = pillFg,
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(
+                    imageVector = pillIcon,
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp),
+                )
+                Text(
+                    text = pillLabel,
+                    style = MaterialTheme.typography.labelSmallEmphasized,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NotificationSectionLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmallEmphasized,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 4.dp),
+    )
+}
+
+@Composable
+private fun NotificationSwitchRow(
+    categoryKey: String,
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    testTag: String,
+) {
+    val haptics = rememberHyloHaptics()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 60.dp)
+            .toggleable(
+                value = checked,
+                role = Role.Switch,
+                onValueChange = { next ->
+                    haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
+                    onCheckedChange(next)
+                },
+            )
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        HyloCategoryIconBadge(
+            categoryKey = categoryKey,
+            icon = icon,
+            size = 36.dp,
+        )
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmallEmphasized,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        HyloSplitSwitchDivider()
+        Switch(
+            checked = checked,
+            onCheckedChange = null,
+        )
+    }
+}
+
+@Composable
+private fun NotificationNavRow(
+    categoryKey: String,
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(role = Role.Button, onClick = onClick)
+            .defaultMinSize(minHeight = 60.dp)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        HyloCategoryIconBadge(
+            categoryKey = categoryKey,
+            icon = icon,
+            size = 36.dp,
+        )
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmallEmphasized,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+internal fun routineNotificationModeCopy(mode: RoutineNotificationMode): Pair<String, String> = when (mode) {
+    RoutineNotificationMode.SELECTED_ONLY ->
+        "Selected routines only" to "Silent by default — only routines you explicitly enable will notify"
+    RoutineNotificationMode.FAILURES_ONLY ->
+        "Failures only" to "Notify when any routine fails, plus routines set to Always notify"
+    RoutineNotificationMode.ALL ->
+        "All routines" to "Notify on every finished or failed routine unless muted"
+    RoutineNotificationMode.OFF ->
+        "Off" to "Never send routine completion or failure notifications"
+}
+
+internal fun formatNotificationSettingsSummary(prefs: UserPreferences): String {
+    val chatsPart = when {
+        prefs.chatRepliesNotificationsEnabled && prefs.chatApprovalsNotificationsEnabled -> "Chats: On"
+        prefs.chatRepliesNotificationsEnabled -> "Chats: Replies"
+        prefs.chatApprovalsNotificationsEnabled -> "Chats: Approvals"
+        else -> "Chats: Off"
+    }
+    val enabledCount = prefs.routineAlertOverrides.values.count {
+        it == RoutineAlertOverride.ALWAYS || it == RoutineAlertOverride.FAILURES_ONLY
+    }
+    val routinesPart = when (prefs.routineNotificationMode) {
+        RoutineNotificationMode.OFF -> "Routines: Off"
+        RoutineNotificationMode.SELECTED_ONLY ->
+            if (enabledCount > 0) "Routines: Selected ($enabledCount)" else "Routines: Silent"
+        RoutineNotificationMode.FAILURES_ONLY -> "Routines: Failures"
+        RoutineNotificationMode.ALL -> "Routines: All"
+    }
+    return "$chatsPart · $routinesPart"
+}
+
+internal fun formatRoutineAlertBadgeLabel(
+    override: RoutineAlertOverride?,
+    effective: RoutineAlertOverride,
+    globalMode: RoutineNotificationMode,
+): String {
+    if (globalMode == RoutineNotificationMode.OFF) return "Off"
+    val base = when (effective) {
+        RoutineAlertOverride.ALWAYS -> "Notify"
+        RoutineAlertOverride.FAILURES_ONLY -> "Errors"
+        RoutineAlertOverride.SILENT -> "Silent"
+    }
+    return if (override == null) base else "$base*"
+}
+
+@Composable
+internal fun routineAlertBadgeStyle(
+    effective: RoutineAlertOverride,
+): Triple<androidx.compose.ui.graphics.Color, androidx.compose.ui.graphics.Color, ImageVector> {
+    val cs = MaterialTheme.colorScheme
+    return when (effective) {
+        RoutineAlertOverride.ALWAYS -> Triple(
+            cs.primaryContainer,
+            cs.onPrimaryContainer,
+            Icons.Rounded.NotificationsActive,
+        )
+        RoutineAlertOverride.FAILURES_ONLY -> Triple(
+            cs.tertiaryContainer,
+            cs.onTertiaryContainer,
+            Icons.Rounded.ErrorOutline,
+        )
+        RoutineAlertOverride.SILENT -> Triple(
+            cs.surfaceContainerHighest,
+            cs.onSurfaceVariant,
+            Icons.Rounded.NotificationsOff,
+        )
+    }
+}

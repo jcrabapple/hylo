@@ -1,0 +1,699 @@
+package app.pixelmark.hylo.ui.chat
+
+import androidx.compose.runtime.Immutable
+import app.pixelmark.hylo.core.database.entity.AgentProfileEntity
+import app.pixelmark.hylo.core.database.entity.MachineEntity
+import app.pixelmark.hylo.core.database.entity.PendingSubmissionEntity
+import app.pixelmark.hylo.core.database.entity.SessionSummaryEntity
+import app.pixelmark.hylo.core.database.prefs.AppExperienceMode
+import app.pixelmark.hylo.core.designsystem.component.AgentShapeId
+import app.pixelmark.hylo.core.genui.state.GenUiGatewayTarget
+import app.pixelmark.hylo.core.network.ConnectionStatus
+import app.pixelmark.hylo.core.network.PendingServerRequest
+import app.pixelmark.hylo.core.protocol.CanonicalAttachment
+import app.pixelmark.hylo.core.protocol.CanonicalPendingAdmission
+import app.pixelmark.hylo.core.protocol.InboxItem
+import app.pixelmark.hylo.core.protocol.ModelCapabilities
+import app.pixelmark.hylo.core.protocol.ModelOptionProvider
+import app.pixelmark.hylo.core.protocol.ReasoningEffortLadder
+import app.pixelmark.hylo.core.protocol.RollbackListResult
+import app.pixelmark.hylo.core.protocol.SessionContextBreakdownResult
+import app.pixelmark.hylo.core.protocol.SessionExportResult
+import app.pixelmark.hylo.core.protocol.SlashCompletionItem
+
+object ChatTestTags {
+    const val CHATS_ROSTER_PANE = "chats_roster_pane"
+    const val CHATS_STATUS_BANNER = "chats_status_banner"
+    const val CHATS_SEARCH_INPUT = "chats_search_input"
+    const val CHATS_SEARCH_CLEAR = "chats_search_clear"
+    const val CHATS_FILTER_CRON = "chats_filter_cron"
+    const val CHATS_FILTER_BOTS = "chats_filter_bots"
+    const val CHATS_FILTER_OTHER_PROFILES = "chats_filter_other_profiles"
+    const val CHATS_FILTER_ARCHIVED = "chats_filter_archived"
+    const val CHATS_PINNED_STRIP = "chats_pinned_strip"
+    const val CHATS_TODAY_PILL = "chats_today_pill"
+    const val BOT_MODE_TODAY_BUTTON = "bot_mode_today_button"
+    const val CHATS_PINNED_CHIP_PREFIX = "chats_pinned_chip_"
+    const val CHATS_TEAMMATES_STRIP = "chats_teammates_strip"
+    const val CHATS_TEAMMATE_CHIP_PREFIX = "chats_teammate_chip_"
+    const val CHATS_SESSION_ROW_PREFIX = "chats_session_row_"
+    const val CHATS_SESSION_CONTEXT_MENU = "chats_session_context_menu"
+    const val CHATS_LOAD_OLDER_BUTTON = "chats_load_older_button"
+    const val CHATS_FAB_TOGGLE = "chats_fab_toggle"
+    const val CHATS_FAB_NEW_CHAT = "chats_fab_new_chat"
+    const val CHATS_FAB_NEW_CHAT_AGENT = "chats_fab_new_chat_agent"
+    const val CHATS_AGENT_PICKER_ROW_PREFIX = "chats_agent_picker_row_"
+    const val CHATS_DELETE_CONFIRM_BUTTON = "chats_delete_confirm_button"
+    const val CHATS_RENAME_INPUT = "chats_rename_input"
+    const val CHATS_RENAME_CONFIRM_BUTTON = "chats_rename_confirm_button"
+    const val CHATS_TWO_PANE_EMPTY_STAGE = "chats_two_pane_empty_stage"
+    const val CHATS_ATTENTION_STRIP = "chats_attention_strip"
+    const val CHATS_ATTENTION_ITEM_PREFIX = "chats_attention_item_"
+    const val CHATS_SELECTION_BAR = "chats_selection_bar"
+    const val CHATS_BATCH_ARCHIVE_BUTTON = "chats_batch_archive_button"
+    const val CHATS_BATCH_DELETE_BUTTON = "chats_batch_delete_button"
+    const val CHATS_BATCH_CANCEL_BUTTON = "chats_batch_cancel_button"
+    const val CHATS_PRUNE_EMPTY_CHIP = "chats_prune_empty_chip"
+    const val CHATS_SEARCH_SNIPPET_PREFIX = "chats_search_snippet_"
+    const val BOT_MODE_LIST = "bot_mode_list"
+    const val BOT_MODE_FILTER_BUTTON = "bot_mode_filter_button"
+    const val BOT_MODE_FILTER_SHEET = "bot_mode_filter_sheet"
+    const val BOT_MODE_ROW_PREFIX = "bot_mode_row_"
+    const val BOT_MODE_COLLAPSE_PREFIX = "bot_mode_collapse_"
+    const val BOT_MODE_SESSION_PREFIX = "bot_mode_session_"
+    const val BOT_MODE_MORE_SESSIONS_PREFIX = "bot_mode_more_sessions_"
+    const val BOT_MODE_ACTION_SHEET = "bot_mode_action_sheet"
+    const val BOT_MODE_DRILLDOWN_HEADER = "bot_mode_drilldown_header"
+    const val BOT_MODE_DRILLDOWN_BACK = "bot_mode_drilldown_back"
+    const val BOT_MODE_HIDDEN_FOOTER = "bot_mode_hidden_footer"
+    const val BOT_MODE_NEW_CHAT_PICKER = "bot_mode_new_chat_picker"
+
+    const val CHAT_THREAD_PANE = "chat_thread_pane"
+    const val CHAT_BACK_BUTTON = "chat_back_button"
+    const val CHAT_TITLE_BUTTON = "chat_title_button"
+    const val CHAT_MODEL_PICKER_BUTTON = "chat_model_picker_button"
+    const val CHAT_MODEL_PICKER_SHEET = "chat_model_picker_sheet"
+    const val CHAT_MODEL_PICKER_SEARCH = "chat_model_picker_search"
+    const val CHAT_MODEL_OPTION_PREFIX = "chat_model_option_"
+    const val CHAT_REASONING_SECTION = "chat_reasoning_section"
+    const val CHAT_REASONING_PICKER_BUTTON = "chat_reasoning_picker_button"
+    const val CHAT_REASONING_CHIP_PREFIX = "chat_reasoning_chip_"
+    const val CHAT_CONTEXT_BREAKDOWN_SHEET = "chat_context_breakdown_sheet"
+    const val CHAT_COMPACT_BUTTON = "chat_compact_button"
+    const val CHAT_CHECKPOINTS_SHEET = "chat_checkpoints_sheet"
+    const val CHAT_SLASH_AUTOCOMPLETE_LIST = "chat_slash_autocomplete_list"
+    const val CHAT_JUMP_TO_BOTTOM_BUTTON = "chat_jump_to_bottom_button"
+    const val CHAT_COPY_MESSAGE_PREFIX = "chat_copy_message_"
+    const val CHAT_REWIND_MESSAGE_PREFIX = "chat_rewind_message_"
+    const val CHAT_REGENERATE_BUTTON = "chat_regenerate_button"
+    const val CHAT_USAGE_CHIP = "chat_usage_chip"
+    const val CHAT_CONTEXT_WARNING_CHIP = "chat_context_warning_chip"
+    const val CHAT_PROVIDER_BADGE = "chat_provider_badge"
+    const val CHAT_AGENT_OVERFLOW_AVATAR = "chat_agent_overflow_avatar"
+    const val CHAT_ROUTINE_DELIVERIES_STRIP = "chat_routine_deliveries_strip"
+    const val CHAT_ROUTINE_DELIVERY_ITEM_PREFIX = "chat_routine_delivery_item_"
+    const val CHAT_ROUTINE_DELIVERIES_MARK_ALL_READ = "chat_routine_deliveries_mark_all_read"
+    const val CHAT_ROUTINE_PREVIEW_SHEET = "chat_routine_preview_sheet"
+
+    const val CHAT_TIMELINE_LIST = "chat_timeline_list"
+    const val CHAT_EMPTY_STAGE = "chat_empty_stage"
+    const val CHAT_STARTER_CARD_PREFIX = "chat_starter_card_"
+    const val CHAT_ASSISTANT_HEADER_PREFIX = "chat_assistant_header_"
+    const val CHAT_LOAD_OLDER_TRANSCRIPT_BUTTON = "chat_load_older_transcript_button"
+    const val CHAT_USER_CAPSULE_PREFIX = "chat_user_capsule_"
+    const val CHAT_PENDING_CAPSULE_PREFIX = "chat_pending_capsule_"
+    const val CHAT_ASSISTANT_TURN_PREFIX = "chat_assistant_turn_"
+    const val CHAT_STREAMING_RAIL_PREFIX = "chat_streaming_rail_"
+    const val CHAT_REASONING_TOGGLE_PREFIX = "chat_reasoning_toggle_"
+    const val CHAT_TOOL_GROUP_PREFIX = "chat_tool_group_"
+    const val CHAT_TOOL_WAVY_BAR_PREFIX = "chat_tool_wavy_bar_"
+    const val CHAT_COMPACTION_DIVIDER_PREFIX = "chat_compaction_divider_"
+    const val CHAT_CODE_COPY_PREFIX = "chat_code_copy_"
+    const val CHAT_CODE_WRAP_PREFIX = "chat_code_wrap_"
+    const val CHAT_TABLE_COPY_PREFIX = "chat_table_copy_"
+    const val CHAT_MATH_COPY_PREFIX = "chat_math_copy_"
+    const val CHAT_LINK_PREVIEW_PREFIX = "chat_link_preview_"
+
+    const val CHAT_COMPOSER_BAR = "chat_composer_bar"
+    const val CHAT_ATTACH_PHOTO_BUTTON = "chat_attach_photo_button"
+    const val CHAT_SLASH_TRIGGER_BUTTON = "chat_slash_trigger_button"
+    const val CHAT_ATTACH_SHEET = "chat_attach_sheet"
+    const val CHAT_ATTACH_TAKE_PHOTO = "chat_attach_take_photo"
+    const val CHAT_ATTACH_PHOTO_LIBRARY = "chat_attach_photo_library"
+    const val CHAT_ATTACH_FILES = "chat_attach_files"
+    const val CHAT_ATTACHMENT_PILL_PREFIX = "chat_attachment_pill_"
+    const val CHAT_ATTACHMENT_REMOVE_PREFIX = "chat_attachment_remove_"
+    const val CHAT_MEDIA_IMAGE_PREFIX = "chat_media_image_"
+    const val CHAT_MEDIA_LIGHTBOX = "chat_media_lightbox"
+    const val CHAT_MEDIA_LIGHTBOX_SHARE = "chat_media_lightbox_share"
+    const val CHAT_MEDIA_LIGHTBOX_CLOSE = "chat_media_lightbox_close"
+    const val CHAT_COMPOSER_INPUT = "chat_composer_input"
+    const val CHAT_DEDICATED_STOP_BUTTON = "chat_dedicated_stop_button"
+    const val CHAT_SPLIT_SEND_BUTTON = "chat_split_send_button"
+    const val CHAT_MENU_QUEUE = "chat_menu_queue"
+    const val CHAT_MENU_STEER = "chat_menu_steer"
+    const val CHAT_MENU_UNDO = "chat_menu_undo"
+    const val CHAT_MENU_STOP = "chat_menu_stop"
+    const val CHAT_MENU_RESUME_QUEUE = "chat_menu_resume_queue"
+    const val CHAT_HEADER_LOCATION_SUBTITLE = "chat_header_location_subtitle"
+    const val CHAT_ASSISTANT_BUBBLE_PREFIX = "chat_assistant_bubble_"
+    const val CHAT_BUFFERING_REPLY_PILL = "chat_buffering_reply_pill"
+    const val CHAT_FOLDED_TURN_PREFIX = "chat_folded_turn_"
+    const val CHAT_MEMORY_UPDATE_PREFIX = "chat_memory_update_"
+    const val CHAT_MENU_DISPLAY_SETTINGS = "chat_menu_display_settings"
+    const val CHAT_DISPLAY_SETTINGS_SHEET = "chat_display_settings_sheet"
+    const val CHAT_DISPLAY_TOGGLE_TOOLS = "chat_display_toggle_tools"
+    const val CHAT_DISPLAY_TOGGLE_THINKING = "chat_display_toggle_thinking"
+    const val CHAT_DISPLAY_TOGGLE_FOLD = "chat_display_toggle_fold"
+    const val CHAT_DISPLAY_TOGGLE_LINKS = "chat_display_toggle_links"
+    const val CHAT_DISPLAY_TOGGLE_MEMORY = "chat_display_toggle_memory"
+    const val CHAT_DISPLAY_RESET_DEFAULTS = "chat_display_reset_defaults"
+
+    const val CHAT_QUEUED_STRIP = "chat_queued_strip"
+    const val CHAT_QUEUED_STEER_NOW = "chat_queued_steer_now"
+    const val CHAT_QUEUED_EDIT = "chat_queued_edit"
+    const val CHAT_QUEUED_RESUME = "chat_queued_resume"
+    const val CHAT_QUEUED_EDIT_INPUT = "chat_queued_edit_input"
+    const val CHAT_QUEUED_EDIT_SAVE = "chat_queued_edit_save"
+    const val CHAT_SNACKBAR_HOST = "chat_snackbar_host"
+    const val CHAT_SNACKBAR_ACTION = "chat_snackbar_action"
+
+    const val SERVER_REQ_APPROVAL_CARD = "server_req_approval_card"
+    const val APPROVAL_BTN_ONCE = "approval_btn_once"
+    const val APPROVAL_BTN_SESSION = "approval_btn_session"
+    const val APPROVAL_BTN_ALWAYS = "approval_btn_always"
+    const val APPROVAL_BTN_DENY = "approval_btn_deny"
+    const val APPROVAL_DENY_REASON_INPUT = "approval_deny_reason_input"
+    const val APPROVAL_ALWAYS_SCOPE_PREVIEW = "chat_approval_always_scope_preview"
+    const val CHAT_AGENT_PING_PILL_PREFIX = "chat_agent_ping_"
+
+    const val SERVER_REQ_CLARIFY_CARD = "server_req_clarify_card"
+    const val CLARIFY_CHIP_PREFIX = "clarify_chip_"
+    const val CLARIFY_OTHER_INPUT = "clarify_other_input"
+    const val CLARIFY_NEXT_SUBMIT_BUTTON = "clarify_next_submit_button"
+    const val CLARIFY_BACK_BUTTON = "clarify_back_button"
+    const val CLARIFY_CANCEL_BUTTON = "clarify_cancel_button"
+
+    const val SECRET_VAULT_SHEET = "secret_vault_sheet"
+    const val SECRET_VAULT_PRIMARY_INPUT = "secret_vault_primary_input"
+    const val SECRET_VAULT_SECONDARY_INPUT = "secret_vault_secondary_input"
+    const val SECRET_VAULT_SUBMIT_BUTTON = "secret_vault_submit_button"
+    const val SECRET_VAULT_CANCEL_BUTTON = "secret_vault_cancel_button"
+
+    const val SERVER_REQ_BROWSER_HANDOFF_CARD = "server_req_browser_handoff_card"
+    const val BROWSER_HANDOFF_TAKE_CONTROL_BUTTON = "browser_handoff_take_control_button"
+    const val BROWSER_HANDOFF_CANCEL_BUTTON = "browser_handoff_cancel_button"
+
+    const val LIVE_BROWSER_SHEET = "live_browser_sheet"
+    const val LIVE_BROWSER_ORIGIN_BAR = "live_browser_origin_bar"
+    const val LIVE_BROWSER_CANVAS = "live_browser_canvas"
+    const val LIVE_BROWSER_KEYBOARD_TOGGLE = "live_browser_keyboard_toggle"
+    const val LIVE_BROWSER_KEYBOARD_INPUT = "live_browser_keyboard_input"
+    const val LIVE_BROWSER_HAND_BACK_BUTTON = "live_browser_hand_back_button"
+    const val LIVE_BROWSER_HAND_BACK_CONFIRM_BUTTON = "live_browser_hand_back_confirm_button"
+    const val LIVE_BROWSER_CANCEL_BUTTON = "live_browser_cancel_button"
+    const val LIVE_BROWSER_FIT_TOGGLE = "live_browser_fit_toggle"
+    const val LIVE_BROWSER_RECORD_TOGGLE = "live_browser_record_toggle"
+    const val LIVE_BROWSER_RECORDING_BANNER = "live_browser_recording_banner"
+    const val LIVE_BROWSER_RECORD_PAUSE_BUTTON = "live_browser_record_pause_button"
+    const val LIVE_BROWSER_STOP_AND_DRAFT_BUTTON = "live_browser_stop_and_draft_button"
+}
+
+@Immutable
+data class AttentionSessionItem(
+    val requestId: String,
+    val machineId: String,
+    val profileName: String,
+    val sessionId: String,
+    val title: String,
+    val badgeLabel: String,
+    val summary: String,
+    val isHighRisk: Boolean,
+)
+
+@Immutable
+data class TeammateChipState(
+    val profile: AgentProfileEntity,
+    val isRunning: Boolean = false,
+    val unreadInboxCount: Int = 0,
+    val pendingAttentionCount: Int = 0,
+    val isActiveProfile: Boolean = false,
+) {
+    val totalBadgeCount: Int
+        get() = unreadInboxCount + pendingAttentionCount
+}
+
+@Immutable
+data class BotRosterGroup(
+    val profile: AgentProfileEntity,
+    val recentSessions: List<SessionSummaryEntity>,
+    val totalSessionCount: Int,
+    val isRunning: Boolean = false,
+    val hasUnread: Boolean = false,
+    val unreadInboxCount: Int = 0,
+    val pendingAttentionCount: Int = 0,
+    val latestActivityMs: Long = 0L,
+    val isCollapsed: Boolean = false,
+) {
+    val remainingSessionCount: Int
+        get() = (totalSessionCount - recentSessions.size).coerceAtLeast(0)
+}
+
+@Immutable
+data class ChatsHubUiState(
+    val machineId: String = "",
+    val machineDisplayName: String = "Hermes host",
+    val activeProfileName: String = "default",
+    val activeAgentDisplayName: String = "Default",
+    val activeAgentShapeId: AgentShapeId = AgentShapeId.DEFAULT,
+    val appMode: AppExperienceMode = AppExperienceMode.CLASSIC,
+    val profiles: List<AgentProfileEntity> = emptyList(),
+    val teammates: List<TeammateChipState> = emptyList(),
+    val botGroups: List<BotRosterGroup> = emptyList(),
+    val hiddenBotCount: Int = 0,
+    val showHiddenBots: Boolean = false,
+    val showAttentionOnly: Boolean = false,
+    val focusedBotProfile: String? = null,
+    val focusedBotDisplayName: String? = null,
+    val openingTeammateProfile: String? = null,
+    val searchQuery: String = "",
+    val showCronSessions: Boolean = false,
+    val showBotSessions: Boolean = false,
+    val showOtherProfiles: Boolean = false,
+    val showArchivedSessions: Boolean = false,
+    val pinnedSessions: List<SessionSummaryEntity> = emptyList(),
+    val sessions: List<SessionSummaryEntity> = emptyList(),
+    val isLoading: Boolean = false,
+    val isLoadingOlder: Boolean = false,
+    val nextCursor: String? = null,
+    val isCreatingSession: Boolean = false,
+    val statusNotice: String? = null,
+    val attentionItems: List<AttentionSessionItem> = emptyList(),
+    val searchSnippetsByKey: Map<String, String> = emptyMap(),
+    val isSearchingRemote: Boolean = false,
+    val isSelectionMode: Boolean = false,
+    val selectedSessionKeys: Set<String> = emptySet(),
+    val isBulkOperating: Boolean = false,
+    val emptySessionsCount: Int = 0,
+    val pinnedTodayBoardId: String? = null,
+    val pinnedTodayBoardProfile: String? = null,
+    val pinnedTodayBoardTarget: GenUiGatewayTarget? = null,
+    val isTodaySheetOpen: Boolean = false,
+    val isTodayBoardRefreshing: Boolean = false,
+    val todayBoardRefreshedThisSession: Boolean = false,
+) {
+    /** `P5-D3`: the `Today` entry collapses while searching or multi-selecting. */
+    val showTodayEntry: Boolean
+        get() = pinnedTodayBoardId != null && !isSelectionMode && searchQuery.isBlank()
+
+    val hasMoreStoredSessions: Boolean
+        get() = !nextCursor.isNullOrBlank()
+}
+
+internal fun chatsSessionCompositeKey(profileName: String, sessionId: String): String =
+    "$profileName::$sessionId"
+
+@Immutable
+data class DraftImageAttachment(
+    val localId: String,
+    val displayName: String,
+    val mime: String,
+    val previewUriString: String? = null,
+    val isUploading: Boolean = false,
+    val remoteAttachment: CanonicalAttachment? = null,
+    val error: String? = null,
+    val isFileAttachment: Boolean = false,
+    val sizeBytes: Long? = null,
+    val fileRefText: String? = null,
+) {
+    override fun toString(): String =
+        "DraftImageAttachment(localId=$localId, displayName=$displayName, mime=$mime, " +
+            "previewUriString=[REDACTED], isUploading=$isUploading, remotePath=${remoteAttachment?.path}, " +
+            "isFileAttachment=$isFileAttachment, sizeBytes=$sizeBytes, hasFileRef=${!fileRefText.isNullOrBlank()})"
+}
+
+enum class ToolExecutionStatus {
+    GENERATING,
+    RUNNING,
+    COMPLETED,
+    FAILED,
+}
+
+internal fun isAgentPingToolName(name: String): Boolean {
+    val normalized = name.trim().lowercase()
+    return normalized == "agent.ping" || normalized == "agent_ping"
+}
+
+@Immutable
+data class AgentPingToolMeta(
+    val targetProfile: String,
+    val question: String = "",
+    val contextSummary: String? = null,
+    val readOnly: Boolean = true,
+    val callChain: List<String> = emptyList(),
+    val pingSessionId: String? = null,
+)
+
+@Immutable
+data class ToolCallItem(
+    val id: String,
+    val name: String,
+    val argSummary: String = "",
+    val status: ToolExecutionStatus = ToolExecutionStatus.RUNNING,
+    val durationSeconds: Double? = null,
+    val progressPercent: Int? = null,
+    val outputPreview: String? = null,
+    val pingMeta: AgentPingToolMeta? = null,
+) {
+    val isRunning: Boolean
+        get() = status == ToolExecutionStatus.GENERATING || status == ToolExecutionStatus.RUNNING
+
+    val isAgentPing: Boolean
+        get() = pingMeta != null || isAgentPingToolName(name)
+}
+
+@Immutable
+sealed interface AssistantTurnPart {
+    val partId: String
+
+    @Immutable
+    data class ProseSegment(
+        override val partId: String,
+        val segmentIndex: Int,
+        val rawText: String,
+        val isSealed: Boolean = false,
+    ) : AssistantTurnPart
+
+    @Immutable
+    data class ToolGroup(
+        override val partId: String,
+        val tools: List<ToolCallItem>,
+    ) : AssistantTurnPart {
+        val runningCount: Int
+            get() = tools.count { it.isRunning }
+
+        val completedCount: Int
+            get() = tools.size - runningCount
+
+        val hasFailed: Boolean
+            get() = tools.any { it.status == ToolExecutionStatus.FAILED }
+
+        val totalDurationSeconds: Double?
+            get() {
+                val durations = tools.mapNotNull { it.durationSeconds }
+                return if (durations.isEmpty()) null else durations.sum()
+            }
+
+        val activeToolName: String
+            get() = tools.lastOrNull { it.isRunning }?.name
+                ?: tools.lastOrNull()?.name.orEmpty()
+    }
+
+    @Immutable
+    data class PluginBoard(
+        override val partId: String,
+        val blockId: String,
+    ) : AssistantTurnPart
+}
+
+@Immutable
+sealed interface TimelineItem {
+    val itemKey: String
+
+    @Immutable
+    data class CompactionDivider(
+        override val itemKey: String,
+        val compactedMessages: Int? = null,
+    ) : TimelineItem
+
+    @Immutable
+    data class UserMessage(
+        override val itemKey: String,
+        val text: String,
+        val attachments: List<CanonicalAttachment> = emptyList(),
+        val rowId: Long? = null,
+        val isSteer: Boolean = false,
+        val submissionId: String? = null,
+    ) : TimelineItem
+
+    @Immutable
+    data class AssistantTurn(
+        override val itemKey: String,
+        val turnId: String,
+        val reasoning: String = "",
+        val isReasoningStreaming: Boolean = false,
+        val isTurnStreaming: Boolean = false,
+        val parts: List<AssistantTurnPart> = emptyList(),
+        val turnError: String? = null,
+        val memoryUpdateNote: String? = null,
+    ) : TimelineItem
+}
+
+@Immutable
+data class ContextUsageSummary(
+    val contextPercent: Int? = null,
+    val contextUsedTokens: Long? = null,
+    val contextMaxTokens: Long? = null,
+    val promptTokens: Long = 0L,
+    val completionTokens: Long = 0L,
+    val model: String = "",
+) {
+    val resolvedPercent: Int?
+        get() {
+            if (contextPercent != null) return contextPercent.coerceIn(0, 100)
+            val used = contextUsedTokens
+            val max = contextMaxTokens
+            if (used != null && max != null && max > 0L) {
+                return ((used * 100L) / max).toInt().coerceIn(0, 100)
+            }
+            return null
+        }
+
+    val badgeLabel: String?
+        get() {
+            val pct = resolvedPercent
+            val used = contextUsedTokens?.takeIf { it > 0L } ?: (promptTokens + completionTokens).takeIf { it > 0L }
+            return when {
+                used != null && pct != null -> "${formatCompactTokens(used)} · $pct%"
+                pct != null -> "$pct%"
+                used != null -> "${formatCompactTokens(used)} tok"
+                else -> null
+            }
+        }
+
+    companion object {
+        fun formatCompactTokens(tokens: Long): String = when {
+            tokens >= 1_000_000L -> String.format(java.util.Locale.US, "%.1fM", tokens / 1_000_000.0)
+            tokens >= 1_000L -> "${(tokens + 500L) / 1_000L}k"
+            else -> tokens.toString()
+        }
+    }
+}
+
+/**
+ * Deep link `OpenBrowserHandoff` hand-off (`P5-5B`): the Active Chat opens `LiveBrowserSheet` for the
+ * matching pending `browser.handoff` request once it appears, then consumes this marker.
+ */
+@Immutable
+data class BrowserHandoffAutoOpen(
+    val sessionId: String,
+    val requestId: String,
+    val browserSessionId: String,
+)
+
+@Immutable
+data class ChatThreadUiState(
+    val machineId: String = "",
+    val activeMachine: MachineEntity? = null,
+    val profileName: String = "default",
+    val activeSessionId: String? = null,
+    val storedSessionId: String? = null,
+    val sessionTitle: String = "",
+    val modelLabel: String = "",
+    val agentDisplayName: String = "Default",
+    val agentShapeId: AgentShapeId = AgentShapeId.DEFAULT,
+    val genUiTarget: GenUiGatewayTarget? = null,
+    val connectionStatus: ConnectionStatus = ConnectionStatus.Disconnected,
+    val isLoadingTranscript: Boolean = false,
+    val isLoadingOlderTranscript: Boolean = false,
+    val nextTranscriptCursor: String? = null,
+    val isRunning: Boolean = false,
+    val authorityEpoch: Long = 0L,
+    val executionGeneration: Long = 0L,
+    val queueHeld: Boolean? = null,
+    val pendingAdmissions: List<CanonicalPendingAdmission> = emptyList(),
+    val timeline: List<TimelineItem> = emptyList(),
+    val pendingOutbox: List<PendingSubmissionEntity> = emptyList(),
+    val draftText: String = "",
+    val draftAttachments: List<DraftImageAttachment> = emptyList(),
+    val usageSummary: ContextUsageSummary = ContextUsageSummary(),
+    val inlineServerRequests: List<PendingServerRequest> = emptyList(),
+    val browserHandoffAutoOpen: BrowserHandoffAutoOpen? = null,
+    val activeSecretRequest: PendingServerRequest? = null,
+    val statusCaption: String? = null,
+    val statusNotice: String? = null,
+    val statusNoticeIsError: Boolean = true,
+    val modelProviders: List<ModelOptionProvider> = emptyList(),
+    val activeProviderSlug: String = "",
+    val reasoningEffort: String = "",
+    val reasoningEffortWire: String = "",
+    val isLoadingModels: Boolean = false,
+    val isSwitchingModel: Boolean = false,
+    val isSwitchingReasoning: Boolean = false,
+    val pendingExpensiveModelConfirmation: PendingModelSwitchConfirmation? = null,
+    val slashSuggestions: List<SlashCompletionItem> = emptyList(),
+    val slashReplaceFrom: Int? = null,
+    val contextBreakdown: SessionContextBreakdownResult? = null,
+    val isLoadingContextBreakdown: Boolean = false,
+    val isCompactingContext: Boolean = false,
+    val rollbackState: RollbackListResult? = null,
+    val isLoadingCheckpoints: Boolean = false,
+    val isRestoringCheckpoint: Boolean = false,
+    val exportedMarkdownEvent: SessionExportResult? = null,
+    val isCanonicalTeammateThread: Boolean = false,
+    val routineDeliveries: List<InboxItem> = emptyList(),
+    val unreadRoutineCount: Int = 0,
+    val sessionCwd: String? = null,
+    val sessionWorkspace: String? = null,
+    val sessionProjectName: String? = null,
+    val availableProfiles: List<AgentProfileEntity> = emptyList(),
+) {
+    val sessionSettingsKey: String?
+        get() {
+            val sid = storedSessionId?.takeIf { it.isNotBlank() }
+                ?: activeSessionId?.takeIf { it.isNotBlank() }
+                ?: return null
+            val machine = machineId.takeIf { it.isNotBlank() } ?: return null
+            return "$machine::$profileName::$sid"
+        }
+
+    fun formatHeaderLocation(showWorkspaceLocation: Boolean): String? =
+        if (showWorkspaceLocation) {
+            val raw = sessionCwd?.takeIf { it.isNotBlank() }
+                ?: sessionWorkspace?.takeIf { it.isNotBlank() }
+                ?: return null
+            collapseHomePrefix(raw)
+        } else {
+            sessionProjectName?.takeIf { it.isNotBlank() }
+        }
+
+    val hasActiveSession: Boolean
+        get() = !activeSessionId.isNullOrBlank()
+
+    val canLoadOlderTranscript: Boolean
+        get() = !nextTranscriptCursor.isNullOrBlank()
+
+    val readyAttachments: List<CanonicalAttachment>
+        get() = draftAttachments.mapNotNull { it.remoteAttachment }
+
+    val hasReadyAttachments: Boolean
+        get() = draftAttachments.any {
+            !it.isUploading && (it.remoteAttachment != null || !it.fileRefText.isNullOrBlank())
+        }
+
+    val hasUploadingAttachment: Boolean
+        get() = draftAttachments.any { it.isUploading }
+
+    val modelShortLabel: String
+        get() = modelLabel.substringAfterLast('/').ifBlank { "default" }
+
+    val currentModelCapabilities: ModelCapabilities?
+        get() {
+            val normalizedModel = modelLabel.trim()
+            if (normalizedModel.isEmpty()) return null
+            val preferredProvider = modelProviders.firstOrNull {
+                activeProviderSlug.isNotBlank() && it.slug.equals(activeProviderSlug, ignoreCase = true)
+            }
+            val orderedProviders = if (preferredProvider != null) {
+                listOf(preferredProvider) + modelProviders.filterNot { it === preferredProvider }
+            } else {
+                modelProviders
+            }
+            val bareModel = normalizedModel.substringAfterLast('/')
+            for (provider in orderedProviders) {
+                provider.capabilities[normalizedModel]?.let { return it }
+                provider.capabilities[bareModel]?.let { return it }
+                provider.capabilities.entries.firstOrNull { (key, _) ->
+                    key.equals(normalizedModel, ignoreCase = true) ||
+                        key.equals(bareModel, ignoreCase = true) ||
+                        key.substringAfterLast('/').equals(bareModel, ignoreCase = true)
+                }?.let { return it.value }
+            }
+            return null
+        }
+
+    val availableReasoningEfforts: List<String>?
+        get() = ReasoningEffortLadder.availableLevelsFor(currentModelCapabilities)
+
+    val reasoningBadgeLabel: String?
+        get() {
+            val norm = ReasoningEffortLadder.normalizeForDisplay(reasoningEffort)
+            if (norm.isEmpty()) return null
+            return ReasoningEffortLadder.badgeLabel(norm, reasoningEffortWire)
+        }
+}
+
+@Immutable
+data class PendingModelSwitchConfirmation(
+    val modelId: String,
+    val providerSlug: String?,
+    val message: String,
+    val confirmToken: String? = null,
+)
+
+/**
+ * Classifies cached [SessionSummaryEntity] rows so the Chats hub defaults strictly to interactive
+ * user chats on the active profile while exposing explicit filter chips for cron runs and
+ * bot/messaging/automated sessions.
+ */
+object SessionCategoryClassifier {
+    private val BOT_AND_AUTOMATED_SOURCES: Set<String> = setOf(
+        "bot",
+        "bot_room",
+        "kanban",
+        "oneshot",
+        "subagent",
+        "tool",
+        "curator",
+        "a2a",
+        "telegram",
+        "discord",
+        "slack",
+        "teams",
+        "mattermost",
+        "matrix",
+        "signal",
+        "whatsapp",
+        "whatsapp_cloud",
+        "bluebubbles",
+        "photon",
+        "homeassistant",
+        "email",
+        "sms",
+        "irc",
+        "line",
+        "simplex",
+        "buzz",
+        "ntfy",
+        "raft",
+        "webhook",
+        "api_server",
+        "googlechat",
+        "google_chat",
+        "weixin",
+        "wecom",
+        "qqbot",
+        "yuanbao",
+        "dingtalk",
+        "feishu",
+    )
+
+    fun isCron(session: SessionSummaryEntity): Boolean =
+        isCron(source = session.source, sessionId = session.sessionId)
+
+    fun isCron(source: String?, sessionId: String): Boolean {
+        val normalizedSource = source?.trim()?.lowercase().orEmpty()
+        return normalizedSource == "cron" || sessionId.startsWith("cron_", ignoreCase = true)
+    }
+
+    fun isBot(session: SessionSummaryEntity): Boolean =
+        isBot(source = session.source, title = session.title)
+
+    fun isBot(source: String?, title: String): Boolean {
+        val normalizedSource = source?.trim()?.lowercase().orEmpty()
+        if (normalizedSource in BOT_AND_AUTOMATED_SOURCES) return true
+        val trimmedTitle = title.trim()
+        return trimmedTitle.equals("Bot Chat", ignoreCase = true) ||
+            trimmedTitle.startsWith("Bot Chat (", ignoreCase = true) ||
+            trimmedTitle.startsWith("Group:", ignoreCase = true)
+    }
+}
+
+private val HOME_PREFIX_REGEX = Regex("""^/(?:var/home|home|Users)/[^/]+(/.*)?$""")
+
+private fun collapseHomePrefix(path: String): String {
+    val trimmed = path.trim()
+    val match = HOME_PREFIX_REGEX.matchEntire(trimmed) ?: return trimmed
+    val suffix = match.groupValues[1]
+    return if (suffix.isEmpty()) "~" else "~$suffix"
+}

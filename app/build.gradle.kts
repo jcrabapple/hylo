@@ -23,15 +23,15 @@ plugins {
 }
 
 android {
-    namespace = "us.snakepit.hylo"
+    namespace = "app.pixelmark.hylo"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "us.snakepit.hylo"
+        applicationId = "app.pixelmark.hylo"
         minSdk = 29
         targetSdk = 36
-        versionCode = 12
-        versionName = "1.8.0"
+        versionCode = 13
+        versionName = "1.8.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

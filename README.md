@@ -10,7 +10,7 @@
 [![Compose M3E](https://img.shields.io/badge/Compose%20M3E-1.5.0-6750A4?logo=jetpackcompose&logoColor=white)](gradle/libs.versions.toml)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.3.20-7F52FF?logo=kotlin&logoColor=white)](gradle/libs.versions.toml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/Release-v1.8.0-purple)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/Release-v1.8.1-purple)](CHANGELOG.md)
 [![Privacy Policy](https://img.shields.io/badge/Privacy-PRIVACY.md-blue)](PRIVACY.md)
 
 </div>
@@ -19,7 +19,7 @@
 
 ## Overview
 
-Hylo (`us.snakepit.hylo`) is a native Jetpack Compose Android companion and full operational control plane for the canonical **Hermes Gateway Webapp** (`hermes webapp` / `hermes gateway`). It pairs Material 3 Expressive motion, HCT per-agent theming, and Android 16 system integration with hardware-backed credential security and offline-resilient session delivery.
+Hylo (`app.pixelmark.hylo`) is a native Jetpack Compose Android companion and full operational control plane for the canonical **Hermes Gateway Webapp** (`hermes webapp` / `hermes gateway`). It pairs Material 3 Expressive motion, HCT per-agent theming, and Android 16 system integration with hardware-backed credential security and offline-resilient session delivery.
 
 ---
 

@@ -1,6 +1,6 @@
-# Hylo Play Store Submission Guide (`v1.8.0` / `versionCode 12`)
+# Hylo Play Store Submission Guide (`v1.8.1` / `versionCode 13`)
 
-*Package ID:* `us.snakepit.hylo`  
+*Package ID:* `app.pixelmark.hylo`  
 *Target SDK:* Android 16 (API 36), Min SDK: Android 10 (API 29)  
 *Artifacts:* `app/build/outputs/bundle/release/app-release.aab` (upload to Play Console)  
 *Assets in this folder:*
@@ -46,7 +46,7 @@
   Privacy & Security First
   Hylo includes zero third-party analytics, ads, or trackers. Tokens are encrypted at rest in the Android Keystore, cloud backups of local data are disabled, and HTTPS/WSS is enforced by default (with explicit opt-in required for private LAN or Tailscale hosts).
   ```
-- **What's New (`v1.8.0` Release Notes):**
+- **What's New (`v1.8.1` Release Notes):**
   ```text
   • Redesigned active chat around a minimalist bot-first header, hairline composer context meter, and wider editorial reading column.
   • Upgraded Markdown typography with proportional heading scales, calmer code/link highlights, per-card line-wrap toggle, and TSV table copy.

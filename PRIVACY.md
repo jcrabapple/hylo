@@ -1,7 +1,7 @@
 # Privacy Policy for Hylo
 
 *Effective Date: 2026-12-18*  
-*Application ID: `us.snakepit.hylo`*
+*Application ID: `app.pixelmark.hylo`*
 
 Hylo is an open-source native Android client for self-hosted and cloud **Hermes Agent** gateways. Your conversations, credentials, and host configurations belong strictly to you.
 
