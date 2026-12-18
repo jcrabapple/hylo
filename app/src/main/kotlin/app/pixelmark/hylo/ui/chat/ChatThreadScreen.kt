@@ -1079,7 +1079,7 @@ fun ChatThreadScreen(
                         },
                     )
 
-                    if (uiState.pendingAdmissions.isNotEmpty() || uiState.queueHeld == true) {
+                    if (uiState.queueHeld == true || (uiState.isRunning && uiState.pendingAdmissions.isNotEmpty())) {
                         QueuedAdmissionsStrip(
                             pendingAdmissions = uiState.pendingAdmissions,
                             queueHeld = uiState.queueHeld == true,
@@ -4164,33 +4164,33 @@ private fun FloatingComposerDock(
                                 expanded = splitMenuExpanded,
                                 onDismissRequest = { splitMenuExpanded = false },
                             ) {
-                                HyloSegmentedMenuItem(
-                                    text = "Queue prompt",
-                                    icon = Icons.Rounded.Queue,
-                                    enabled = hasDraftContent && !uiState.hasUploadingAttachment,
-                                    modifier = Modifier.testTag(ChatTestTags.CHAT_MENU_QUEUE),
-                                    onClick = {
-                                        splitMenuExpanded = false
-                                        syncDraftBeforeDispatch()
-                                        maybeDismissKeyboard()
-                                        onSendPrompt(true)
-                                    },
-                                )
-
-                                HyloSegmentedMenuItem(
-                                    text = "Steer mid-turn",
-                                    icon = Icons.Rounded.Bolt,
-                                    enabled = uiState.isRunning && currentDraftText.isNotBlank(),
-                                    modifier = Modifier.testTag(ChatTestTags.CHAT_MENU_STEER),
-                                    onClick = {
-                                        splitMenuExpanded = false
-                                        syncDraftBeforeDispatch()
-                                        maybeDismissKeyboard()
-                                        onSteerTurn()
-                                    },
-                                )
-
                                 if (uiState.isRunning) {
+                                    HyloSegmentedMenuItem(
+                                        text = "Queue prompt",
+                                        icon = Icons.Rounded.Queue,
+                                        enabled = hasDraftContent && !uiState.hasUploadingAttachment,
+                                        modifier = Modifier.testTag(ChatTestTags.CHAT_MENU_QUEUE),
+                                        onClick = {
+                                            splitMenuExpanded = false
+                                            syncDraftBeforeDispatch()
+                                            maybeDismissKeyboard()
+                                            onSendPrompt(true)
+                                        },
+                                    )
+
+                                    HyloSegmentedMenuItem(
+                                        text = "Steer mid-turn",
+                                        icon = Icons.Rounded.Bolt,
+                                        enabled = currentDraftText.isNotBlank(),
+                                        modifier = Modifier.testTag(ChatTestTags.CHAT_MENU_STEER),
+                                        onClick = {
+                                            splitMenuExpanded = false
+                                            syncDraftBeforeDispatch()
+                                            maybeDismissKeyboard()
+                                            onSteerTurn()
+                                        },
+                                    )
+
                                     HyloSegmentedMenuItem(
                                         text = "Stop turn",
                                         icon = Icons.Rounded.Stop,

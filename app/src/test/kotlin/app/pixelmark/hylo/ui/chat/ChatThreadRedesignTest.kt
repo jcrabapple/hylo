@@ -602,6 +602,71 @@ class ChatThreadRedesignTest {
 
     @Test
     @Config(sdk = [34], qualifiers = "w412dp-h900dp")
+    fun composer_idleHidesQueueAndSteerOptionsAndQueuedStripWithoutHeldQueue() {
+        val boardRepo = GenUiBoardRepository(restClient = restClient, scope = boardScope)
+        val livingRegistry = GenUiLivingBoardRegistry()
+
+        composeTestRule.setContent {
+            HyloExpressiveTheme(darkTheme = true) {
+                ChatThreadScreen(
+                    uiState = ChatThreadUiState(
+                        machineId = "m1",
+                        profileName = "default",
+                        activeSessionId = "sess-idle-no-queue",
+                        agentDisplayName = "Default",
+                        isRunning = false,
+                        queueHeld = false,
+                        pendingAdmissions = listOf(
+                            CanonicalPendingAdmission(
+                                admissionId = "adm-stale",
+                                status = "queued",
+                                text = "Stale queued prompt",
+                                controls = listOf("steer", "replace"),
+                            ),
+                        ),
+                        draftText = "Hello",
+                    ),
+                    genUiRepository = boardRepo,
+                    genUiLivingRegistry = livingRegistry,
+                    isExpandedWidth = false,
+                    showBackButton = true,
+                    onNavigateBack = {},
+                    onDraftChanged = {},
+                    onSendPrompt = { _, _ -> },
+                    onRetryOutbox = {},
+                    onStopTurn = {},
+                    onSteerTurn = {},
+                    onUndoLastTurn = {},
+                    onLoadOlderTranscript = {},
+                    onSteerQueuedAdmission = {},
+                    onReplaceQueuedAdmission = { _, _ -> },
+                    onResumeHeldQueue = {},
+                    onAttachPhotos = {},
+                    onRemoveAttachment = {},
+                    onRenameSession = {},
+                    onArchiveSession = {},
+                    onDeleteSession = {},
+                    onOpenAgentSwitcher = {},
+                    onRespondApproval = { _, _ -> },
+                    onRespondClarify = { _, _ -> },
+                    onRespondSecret = { _, _ -> },
+                    onRejectSecret = {},
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_QUEUED_STRIP).assertDoesNotExist()
+        composeTestRule
+            .onNodeWithTag(ChatTestTags.CHAT_SPLIT_SEND_BUTTON)
+            .performTouchInput { longClick() }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_MENU_QUEUE).assertDoesNotExist()
+        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_MENU_STEER).assertDoesNotExist()
+        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_MENU_STOP).assertDoesNotExist()
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w412dp-h900dp")
     fun structuredUserPrompt_rendersSectionsKeyValuesAndRoutes() {
         val boardRepo = GenUiBoardRepository(restClient = restClient, scope = boardScope)
         val livingRegistry = GenUiLivingBoardRegistry()

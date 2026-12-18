@@ -825,4 +825,117 @@ class ChatThreadViewModelTest {
             vm.uiState.value.isRunning && vm.uiState.value.pendingAdmissions.isEmpty()
         }
     }
+
+    @Test
+    fun messageStartBeforeQueuedSubmitResponse_forImageOnlyPrompt_doesNotQueueOrStick() {
+        connectAndAwait()
+        val heldSubmit = AtomicReference<Pair<WebSocket, String>?>(null)
+        rpcHandlerRef.set { ws, frame ->
+            val id = frame["id"]?.jsonPrimitive?.content ?: return@set false
+            val method = frame["method"]?.jsonPrimitive?.content ?: return@set false
+            if (method == GatewayMethods.PROMPT_SUBMIT) {
+                heldSubmit.set(ws to id)
+                true
+            } else {
+                false
+            }
+        }
+
+        vm.openCreatedSession("m-vm", "default", snapshot("sess-img-race", running = false))
+        awaitCondition("session open") { vm.uiState.value.activeSessionId == "sess-img-race" }
+
+        vm.sendPrompt(
+            textOverride = "",
+            queued = false,
+            attachmentsOverride = listOf(
+                CanonicalAttachment(path = "/tmp/cat.jpg", mime = "image/jpeg"),
+            ),
+        )
+        awaitCondition("prompt.submit held") { heldSubmit.get() != null }
+
+        val ws = trackedSockets.last()
+        ws.send(
+            """{"jsonrpc":"2.0","method":"event","params":{"type":"message.start","seq":2,"session_id":"sess-img-race","payload":{"turn_id":"turn-img-1"}}}""",
+        )
+        awaitCondition("message.start marked session running with image user message") {
+            vm.uiState.value.isRunning &&
+                vm.uiState.value.timeline.any { it is TimelineItem.UserMessage && it.attachments.isNotEmpty() }
+        }
+
+        val (submitWs, rpcId) = heldSubmit.get()!!
+        submitWs.send(
+            """{"jsonrpc":"2.0","id":"$rpcId","result":{"admission_id":"adm-img-1","status":"queued","authority_epoch":1,"execution_generation":1,"user_row_id":12}}""",
+        )
+        awaitCondition("outbox drained without misclassifying active turn as queued") {
+            vm.uiState.value.pendingOutbox.isEmpty() &&
+                vm.uiState.value.timeline.filterIsInstance<TimelineItem.UserMessage>()
+                    .singleOrNull()?.rowId == 12L
+        }
+        assertTrue(vm.uiState.value.pendingAdmissions.isEmpty())
+
+        ws.send(
+            """{"jsonrpc":"2.0","method":"event","params":{"type":"message.complete","seq":3,"session_id":"sess-img-race","payload":{"turn_id":"turn-img-1","text":"Cute cat!"}}}""",
+        )
+        awaitCondition("turn settled cleanly with empty pendingAdmissions") {
+            !vm.uiState.value.isRunning && vm.uiState.value.pendingAdmissions.isEmpty()
+        }
+    }
+
+    @Test
+    fun sessionInfo_queueHeldClearsOptimisticRunningAndMessageStartWithoutAdmissionIdClearsOptimistic() {
+        connectAndAwait()
+        rpcHandlerRef.set { ws, frame ->
+            val id = frame["id"]?.jsonPrimitive?.content ?: return@set false
+            val method = frame["method"]?.jsonPrimitive?.content ?: return@set false
+            if (method == GatewayMethods.PROMPT_SUBMIT) {
+                ws.send(
+                    """{"jsonrpc":"2.0","id":"$id","result":{"admission_id":"adm-opt-1","status":"queued","authority_epoch":1,"execution_generation":1,"user_row_id":21}}""",
+                )
+                true
+            } else {
+                false
+            }
+        }
+
+        vm.openCreatedSession("m-vm", "default", snapshot("sess-opt-clear", running = false))
+        awaitCondition("session open") { vm.uiState.value.activeSessionId == "sess-opt-clear" }
+
+        vm.sendPrompt(textOverride = "First prompt", queued = false)
+        awaitCondition("optimistically running after idle queued submit") {
+            vm.uiState.value.isRunning && vm.uiState.value.pendingAdmissions.isEmpty()
+        }
+
+        val ws = trackedSockets.last()
+        ws.send(
+            """{"jsonrpc":"2.0","method":"event","params":{"type":"session.info","seq":2,"session_id":"sess-opt-clear","payload":{"running":false,"queue_held":true,"pending":[{"admission_id":"adm-opt-1","status":"queued","sequence":1,"text":"First prompt"}]}}}""",
+        )
+        awaitCondition("queue_held stops pinning isRunning true") {
+            !vm.uiState.value.isRunning && vm.uiState.value.queueHeld == true
+        }
+
+        // Start a second turn without admission_id, then verify session.info(running=false) isn't pinned true.
+        ws.send(
+            """{"jsonrpc":"2.0","method":"event","params":{"type":"session.info","seq":3,"session_id":"sess-opt-clear","payload":{"running":false,"queue_held":false,"pending":[]}}}""",
+        )
+        awaitCondition("queue resumed idle") {
+            vm.uiState.value.queueHeld == false && !vm.uiState.value.isRunning
+        }
+
+        vm.sendPrompt(textOverride = "Second prompt", queued = false)
+        awaitCondition("optimistically running again") {
+            vm.uiState.value.isRunning && vm.uiState.value.pendingOutbox.isEmpty()
+        }
+        ws.send(
+            """{"jsonrpc":"2.0","method":"event","params":{"type":"message.start","seq":4,"session_id":"sess-opt-clear","payload":{"turn_id":"t-opt-2"}}}""",
+        )
+        awaitCondition("turn 2 streaming") {
+            vm.uiState.value.timeline.any { it is TimelineItem.AssistantTurn && it.isTurnStreaming }
+        }
+        ws.send(
+            """{"jsonrpc":"2.0","method":"event","params":{"type":"session.info","seq":5,"session_id":"sess-opt-clear","payload":{"running":false,"queue_held":false,"pending":[{"admission_id":"adm-opt-1","status":"queued","sequence":2,"text":"Second prompt"}]}}}""",
+        )
+        awaitCondition("stale optimistic id cleared on message.start so server running=false wins") {
+            !vm.uiState.value.isRunning && vm.uiState.value.pendingAdmissions.isEmpty()
+        }
+    }
 }

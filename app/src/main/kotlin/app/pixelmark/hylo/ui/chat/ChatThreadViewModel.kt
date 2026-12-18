@@ -2145,11 +2145,16 @@ class ChatThreadViewModel internal constructor(
                 if (!matchesTarget) {
                     return@update state
                 }
-                val isQueuedOutcome = entity.queued || (
-                    result.status == "queued" && (
-                        state.isRunning ||
-                            state.queueHeld == true ||
-                            state.pendingAdmissions.isNotEmpty()
+                val alreadyOnTimeline = state.timeline.any {
+                    it is TimelineItem.UserMessage && it.submissionId == entity.submissionId
+                }
+                val isQueuedOutcome = !alreadyOnTimeline && (
+                    entity.queued || (
+                        result.status == "queued" && (
+                            state.isRunning ||
+                                state.queueHeld == true ||
+                                state.pendingAdmissions.isNotEmpty()
+                            )
                         )
                     )
                 val effectiveAdmissionId = if (isQueuedOutcome) {
@@ -2157,7 +2162,7 @@ class ChatThreadViewModel internal constructor(
                 } else {
                     null
                 }
-                val admittedNormalId = if (!isQueuedOutcome) {
+                val admittedNormalId = if (!isQueuedOutcome && !alreadyOnTimeline) {
                     result.admissionId?.takeIf { it.isNotBlank() }
                 } else {
                     null
@@ -2204,8 +2209,13 @@ class ChatThreadViewModel internal constructor(
                     state.timeline
                 }
 
+                val nextRunning = when {
+                    state.isRunning -> true
+                    isQueuedOutcome -> false
+                    else -> true
+                }
                 state.copy(
-                    isRunning = true,
+                    isRunning = nextRunning,
                     authorityEpoch = result.authorityEpoch ?: state.authorityEpoch,
                     executionGeneration = result.executionGeneration ?: state.executionGeneration,
                     pendingAdmissions = nextAdmissions,
@@ -2714,6 +2724,13 @@ class ChatThreadViewModel internal constructor(
                 val cleanedAdmissions = when {
                     fallbackQueued != null -> state.pendingAdmissions.drop(1)
                     promotedAdmission == null &&
+                        matchingInFlight == null &&
+                        event.payload.displayText.isNullOrBlank() &&
+                        state.pendingAdmissions.firstOrNull()?.text?.isBlank() == true &&
+                        tailMessage?.attachments?.isNotEmpty() == true -> {
+                        state.pendingAdmissions.drop(1)
+                    }
+                    promotedAdmission == null &&
                         !event.payload.displayText.isNullOrBlank() &&
                         state.pendingAdmissions.isNotEmpty() -> {
                         val displayTrimmed = event.payload.displayText!!.trim()
@@ -2748,7 +2765,7 @@ class ChatThreadViewModel internal constructor(
                     val envAdm = envelope.admissionId
                     when {
                         !envAdm.isNullOrBlank() -> ids - envAdm
-                        matchingInFlight != null || promotedAdmission != null -> emptySet()
+                        matchingInFlight != null || promotedAdmission != null || ids.size <= 1 -> emptySet()
                         else -> ids
                     }
                 }
@@ -2992,9 +3009,11 @@ class ChatThreadViewModel internal constructor(
                     isRunning = false,
                     usageSummary = updatedUsage,
                     statusCaption = null,
-                    pendingAdmissions = baseState.pendingAdmissions.filter {
-                        it.status == "queued" && it.steering != true
-                    },
+                    pendingAdmissions = filterDisplayableQueuedAdmissions(
+                        rawPending = baseState.pendingAdmissions,
+                        isSessionRunning = false,
+                        queueHeld = baseState.queueHeld,
+                    ),
                     optimisticTurnAdmissionIds = emptySet(),
                     timeline = nextTimeline,
                 )
@@ -3227,7 +3246,9 @@ class ChatThreadViewModel internal constructor(
                         )
                     }.getOrNull()
                 }
-                val nextOptimisticIds = if (decodedPending != null) {
+                val nextOptimisticIds = if (nextQueueHeld == true) {
+                    emptySet()
+                } else if (decodedPending != null) {
                     val stillBootingQueuedIds = decodedPending
                         .asSequence()
                         .filter { it.status == "queued" }
@@ -3237,7 +3258,9 @@ class ChatThreadViewModel internal constructor(
                 } else {
                     state.optimisticTurnAdmissionIds
                 }
-                val hasBootingOptimistic = nextOptimisticIds.isNotEmpty() && decodedPending != null &&
+                val hasBootingOptimistic = nextQueueHeld != true &&
+                    nextOptimisticIds.isNotEmpty() &&
+                    decodedPending != null &&
                     decodedPending.any { it.status == "queued" && it.admissionId in nextOptimisticIds }
                 val nextRunning = when {
                     serverRunning == true -> true
