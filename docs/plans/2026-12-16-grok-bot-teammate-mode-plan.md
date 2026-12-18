@@ -1,8 +1,8 @@
 # Hylo Teammate Mode (Grok-Bot Parity on Hermes Agent) — Implementation Plan
 
 *Created: 2026-12-16*  
-*Updated: 2026-12-17 (Updated after `v1.6.0` release and post-release One UI widget polish `c2bd196` / `cb4c39b`)*
-*Status: Phases 1, 2, 3A, 4, 5 + Bot-First Mode, Chat Settings & Nous Portal Shipped (`v1.3.0`-`v1.6.0`); Phase 3B, Wave 6 Voice & Optional Phase 5B Push Bridge Deferred*
+*Updated: 2026-12-17 (Updated with Phase 3B Show-Once Browser Workflow Capture `"Teach Routine"`)*
+*Status: Phases 1, 2, 3A, 3B, 4, 5 + Bot-First Mode, Chat Settings & Nous Portal Implemented; Wave 6 Voice & Optional Phase 5B Push Bridge Deferred*
 *Target Repos: `~/projects/Hylo` (`us.snakepit.hylo`, `github.com/jcrabapple/hylo`, Android Kotlin/Compose, 7 modules, Room v5) + Hermes Gateway Webapp (`hermes webapp` / `hermes gateway`)*
 
 ---
@@ -52,12 +52,10 @@
 - **One UI / API 31+ Widget Corners (`c2bd196`):** Added `drawable-v31/widget_m3e_surface.xml` using `@android:dimen/system_app_widget_background_radius`, removed the clipped outer stroke, and enabled `clipToOutline="true"` (`tools:targetApi="s"`) on all 4 widget roots.
 - **Teammates 4x2 Grid Balance (`cb4c39b`):** Weighted both 2x2 teammate rows to fill vertical height cleanly (`minHeight="48dp"` preserved) and changed default placement height to 4x2 (`targetCellHeight="2"`).
 
+- **Phase 3B — Show-Once Browser Workflow Capture ("Teach Routine"):**
+  - `browser_record_v1` semantic DOM/AX capture (`BrowserStreamClient` + `BrowserRecordRedactor`), `LiveBrowserSheet` Record / Pause / Stop & Draft Skill controls, **Teach Routine** launcher in **Routines**, and `FLAG_SECURE` `DraftSkillReviewSheet` with fail-closed secret scrubbing (`{{vault:...}}`, `{{ask_user:...}}`) and explicit Save Skill / Save & Schedule Routine flows.
+
 ### Remaining Work
-- **Immediate (`v1.6.1` polish, optional small cleanup):**
-  - Push `c2bd196` and `cb4c39b` after confirming widget rendering on Galaxy S26 (and optionally cut `v1.6.1`).
-  - Minor non-blocking `P5-REVIEW-R2` tidy-up: clear `cachedLivingBriefJson` immediately in `PinnedBoardsManager.unpinFromToday()` (or re-cache fallback teammate brief right away) instead of waiting for the next background worker sync.
-- **Phase 3B (Deferred / Experimental) — Show-Once Browser Workflow Capture ("Teach Routine"):**
-  - `browser_record_v1` semantic DOM/AX recorder with fail-closed password/OTP/PII scrubbing, `Record` controls in `LiveBrowserSheet`, and Draft `SKILL.md` review sheet.
 - **Chat Settings Deferred Voice Controls (Wave 6 — Voice & Audio Stack):**
   - **Collapsed Voice Button** (`Voice message` / `Live voice`) and **Dictation** (`On this phone` / `Hermes`) once Hylo adds composer mic capture (`RECORD_AUDIO`), on-device STT, and Hermes `/api/audio/*` Live Voice streaming.
 - **Phase 5B Background Push Wake Bridge (Optional Future):**
@@ -438,7 +436,7 @@ export JAVA_HOME="$HOME/.jdks/ms-21.0.9" ANDROID_HOME="$HOME/Android/Sdk"
 
 ---
 
-### Phase 3B (Deferred / Experimental): Show-Once Browser Workflow Capture ("Teach Routine") [REMAINING]
+### Phase 3B: Show-Once Browser Workflow Capture ("Teach Routine") [DONE — `v1.7.0`]
 *(Deliberately sequenced last: depends on Phase 2's Live Browser stream, Phase 3A's triggers, and Phase 4's guardrails, and carries the highest DOM-brittleness and PII-leak risk.)*
 
 **Objective:** Let Jason demonstrate a browser workflow once inside `LiveBrowserSheet` and review a synthesized `SKILL.md` + routine draft before saving.
@@ -479,10 +477,10 @@ export JAVA_HOME="$HOME/.jdks/ms-21.0.9" ANDROID_HOME="$HOME/Android/Sdk"
 | **App Mode & Chat UX** | Bot/Classic modes + Chat Settings & per-chat display + Host polish | **None** | Room v5, `BotModeChatsContent`, `ChatSettingsSubScreen`, `ChatDisplaySettingsSheet`, Host/Shell polish | Low-Medium | **Companion** | **Done (`v1.4.0`)** |
 | **Phase 4** | Deterministic `approval_rules.yaml` + Guardrails UI + `agent.ping` | Medium (4-tier evaluator, `/compile`, `agent.ping` tool) | `ApprovalCard` rule preview, `Agents > Guardrails`, ping tool pill | Medium | **4th** | **Done (`v1.5.0`)** |
 | **Phase 5** | Pinned Living Boards + Multi-Profile Android 16 Presence + Widgets | Minimal (optional pinned-board sync + profile tag on events) | `HyloLiveUpdateManager` attribution & `BROWSER_HANDOFF`, `GenUiBoardHost` pinning, `RemoteViews` 48dp widgets, WorkManager sync + keep-alive service | Low-Medium | **5th** | **Done (`v1.6.0`)** |
-| **Phase 3B** | Show-Once Browser Recorder ("Teach Routine") | High (CDP DOM/AX observer, PII scrubber, `SKILL.md` synthesizer) | Record controls in `LiveBrowserSheet`, Draft Skill review sheet | High | **6th** | **Remaining (Deferred)** |
+| **Phase 3B** | Show-Once Browser Recorder ("Teach Routine") | High (CDP DOM/AX observer, PII scrubber, `SKILL.md` synthesizer) | Record controls in `LiveBrowserSheet`, `TeachRoutineLauncherSheet`, `DraftSkillReviewSheet`, client-side fail-closed `BrowserRecordRedactor`, `hylo-browser` plugin fallback | High | **6th** | **Done (`v1.7.0`)** |
 | **Chat Voice Settings** | Collapsed Voice Button & Dictation modes | `/api/audio/*` Live Voice + server STT | Composer mic (`RECORD_AUDIO`), local STT, Wave 6 audio integration | Medium | **Wave 6** | **Remaining (Deferred)** |
 | **Phase 5B Push Bridge** | Self-hosted UnifiedPush / `ntfy` wake bridge | Push wake relay | UnifiedPush receiver waking background sync without FGS | Low-Medium | **Optional** | **Remaining (Optional)** |
 | **Nous Portal Sign-In** | Direct Nous Portal OAuth for Hermes Cloud agents & subscription models | Nous Portal OAuth + `/api/cloud/*` agent discovery & subscription model routing | Onboarding & Manage Hosts **Sign in with Nous Portal** (device code + Keystore), cloud agent auto-discovery, Nous subscription model & quota UI | Medium | **Parallel** | **Done (`v1.5.0`)** |
 
-### Delivery Checkpoint (`v1.6.0` + post-release widget polish)
-Phases **1**, **2**, and **3A** landed in **`v1.3.0`**, followed in **`v1.4.0`** by **Bot Mode / Classic Mode**, **Chat Settings & Per-Chat Display Controls**, active-agent indicators, and Host control-plane polish. In **`v1.5.0`** Hylo shipped **Phase 4** (`approval_rules_v1`, `ApprovalRulesSheet`, `agent.ping`), **Nous Portal Login & Hermes Cloud Agents**, **Specific Routine vs. Live-Chat Notification Controls**, **Bot Mode Header & Guide**, and security hardening. In **`v1.6.0`** (`19f5e13`) Hylo shipped **Phase 5** (5A pinned-board scopes/prefs/signed intents, 5B Pinned Living Boards UI + deep-link routing, 5C `BROWSER_HANDOFF` Live Updates + Tier 5A WorkManager sync/opt-in keep-alive + 48dp M3E Teammates/Living Brief Home Widgets, plus `P5-FIX` `dcac37e` verified by `P5-REVIEW-R2` APPROVED and `P5-CRITIQUE-R2` HOLDS `0/0/0`, 367/367 tests across 7 modules). Post-release widget corner & Teammates 4x2 grid fixes (`c2bd196`, `cb4c39b`) sit on local `main` ready for `v1.6.1`. Remaining work is optional `v1.6.1` polish (`unpinFromToday()` immediate brief cache clear), deferred **Phase 3B** (show-once browser workflow capture), **Wave 6 Voice/Dictation**, optional **Phase 5B** UnifiedPush/`ntfy` wake bridge, and optional Hermes Gateway companion extensions.
+### Delivery Checkpoint (`v1.7.0`)
+Phases **1**, **2**, and **3A** landed in **`v1.3.0`**, followed in **`v1.4.0`** by **Bot Mode / Classic Mode**, **Chat Settings & Per-Chat Display Controls**, active-agent indicators, and Host control-plane polish. In **`v1.5.0`** Hylo shipped **Phase 4** (`approval_rules_v1`, `ApprovalRulesSheet`, `agent.ping`), **Nous Portal Login & Hermes Cloud Agents**, **Specific Routine vs. Live-Chat Notification Controls**, **Bot Mode Header & Guide**, and security hardening. In **`v1.6.0`** Hylo shipped **Phase 5** (Pinned Living Boards, Android 16 Presence, Tier 5A Sync/Keep-Alive, and 48dp M3E Home Widgets). **`v1.7.0`** adds Home Widget polish, stock Hermes v1.0.6 `session.list` legacy fallback (`#1` + polish/tests), **Phase 3B** (`browser_record_v1` Show-Once Browser Workflow Capture / "Teach Routine", `BrowserRecordRedactor`, `DraftSkillReviewSheet`), and transparent **`hylo-browser`** Hermes plugin fallback support + specification (`docs/specs/hylo-browser-plugin-spec.md`). Remaining roadmap tracks are deferred **Wave 6 Voice/Dictation**, optional **Phase 5B** UnifiedPush/`ntfy` wake bridge, and companion backend endpoints.

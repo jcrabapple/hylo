@@ -44,15 +44,21 @@ import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DesktopWindows
+import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.KeyboardHide
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -93,8 +99,11 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -123,6 +132,7 @@ import us.snakepit.hylo.core.network.BrowserCoordinateMapper
 import us.snakepit.hylo.core.network.BrowserStreamClientFactory
 import us.snakepit.hylo.core.network.BrowserStreamConnectionState
 import us.snakepit.hylo.core.network.BrowserStreamState
+import us.snakepit.hylo.core.protocol.BrowserRecordedStep
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -145,6 +155,9 @@ fun LiveBrowserSheet(
     initialInteractive: Boolean = true,
     expiresAtEpochSeconds: Long? = null,
     streamClientFactory: BrowserStreamClientFactory? = null,
+    profileName: String? = null,
+    initialRecording: Boolean = false,
+    onStopAndDraftSkill: ((recordingId: String, origin: String, steps: List<BrowserRecordedStep>) -> Unit)? = null,
     onHandBackToBot: (() -> Unit)? = null,
     onCancelHandoff: (() -> Unit)? = null,
     onDismiss: () -> Unit,
@@ -164,11 +177,13 @@ fun LiveBrowserSheet(
             ?: remember { androidx.compose.runtime.mutableStateOf(BrowserStreamState(interactive = initialInteractive)) }
         )
 
-    LaunchedEffect(streamClient, machine.machineId, browserSessionId, initialInteractive) {
+    LaunchedEffect(streamClient, machine.machineId, browserSessionId, initialInteractive, initialRecording, profileName) {
         streamClient?.connect(
             machine = machine,
             browserSessionId = browserSessionId,
             interactive = initialInteractive,
+            startRecording = initialRecording,
+            profile = profileName,
         )
     }
 
@@ -473,6 +488,51 @@ fun LiveBrowserSheet(
                                         )
                                     }
                                 }
+                                if (onStopAndDraftSkill != null && streamState.recordingSupported) {
+                                    val isRec = streamState.isRecording
+                                    FilledTonalButton(
+                                        onClick = {
+                                            haptics(HyloHapticEvent.TICK)
+                                            if (isRec) {
+                                                val capturedId = streamState.recordingId?.takeIf { it.isNotBlank() }
+                                                    ?: browserSessionId
+                                                val capturedSteps = streamState.recordedSteps
+                                                streamClient?.setRecording(enabled = false, paused = false)
+                                                onStopAndDraftSkill(capturedId, displayUrl, capturedSteps)
+                                            } else {
+                                                streamClient?.setRecording(enabled = true, paused = false)
+                                            }
+                                        },
+                                        colors = if (isRec) {
+                                            ButtonDefaults.filledTonalButtonColors(
+                                                containerColor = colorScheme.errorContainer,
+                                                contentColor = colorScheme.onErrorContainer,
+                                            )
+                                        } else {
+                                            ButtonDefaults.filledTonalButtonColors()
+                                        },
+                                        shape = HyloShapeTokens.Full,
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                            .semantics {
+                                                role = Role.Switch
+                                                stateDescription = if (isRec) "Recording active" else "Recording off"
+                                            }
+                                            .testTag(ChatTestTags.LIVE_BROWSER_RECORD_TOGGLE),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.FiberManualRecord,
+                                            contentDescription = null,
+                                            tint = if (isRec) colorScheme.error else colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = if (isRec) "Recording" else "Record",
+                                            style = MaterialTheme.typography.labelMediumEmphasized,
+                                        )
+                                    }
+                                }
                                 FilledTonalButton(
                                     onClick = {
                                         haptics(HyloHapticEvent.TICK)
@@ -525,6 +585,172 @@ fun LiveBrowserSheet(
                             style = MaterialTheme.typography.bodySmall,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+
+                if (onStopAndDraftSkill != null && !streamState.recordingSupported) {
+                    Surface(
+                        color = colorScheme.secondaryContainer,
+                        contentColor = colorScheme.onSecondaryContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "This Hermes Gateway host does not expose browser_record_v1 step recording or the hylo-browser plugin.",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        )
+                    }
+                } else if (streamState.isRecording) {
+                    val capturedCount = maxOf(streamState.recordedSteps.size, streamState.recordingStepCount)
+                    val redactedCount = maxOf(
+                        streamState.recordingRedactedCount,
+                        streamState.recordedSteps.count { it.redacted },
+                    )
+                    Surface(
+                        color = colorScheme.errorContainer,
+                        contentColor = colorScheme.onErrorContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics { liveRegion = LiveRegionMode.Polite }
+                            .testTag(ChatTestTags.LIVE_BROWSER_RECORDING_BANNER),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (streamState.isRecordingPaused) {
+                                        Icons.Rounded.Pause
+                                    } else {
+                                        Icons.Rounded.FiberManualRecord
+                                    },
+                                    contentDescription = null,
+                                    tint = colorScheme.error,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = if (streamState.isRecordingPaused) {
+                                        "Recording paused · $capturedCount steps"
+                                    } else {
+                                        "Recording workflow · $capturedCount steps"
+                                    },
+                                    style = MaterialTheme.typography.labelLargeEmphasized,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (redactedCount > 0) {
+                                    Surface(
+                                        shape = HyloShapeTokens.ExtraSmall,
+                                        color = colorScheme.surface.copy(alpha = 0.72f),
+                                        contentColor = colorScheme.onSurface,
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Shield,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(13.dp),
+                                                tint = colorScheme.primary,
+                                            )
+                                            Text(
+                                                text = "$redactedCount scrubbed",
+                                                style = MaterialTheme.typography.labelSmall,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        haptics(HyloHapticEvent.TICK)
+                                        streamClient?.setRecording(
+                                            enabled = true,
+                                            paused = !streamState.isRecordingPaused,
+                                        )
+                                    },
+                                    shape = HyloShapeTokens.Full,
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                        .testTag(ChatTestTags.LIVE_BROWSER_RECORD_PAUSE_BUTTON),
+                                ) {
+                                    Icon(
+                                        imageVector = if (streamState.isRecordingPaused) {
+                                            Icons.Rounded.PlayArrow
+                                        } else {
+                                            Icons.Rounded.Pause
+                                        },
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = if (streamState.isRecordingPaused) "Resume" else "Pause",
+                                        style = MaterialTheme.typography.labelMediumEmphasized,
+                                    )
+                                }
+                                Button(
+                                    onClick = {
+                                        haptics(HyloHapticEvent.TAP)
+                                        val capturedId = streamState.recordingId?.takeIf { it.isNotBlank() }
+                                            ?: browserSessionId
+                                        val capturedSteps = streamState.recordedSteps
+                                        streamClient?.setRecording(enabled = false, paused = false)
+                                        onStopAndDraftSkill?.invoke(capturedId, displayUrl, capturedSteps)
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = colorScheme.error,
+                                        contentColor = colorScheme.onError,
+                                    ),
+                                    shape = HyloShapeTokens.Full,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                        .testTag(ChatTestTags.LIVE_BROWSER_STOP_AND_DRAFT_BUTTON),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Stop,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "Stop & Draft Skill",
+                                        style = MaterialTheme.typography.labelMediumEmphasized,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                val recordingError = streamState.recordingError
+                if (!recordingError.isNullOrBlank()) {
+                    Surface(
+                        color = colorScheme.errorContainer,
+                        contentColor = colorScheme.onErrorContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = recordingError,
+                            style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
                         )
                     }

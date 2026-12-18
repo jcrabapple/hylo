@@ -1,6 +1,7 @@
 package us.snakepit.hylo.core.network
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,11 +21,16 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
 import us.snakepit.hylo.core.database.entity.MachineEntity
+import us.snakepit.hylo.core.protocol.BrowserRecordRedactor
+import us.snakepit.hylo.core.protocol.BrowserRecordedStep
 import us.snakepit.hylo.core.protocol.BrowserStreamAck
 import us.snakepit.hylo.core.protocol.BrowserStreamKey
 import us.snakepit.hylo.core.protocol.BrowserStreamMetaEvent
 import us.snakepit.hylo.core.protocol.BrowserStreamMode
 import us.snakepit.hylo.core.protocol.BrowserStreamNav
+import us.snakepit.hylo.core.protocol.BrowserStreamRecordCommand
+import us.snakepit.hylo.core.protocol.BrowserStreamRecordStateEvent
+import us.snakepit.hylo.core.protocol.BrowserStreamRecordStepEvent
 import us.snakepit.hylo.core.protocol.BrowserStreamScroll
 import us.snakepit.hylo.core.protocol.BrowserStreamTap
 import us.snakepit.hylo.core.protocol.BrowserStreamText
@@ -63,6 +69,14 @@ data class BrowserStreamState(
     val latestFrame: BrowserStreamFrame? = null,
     val interactive: Boolean = false,
     val errorMessage: String? = null,
+    val recordingSupported: Boolean = true,
+    val recordingId: String? = null,
+    val isRecording: Boolean = false,
+    val isRecordingPaused: Boolean = false,
+    val recordedSteps: List<BrowserRecordedStep> = emptyList(),
+    val recordingStepCount: Int = 0,
+    val recordingRedactedCount: Int = 0,
+    val recordingError: String? = null,
 )
 
 class BrowserStreamClientFactory(
@@ -111,11 +125,20 @@ class BrowserStreamClient(
 
     private val socketRef = AtomicReference<WebSocket?>(null)
     private val isClosed = AtomicBoolean(false)
+    private val activeHandshake = AtomicReference<CompletableDeferred<HandshakeOutcome>?>(null)
+
+    private sealed interface HandshakeOutcome {
+        data object Opened : HandshakeOutcome
+        data object FallbackToPlugin : HandshakeOutcome
+        data object FailedOrClosed : HandshakeOutcome
+    }
 
     suspend fun connect(
         machine: MachineEntity,
         browserSessionId: String,
         interactive: Boolean,
+        startRecording: Boolean = false,
+        profile: String? = null,
     ) {
         val trimmedSession = browserSessionId.trim()
         if (trimmedSession.isEmpty()) {
@@ -141,10 +164,13 @@ class BrowserStreamClient(
         }
 
         isClosed.set(false)
+        activeHandshake.getAndSet(null)?.complete(HandshakeOutcome.FailedOrClosed)
         closeActiveSocketQuietly()
+        val effectiveInteractive = interactive || startRecording
         _state.value = BrowserStreamState(
             connectionState = BrowserStreamConnectionState.Connecting,
-            interactive = interactive,
+            interactive = effectiveInteractive,
+            isRecording = startRecording,
         )
 
         try {
@@ -154,28 +180,37 @@ class BrowserStreamClient(
                     allowPrivateCleartext = machine.allowPrivateCleartext,
                 )
             }
-            val ticket = restClient.mintWsTicket(
-                machineId = machine.machineId,
-                baseUrl = validEndpoint.normalizedBaseUrl,
-                allowPrivateCleartext = machine.allowPrivateCleartext,
-            )
-            if (isClosed.get()) return
-
             val customHeaders = withContext(ioDispatcher) {
                 credentialVault?.getCredentials(machine.machineId)?.customHeaders.orEmpty()
             }
             val encodedId = URLEncoder.encode(trimmedSession, "UTF-8").replace("+", "%20")
-            val wsUrl = validEndpoint.toWebSocketUrl("/api/browser/stream/$encodedId")
-            val request = Request.Builder()
-                .url(wsUrl)
-                .withCleartextPolicy(allowPrivateCleartext = machine.allowPrivateCleartext)
-                .applyCustomHeaders(customHeaders, allowAuthorization = false)
-                .header("Sec-WebSocket-Protocol", buildSubprotocolHeaderValue(ticket.ticket))
-                .build()
-
-            val socket = wsHttpClient.newWebSocket(request, createListener(interactive))
-            if (!socketRef.compareAndSet(null, socket)) {
-                socket.close(NORMAL_CLOSE_CODE, "superseded")
+            val primaryPath = "/api/browser/stream/$encodedId"
+            val outcome = dialStreamPath(
+                machine = machine,
+                validEndpoint = validEndpoint,
+                customHeaders = customHeaders,
+                streamPath = primaryPath,
+                effectiveInteractive = effectiveInteractive,
+                startRecording = startRecording,
+                allowPluginFallback = true,
+            )
+            if (outcome == HandshakeOutcome.FallbackToPlugin && !isClosed.get()) {
+                val cleanProfile = profile?.trim()?.takeIf { it.isNotEmpty() && !it.equals("all", ignoreCase = true) }
+                val pluginPath = if (cleanProfile != null) {
+                    val encodedProfile = URLEncoder.encode(cleanProfile, "UTF-8").replace("+", "%20")
+                    "/api/plugins/$HYLO_BROWSER_PLUGIN_NAME/stream/$encodedId?target_profile=$encodedProfile"
+                } else {
+                    "/api/plugins/$HYLO_BROWSER_PLUGIN_NAME/stream/$encodedId"
+                }
+                dialStreamPath(
+                    machine = machine,
+                    validEndpoint = validEndpoint,
+                    customHeaders = customHeaders,
+                    streamPath = pluginPath,
+                    effectiveInteractive = effectiveInteractive,
+                    startRecording = startRecording,
+                    allowPluginFallback = false,
+                )
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -190,9 +225,110 @@ class BrowserStreamClient(
         }
     }
 
+    private suspend fun dialStreamPath(
+        machine: MachineEntity,
+        validEndpoint: us.snakepit.hylo.core.security.EndpointValidationResult.Valid,
+        customHeaders: Map<String, String>,
+        streamPath: String,
+        effectiveInteractive: Boolean,
+        startRecording: Boolean,
+        allowPluginFallback: Boolean,
+    ): HandshakeOutcome {
+        if (isClosed.get()) return HandshakeOutcome.FailedOrClosed
+        val ticket = restClient.mintWsTicket(
+            machineId = machine.machineId,
+            baseUrl = validEndpoint.normalizedBaseUrl,
+            allowPrivateCleartext = machine.allowPrivateCleartext,
+        )
+        if (isClosed.get()) return HandshakeOutcome.FailedOrClosed
+
+        val wsUrl = validEndpoint.toWebSocketUrl(streamPath)
+        val handshake = CompletableDeferred<HandshakeOutcome>()
+        activeHandshake.getAndSet(handshake)?.complete(HandshakeOutcome.FailedOrClosed)
+
+        val request = Request.Builder()
+            .url(wsUrl)
+            .withCleartextPolicy(allowPrivateCleartext = machine.allowPrivateCleartext)
+            .applyCustomHeaders(customHeaders, allowAuthorization = false)
+            .header("Sec-WebSocket-Protocol", buildSubprotocolHeaderValue(ticket.ticket))
+            .build()
+
+        val socket = wsHttpClient.newWebSocket(
+            request,
+            createListener(
+                initialInteractive = effectiveInteractive,
+                startRecording = startRecording,
+                handshake = handshake,
+                allowPluginFallback = allowPluginFallback,
+            ),
+        )
+        if (isClosed.get()) {
+            socket.close(NORMAL_CLOSE_CODE, "closed")
+            activeHandshake.compareAndSet(handshake, null)
+            handshake.complete(HandshakeOutcome.FailedOrClosed)
+            return HandshakeOutcome.FailedOrClosed
+        }
+        socketRef.getAndSet(socket)?.takeIf { it !== socket }?.close(NORMAL_CLOSE_CODE, "superseded")
+
+        val outcome = try {
+            handshake.await()
+        } catch (cancelled: CancellationException) {
+            socketRef.compareAndSet(socket, null)
+            runCatching { socket.close(NORMAL_CLOSE_CODE, "cancelled") }
+            throw cancelled
+        } finally {
+            activeHandshake.compareAndSet(handshake, null)
+        }
+        if (outcome != HandshakeOutcome.Opened) {
+            socketRef.compareAndSet(socket, null)
+            runCatching { socket.cancel() }
+        }
+        return outcome
+    }
+
     fun setInteractive(interactive: Boolean): Boolean {
         _state.update { it.copy(interactive = interactive) }
         return sendPayload(BrowserStreamMode.serializer(), BrowserStreamMode(interactive = interactive))
+    }
+
+    fun setRecording(
+        enabled: Boolean,
+        paused: Boolean = false,
+    ): Boolean {
+        val current = _state.value
+        if (enabled && !current.interactive) {
+            setInteractive(true)
+        }
+        val effectivePaused = enabled && paused
+        _state.update {
+            it.copy(
+                isRecording = enabled,
+                isRecordingPaused = effectivePaused,
+                recordingError = if (enabled) null else it.recordingError,
+            )
+        }
+        return sendPayload(
+            BrowserStreamRecordCommand.serializer(),
+            BrowserStreamRecordCommand(
+                enabled = enabled,
+                paused = effectivePaused,
+                recordingId = current.recordingId,
+            ),
+        )
+    }
+
+    fun clearRecording() {
+        _state.update {
+            it.copy(
+                recordingId = null,
+                isRecording = false,
+                isRecordingPaused = false,
+                recordedSteps = emptyList(),
+                recordingStepCount = 0,
+                recordingRedactedCount = 0,
+                recordingError = null,
+            )
+        }
     }
 
     fun sendTap(
@@ -247,6 +383,7 @@ class BrowserStreamClient(
 
     fun close() {
         isClosed.set(true)
+        activeHandshake.getAndSet(null)?.complete(HandshakeOutcome.FailedOrClosed)
         closeActiveSocketQuietly()
         val prevFrame = _state.value.latestFrame
         prevFrame?.imageBytes?.fill(0)
@@ -274,12 +411,19 @@ class BrowserStreamClient(
         return ws.send(encoded)
     }
 
-    private fun createListener(initialInteractive: Boolean): WebSocketListener = object : WebSocketListener() {
+    private fun createListener(
+        initialInteractive: Boolean,
+        startRecording: Boolean,
+        handshake: CompletableDeferred<HandshakeOutcome>,
+        allowPluginFallback: Boolean,
+    ): WebSocketListener = object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
             if (isClosed.get()) {
+                handshake.complete(HandshakeOutcome.FailedOrClosed)
                 webSocket.close(NORMAL_CLOSE_CODE, "closed")
                 return
             }
+            handshake.complete(HandshakeOutcome.Opened)
             _state.update {
                 it.copy(
                     connectionState = BrowserStreamConnectionState.Connected,
@@ -291,6 +435,13 @@ class BrowserStreamClient(
                 BrowserStreamMode(interactive = initialInteractive),
             )
             webSocket.send(modeFrame)
+            if (startRecording) {
+                val recordFrame = json.encodeToString(
+                    BrowserStreamRecordCommand.serializer(),
+                    BrowserStreamRecordCommand(enabled = true, paused = false),
+                )
+                webSocket.send(recordFrame)
+            }
         }
 
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
@@ -324,10 +475,65 @@ class BrowserStreamClient(
                     val meta = runCatching {
                         json.decodeFromJsonElement(BrowserStreamMetaEvent.serializer(), obj)
                     }.getOrNull() ?: return
-                    _state.update {
-                        it.copy(
+                    _state.update { current ->
+                        val nextSupported = meta.recordSupported ?: current.recordingSupported
+                        val nextRecording = if (!nextSupported) false else (meta.recordingActive || current.isRecording)
+                        current.copy(
                             meta = meta,
-                            errorMessage = meta.error ?: it.errorMessage,
+                            errorMessage = meta.error ?: current.errorMessage,
+                            recordingSupported = nextSupported,
+                            recordingId = meta.recordingId?.takeIf { id -> id.isNotBlank() } ?: current.recordingId,
+                            isRecording = nextRecording,
+                            isRecordingPaused = if (meta.recordingActive) meta.recordingPaused else current.isRecordingPaused,
+                            recordingStepCount = maxOf(current.recordingStepCount, meta.recordingStepCount ?: 0),
+                        )
+                    }
+                }
+                "record_state" -> {
+                    val evt = runCatching {
+                        json.decodeFromJsonElement(BrowserStreamRecordStateEvent.serializer(), obj)
+                    }.getOrNull() ?: return
+                    _state.update { current ->
+                        val nextStepsCount = maxOf(evt.stepCount, current.recordedSteps.size)
+                        val nextRedacted = maxOf(evt.redactedCount, current.recordedSteps.count { it.redacted })
+                        current.copy(
+                            recordingSupported = evt.supported,
+                            recordingId = evt.recordingId.takeIf { it.isNotBlank() } ?: current.recordingId,
+                            isRecording = evt.enabled && evt.supported,
+                            isRecordingPaused = evt.paused && evt.enabled,
+                            recordingStepCount = nextStepsCount,
+                            recordingRedactedCount = nextRedacted,
+                            recordingError = evt.error,
+                        )
+                    }
+                }
+                "record_step" -> {
+                    val evt = runCatching {
+                        json.decodeFromJsonElement(BrowserStreamRecordStepEvent.serializer(), obj)
+                    }.getOrNull() ?: return
+                    _state.update { current ->
+                        val scrubbed = BrowserRecordRedactor.scrubStep(
+                            step = evt.step,
+                            fallbackOrigin = current.meta?.url.orEmpty(),
+                        )
+                        val existingIdx = if (scrubbed.stepIndex > 0) {
+                            current.recordedSteps.indexOfFirst { it.stepIndex == scrubbed.stepIndex }
+                        } else {
+                            -1
+                        }
+                        val nextSteps = if (existingIdx >= 0) {
+                            current.recordedSteps.toMutableList().apply { set(existingIdx, scrubbed) }
+                        } else {
+                            (current.recordedSteps + scrubbed).takeLast(MAX_RECORDED_STEPS)
+                        }
+                        current.copy(
+                            recordingId = evt.recordingId.takeIf { it.isNotBlank() } ?: current.recordingId,
+                            recordedSteps = nextSteps,
+                            recordingStepCount = maxOf(current.recordingStepCount, nextSteps.size),
+                            recordingRedactedCount = maxOf(
+                                current.recordingRedactedCount,
+                                nextSteps.count { it.redacted },
+                            ),
                         )
                     }
                 }
@@ -346,6 +552,7 @@ class BrowserStreamClient(
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
             socketRef.compareAndSet(webSocket, null)
+            handshake.complete(HandshakeOutcome.FailedOrClosed)
             if (!isClosed.get()) {
                 _state.update {
                     it.copy(connectionState = BrowserStreamConnectionState.Closed(code, reason))
@@ -355,6 +562,16 @@ class BrowserStreamClient(
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
             socketRef.compareAndSet(webSocket, null)
+            val statusCode = response?.code
+            if (!handshake.isCompleted &&
+                allowPluginFallback &&
+                !isClosed.get() &&
+                statusCode in PLUGIN_FALLBACK_STATUS_CODES
+            ) {
+                handshake.complete(HandshakeOutcome.FallbackToPlugin)
+                return
+            }
+            handshake.complete(HandshakeOutcome.FailedOrClosed)
             if (!isClosed.get()) {
                 val msg = t.message ?: response?.message ?: "Browser stream disconnected"
                 _state.update {
@@ -370,5 +587,7 @@ class BrowserStreamClient(
     companion object {
         private const val FRAME_TYPE_IMAGE: Byte = 0x01
         private const val NORMAL_CLOSE_CODE: Int = 1000
+        private const val MAX_RECORDED_STEPS: Int = 200
+        private val PLUGIN_FALLBACK_STATUS_CODES = setOf(404, 405, 501)
     }
 }

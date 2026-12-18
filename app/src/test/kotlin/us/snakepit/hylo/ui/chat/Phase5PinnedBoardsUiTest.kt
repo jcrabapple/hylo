@@ -383,6 +383,9 @@ class Phase5PinnedBoardsUiTest {
             }
         }
         composeTestRule.waitForIdle()
+        awaitUi {
+            repository.stateHolderFor(target, blockId).loadState.value is GenUiBoardLoadState.Ready
+        }
 
         composeTestRule.onNodeWithTag(PinnedBoardTestTags.LIVING_BOARD_BODY).assertDoesNotExist()
         // Chevron is purely decorative inside LIVING_BOARD_HEADER (single TalkBack focus stop).

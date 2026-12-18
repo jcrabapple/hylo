@@ -1557,6 +1557,7 @@ private fun BrowsersSubPane(
             initialReason = null,
             initialInteractive = interactive,
             streamClientFactory = viewModel.browserStreamClientFactory,
+            profileName = descriptor.profile.takeIf { it.isNotBlank() },
             onDismiss = { activeStreamTarget = null },
         )
     }

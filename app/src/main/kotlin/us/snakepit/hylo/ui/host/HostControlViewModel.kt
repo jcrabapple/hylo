@@ -987,7 +987,7 @@ class HostControlViewModel private constructor(
                     it.copy(
                         isLoading = false,
                         browserSessions = emptyList(),
-                        browsersUnavailableReason = "Live browser control requires a Hermes Gateway host with browser_stream_v1 enabled.",
+                        browsersUnavailableReason = "Live browser control requires a Hermes Gateway host with browser_stream_v1 or the hylo-browser plugin enabled.",
                         errorMessage = null,
                     )
                 }

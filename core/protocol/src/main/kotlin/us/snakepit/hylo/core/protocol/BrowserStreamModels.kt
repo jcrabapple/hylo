@@ -33,6 +33,11 @@ data class BrowserStreamMetaEvent(
     @SerialName("can_go_forward") val canGoForward: Boolean = false,
     @SerialName("focused_input_type") val focusedInputType: String = "none",
     @SerialName("controlled_by_other") val controlledByOther: Boolean = false,
+    @SerialName("record_supported") val recordSupported: Boolean? = null,
+    @SerialName("recording_id") val recordingId: String? = null,
+    @SerialName("recording_active") val recordingActive: Boolean = false,
+    @SerialName("recording_paused") val recordingPaused: Boolean = false,
+    @SerialName("recording_step_count") val recordingStepCount: Int? = null,
     val error: String? = null,
 )
 

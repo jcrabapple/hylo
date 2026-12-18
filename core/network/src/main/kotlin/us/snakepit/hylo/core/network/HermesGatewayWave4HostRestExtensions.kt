@@ -7,6 +7,10 @@ import kotlinx.serialization.json.JsonObject
 import us.snakepit.hylo.core.database.entity.MachineEntity
 import us.snakepit.hylo.core.protocol.AnalyticsUsageResponse
 import us.snakepit.hylo.core.protocol.BackgroundActionStartResponse
+import us.snakepit.hylo.core.protocol.BrowserRecordingSynthesizeRequest
+import us.snakepit.hylo.core.protocol.BrowserRecordingSynthesizeResponse
+import us.snakepit.hylo.core.protocol.BrowserSessionCreateRequest
+import us.snakepit.hylo.core.protocol.BrowserSessionDescriptor
 import us.snakepit.hylo.core.protocol.BrowserSessionsResponse
 import us.snakepit.hylo.core.protocol.ConfigIssuesResponse
 import us.snakepit.hylo.core.protocol.ConfigSchemaResponse
@@ -904,34 +908,184 @@ suspend fun HermesGatewayRestClient.selectHermesUpdateChannel(
     serializer = HermesUpdateCheckResponse.serializer(),
 )
 
-// ── Teammate Mode Phase 2: Browser Sessions (`/api/browser/sessions/*`) ──────────────────────────
+// ── Teammate Mode Phase 2: Browser Sessions (`/api/browser/sessions/*`, plugin fallback) ──────────
+
+internal const val HYLO_BROWSER_PLUGIN_NAME = "hylo-browser"
+private val BROWSER_PLUGIN_FALLBACK_STATUS_CODES = setOf(404, 405, 501)
+
+private suspend fun <T> executeBrowserRouteWithPluginFallback(
+    primary: suspend () -> T,
+    fallback: suspend () -> T,
+): T = try {
+    primary()
+} catch (netEx: GatewayNetworkException) {
+    val httpErr = netEx.error as? GatewayNetworkError.HttpStatus
+    if (httpErr != null && httpErr.statusCode in BROWSER_PLUGIN_FALLBACK_STATUS_CODES) {
+        fallback()
+    } else {
+        throw netEx
+    }
+}
 
 suspend fun HermesGatewayRestClient.listBrowserSessions(
     machine: MachineEntity,
     profile: String = "all",
-): BrowserSessionsResponse = executeAuthenticatedJson(
-    machineId = machine.machineId,
-    baseUrl = machine.baseUrl,
-    allowPrivateCleartext = machine.allowPrivateCleartext,
-    path = buildApiPath(listOf("api", "browser", "sessions"), listOf("profile" to profile)),
-    method = "GET",
-    bodyFactory = { null },
-    serializer = BrowserSessionsResponse.serializer(),
-)
+): BrowserSessionsResponse {
+    val cleanProfile = profile.trim().takeIf { it.isNotEmpty() }
+    return executeBrowserRouteWithPluginFallback(
+        primary = {
+            executeAuthenticatedJson(
+                machineId = machine.machineId,
+                baseUrl = machine.baseUrl,
+                allowPrivateCleartext = machine.allowPrivateCleartext,
+                path = buildApiPath(listOf("api", "browser", "sessions"), listOf("profile" to profile)),
+                method = "GET",
+                bodyFactory = { null },
+                serializer = BrowserSessionsResponse.serializer(),
+            )
+        },
+        fallback = {
+            executeAuthenticatedJson(
+                machineId = machine.machineId,
+                baseUrl = machine.baseUrl,
+                allowPrivateCleartext = machine.allowPrivateCleartext,
+                path = buildApiPath(
+                    listOf("api", "plugins", HYLO_BROWSER_PLUGIN_NAME, "sessions"),
+                    listOf("target_profile" to cleanProfile),
+                ),
+                method = "GET",
+                bodyFactory = { null },
+                serializer = BrowserSessionsResponse.serializer(),
+            )
+        },
+    )
+}
 
 suspend fun HermesGatewayRestClient.closeBrowserSession(
     machine: MachineEntity,
     sessionId: String,
     profile: String? = null,
-): GatewayOkResponse = executeAuthenticatedJson(
-    machineId = machine.machineId,
-    baseUrl = machine.baseUrl,
-    allowPrivateCleartext = machine.allowPrivateCleartext,
-    path = buildApiPath(
-        listOf("api", "browser", "sessions", sessionId, "close"),
-        listOf("profile" to profile),
-    ),
-    method = "POST",
-    bodyFactory = { emptyRequestBody() },
-    serializer = GatewayOkResponse.serializer(),
-)
+): GatewayOkResponse {
+    val cleanProfile = profile?.trim()?.takeIf { it.isNotEmpty() }
+    return executeBrowserRouteWithPluginFallback(
+        primary = {
+            executeAuthenticatedJson(
+                machineId = machine.machineId,
+                baseUrl = machine.baseUrl,
+                allowPrivateCleartext = machine.allowPrivateCleartext,
+                path = buildApiPath(
+                    listOf("api", "browser", "sessions", sessionId, "close"),
+                    listOf("profile" to profile),
+                ),
+                method = "POST",
+                bodyFactory = { emptyRequestBody() },
+                serializer = GatewayOkResponse.serializer(),
+            )
+        },
+        fallback = {
+            executeAuthenticatedJson(
+                machineId = machine.machineId,
+                baseUrl = machine.baseUrl,
+                allowPrivateCleartext = machine.allowPrivateCleartext,
+                path = buildApiPath(
+                    listOf("api", "plugins", HYLO_BROWSER_PLUGIN_NAME, "sessions", sessionId, "close"),
+                    listOf("target_profile" to cleanProfile),
+                ),
+                method = "POST",
+                bodyFactory = { emptyRequestBody() },
+                serializer = GatewayOkResponse.serializer(),
+            )
+        },
+    )
+}
+
+// ── Phase 3B: Show-Once Browser Recording & Workflow Synthesis (`browser_record_v1`) ────────────
+
+private val SAFE_BROWSER_RECORD_ID_REGEX = Regex("^[A-Za-z0-9._-]{1,128}$")
+
+suspend fun HermesGatewayRestClient.createBrowserSession(
+    machine: MachineEntity,
+    profile: String? = null,
+    url: String? = null,
+    goal: String? = null,
+): BrowserSessionDescriptor {
+    val cleanProfile = profile?.trim()?.takeIf { it.isNotEmpty() }
+    val requestBody = BrowserSessionCreateRequest(
+        profile = cleanProfile,
+        url = url?.trim()?.takeIf { it.isNotEmpty() },
+        goal = goal?.trim()?.takeIf { it.isNotEmpty() },
+    )
+    return executeBrowserRouteWithPluginFallback(
+        primary = {
+            executeAuthenticatedJson(
+                machineId = machine.machineId,
+                baseUrl = machine.baseUrl,
+                allowPrivateCleartext = machine.allowPrivateCleartext,
+                path = buildApiPath(listOf("api", "browser", "sessions"), listOf("profile" to profile)),
+                method = "POST",
+                bodyFactory = { encodeJsonBody(BrowserSessionCreateRequest.serializer(), requestBody) },
+                serializer = BrowserSessionDescriptor.serializer(),
+            )
+        },
+        fallback = {
+            executeAuthenticatedJson(
+                machineId = machine.machineId,
+                baseUrl = machine.baseUrl,
+                allowPrivateCleartext = machine.allowPrivateCleartext,
+                path = buildApiPath(listOf("api", "plugins", HYLO_BROWSER_PLUGIN_NAME, "sessions")),
+                method = "POST",
+                bodyFactory = { encodeJsonBody(BrowserSessionCreateRequest.serializer(), requestBody) },
+                serializer = BrowserSessionDescriptor.serializer(),
+            )
+        },
+    )
+}
+
+suspend fun HermesGatewayRestClient.synthesizeBrowserRecording(
+    machine: MachineEntity,
+    recordingId: String,
+    request: BrowserRecordingSynthesizeRequest,
+    profile: String? = null,
+): BrowserRecordingSynthesizeResponse {
+    val cleanId = recordingId.trim()
+    if (!SAFE_BROWSER_RECORD_ID_REGEX.matches(cleanId) || cleanId == "." || cleanId == "..") {
+        throw GatewayNetworkException(
+            GatewayNetworkError.HttpStatus(400, "Invalid browser recording id."),
+        )
+    }
+    val cleanProfile = profile?.trim()?.takeIf { it.isNotEmpty() }
+    val effectiveRequest = if (request.profile.isNullOrBlank() && cleanProfile != null) {
+        request.copy(profile = cleanProfile)
+    } else {
+        request
+    }
+    return executeBrowserRouteWithPluginFallback(
+        primary = {
+            executeAuthenticatedJson(
+                machineId = machine.machineId,
+                baseUrl = machine.baseUrl,
+                allowPrivateCleartext = machine.allowPrivateCleartext,
+                path = buildApiPath(
+                    listOf("api", "browser", "recordings", cleanId, "synthesize"),
+                    listOf("profile" to profile),
+                ),
+                method = "POST",
+                bodyFactory = { encodeJsonBody(BrowserRecordingSynthesizeRequest.serializer(), effectiveRequest) },
+                serializer = BrowserRecordingSynthesizeResponse.serializer(),
+            )
+        },
+        fallback = {
+            executeAuthenticatedJson(
+                machineId = machine.machineId,
+                baseUrl = machine.baseUrl,
+                allowPrivateCleartext = machine.allowPrivateCleartext,
+                path = buildApiPath(
+                    listOf("api", "plugins", HYLO_BROWSER_PLUGIN_NAME, "recordings", cleanId, "synthesize"),
+                ),
+                method = "POST",
+                bodyFactory = { encodeJsonBody(BrowserRecordingSynthesizeRequest.serializer(), effectiveRequest) },
+                serializer = BrowserRecordingSynthesizeResponse.serializer(),
+            )
+        },
+    )
+}

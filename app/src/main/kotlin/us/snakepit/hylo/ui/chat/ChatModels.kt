@@ -185,6 +185,10 @@ object ChatTestTags {
     const val LIVE_BROWSER_HAND_BACK_CONFIRM_BUTTON = "live_browser_hand_back_confirm_button"
     const val LIVE_BROWSER_CANCEL_BUTTON = "live_browser_cancel_button"
     const val LIVE_BROWSER_FIT_TOGGLE = "live_browser_fit_toggle"
+    const val LIVE_BROWSER_RECORD_TOGGLE = "live_browser_record_toggle"
+    const val LIVE_BROWSER_RECORDING_BANNER = "live_browser_recording_banner"
+    const val LIVE_BROWSER_RECORD_PAUSE_BUTTON = "live_browser_record_pause_button"
+    const val LIVE_BROWSER_STOP_AND_DRAFT_BUTTON = "live_browser_stop_and_draft_button"
 }
 
 @Immutable

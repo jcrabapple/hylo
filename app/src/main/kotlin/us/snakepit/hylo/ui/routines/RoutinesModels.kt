@@ -4,6 +4,8 @@ import us.snakepit.hylo.core.database.entity.AgentProfileEntity
 import us.snakepit.hylo.core.database.entity.MachineEntity
 import us.snakepit.hylo.core.database.prefs.RoutineAlertOverride
 import us.snakepit.hylo.core.database.prefs.RoutineNotificationMode
+import us.snakepit.hylo.core.protocol.BrowserRecordedStep
+import us.snakepit.hylo.core.protocol.BrowserSessionDescriptor
 import us.snakepit.hylo.core.protocol.CronBlueprintEntry
 import us.snakepit.hylo.core.protocol.CronDeliveryTarget
 import us.snakepit.hylo.core.protocol.CronJobItem
@@ -30,6 +32,21 @@ enum class RoutineListFilter(val label: String) {
     SCHEDULED("Scheduled"),
     EVENTS("Events"),
 }
+
+data class DraftSkillReviewState(
+    val recordingId: String,
+    val origin: String,
+    val profileName: String,
+    val skillName: String,
+    val skillCategory: String,
+    val skillMarkdown: String,
+    val suggestedRoutineName: String,
+    val suggestedSchedule: String,
+    val suggestedPrompt: String,
+    val steps: List<BrowserRecordedStep> = emptyList(),
+    val placeholders: List<String> = emptyList(),
+    val warnings: List<String> = emptyList(),
+)
 
 data class RoutinesUiState(
     val machine: MachineEntity? = null,
@@ -61,6 +78,15 @@ data class RoutinesUiState(
     val routineNotificationMode: RoutineNotificationMode = RoutineNotificationMode.SELECTED_ONLY,
     val routineApprovalsNotificationsEnabled: Boolean = true,
     val routineAlertOverrides: Map<String, RoutineAlertOverride> = emptyMap(),
+    // Show-Once Browser Workflow Capture ("Teach Routine", Phase 3B)
+    val teachBrowserSessions: List<BrowserSessionDescriptor> = emptyList(),
+    val isLoadingTeachSessions: Boolean = false,
+    val teachRoutineUnavailableReason: String? = null,
+    val activeTeachBrowserSession: BrowserSessionDescriptor? = null,
+    val teachGoalHint: String = "",
+    val teachTargetProfile: String = "default",
+    val isSynthesizingDraftSkill: Boolean = false,
+    val activeDraftSkill: DraftSkillReviewState? = null,
     // Automation Blueprints
     val blueprints: List<CronBlueprintEntry> = emptyList(),
     val blueprintCategoryFilter: String? = null,
@@ -211,4 +237,21 @@ object RoutinesTestTags {
     const val KANBAN_TASK_SUBMIT = "routines_kanban_task_submit"
     const val KANBAN_COMMENT_INPUT = "routines_kanban_comment_input"
     const val KANBAN_COMMENT_SEND = "routines_kanban_comment_send"
+
+    // Phase 3B: Teach Routine & Draft Skill Review
+    const val TEACH_ROUTINE_BUTTON = "routines_teach_routine_button"
+    const val TEACH_LAUNCHER_SHEET = "routines_teach_launcher_sheet"
+    const val TEACH_START_URL_INPUT = "routines_teach_start_url_input"
+    const val TEACH_GOAL_INPUT = "routines_teach_goal_input"
+    const val TEACH_START_SESSION_BUTTON = "routines_teach_start_session_button"
+    const val TEACH_ATTACH_SESSION_PREFIX = "routines_teach_attach_"
+    const val DRAFT_SKILL_SHEET = "routines_draft_skill_sheet"
+    const val DRAFT_SKILL_REDACTION_BANNER = "routines_draft_skill_redactions"
+    const val DRAFT_SKILL_STEPS_TOGGLE = "routines_draft_skill_steps_toggle"
+    const val DRAFT_SKILL_NAME_INPUT = "routines_draft_skill_name_input"
+    const val DRAFT_SKILL_MARKDOWN_INPUT = "routines_draft_skill_markdown_input"
+    const val DRAFT_SKILL_ROUTINE_SECTION_TOGGLE = "routines_draft_routine_toggle"
+    const val DRAFT_SKILL_SCHEDULE_INPUT = "routines_draft_skill_schedule_input"
+    const val DRAFT_SKILL_SAVE_BUTTON = "routines_draft_skill_save_button"
+    const val DRAFT_SKILL_SAVE_AND_SCHEDULE_BUTTON = "routines_draft_skill_save_schedule_button"
 }

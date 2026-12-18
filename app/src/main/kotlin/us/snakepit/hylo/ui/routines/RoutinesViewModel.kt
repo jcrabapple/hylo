@@ -32,6 +32,7 @@ import us.snakepit.hylo.core.database.prefs.HyloPreferencesRepository
 import us.snakepit.hylo.core.database.prefs.RoutineAlertOverride
 import us.snakepit.hylo.core.database.prefs.RoutineNotificationMode
 import us.snakepit.hylo.core.database.prefs.UserPreferences
+import us.snakepit.hylo.core.network.BrowserStreamClientFactory
 import us.snakepit.hylo.core.network.ConnectionStatus
 import us.snakepit.hylo.core.network.GatewayNetworkError
 import us.snakepit.hylo.core.network.GatewayNetworkException
@@ -39,10 +40,12 @@ import us.snakepit.hylo.core.network.GatewaySessionEngine
 import us.snakepit.hylo.core.network.HermesGatewayRestClient
 import us.snakepit.hylo.core.network.addKanbanTaskComment
 import us.snakepit.hylo.core.network.cancelCronJob
+import us.snakepit.hylo.core.network.createBrowserSession
 import us.snakepit.hylo.core.network.createCronJob
 import us.snakepit.hylo.core.network.createEventTrigger
 import us.snakepit.hylo.core.network.createKanbanBoard
 import us.snakepit.hylo.core.network.createKanbanTask
+import us.snakepit.hylo.core.network.createSkill
 import us.snakepit.hylo.core.network.deleteCronJob
 import us.snakepit.hylo.core.network.deleteEventTrigger
 import us.snakepit.hylo.core.network.deleteKanbanTask
@@ -53,6 +56,7 @@ import us.snakepit.hylo.core.network.getKanbanTaskDetail
 import us.snakepit.hylo.core.network.getKanbanTaskLog
 import us.snakepit.hylo.core.network.getKanbanWorkflow
 import us.snakepit.hylo.core.network.instantiateCronBlueprint
+import us.snakepit.hylo.core.network.listBrowserSessions
 import us.snakepit.hylo.core.network.listCronBlueprints
 import us.snakepit.hylo.core.network.listCronDeliveryTargets
 import us.snakepit.hylo.core.network.listCronJobs
@@ -66,11 +70,16 @@ import us.snakepit.hylo.core.network.resumeEventTrigger
 import us.snakepit.hylo.core.network.rotateEventTriggerSecret
 import us.snakepit.hylo.core.network.sendRpc
 import us.snakepit.hylo.core.network.switchKanbanBoard
+import us.snakepit.hylo.core.network.synthesizeBrowserRecording
 import us.snakepit.hylo.core.network.testEventTrigger
 import us.snakepit.hylo.core.network.triggerCronJob
 import us.snakepit.hylo.core.network.updateCronJob
 import us.snakepit.hylo.core.network.updateEventTrigger
 import us.snakepit.hylo.core.network.updateKanbanTask
+import us.snakepit.hylo.core.protocol.BrowserRecordRedactor
+import us.snakepit.hylo.core.protocol.BrowserRecordedStep
+import us.snakepit.hylo.core.protocol.BrowserRecordingSynthesizeRequest
+import us.snakepit.hylo.core.protocol.BrowserSessionDescriptor
 import us.snakepit.hylo.core.protocol.CronJobCreateRequest
 import us.snakepit.hylo.core.protocol.CronJobItem
 import us.snakepit.hylo.core.protocol.EventTriggerFilter
@@ -89,6 +98,10 @@ import us.snakepit.hylo.core.protocol.KanbanCreateTaskRequest
 import us.snakepit.hylo.core.protocol.KanbanUpdateTaskRequest
 import javax.inject.Inject
 
+private class RoutinesBrowserFactoryHolder(
+    val factory: BrowserStreamClientFactory?,
+)
+
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class RoutinesViewModel private constructor(
@@ -97,8 +110,10 @@ class RoutinesViewModel private constructor(
     private val restClient: HermesGatewayRestClient,
     private val gatewaySessionEngine: GatewaySessionEngine,
     private val preferencesRepository: HyloPreferencesRepository?,
-    @Suppress("UNUSED_PARAMETER") unusedConstructorTag: Boolean,
+    browserFactoryHolder: RoutinesBrowserFactoryHolder,
 ) : ViewModel() {
+
+    val browserStreamClientFactory: BrowserStreamClientFactory? = browserFactoryHolder.factory
 
     @Inject
     constructor(
@@ -107,13 +122,14 @@ class RoutinesViewModel private constructor(
         restClient: HermesGatewayRestClient,
         gatewaySessionEngine: GatewaySessionEngine,
         preferencesRepository: HyloPreferencesRepository,
+        browserStreamClientFactory: BrowserStreamClientFactory,
     ) : this(
         machineDao = machineDao,
         agentProfileDao = agentProfileDao,
         restClient = restClient,
         gatewaySessionEngine = gatewaySessionEngine,
         preferencesRepository = preferencesRepository,
-        unusedConstructorTag = false,
+        browserFactoryHolder = RoutinesBrowserFactoryHolder(browserStreamClientFactory),
     )
 
     internal constructor(
@@ -121,13 +137,14 @@ class RoutinesViewModel private constructor(
         agentProfileDao: AgentProfileDao,
         restClient: HermesGatewayRestClient,
         gatewaySessionEngine: GatewaySessionEngine,
+        browserStreamClientFactory: BrowserStreamClientFactory? = null,
     ) : this(
         machineDao = machineDao,
         agentProfileDao = agentProfileDao,
         restClient = restClient,
         gatewaySessionEngine = gatewaySessionEngine,
         preferencesRepository = null,
-        unusedConstructorTag = true,
+        browserFactoryHolder = RoutinesBrowserFactoryHolder(browserStreamClientFactory),
     )
 
     private val primaryMachineFlow = machineDao.observePrimaryMachine()
@@ -1463,6 +1480,345 @@ class RoutinesViewModel private constructor(
                 throw cancelled
             } catch (err: Throwable) {
                 _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Dispatch failed.") }
+            }
+        }
+    }
+
+    // ── Phase 3B: Show-Once Browser Workflow Capture ("Teach Routine", browser_record_v1) ────────
+
+    fun loadTeachBrowserSessions() {
+        val machine = currentMachine ?: return
+        _state.update {
+            it.copy(
+                isLoadingTeachSessions = true,
+                teachRoutineUnavailableReason = null,
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val resp = restClient.listBrowserSessions(machine = machine, profile = "all")
+                _state.update {
+                    it.copy(
+                        isLoadingTeachSessions = false,
+                        teachBrowserSessions = resp.sessions,
+                        teachRoutineUnavailableReason = null,
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (netEx: GatewayNetworkException) {
+                val httpErr = netEx.error as? GatewayNetworkError.HttpStatus
+                if (httpErr != null && httpErr.statusCode in setOf(404, 405, 501)) {
+                    _state.update {
+                        it.copy(
+                            isLoadingTeachSessions = false,
+                            teachBrowserSessions = emptyList(),
+                            teachRoutineUnavailableReason = "Live browser capture requires a Hermes Gateway host with browser_stream_v1 or the hylo-browser plugin enabled.",
+                        )
+                    }
+                } else {
+                    _state.update {
+                        it.copy(
+                            isLoadingTeachSessions = false,
+                            teachRoutineUnavailableReason = netEx.message ?: "Unable to inspect remote browser sessions.",
+                        )
+                    }
+                }
+            } catch (err: Throwable) {
+                _state.update {
+                    it.copy(
+                        isLoadingTeachSessions = false,
+                        teachRoutineUnavailableReason = err.message ?: "Unable to inspect remote browser sessions.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun startTeachBrowserSession(
+        profileName: String,
+        startUrl: String,
+        goalHint: String,
+        onLaunched: () -> Unit = {},
+    ) {
+        val machine = currentMachine ?: return
+        val cleanProfile = profileName.trim().ifBlank {
+            machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
+        }
+        val cleanUrl = startUrl.trim()
+        val cleanGoal = goalHint.trim()
+        viewModelScope.launch {
+            _state.update {
+                it.copy(
+                    isBusy = true,
+                    errorMessage = null,
+                    teachRoutineUnavailableReason = null,
+                )
+            }
+            try {
+                val created = restClient.createBrowserSession(
+                    machine = machine,
+                    profile = cleanProfile,
+                    url = cleanUrl.takeIf { it.isNotEmpty() },
+                    goal = cleanGoal.takeIf { it.isNotEmpty() },
+                )
+                _state.update {
+                    it.copy(
+                        isBusy = false,
+                        activeTeachBrowserSession = created,
+                        teachGoalHint = cleanGoal,
+                        teachTargetProfile = cleanProfile,
+                        teachBrowserSessions = (listOf(created) + it.teachBrowserSessions)
+                            .distinctBy { s -> s.sessionId },
+                    )
+                }
+                onLaunched()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (netEx: GatewayNetworkException) {
+                val httpErr = netEx.error as? GatewayNetworkError.HttpStatus
+                val reason = if (httpErr != null && httpErr.statusCode in setOf(404, 405, 501)) {
+                    "This host does not expose browser session creation (POST /api/browser/sessions or hylo-browser plugin); attach to an existing browser session below or start one from a chat turn."
+                } else {
+                    netEx.message ?: "Unable to start remote browser session."
+                }
+                _state.update {
+                    it.copy(
+                        isBusy = false,
+                        teachRoutineUnavailableReason = reason,
+                    )
+                }
+            } catch (err: Throwable) {
+                _state.update {
+                    it.copy(
+                        isBusy = false,
+                        teachRoutineUnavailableReason = err.message ?: "Unable to start remote browser session.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun attachTeachBrowserSession(
+        session: BrowserSessionDescriptor,
+        goalHint: String = "",
+        onAttached: () -> Unit = {},
+    ) {
+        val cleanProfile = session.profile.trim().ifBlank {
+            currentMachine?.activeProfileName?.takeIf { it.isNotBlank() } ?: "default"
+        }
+        _state.update {
+            it.copy(
+                activeTeachBrowserSession = session,
+                teachGoalHint = goalHint.trim(),
+                teachTargetProfile = cleanProfile,
+                errorMessage = null,
+            )
+        }
+        onAttached()
+    }
+
+    fun dismissTeachBrowserSession() {
+        _state.update { it.copy(activeTeachBrowserSession = null) }
+    }
+
+    fun synthesizeRecordedWorkflow(
+        recordingId: String,
+        origin: String,
+        steps: List<BrowserRecordedStep>,
+        profileName: String,
+        goalHint: String,
+    ) {
+        val machine = currentMachine ?: return
+        val cleanProfile = profileName.trim().ifBlank {
+            machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
+        }
+        val cleanGoal = goalHint.trim()
+        val scrubbedSteps = steps.map { BrowserRecordRedactor.scrubStep(it, fallbackOrigin = origin) }
+        val safeRecordingId = recordingId.trim().ifBlank { "rec_local" }
+
+        _state.update {
+            it.copy(
+                activeTeachBrowserSession = null,
+                isSynthesizingDraftSkill = true,
+                errorMessage = null,
+            )
+        }
+
+        viewModelScope.launch {
+            val resolved = try {
+                val remote = restClient.synthesizeBrowserRecording(
+                    machine = machine,
+                    recordingId = safeRecordingId,
+                    request = BrowserRecordingSynthesizeRequest(
+                        profile = cleanProfile,
+                        titleHint = cleanGoal.takeIf { it.isNotEmpty() },
+                        goalHint = cleanGoal.takeIf { it.isNotEmpty() },
+                        steps = scrubbedSteps,
+                    ),
+                    profile = cleanProfile,
+                )
+                val sanitized = BrowserRecordRedactor.sanitizeDraftMarkdown(
+                    markdown = remote.skillMarkdown,
+                    fallbackOrigin = origin,
+                )
+                val sanitizedSteps = (remote.steps.ifEmpty { scrubbedSteps })
+                    .map { BrowserRecordRedactor.scrubStep(it, fallbackOrigin = origin) }
+                val allPlaceholders = (remote.placeholders + sanitized.placeholders +
+                    sanitizedSteps.mapNotNull { it.redactedPlaceholder }).distinct()
+                val extraWarnings = if (sanitized.redactedRawSecretCount > 0) {
+                    listOf(
+                        "Hylo scrubbed ${sanitized.redactedRawSecretCount} credential token(s) from the synthesized draft.",
+                    )
+                } else {
+                    emptyList()
+                }
+                remote.copy(
+                    skillMarkdown = sanitized.sanitizedMarkdown,
+                    steps = sanitizedSteps,
+                    placeholders = allPlaceholders,
+                    warnings = (remote.warnings + extraWarnings).distinct(),
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (netEx: GatewayNetworkException) {
+                val httpErr = netEx.error as? GatewayNetworkError.HttpStatus
+                if (httpErr != null && httpErr.statusCode in setOf(400, 404, 405, 501)) {
+                    BrowserRecordRedactor.synthesizeLocalFallbackDraft(
+                        recordingId = safeRecordingId,
+                        origin = origin,
+                        steps = scrubbedSteps,
+                        goalHint = cleanGoal.takeIf { it.isNotEmpty() },
+                    )
+                } else {
+                    _state.update {
+                        it.copy(
+                            isSynthesizingDraftSkill = false,
+                            errorMessage = netEx.message ?: "Could not synthesize workflow draft.",
+                        )
+                    }
+                    return@launch
+                }
+            } catch (err: Throwable) {
+                _state.update {
+                    it.copy(
+                        isSynthesizingDraftSkill = false,
+                        errorMessage = err.message ?: "Could not synthesize workflow draft.",
+                    )
+                }
+                return@launch
+            }
+
+            _state.update {
+                it.copy(
+                    isSynthesizingDraftSkill = false,
+                    activeDraftSkill = DraftSkillReviewState(
+                        recordingId = resolved.recordingId.ifBlank { safeRecordingId },
+                        origin = origin,
+                        profileName = cleanProfile,
+                        skillName = resolved.skillName.ifBlank { "browser-workflow" },
+                        skillCategory = resolved.skillCategory.ifBlank { "browser" },
+                        skillMarkdown = resolved.skillMarkdown,
+                        suggestedRoutineName = resolved.suggestedRoutineName.ifBlank { "Browser Routine" },
+                        suggestedSchedule = resolved.suggestedSchedule.ifBlank { "every 1 day" },
+                        suggestedPrompt = resolved.suggestedPrompt.ifBlank {
+                            "Run the `${resolved.skillName}` skill and report results."
+                        },
+                        steps = resolved.steps,
+                        placeholders = resolved.placeholders,
+                        warnings = resolved.warnings,
+                    ),
+                )
+            }
+        }
+    }
+
+    fun dismissDraftSkillReview() {
+        _state.update { it.copy(activeDraftSkill = null, isSynthesizingDraftSkill = false) }
+    }
+
+    fun saveDraftSkill(
+        skillName: String,
+        skillCategory: String,
+        skillMarkdown: String,
+        alsoCreateRoutine: Boolean,
+        routineName: String,
+        routineSchedule: String,
+        routinePrompt: String,
+        routineDeliver: String,
+    ) {
+        val machine = currentMachine ?: return
+        val draft = _state.value.activeDraftSkill ?: return
+        val cleanSkillName = skillName.trim()
+        if (cleanSkillName.isEmpty()) {
+            _state.update { it.copy(errorMessage = "Skill name cannot be blank.") }
+            return
+        }
+        val cleanSchedule = routineSchedule.trim()
+        if (alsoCreateRoutine && cleanSchedule.isEmpty()) {
+            _state.update { it.copy(errorMessage = "Schedule expression is required when creating a routine.") }
+            return
+        }
+        val sanitized = BrowserRecordRedactor.sanitizeDraftMarkdown(
+            markdown = skillMarkdown,
+            fallbackOrigin = draft.origin,
+        )
+        if (sanitized.sanitizedMarkdown.trim().isEmpty()) {
+            _state.update { it.copy(errorMessage = "SKILL.md content cannot be blank.") }
+            return
+        }
+
+        viewModelScope.launch {
+            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            try {
+                restClient.createSkill(
+                    machine = machine,
+                    profile = draft.profileName,
+                    name = cleanSkillName,
+                    content = sanitized.sanitizedMarkdown,
+                    category = skillCategory.trim().ifBlank { "browser" },
+                )
+                if (alsoCreateRoutine) {
+                    val cleanPrompt = routinePrompt.trim().ifBlank {
+                        "Run the `$cleanSkillName` skill and summarize the outcome."
+                    }
+                    val createdJob = restClient.createCronJob(
+                        machine = machine,
+                        profile = draft.profileName,
+                        request = CronJobCreateRequest(
+                            schedule = cleanSchedule,
+                            prompt = cleanPrompt,
+                            name = routineName.trim().ifBlank { cleanSkillName },
+                            deliver = routineDeliver.trim().ifBlank { "local" },
+                            skills = listOf(cleanSkillName),
+                        ),
+                    )
+                    _state.update {
+                        it.copy(
+                            isBusy = false,
+                            activeDraftSkill = null,
+                            bannerMessage = "Saved skill '$cleanSkillName' and scheduled '${createdJob.displayTitle}'.",
+                        )
+                    }
+                    refreshCronJobs(machine, silent = true)
+                } else {
+                    _state.update {
+                        it.copy(
+                            isBusy = false,
+                            activeDraftSkill = null,
+                            bannerMessage = "Saved skill '$cleanSkillName' to @${draft.profileName}.",
+                        )
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
+                _state.update {
+                    it.copy(
+                        isBusy = false,
+                        errorMessage = err.message ?: "Failed to save drafted skill.",
+                    )
+                }
             }
         }
     }

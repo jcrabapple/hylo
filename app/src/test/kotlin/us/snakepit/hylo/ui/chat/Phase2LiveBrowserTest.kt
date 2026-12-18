@@ -253,7 +253,8 @@ class Phase2LiveBrowserTest {
         val return404 = AtomicBoolean(true)
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse = when {
-                request.path?.startsWith("/api/browser/sessions") == true -> {
+                request.path?.startsWith("/api/browser/sessions") == true ||
+                    request.path?.startsWith("/api/plugins/hylo-browser/sessions") == true -> {
                     if (return404.get()) {
                         MockResponse().setResponseCode(404).setBody("""{"detail":"Not Found"}""")
                     } else {

@@ -1124,6 +1124,7 @@ fun ChatThreadScreen(
             initialInteractive = true,
             expiresAtEpochSeconds = params.expiresAtEpochSeconds,
             streamClientFactory = browserStreamClientFactory,
+            profileName = params.profile?.takeIf { it.isNotBlank() },
             onHandBackToBot = {
                 activeBrowserHandoffId = null
                 onRespondBrowserHandoff(

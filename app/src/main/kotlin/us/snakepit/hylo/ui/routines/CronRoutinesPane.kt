@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.MarkEmailRead
@@ -77,6 +78,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import us.snakepit.hylo.core.database.entity.AgentProfileEntity
+import us.snakepit.hylo.ui.chat.LiveBrowserSheet
 import us.snakepit.hylo.core.database.prefs.RoutineAlertOverride
 import us.snakepit.hylo.core.database.prefs.RoutineNotificationKey
 import us.snakepit.hylo.core.database.prefs.RoutineNotificationMode
@@ -125,6 +127,7 @@ internal fun CronRoutinesPane(
     var editingTrigger by remember { mutableStateOf<EventTriggerItem?>(null) }
     var pendingDeleteTrigger by remember { mutableStateOf<EventTriggerItem?>(null) }
     var showAlertsPolicySheet by rememberSaveable { mutableStateOf(false) }
+    var showTeachLauncherSheet by rememberSaveable { mutableStateOf(false) }
     var alertSheetTarget by remember { mutableStateOf<Triple<String, String, String>?>(null) } // (routineKey, title, profile)
     var cronStatusFilterName by rememberSaveable { mutableStateOf(CronStatusFilter.ALL.name) }
     val cronStatusFilter = CronStatusFilter.entries.firstOrNull { it.name == cronStatusFilterName }
@@ -235,10 +238,31 @@ internal fun CronRoutinesPane(
                     -> Icons.Rounded.NotificationsActive
                 }
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    FilledTonalButton(
+                        onClick = {
+                            viewModel.loadTeachBrowserSessions()
+                            showTeachLauncherSheet = true
+                        },
+                        shape = HyloShapeTokens.Full,
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                            .testTag(RoutinesTestTags.TEACH_ROUTINE_BUTTON),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FiberManualRecord,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Teach Routine", style = MaterialTheme.typography.labelLargeEmphasized)
+                    }
                     FilledTonalButton(
                         onClick = { showAlertsPolicySheet = true },
                         shape = HyloShapeTokens.Full,
@@ -836,6 +860,95 @@ internal fun CronRoutinesPane(
                 viewModel.setRoutineAlertOverride(routineKey, nextOverride)
             },
             onDismiss = { alertSheetTarget = null },
+        )
+    }
+
+    if (showTeachLauncherSheet) {
+        TeachRoutineLauncherSheet(
+            profiles = uiState.profiles,
+            activeProfileName = uiState.activeProfileName,
+            activeBrowserSessions = uiState.teachBrowserSessions,
+            isLoadingSessions = uiState.isLoadingTeachSessions,
+            unavailableReason = uiState.teachRoutineUnavailableReason,
+            isBusy = uiState.isBusy,
+            onRefreshSessions = viewModel::loadTeachBrowserSessions,
+            onStartNewSession = { profileName, startUrl, goalHint ->
+                viewModel.startTeachBrowserSession(
+                    profileName = profileName,
+                    startUrl = startUrl,
+                    goalHint = goalHint,
+                    onLaunched = { showTeachLauncherSheet = false },
+                )
+            },
+            onAttachSession = { session, goalHint ->
+                viewModel.attachTeachBrowserSession(
+                    session = session,
+                    goalHint = goalHint,
+                    onAttached = { showTeachLauncherSheet = false },
+                )
+            },
+            onDismiss = { showTeachLauncherSheet = false },
+        )
+    }
+
+    val teachSession = uiState.activeTeachBrowserSession
+    val activeMachine = uiState.machine
+    if (teachSession != null && activeMachine != null) {
+        LiveBrowserSheet(
+            machine = activeMachine,
+            browserSessionId = teachSession.sessionId,
+            initialOrigin = teachSession.url.ifBlank { teachSession.sessionId },
+            initialReason = uiState.teachGoalHint.takeIf { it.isNotBlank() }
+                ?: "Demonstrate the workflow once, then tap Stop & Draft Skill.",
+            initialInteractive = true,
+            streamClientFactory = viewModel.browserStreamClientFactory,
+            profileName = teachSession.profile.takeIf { it.isNotBlank() }
+                ?: uiState.teachTargetProfile.takeIf { it.isNotBlank() },
+            initialRecording = true,
+            onStopAndDraftSkill = { recordingId, origin, steps ->
+                viewModel.synthesizeRecordedWorkflow(
+                    recordingId = recordingId,
+                    origin = origin,
+                    steps = steps,
+                    profileName = uiState.teachTargetProfile,
+                    goalHint = uiState.teachGoalHint,
+                )
+            },
+            onDismiss = viewModel::dismissTeachBrowserSession,
+        )
+    }
+
+    if (uiState.isSynthesizingDraftSkill) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Drafting skill...", style = MaterialTheme.typography.titleLargeEmphasized) },
+            text = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    HyloLoadingIndicator(
+                        modifier = Modifier.size(24.dp),
+                        contentDescription = "Synthesizing captured browser workflow",
+                    )
+                    Text(
+                        text = "Compiling your recorded steps into a scrubbed SKILL.md draft.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            },
+            confirmButton = {},
+        )
+    }
+
+    uiState.activeDraftSkill?.let { draft ->
+        DraftSkillReviewSheet(
+            draft = draft,
+            deliveryTargets = uiState.deliveryTargets.map { it.id },
+            isBusy = uiState.isBusy,
+            errorMessage = uiState.errorMessage,
+            onDismiss = viewModel::dismissDraftSkillReview,
+            onSaveSkill = viewModel::saveDraftSkill,
         )
     }
 }
