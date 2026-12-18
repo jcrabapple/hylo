@@ -5,6 +5,9 @@ import java.util.Locale
 import kotlinx.serialization.json.JsonObject
 import us.snakepit.hylo.core.database.entity.MachineEntity
 import us.snakepit.hylo.core.database.prefs.ChatStyle
+import us.snakepit.hylo.core.database.prefs.ReadingFontFamily
+import us.snakepit.hylo.core.database.prefs.ReadingLineSpacing
+import us.snakepit.hylo.core.database.prefs.ReadingParagraphSpacing
 import us.snakepit.hylo.core.database.prefs.RoutineAlertOverride
 import us.snakepit.hylo.core.database.prefs.RoutineNotificationMode
 import us.snakepit.hylo.core.protocol.AnalyticsUsageResponse
@@ -68,6 +71,7 @@ enum class OpsSubMode(val label: String) {
 internal const val APP_ANDROID16_CATEGORY_KEY = "__app_android16_system__"
 internal const val APP_CHAT_SETTINGS_CATEGORY_KEY = "__app_chat_settings__"
 internal const val APP_NOTIFICATIONS_CATEGORY_KEY = "__app_notifications__"
+internal const val APP_ABOUT_CATEGORY_KEY = "__app_about_hylo__"
 
 sealed interface NotificationSettingsAction {
     data class SetChatRepliesEnabled(val enabled: Boolean) : NotificationSettingsAction
@@ -98,6 +102,14 @@ sealed interface ChatSettingsAction {
     data class SetDefaultShowMemoryUpdates(val enabled: Boolean) : ChatSettingsAction
     data class SetOpenLinksInApp(val enabled: Boolean) : ChatSettingsAction
     data class SetShowRoomActivityEmoji(val enabled: Boolean) : ChatSettingsAction
+    data class SetReadingFontFamily(val family: ReadingFontFamily) : ChatSettingsAction
+    data class SetReadingTextScalePercent(val percent: Int) : ChatSettingsAction
+    data class SetReadingLineSpacing(val spacing: ReadingLineSpacing) : ChatSettingsAction
+    data class SetReadingParagraphSpacing(val spacing: ReadingParagraphSpacing) : ChatSettingsAction
+    data class SetReadingCodeScalePercent(val percent: Int) : ChatSettingsAction
+    data class SetReadingWrapCodeLines(val wrap: Boolean) : ChatSettingsAction
+    data class SetReadingWideTextSpacing(val wide: Boolean) : ChatSettingsAction
+    data object ResetReadingTypography : ChatSettingsAction
 }
 
 internal fun formatHostInt(value: Int): String =
@@ -247,6 +259,12 @@ object HostControlTestTags {
     const val APP_MODE_CLASSIC_CARD = "host_app_mode_classic"
     const val APP_MODE_BOT_CARD = "host_app_mode_bot"
     const val APP_CHAT_SETTINGS_ROW = "host_app_chat_settings_row"
+    const val APP_ABOUT_ROW = "host_app_about_row"
+    const val ABOUT_HYLO_SCREEN = "host_about_hylo_screen"
+    const val ABOUT_PRIVACY_POLICY_ROW = "host_about_privacy_policy_row"
+    const val ABOUT_SOURCE_REPO_ROW = "host_about_source_repo_row"
+    const val ABOUT_LICENSES_ROW = "host_about_licenses_row"
+    const val ABOUT_LICENSES_SHEET = "host_about_licenses_sheet"
     const val CHAT_SETTINGS_SCREEN = "host_chat_settings_screen"
     const val CHAT_STYLE_STANDARD_CARD = "host_chat_style_standard_card"
     const val CHAT_STYLE_BUBBLES_CARD = "host_chat_style_bubbles_card"
@@ -260,6 +278,15 @@ object HostControlTestTags {
     const val CHAT_DEFAULT_MEMORY_SWITCH = "host_chat_default_memory_switch"
     const val CHAT_OPEN_LINKS_IN_APP_SWITCH = "host_chat_open_links_in_app_switch"
     const val CHAT_ROOM_ACTIVITY_EMOJI_SWITCH = "host_chat_room_activity_emoji_switch"
+    const val CHAT_READING_PREVIEW_CARD = "host_chat_reading_preview_card"
+    const val CHAT_READING_FONT_PREFIX = "host_chat_reading_font_"
+    const val CHAT_READING_TEXT_SCALE_SLIDER = "host_chat_reading_text_scale_slider"
+    const val CHAT_READING_LINE_SPACING_PREFIX = "host_chat_reading_line_spacing_"
+    const val CHAT_READING_PARAGRAPH_SPACING_PREFIX = "host_chat_reading_paragraph_spacing_"
+    const val CHAT_READING_CODE_SIZE_PREFIX = "host_chat_reading_code_size_"
+    const val CHAT_READING_WRAP_CODE_SWITCH = "host_chat_reading_wrap_code_switch"
+    const val CHAT_READING_WIDE_SPACING_SWITCH = "host_chat_reading_wide_spacing_switch"
+    const val CHAT_READING_RESET_BUTTON = "host_chat_reading_reset_button"
     const val ENV_ROW_PREFIX = "host_env_row_"
     const val ENV_ADD_BUTTON = "host_env_add_button"
     const val ENV_KEY_INPUT = "host_env_key_input"

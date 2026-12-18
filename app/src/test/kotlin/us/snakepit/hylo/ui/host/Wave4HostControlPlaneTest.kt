@@ -566,7 +566,7 @@ class Wave4HostControlPlaneTest {
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag(HostControlTestTags.APP_BATTERY_OPTIMIZATION_ROW).assertIsDisplayed()
-        composeTestRule.onNodeWithText("Strongly recommended: disable", substring = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Recommended: open App Info", substring = true).assertIsDisplayed()
 
         // Searchable by "battery"
         composeTestRule.onNodeWithTag(HostControlTestTags.CONFIG_SEARCH_INPUT).performTextInput("battery")

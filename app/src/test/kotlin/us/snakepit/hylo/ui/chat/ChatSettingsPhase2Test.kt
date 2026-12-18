@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -14,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
@@ -52,8 +54,12 @@ import org.robolectric.annotation.Config
 import us.snakepit.hylo.core.database.HyloDatabase
 import us.snakepit.hylo.core.database.entity.MachineEntity
 import us.snakepit.hylo.core.database.prefs.ChatDisplayOverrides
+import us.snakepit.hylo.core.database.prefs.ChatReadingTypography
 import us.snakepit.hylo.core.database.prefs.ChatStyle
 import us.snakepit.hylo.core.database.prefs.HyloPreferencesRepository
+import us.snakepit.hylo.core.database.prefs.ReadingFontFamily
+import us.snakepit.hylo.core.database.prefs.ReadingLineSpacing
+import us.snakepit.hylo.core.database.prefs.ReadingParagraphSpacing
 import us.snakepit.hylo.core.database.prefs.UserPreferences
 import us.snakepit.hylo.core.designsystem.theme.HyloExpressiveTheme
 import us.snakepit.hylo.core.genui.state.GenUiBoardRepository
@@ -227,6 +233,22 @@ class ChatSettingsPhase2Test {
                                     preferencesRepository.setOpenLinksInApp(action.enabled)
                                 is ChatSettingsAction.SetShowRoomActivityEmoji ->
                                     preferencesRepository.setShowRoomActivityEmoji(action.enabled)
+                                is ChatSettingsAction.SetReadingFontFamily ->
+                                    preferencesRepository.setReadingFontFamily(action.family)
+                                is ChatSettingsAction.SetReadingTextScalePercent ->
+                                    preferencesRepository.setReadingTextScalePercent(action.percent)
+                                is ChatSettingsAction.SetReadingLineSpacing ->
+                                    preferencesRepository.setReadingLineSpacing(action.spacing)
+                                is ChatSettingsAction.SetReadingParagraphSpacing ->
+                                    preferencesRepository.setReadingParagraphSpacing(action.spacing)
+                                is ChatSettingsAction.SetReadingCodeScalePercent ->
+                                    preferencesRepository.setReadingCodeScalePercent(action.percent)
+                                is ChatSettingsAction.SetReadingWrapCodeLines ->
+                                    preferencesRepository.setReadingWrapCodeLines(action.wrap)
+                                is ChatSettingsAction.SetReadingWideTextSpacing ->
+                                    preferencesRepository.setReadingWideTextSpacing(action.wide)
+                                ChatSettingsAction.ResetReadingTypography ->
+                                    preferencesRepository.resetReadingTypography()
                             }
                         }
                     },
@@ -250,7 +272,39 @@ class ChatSettingsPhase2Test {
         // Style card -> Bubbles
         composeTestRule.onNodeWithTag(HostControlTestTags.CHAT_STYLE_BUBBLES_CARD).performClick()
 
+        // Reading & Typography preview + controls
+        composeTestRule.onNodeWithTag(HostControlTestTags.CHAT_SETTINGS_SCREEN)
+            .performScrollToNode(hasTestTag(HostControlTestTags.CHAT_READING_PREVIEW_CARD))
+        composeTestRule.onNodeWithTag(HostControlTestTags.CHAT_READING_PREVIEW_CARD).assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag(HostControlTestTags.CHAT_SETTINGS_SCREEN)
+            .performScrollToNode(hasTestTag("${HostControlTestTags.CHAT_READING_FONT_PREFIX}${ReadingFontFamily.SERIF.name}"))
+        composeTestRule.onNodeWithTag("${HostControlTestTags.CHAT_READING_FONT_PREFIX}${ReadingFontFamily.SERIF.name}")
+            .performClick()
+
+        composeTestRule.onNodeWithTag(HostControlTestTags.CHAT_SETTINGS_SCREEN)
+            .performScrollToNode(hasTestTag(HostControlTestTags.CHAT_READING_TEXT_SCALE_SLIDER))
+        composeTestRule.onNodeWithTag(HostControlTestTags.CHAT_READING_TEXT_SCALE_SLIDER)
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(120f) }
+
+        composeTestRule.onNodeWithTag(HostControlTestTags.CHAT_SETTINGS_SCREEN)
+            .performScrollToNode(hasTestTag("${HostControlTestTags.CHAT_READING_LINE_SPACING_PREFIX}${ReadingLineSpacing.AIRY.name}"))
+        composeTestRule.onNodeWithTag("${HostControlTestTags.CHAT_READING_LINE_SPACING_PREFIX}${ReadingLineSpacing.AIRY.name}")
+            .performClick()
+
+        composeTestRule.onNodeWithTag(HostControlTestTags.CHAT_SETTINGS_SCREEN)
+            .performScrollToNode(hasTestTag("${HostControlTestTags.CHAT_READING_PARAGRAPH_SPACING_PREFIX}${ReadingParagraphSpacing.GENEROUS.name}"))
+        composeTestRule.onNodeWithTag("${HostControlTestTags.CHAT_READING_PARAGRAPH_SPACING_PREFIX}${ReadingParagraphSpacing.GENEROUS.name}")
+            .performClick()
+
+        composeTestRule.onNodeWithTag(HostControlTestTags.CHAT_SETTINGS_SCREEN)
+            .performScrollToNode(hasTestTag("${HostControlTestTags.CHAT_READING_CODE_SIZE_PREFIX}115"))
+        composeTestRule.onNodeWithTag("${HostControlTestTags.CHAT_READING_CODE_SIZE_PREFIX}115")
+            .performClick()
+
         val switchTags = listOf(
+            HostControlTestTags.CHAT_READING_WRAP_CODE_SWITCH,
+            HostControlTestTags.CHAT_READING_WIDE_SPACING_SWITCH,
             HostControlTestTags.CHAT_DISMISS_KEYBOARD_SWITCH,
             HostControlTestTags.CHAT_WORKSPACE_LOCATION_SWITCH,
             HostControlTestTags.CHAT_STREAM_REPLIES_SWITCH,
@@ -272,6 +326,15 @@ class ChatSettingsPhase2Test {
             runBlocking {
                 val p = preferencesRepository.preferences.first()
                 p.chatStyle == ChatStyle.BUBBLES &&
+                    p.readingTypography == ChatReadingTypography(
+                        fontFamily = ReadingFontFamily.SERIF,
+                        textScalePercent = 120,
+                        lineSpacing = ReadingLineSpacing.AIRY,
+                        paragraphSpacing = ReadingParagraphSpacing.GENEROUS,
+                        codeScalePercent = 115,
+                        wrapCodeLines = true,
+                        wideTextSpacing = true,
+                    ) &&
                     !p.dismissKeyboardOnSend &&
                     !p.showWorkspaceLocationInHeader &&
                     !p.streamReplies &&
@@ -282,6 +345,15 @@ class ChatSettingsPhase2Test {
                     p.defaultShowMemoryUpdates &&
                     !p.openLinksInApp &&
                     !p.showRoomActivityEmoji
+            }
+        }
+
+        composeTestRule.onNodeWithTag(HostControlTestTags.CHAT_SETTINGS_SCREEN)
+            .performScrollToNode(hasTestTag(HostControlTestTags.CHAT_READING_RESET_BUTTON))
+        composeTestRule.onNodeWithTag(HostControlTestTags.CHAT_READING_RESET_BUTTON).performClick()
+        waitUntil {
+            runBlocking {
+                preferencesRepository.preferences.first().readingTypography == ChatReadingTypography.DEFAULT
             }
         }
     }

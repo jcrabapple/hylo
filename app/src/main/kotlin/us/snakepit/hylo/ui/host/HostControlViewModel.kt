@@ -1561,6 +1561,7 @@ class HostControlViewModel private constructor(
                                 c == APP_ANDROID16_CATEGORY_KEY ||
                                     c == APP_CHAT_SETTINGS_CATEGORY_KEY ||
                                     c == APP_NOTIFICATIONS_CATEGORY_KEY ||
+                                    c == APP_ABOUT_CATEGORY_KEY ||
                                     c in categories
                             },
                             configValues = config,

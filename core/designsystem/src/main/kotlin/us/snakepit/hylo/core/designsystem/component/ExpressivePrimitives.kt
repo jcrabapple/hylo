@@ -199,6 +199,55 @@ enum class AgentShapeId {
 }
 
 /**
+ * Decorative non-interactive polygon badge for assistant speaker headers (`D6`).
+ *
+ * Unlike [AgentPolygonAvatar], does not enforce a `48.dp` minimum touch target envelope because
+ * it is non-clickable inline iconography.
+ */
+@Composable
+fun AgentPolygonBadge(
+    shapeId: AgentShapeId,
+    modifier: Modifier = Modifier,
+    monogram: String? = null,
+    active: Boolean = false,
+    morphOnActive: Boolean = true,
+    visualSize: Dp = 22.dp,
+    containerColor: Color = MaterialTheme.colorScheme.primaryContainer,
+    contentColor: Color = MaterialTheme.colorScheme.onPrimaryContainer,
+) {
+    val calmerMotion = LocalHyloCalmerMotion.current
+    val targetProgress = if (active && morphOnActive && !calmerMotion) 1f else 0f
+    val morphProgress by animateFloatAsState(
+        targetValue = targetProgress,
+        animationSpec = HyloMotion.spatialDefault(),
+        label = "agent_polygon_badge_morph",
+    )
+    val morph = remember(shapeId) {
+        Morph(start = shapeId.basePolygon(), end = shapeId.activeMorphPolygon())
+    }
+    val polygonShape = remember(morph, morphProgress) {
+        MorphPolygonShape(morph = morph, progress = morphProgress)
+    }
+
+    Box(
+        modifier = modifier
+            .size(visualSize)
+            .clip(polygonShape)
+            .background(containerColor),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (!monogram.isNullOrBlank()) {
+            Text(
+                text = monogram.take(1).uppercase(),
+                style = MaterialTheme.typography.labelSmallEmphasized,
+                color = contentColor,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+/**
  * Curated polygon stamp / interactive avatar for Hylo Agent profiles and empty-hub emblems (`D6`).
  *
  * Enforces a `>= 48.dp` accessible touch target floor around the rendered [visualSize] polygon and
@@ -702,6 +751,23 @@ fun HyloSplitSendButton(
         disabledContainerColor = colorScheme.surfaceContainerHighest,
         disabledContentColor = colorScheme.onSurfaceVariant,
     )
+    val isIdleSend = mode == HyloSplitSendMode.SEND && !enabled && !expanded
+    val trailingContainer by animateColorAsState(
+        targetValue = if (isIdleSend) colorScheme.surfaceContainerHighest else targetContainer,
+        animationSpec = HyloMotion.effectsDefault(),
+        label = "hylo_split_send_trail_container",
+    )
+    val trailingContent by animateColorAsState(
+        targetValue = if (isIdleSend) colorScheme.onSurfaceVariant else targetContent,
+        animationSpec = HyloMotion.effectsDefault(),
+        label = "hylo_split_send_trail_content",
+    )
+    val trailingColors = ButtonDefaults.buttonColors(
+        containerColor = trailingContainer,
+        contentColor = trailingContent,
+        disabledContainerColor = colorScheme.surfaceContainerHighest,
+        disabledContentColor = colorScheme.onSurfaceVariant,
+    )
     val leadIcon = when (mode) {
         HyloSplitSendMode.SEND -> Icons.AutoMirrored.Rounded.Send
         HyloSplitSendMode.STEER -> Icons.Rounded.Bolt
@@ -757,7 +823,7 @@ fun HyloSplitSendButton(
                         .heightIn(min = HyloMotion.MinimumTouchTarget)
                         .semantics { this.contentDescription = trailContentDescription },
                     shapes = SplitButtonDefaults.trailingButtonShapesFor(44.dp),
-                    colors = buttonColors,
+                    colors = trailingColors,
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                 ) {
                     Icon(

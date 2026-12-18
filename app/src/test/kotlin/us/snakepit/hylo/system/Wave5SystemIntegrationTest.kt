@@ -873,12 +873,12 @@ class Wave5SystemIntegrationTest {
     }
 
     @Test
-    fun batteryOptimizationIntentBuilder_targetsDirectRequestOrSystemSettingsList() {
+    fun batteryOptimizationIntentBuilder_targetsAppDetailsOrSystemSettingsListWithoutRestrictedPermission() {
         val requestIntent = HyloLiveUpdateManager.buildBatteryOptimizationSettingsIntent(
             context = context,
             isAlreadyIgnoring = false,
         )
-        assertEquals(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, requestIntent.action)
+        assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, requestIntent.action)
         assertEquals("package:${context.packageName}", requestIntent.data?.toString())
         assertTrue((requestIntent.flags and Intent.FLAG_ACTIVITY_NEW_TASK) != 0)
 

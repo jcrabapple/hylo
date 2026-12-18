@@ -74,6 +74,7 @@ import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Hearing
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Link
@@ -169,6 +170,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import us.snakepit.hylo.BuildConfig
 import us.snakepit.hylo.core.database.prefs.AppExperienceMode
 import us.snakepit.hylo.core.database.prefs.ChatStyle
 import us.snakepit.hylo.core.database.prefs.UserPreferences
@@ -445,6 +447,14 @@ private fun SchemaConfigSubPane(
             )
     }
 
+    val matchesAppAbout = remember(trimmedQuery) {
+        trimmedQuery.isNotBlank() &&
+            "App settings About Hylo version privacy policy legal open source licenses fonts github mit".contains(
+                trimmedQuery,
+                ignoreCase = true,
+            )
+    }
+
     val matchesAnyAppSetting =
         matchesAppMode ||
             matchesChatSettings ||
@@ -452,7 +462,8 @@ private fun SchemaConfigSubPane(
             matchesAppAndroid16 ||
             matchesAppLinkPreviews ||
             matchesAppNotifications ||
-            matchesAppBatteryOptimization
+            matchesAppBatteryOptimization ||
+            matchesAppAbout
 
     val spatialSpec = HyloMotion.spatialDefault<IntOffset>()
     val fadeSpec = HyloMotion.effectsFast<Float>()
@@ -520,6 +531,17 @@ private fun SchemaConfigSubPane(
                     )
                 }
             },
+            onBack = {
+                haptics(HyloHapticEvent.TICK)
+                viewModel.selectConfigCategory(null)
+            },
+            calmerMotion = calmerMotion,
+            categoryBackEdge = categoryBackEdge,
+            categoryBackProgress = categoryBackProgress,
+        )
+    } else if (animatedCategory == APP_ABOUT_CATEGORY_KEY) {
+        AboutHyloSubScreen(
+            openLinksInApp = userPreferences.openLinksInApp,
             onBack = {
                 haptics(HyloHapticEvent.TICK)
                 viewModel.selectConfigCategory(null)
@@ -798,6 +820,7 @@ private fun SchemaConfigSubPane(
                             showChatSettings = matchesChatSettings,
                             showNotifications = matchesAppNotifications,
                             showBatteryOptimization = matchesAppBatteryOptimization,
+                            showAbout = matchesAppAbout,
                             batteryOptimizationIgnored = batteryOptimizationIgnored,
                             userPreferences = userPreferences,
                             onOpenAppModeSheet = { showAppModeSheet = true },
@@ -813,6 +836,10 @@ private fun SchemaConfigSubPane(
                             onOpenNotifications = {
                                 searchQuery = ""
                                 viewModel.selectConfigCategory(APP_NOTIFICATIONS_CATEGORY_KEY)
+                            },
+                            onOpenAbout = {
+                                searchQuery = ""
+                                viewModel.selectConfigCategory(APP_ABOUT_CATEGORY_KEY)
                             },
                             onOpenBatteryOptimizationSettings = {
                                 HyloLiveUpdateManager.openBatteryOptimizationSettings(context)
@@ -890,6 +917,7 @@ private fun SchemaConfigSubPane(
                         showChatSettings = true,
                         showNotifications = true,
                         showBatteryOptimization = true,
+                        showAbout = true,
                         batteryOptimizationIgnored = batteryOptimizationIgnored,
                         userPreferences = userPreferences,
                         onOpenAppModeSheet = { showAppModeSheet = true },
@@ -902,6 +930,9 @@ private fun SchemaConfigSubPane(
                         },
                         onOpenNotifications = {
                             viewModel.selectConfigCategory(APP_NOTIFICATIONS_CATEGORY_KEY)
+                        },
+                        onOpenAbout = {
+                            viewModel.selectConfigCategory(APP_ABOUT_CATEGORY_KEY)
                         },
                         onOpenBatteryOptimizationSettings = {
                             HyloLiveUpdateManager.openBatteryOptimizationSettings(context)
@@ -1012,6 +1043,7 @@ private fun AppSettingsGroup(
     showChatSettings: Boolean,
     showNotifications: Boolean,
     showBatteryOptimization: Boolean,
+    showAbout: Boolean = false,
     batteryOptimizationIgnored: Boolean,
     userPreferences: UserPreferences,
     onOpenAppModeSheet: () -> Unit,
@@ -1019,6 +1051,7 @@ private fun AppSettingsGroup(
     onOpenAndroid16System: () -> Unit,
     onOpenChatSettings: () -> Unit,
     onOpenNotifications: () -> Unit,
+    onOpenAbout: () -> Unit = {},
     onOpenBatteryOptimizationSettings: () -> Unit,
     linkPreviewsEnabled: Boolean,
     onLinkPreviewsChange: (Boolean) -> Unit,
@@ -1143,6 +1176,21 @@ private fun AppSettingsGroup(
                             onOpenNotifications()
                         },
                         modifier = Modifier.testTag(HostControlTestTags.APP_NOTIFICATIONS_ROW),
+                    )
+                }
+            }
+            if (showAbout) {
+                HyloSegmentedCardItem {
+                    AppSettingsNavigationRow(
+                        categoryKey = "display",
+                        icon = Icons.Rounded.Info,
+                        title = "About Hylo",
+                        subtitle = "Version ${BuildConfig.VERSION_NAME} · Privacy & licenses",
+                        onClick = {
+                            haptics(HyloHapticEvent.TICK)
+                            onOpenAbout()
+                        },
+                        modifier = Modifier.testTag(HostControlTestTags.APP_ABOUT_ROW),
                     )
                 }
             }
@@ -1542,7 +1590,7 @@ private fun BatteryOptimizationSettingsRow(
         subtitle = if (batteryOptimizationIgnored) {
             "Unrestricted — recommended for reliable live gateway sessions"
         } else {
-            "Strongly recommended: disable so live turns and alerts stay reliable"
+            "Recommended: open App Info → Battery → Unrestricted for reliable live alerts"
         },
         onClick = onClick,
         trailingIcon = if (batteryOptimizationIgnored) {

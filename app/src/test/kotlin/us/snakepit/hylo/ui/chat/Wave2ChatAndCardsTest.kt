@@ -10,6 +10,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsAtLeast
@@ -876,12 +877,15 @@ class Wave2ChatAndCardsTest {
             composeTestRule.onAllNodesWithText("Cluster Throughput").fetchSemanticsNodes().isNotEmpty()
         }
 
-        // Raw ::blocks tag is stripped; Markdown prose, usage chip ("42%"), and native GenUI board are all visible
+        // Raw ::blocks tag is stripped; Markdown prose, composer context hairline ("84k · 42%"), and GenUI board are visible
         composeTestRule.onNodeWithText("::blocks", substring = true).assertDoesNotExist()
         composeTestRule.onNodeWithText("Telemetry Summary").assertIsDisplayed()
         composeTestRule.onNodeWithText("Cluster Throughput").assertIsDisplayed()
         composeTestRule.onNodeWithText("14.2k").assertIsDisplayed()
-        composeTestRule.onNodeWithText("42%").assertIsDisplayed()
+        composeTestRule
+            .onNodeWithTag(ChatTestTags.CHAT_USAGE_CHIP)
+            .assertIsDisplayed()
+            .assertContentDescriptionEquals("Context window usage 84k · 42%")
 
         // 4. Unsafe slash follow-up ("/wipe_workspace") MUST be stripped by GenUiSafetyFilter and never rendered
         composeTestRule.onNodeWithText("Unsafe slash").assertDoesNotExist()

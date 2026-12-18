@@ -335,6 +335,22 @@ class StudioDeckViewModel internal constructor(
                     preferencesRepository.setOpenLinksInApp(action.enabled)
                 is ChatSettingsAction.SetShowRoomActivityEmoji ->
                     preferencesRepository.setShowRoomActivityEmoji(action.enabled)
+                is ChatSettingsAction.SetReadingFontFamily ->
+                    preferencesRepository.setReadingFontFamily(action.family)
+                is ChatSettingsAction.SetReadingTextScalePercent ->
+                    preferencesRepository.setReadingTextScalePercent(action.percent)
+                is ChatSettingsAction.SetReadingLineSpacing ->
+                    preferencesRepository.setReadingLineSpacing(action.spacing)
+                is ChatSettingsAction.SetReadingParagraphSpacing ->
+                    preferencesRepository.setReadingParagraphSpacing(action.spacing)
+                is ChatSettingsAction.SetReadingCodeScalePercent ->
+                    preferencesRepository.setReadingCodeScalePercent(action.percent)
+                is ChatSettingsAction.SetReadingWrapCodeLines ->
+                    preferencesRepository.setReadingWrapCodeLines(action.wrap)
+                is ChatSettingsAction.SetReadingWideTextSpacing ->
+                    preferencesRepository.setReadingWideTextSpacing(action.wide)
+                ChatSettingsAction.ResetReadingTypography ->
+                    preferencesRepository.resetReadingTypography()
             }
         }
     }

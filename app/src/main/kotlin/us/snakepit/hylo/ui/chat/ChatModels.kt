@@ -87,6 +87,8 @@ object ChatTestTags {
     const val CHAT_REWIND_MESSAGE_PREFIX = "chat_rewind_message_"
     const val CHAT_REGENERATE_BUTTON = "chat_regenerate_button"
     const val CHAT_USAGE_CHIP = "chat_usage_chip"
+    const val CHAT_CONTEXT_WARNING_CHIP = "chat_context_warning_chip"
+    const val CHAT_PROVIDER_BADGE = "chat_provider_badge"
     const val CHAT_AGENT_OVERFLOW_AVATAR = "chat_agent_overflow_avatar"
     const val CHAT_ROUTINE_DELIVERIES_STRIP = "chat_routine_deliveries_strip"
     const val CHAT_ROUTINE_DELIVERY_ITEM_PREFIX = "chat_routine_delivery_item_"
@@ -94,6 +96,9 @@ object ChatTestTags {
     const val CHAT_ROUTINE_PREVIEW_SHEET = "chat_routine_preview_sheet"
 
     const val CHAT_TIMELINE_LIST = "chat_timeline_list"
+    const val CHAT_EMPTY_STAGE = "chat_empty_stage"
+    const val CHAT_STARTER_CARD_PREFIX = "chat_starter_card_"
+    const val CHAT_ASSISTANT_HEADER_PREFIX = "chat_assistant_header_"
     const val CHAT_LOAD_OLDER_TRANSCRIPT_BUTTON = "chat_load_older_transcript_button"
     const val CHAT_USER_CAPSULE_PREFIX = "chat_user_capsule_"
     const val CHAT_PENDING_CAPSULE_PREFIX = "chat_pending_capsule_"
@@ -104,11 +109,14 @@ object ChatTestTags {
     const val CHAT_TOOL_WAVY_BAR_PREFIX = "chat_tool_wavy_bar_"
     const val CHAT_COMPACTION_DIVIDER_PREFIX = "chat_compaction_divider_"
     const val CHAT_CODE_COPY_PREFIX = "chat_code_copy_"
+    const val CHAT_CODE_WRAP_PREFIX = "chat_code_wrap_"
+    const val CHAT_TABLE_COPY_PREFIX = "chat_table_copy_"
     const val CHAT_MATH_COPY_PREFIX = "chat_math_copy_"
     const val CHAT_LINK_PREVIEW_PREFIX = "chat_link_preview_"
 
     const val CHAT_COMPOSER_BAR = "chat_composer_bar"
     const val CHAT_ATTACH_PHOTO_BUTTON = "chat_attach_photo_button"
+    const val CHAT_SLASH_TRIGGER_BUTTON = "chat_slash_trigger_button"
     const val CHAT_ATTACH_SHEET = "chat_attach_sheet"
     const val CHAT_ATTACH_TAKE_PHOTO = "chat_attach_take_photo"
     const val CHAT_ATTACH_PHOTO_LIBRARY = "chat_attach_photo_library"
@@ -444,9 +452,13 @@ data class ContextUsageSummary(
     val badgeLabel: String?
         get() {
             val pct = resolvedPercent
-            if (pct != null) return "$pct%"
             val used = contextUsedTokens?.takeIf { it > 0L } ?: (promptTokens + completionTokens).takeIf { it > 0L }
-            return used?.let(::formatCompactTokens)
+            return when {
+                used != null && pct != null -> "${formatCompactTokens(used)} · $pct%"
+                pct != null -> "$pct%"
+                used != null -> "${formatCompactTokens(used)} tok"
+                else -> null
+            }
         }
 
     companion object {

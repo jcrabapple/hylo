@@ -146,6 +146,7 @@ import us.snakepit.hylo.ui.chat.ChatThreadViewModel
 import us.snakepit.hylo.ui.chat.ChatsHubScreen
 import us.snakepit.hylo.ui.chat.ChatsHubUiState
 import us.snakepit.hylo.ui.chat.ChatsHubViewModel
+import us.snakepit.hylo.ui.chat.LocalChatReadingTypography
 import us.snakepit.hylo.ui.chat.LocalHyloUrlOpener
 import us.snakepit.hylo.ui.chat.PinnedBoardHostDeps
 import us.snakepit.hylo.ui.chat.PinnedBoardsChatBindings
@@ -302,6 +303,7 @@ fun StudioDeckShell(
     CompositionLocalProvider(
         LocalHyloSpotlightMenuState provides spotlightMenuState,
         LocalHyloUrlOpener provides effectiveLaunchUrl,
+        LocalChatReadingTypography provides uiState.preferences.readingTypography,
     ) {
     if (useWideRail) {
         val railState = rememberWideNavigationRailState()

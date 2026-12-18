@@ -25,7 +25,7 @@ import us.snakepit.hylo.system.intent.HyloSystemIntents
 import javax.inject.Inject
 
 /**
- * Tier 5A opt-in `"Keep teammate alerts live"` foreground service (`foregroundServiceType="dataSync"`).
+ * Tier 5A opt-in `"Keep teammate alerts live"` foreground service (`foregroundServiceType="remoteMessaging"`).
  *
  * Runs a quiet, low-importance ongoing notification while ensuring [GatewaySessionEngine]
  * stays connected to the primary machine for instant approvals, browser handoffs, and routine alerts.
@@ -62,16 +62,27 @@ class HyloTeammateKeepAliveService : Service() {
     private fun startForegroundCompat() {
         val notification = buildKeepAliveNotification(this)
         try {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
-            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING,
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
         } catch (_: SecurityException) {
             stopSelf()
         } catch (_: Throwable) {
             stopSelf()
         }
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        connectionJob?.cancel()
+        connectionJob = null
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        stopSelf(startId)
     }
 
     private fun ensureConnectionAndObserve() {

@@ -23,25 +23,30 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Notes
+import androidx.compose.material.icons.automirrored.rounded.WrapText
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.KeyboardHide
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.SpaceBar
 import androidx.compose.material.icons.rounded.UnfoldLess
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,10 +56,16 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import us.snakepit.hylo.core.database.prefs.ChatReadingTypography
 import us.snakepit.hylo.core.database.prefs.ChatStyle
+import us.snakepit.hylo.core.database.prefs.ReadingFontFamily
+import us.snakepit.hylo.core.database.prefs.ReadingLineSpacing
+import us.snakepit.hylo.core.database.prefs.ReadingParagraphSpacing
 import us.snakepit.hylo.core.database.prefs.UserPreferences
 import us.snakepit.hylo.core.designsystem.component.HyloSegmentedCardGroup
 import us.snakepit.hylo.core.designsystem.component.HyloSegmentedCardItem
@@ -63,6 +74,11 @@ import us.snakepit.hylo.core.designsystem.motion.HyloHapticEvent
 import us.snakepit.hylo.core.designsystem.motion.HyloMotion
 import us.snakepit.hylo.core.designsystem.motion.rememberHyloHaptics
 import us.snakepit.hylo.core.designsystem.shape.HyloShapeTokens
+import us.snakepit.hylo.core.designsystem.type.HyloMonoFontFamily
+import us.snakepit.hylo.ui.chat.MarkdownContent
+import us.snakepit.hylo.ui.chat.resolveReadingMetrics
+import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 internal fun ChatSettingsSubScreen(
@@ -146,7 +162,7 @@ internal fun ChatSettingsSubScreen(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "Style, streaming, display defaults & links",
+                        text = "Style, typography, streaming & display defaults",
                         style = MaterialTheme.typography.bodySmall,
                         color = colorScheme.onSurfaceVariant,
                     )
@@ -210,6 +226,205 @@ internal fun ChatSettingsSubScreen(
                         color = colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 4.dp),
                     )
+                }
+            }
+
+            item(key = "chat_reading_typography_section") {
+                val typography = preferences.readingTypography
+                val previewMetrics = resolveReadingMetrics(typography)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        ChatSectionLabel(
+                            title = "READING & TYPOGRAPHY",
+                            icon = Icons.Rounded.FormatSize,
+                        )
+                        TextButton(
+                            onClick = {
+                                haptics(HyloHapticEvent.TICK)
+                                onAction(ChatSettingsAction.ResetReadingTypography)
+                            },
+                            enabled = !typography.isDefault,
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                .testTag(HostControlTestTags.CHAT_READING_RESET_BUTTON),
+                        ) {
+                            Text("Reset")
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag(HostControlTestTags.CHAT_READING_PREVIEW_CARD),
+                    ) {
+                        Box(modifier = Modifier.padding(14.dp)) {
+                            MarkdownContent(
+                                markdown = READING_PREVIEW_SAMPLE,
+                                keyPrefix = "settings_reading_preview",
+                                readingTypography = typography,
+                            )
+                        }
+                    }
+
+                    HyloSegmentedCardGroup {
+                        HyloSegmentedCardItem {
+                            ReadingChoiceRow(
+                                label = "Body font",
+                                options = ReadingFontFamily.entries.map { family ->
+                                    ReadingOption(
+                                        label = family.label,
+                                        selected = typography.fontFamily == family,
+                                        testTag = "${HostControlTestTags.CHAT_READING_FONT_PREFIX}${family.name}",
+                                        onClick = {
+                                            haptics(HyloHapticEvent.TICK)
+                                            onAction(ChatSettingsAction.SetReadingFontFamily(family))
+                                        },
+                                    )
+                                },
+                            )
+                        }
+
+                        HyloSegmentedCardItem {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = "Text size",
+                                        style = MaterialTheme.typography.titleSmallEmphasized,
+                                        color = colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = String.format(
+                                            Locale.US,
+                                            "%d%% · %.1fsp",
+                                            typography.textScalePercent,
+                                            previewMetrics.bodySizeSp,
+                                        ),
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontFamily = HyloMonoFontFamily,
+                                            fontFeatureSettings = "tnum",
+                                        ),
+                                        color = colorScheme.primary,
+                                    )
+                                }
+                                Slider(
+                                    value = typography.textScalePercent.toFloat(),
+                                    onValueChange = { rawValue ->
+                                        val snapped = (((rawValue / 5f).roundToInt()) * 5).coerceIn(
+                                            ChatReadingTypography.MIN_TEXT_SCALE_PERCENT,
+                                            ChatReadingTypography.MAX_TEXT_SCALE_PERCENT,
+                                        )
+                                        if (snapped != typography.textScalePercent) {
+                                            onAction(ChatSettingsAction.SetReadingTextScalePercent(snapped))
+                                        }
+                                    },
+                                    valueRange = ChatReadingTypography.MIN_TEXT_SCALE_PERCENT.toFloat()..
+                                        ChatReadingTypography.MAX_TEXT_SCALE_PERCENT.toFloat(),
+                                    steps = 9,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .semantics {
+                                            contentDescription = "Text size ${typography.textScalePercent}%"
+                                        }
+                                        .testTag(HostControlTestTags.CHAT_READING_TEXT_SCALE_SLIDER),
+                                )
+                            }
+                        }
+
+                        HyloSegmentedCardItem {
+                            ReadingChoiceRow(
+                                label = "Line spacing",
+                                options = ReadingLineSpacing.entries.map { spacing ->
+                                    ReadingOption(
+                                        label = spacing.label,
+                                        selected = typography.lineSpacing == spacing,
+                                        testTag = "${HostControlTestTags.CHAT_READING_LINE_SPACING_PREFIX}${spacing.name}",
+                                        onClick = {
+                                            haptics(HyloHapticEvent.TICK)
+                                            onAction(ChatSettingsAction.SetReadingLineSpacing(spacing))
+                                        },
+                                    )
+                                },
+                            )
+                        }
+
+                        HyloSegmentedCardItem {
+                            ReadingChoiceRow(
+                                label = "Paragraph gap",
+                                options = ReadingParagraphSpacing.entries.map { gap ->
+                                    ReadingOption(
+                                        label = gap.label,
+                                        selected = typography.paragraphSpacing == gap,
+                                        testTag = "${HostControlTestTags.CHAT_READING_PARAGRAPH_SPACING_PREFIX}${gap.name}",
+                                        onClick = {
+                                            haptics(HyloHapticEvent.TICK)
+                                            onAction(ChatSettingsAction.SetReadingParagraphSpacing(gap))
+                                        },
+                                    )
+                                },
+                            )
+                        }
+
+                        HyloSegmentedCardItem {
+                            ReadingChoiceRow(
+                                label = "Code size",
+                                options = listOf(85, 100, 115).map { pct ->
+                                    ReadingOption(
+                                        label = "$pct%",
+                                        selected = typography.codeScalePercent == pct,
+                                        testTag = "${HostControlTestTags.CHAT_READING_CODE_SIZE_PREFIX}$pct",
+                                        onClick = {
+                                            haptics(HyloHapticEvent.TICK)
+                                            onAction(ChatSettingsAction.SetReadingCodeScalePercent(pct))
+                                        },
+                                    )
+                                },
+                            )
+                        }
+
+                        HyloSegmentedCardItem {
+                            ChatSettingsSwitchRow(
+                                icon = Icons.AutoMirrored.Rounded.WrapText,
+                                title = "Wrap long code lines",
+                                subtitle = "Wraps fenced code blocks instead of horizontal scrolling by default.",
+                                checked = typography.wrapCodeLines,
+                                onCheckedChange = { next ->
+                                    haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
+                                    onAction(ChatSettingsAction.SetReadingWrapCodeLines(next))
+                                },
+                                testTag = HostControlTestTags.CHAT_READING_WRAP_CODE_SWITCH,
+                            )
+                        }
+
+                        HyloSegmentedCardItem {
+                            ChatSettingsSwitchRow(
+                                icon = Icons.Rounded.SpaceBar,
+                                title = "Wide text spacing",
+                                subtitle = "Increases letter spacing (WCAG 1.4.12) while keeping code intact.",
+                                checked = typography.wideTextSpacing,
+                                onCheckedChange = { next ->
+                                    haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
+                                    onAction(ChatSettingsAction.SetReadingWideTextSpacing(next))
+                                },
+                                testTag = HostControlTestTags.CHAT_READING_WIDE_SPACING_SWITCH,
+                            )
+                        }
+                    }
                 }
             }
 
@@ -612,3 +827,88 @@ private fun ChatSettingsSwitchRow(
         )
     }
 }
+
+private data class ReadingOption(
+    val label: String,
+    val selected: Boolean,
+    val testTag: String,
+    val onClick: () -> Unit,
+)
+
+@Composable
+private fun ReadingChoiceRow(
+    label: String,
+    options: List<ReadingOption>,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.titleSmallEmphasized,
+            color = colorScheme.onSurface,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            options.forEach { option ->
+                val containerColor = if (option.selected) {
+                    colorScheme.primaryContainer
+                } else {
+                    colorScheme.surfaceContainerHigh
+                }
+                val contentColor = if (option.selected) {
+                    colorScheme.onPrimaryContainer
+                } else {
+                    colorScheme.onSurfaceVariant
+                }
+                val border = if (option.selected) {
+                    BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.55f))
+                } else {
+                    BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.45f))
+                }
+                Surface(
+                    shape = HyloShapeTokens.Medium,
+                    color = containerColor,
+                    contentColor = contentColor,
+                    border = border,
+                    onClick = option.onClick,
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                        .semantics {
+                            selected = option.selected
+                        }
+                        .testTag(option.testTag),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = option.label,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = if (option.selected) FontWeight.SemiBold else FontWeight.Medium,
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 6.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private val READING_PREVIEW_SAMPLE = """
+    ### Daily briefing
+    Focused **editorial** spacing with `config.yaml` tokens and [spec links](https://example.com).
+    - Compact list grouping
+    - Clear section rhythm
+    ```bash
+    hermes gateway status --verbose
+    ```
+""".trimIndent()

@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -37,6 +38,64 @@ enum class AppExperienceMode {
 enum class ChatStyle {
     STANDARD,
     BUBBLES,
+}
+
+enum class ReadingFontFamily(val label: String) {
+    SANS("Sans"),
+    SERIF("Serif"),
+    SYSTEM("System"),
+}
+
+enum class ReadingLineSpacing(
+    val label: String,
+    val multiplier: Float,
+) {
+    COMPACT("Compact", 1.40f),
+    EDITORIAL("Editorial", 1.60f),
+    AIRY("Airy", 1.80f),
+}
+
+enum class ReadingParagraphSpacing(
+    val label: String,
+    val em: Float,
+) {
+    TIGHT("Tight", 0.65f),
+    BALANCED("Balanced", 0.95f),
+    GENEROUS("Generous", 1.25f),
+}
+
+@Serializable
+data class ChatReadingTypography(
+    val fontFamily: ReadingFontFamily = ReadingFontFamily.SANS,
+    val textScalePercent: Int = 100,
+    val lineSpacing: ReadingLineSpacing = ReadingLineSpacing.EDITORIAL,
+    val paragraphSpacing: ReadingParagraphSpacing = ReadingParagraphSpacing.BALANCED,
+    val codeScalePercent: Int = 100,
+    val wrapCodeLines: Boolean = false,
+    val wideTextSpacing: Boolean = false,
+) {
+    val isDefault: Boolean
+        get() = fontFamily == ReadingFontFamily.SANS &&
+            clampTextScale(textScalePercent) == 100 &&
+            lineSpacing == ReadingLineSpacing.EDITORIAL &&
+            paragraphSpacing == ReadingParagraphSpacing.BALANCED &&
+            clampCodeScale(codeScalePercent) == 100 &&
+            !wrapCodeLines &&
+            !wideTextSpacing
+
+    companion object {
+        const val MIN_TEXT_SCALE_PERCENT: Int = 85
+        const val MAX_TEXT_SCALE_PERCENT: Int = 135
+        const val MIN_CODE_SCALE_PERCENT: Int = 85
+        const val MAX_CODE_SCALE_PERCENT: Int = 115
+        val DEFAULT: ChatReadingTypography = ChatReadingTypography()
+
+        fun clampTextScale(percent: Int): Int =
+            percent.coerceIn(MIN_TEXT_SCALE_PERCENT, MAX_TEXT_SCALE_PERCENT)
+
+        fun clampCodeScale(percent: Int): Int =
+            percent.coerceIn(MIN_CODE_SCALE_PERCENT, MAX_CODE_SCALE_PERCENT)
+    }
 }
 
 enum class RoutineNotificationMode {
@@ -119,6 +178,7 @@ data class UserPreferences(
     val defaultShowMemoryUpdates: Boolean = false,
     val openLinksInApp: Boolean = true,
     val showRoomActivityEmoji: Boolean = true,
+    val readingTypography: ChatReadingTypography = ChatReadingTypography.DEFAULT,
     val chatDisplayOverrides: Map<String, ChatDisplayOverrides> = emptyMap(),
     val pinnedTodayBoardId: String? = null,
     val pinnedTodayBoardProfile: String? = null,
@@ -240,6 +300,32 @@ class HyloPreferencesRepository @Inject constructor(
             val defaultShowMemoryUpdates = prefs[KEY_DEFAULT_SHOW_MEMORY_UPDATES] ?: false
             val openLinksInApp = prefs[KEY_OPEN_LINKS_IN_APP] ?: true
             val showRoomActivityEmoji = prefs[KEY_SHOW_ROOM_ACTIVITY_EMOJI] ?: true
+            val readingFontFamily = prefs[KEY_READING_FONT_FAMILY]
+                ?.let { raw -> ReadingFontFamily.entries.firstOrNull { it.name == raw } }
+                ?: ReadingFontFamily.SANS
+            val readingTextScalePercent = ChatReadingTypography.clampTextScale(
+                prefs[KEY_READING_TEXT_SCALE_PERCENT] ?: 100,
+            )
+            val readingLineSpacing = prefs[KEY_READING_LINE_SPACING]
+                ?.let { raw -> ReadingLineSpacing.entries.firstOrNull { it.name == raw } }
+                ?: ReadingLineSpacing.EDITORIAL
+            val readingParagraphSpacing = prefs[KEY_READING_PARAGRAPH_SPACING]
+                ?.let { raw -> ReadingParagraphSpacing.entries.firstOrNull { it.name == raw } }
+                ?: ReadingParagraphSpacing.BALANCED
+            val readingCodeScalePercent = ChatReadingTypography.clampCodeScale(
+                prefs[KEY_READING_CODE_SCALE_PERCENT] ?: 100,
+            )
+            val readingWrapCodeLines = prefs[KEY_READING_WRAP_CODE_LINES] ?: false
+            val readingWideTextSpacing = prefs[KEY_READING_WIDE_TEXT_SPACING] ?: false
+            val readingTypography = ChatReadingTypography(
+                fontFamily = readingFontFamily,
+                textScalePercent = readingTextScalePercent,
+                lineSpacing = readingLineSpacing,
+                paragraphSpacing = readingParagraphSpacing,
+                codeScalePercent = readingCodeScalePercent,
+                wrapCodeLines = readingWrapCodeLines,
+                wideTextSpacing = readingWideTextSpacing,
+            )
             val chatDisplayOverrides = decodeOverrides(prefs[KEY_CHAT_DISPLAY_OVERRIDES_JSON])
             val pinnedTodayBoardId = prefs[KEY_PINNED_TODAY_BOARD_ID]?.trim()?.takeIf { it.isNotEmpty() }
             val pinnedTodayBoardProfile = prefs[KEY_PINNED_TODAY_BOARD_PROFILE]?.trim()?.takeIf { it.isNotEmpty() }
@@ -270,6 +356,7 @@ class HyloPreferencesRepository @Inject constructor(
                 defaultShowMemoryUpdates = defaultShowMemoryUpdates,
                 openLinksInApp = openLinksInApp,
                 showRoomActivityEmoji = showRoomActivityEmoji,
+                readingTypography = readingTypography,
                 chatDisplayOverrides = chatDisplayOverrides,
                 pinnedTodayBoardId = pinnedTodayBoardId,
                 pinnedTodayBoardProfile = pinnedTodayBoardProfile,
@@ -441,6 +528,60 @@ class HyloPreferencesRepository @Inject constructor(
         }
     }
 
+    suspend fun setReadingFontFamily(family: ReadingFontFamily) {
+        dataStore.edit { prefs ->
+            prefs[KEY_READING_FONT_FAMILY] = family.name
+        }
+    }
+
+    suspend fun setReadingTextScalePercent(percent: Int) {
+        dataStore.edit { prefs ->
+            prefs[KEY_READING_TEXT_SCALE_PERCENT] = ChatReadingTypography.clampTextScale(percent)
+        }
+    }
+
+    suspend fun setReadingLineSpacing(spacing: ReadingLineSpacing) {
+        dataStore.edit { prefs ->
+            prefs[KEY_READING_LINE_SPACING] = spacing.name
+        }
+    }
+
+    suspend fun setReadingParagraphSpacing(spacing: ReadingParagraphSpacing) {
+        dataStore.edit { prefs ->
+            prefs[KEY_READING_PARAGRAPH_SPACING] = spacing.name
+        }
+    }
+
+    suspend fun setReadingCodeScalePercent(percent: Int) {
+        dataStore.edit { prefs ->
+            prefs[KEY_READING_CODE_SCALE_PERCENT] = ChatReadingTypography.clampCodeScale(percent)
+        }
+    }
+
+    suspend fun setReadingWrapCodeLines(wrap: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_READING_WRAP_CODE_LINES] = wrap
+        }
+    }
+
+    suspend fun setReadingWideTextSpacing(wide: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_READING_WIDE_TEXT_SPACING] = wide
+        }
+    }
+
+    suspend fun resetReadingTypography() {
+        dataStore.edit { prefs ->
+            prefs.remove(KEY_READING_FONT_FAMILY)
+            prefs.remove(KEY_READING_TEXT_SCALE_PERCENT)
+            prefs.remove(KEY_READING_LINE_SPACING)
+            prefs.remove(KEY_READING_PARAGRAPH_SPACING)
+            prefs.remove(KEY_READING_CODE_SCALE_PERCENT)
+            prefs.remove(KEY_READING_WRAP_CODE_LINES)
+            prefs.remove(KEY_READING_WIDE_TEXT_SPACING)
+        }
+    }
+
     suspend fun setChatDisplayOverrides(sessionKey: String, overrides: ChatDisplayOverrides) {
         if (sessionKey.isBlank()) return
         dataStore.edit { prefs ->
@@ -568,6 +709,13 @@ class HyloPreferencesRepository @Inject constructor(
         private val KEY_DEFAULT_SHOW_MEMORY_UPDATES = booleanPreferencesKey("default_show_memory_updates")
         private val KEY_OPEN_LINKS_IN_APP = booleanPreferencesKey("open_links_in_app")
         private val KEY_SHOW_ROOM_ACTIVITY_EMOJI = booleanPreferencesKey("show_room_activity_emoji")
+        private val KEY_READING_FONT_FAMILY = stringPreferencesKey("reading_font_family")
+        private val KEY_READING_TEXT_SCALE_PERCENT = intPreferencesKey("reading_text_scale_percent")
+        private val KEY_READING_LINE_SPACING = stringPreferencesKey("reading_line_spacing")
+        private val KEY_READING_PARAGRAPH_SPACING = stringPreferencesKey("reading_paragraph_spacing")
+        private val KEY_READING_CODE_SCALE_PERCENT = intPreferencesKey("reading_code_scale_percent")
+        private val KEY_READING_WRAP_CODE_LINES = booleanPreferencesKey("reading_wrap_code_lines")
+        private val KEY_READING_WIDE_TEXT_SPACING = booleanPreferencesKey("reading_wide_text_spacing")
         private val KEY_CHAT_DISPLAY_OVERRIDES_JSON = stringPreferencesKey("chat_display_overrides_json")
         private val KEY_PINNED_TODAY_BOARD_ID = stringPreferencesKey("pinned_today_board_id")
         private val KEY_PINNED_TODAY_BOARD_PROFILE = stringPreferencesKey("pinned_today_board_profile")

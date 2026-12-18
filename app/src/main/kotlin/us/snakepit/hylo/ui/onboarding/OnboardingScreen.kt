@@ -17,6 +17,7 @@ import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.net.toUri
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -122,7 +123,9 @@ import us.snakepit.hylo.core.protocol.AuthProviderDescriptor
 import us.snakepit.hylo.core.protocol.NousCloudAgent
 import us.snakepit.hylo.core.protocol.NousPortalOrg
 import us.snakepit.hylo.system.notifications.HyloLiveUpdateManager
+import us.snakepit.hylo.ui.chat.openSafeHyloUrl
 import us.snakepit.hylo.ui.common.EnforceWindowFlagSecure
+import us.snakepit.hylo.ui.host.HYLO_PRIVACY_POLICY_URL
 
 /**
  * Abstraction over RFC 8252 Chrome Custom Tabs launching (`D8`) so Robolectric UI tests can
@@ -298,6 +301,7 @@ internal fun OnboardingContent(
     onConnectNousCloudAgent: (NousCloudAgent) -> Unit = {},
     onCopyNousDeviceCode: (String) -> Unit = {},
 ) {
+    val context = LocalContext.current
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.surface,
@@ -419,6 +423,29 @@ internal fun OnboardingContent(
                     onOpenSessionTokenSheet = onOpenSessionTokenSheet,
                 )
             }
+
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                TextButton(
+                    onClick = {
+                        openSafeHyloUrl(
+                            context = context,
+                            rawUrl = HYLO_PRIVACY_POLICY_URL,
+                            openInApp = true,
+                        )
+                    },
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                        .testTag(OnboardingTestTags.PRIVACY_POLICY_LINK),
+                ) {
+                    Text(
+                        text = "Privacy Policy",
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+            }
         }
     }
 
@@ -522,7 +549,7 @@ private fun BatteryOptimizationRecommendationCard(
                     }
                 }
                 Text(
-                    text = "Android battery optimization can drop Hylo's live gateway connection and delay streaming replies, approval prompts, and routine alerts. Allow unrestricted background usage for the best experience.",
+                    text = "Android battery optimization can drop Hylo's live gateway connection and delay streaming replies, approval prompts, and routine alerts. Open App Info → App battery usage and select Unrestricted for the best experience.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Button(
@@ -537,7 +564,7 @@ private fun BatteryOptimizationRecommendationCard(
                         .testTag(OnboardingTestTags.BATTERY_OPTIMIZATION_BUTTON),
                 ) {
                     Text(
-                        text = "Disable battery optimization",
+                        text = "Open battery settings",
                         style = MaterialTheme.typography.labelLargeEmphasized,
                     )
                 }

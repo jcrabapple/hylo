@@ -1,4 +1,8 @@
-@file:OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@file:OptIn(
+    ExperimentalFoundationApi::class,
+    ExperimentalLayoutApi::class,
+    ExperimentalMaterial3Api::class,
+)
 
 package us.snakepit.hylo.ui.chat
 
@@ -12,11 +16,14 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
@@ -25,15 +32,16 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.content.MediaType
 import androidx.compose.foundation.content.ReceiveContentListener
 import androidx.compose.foundation.content.consume
 import androidx.compose.foundation.content.contentReceiver
 import androidx.compose.foundation.content.hasMediaType
 import androidx.compose.foundation.gestures.scrollBy
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -74,15 +82,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.CallSplit
 import androidx.compose.material.icons.automirrored.rounded.Undo
-import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DataUsage
@@ -91,9 +101,10 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Error
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Lightbulb
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -105,11 +116,14 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -118,6 +132,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -135,9 +150,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -150,12 +168,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -164,23 +187,31 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import us.snakepit.hylo.core.database.entity.AgentIdentityDefaults
 import us.snakepit.hylo.core.database.entity.AgentProfileEntity
@@ -192,18 +223,14 @@ import us.snakepit.hylo.core.designsystem.component.AgentPolygonAvatar
 import us.snakepit.hylo.core.designsystem.component.AgentShapeId
 import us.snakepit.hylo.core.designsystem.component.HyloBackdropState
 import us.snakepit.hylo.core.designsystem.component.HyloBottomSheet
-import us.snakepit.hylo.core.designsystem.component.HyloFloatingComposerBar
 import us.snakepit.hylo.core.designsystem.component.HyloLoadingIndicator
 import us.snakepit.hylo.core.designsystem.component.HyloSegmentedCardGroup
 import us.snakepit.hylo.core.designsystem.component.HyloSegmentedCardItem
 import us.snakepit.hylo.core.designsystem.component.HyloSegmentedDropdownMenu
 import us.snakepit.hylo.core.designsystem.component.HyloSegmentedMenuItem
-import us.snakepit.hylo.core.designsystem.component.HyloSplitSendButton
-import us.snakepit.hylo.core.designsystem.component.HyloSplitSendMode
 import us.snakepit.hylo.core.designsystem.component.HyloWavyProgressBar
 import us.snakepit.hylo.core.designsystem.component.hyloBackdropSource
 import us.snakepit.hylo.core.designsystem.component.hyloFrostedGlass
-import us.snakepit.hylo.core.designsystem.component.hyloMarquee
 import us.snakepit.hylo.core.designsystem.component.rememberHyloBackdropState
 import us.snakepit.hylo.core.designsystem.motion.HyloHapticEvent
 import us.snakepit.hylo.core.designsystem.motion.HyloMotion
@@ -610,6 +637,10 @@ fun ChatThreadScreen(
         val lastUser = uiState.timeline.lastOrNull { it is TimelineItem.UserMessage } as? TimelineItem.UserMessage
         lastUser?.rowId != null && lastUser.text.isNotBlank()
     }
+    val isConversationEmpty = uiState.timeline.isEmpty() &&
+        uiState.pendingOutbox.isEmpty() &&
+        !uiState.canLoadOlderTranscript &&
+        !uiState.isLoadingTranscript
 
     Surface(
         modifier = modifier
@@ -639,139 +670,162 @@ fun ChatThreadScreen(
                         )
                     }
                 } else {
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .testTag(ChatTestTags.CHAT_TIMELINE_LIST),
-                        contentPadding = PaddingValues(
-                            top = topHeaderPadding + 12.dp,
-                            bottom = dynamicBottomPadding,
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(20.dp),
-                    ) {
-                        if (uiState.canLoadOlderTranscript) {
-                            item(key = "load_older_transcript") {
+                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                        val colorScheme = MaterialTheme.colorScheme
+                        val emptyStageMinHeight = (maxHeight - topHeaderPadding - dynamicBottomPadding - 16.dp)
+                            .coerceAtLeast(0.dp)
+
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag(ChatTestTags.CHAT_TIMELINE_LIST),
+                            contentPadding = PaddingValues(
+                                top = topHeaderPadding + 12.dp,
+                                bottom = dynamicBottomPadding,
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(20.dp),
+                        ) {
+                            if (isConversationEmpty) {
+                                item(key = "chat_empty_stage") {
+                                    ChatEmptyStage(
+                                        uiState = uiState,
+                                        showWorkspaceLocationInHeader = showWorkspaceLocationInHeader,
+                                        minHeightDp = emptyStageMinHeight,
+                                        onPrefillPrompt = onDraftChanged,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = horizontalGutter, vertical = 12.dp),
+                                    )
+                                }
+                            }
+
+                            if (uiState.canLoadOlderTranscript) {
+                                item(key = "load_older_transcript") {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = horizontalGutter),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = onLoadOlderTranscript,
+                                            enabled = !uiState.isLoadingOlderTranscript,
+                                            shape = HyloShapeTokens.Full,
+                                            modifier = Modifier
+                                                .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                                .testTag(ChatTestTags.CHAT_LOAD_OLDER_TRANSCRIPT_BUTTON),
+                                        ) {
+                                            if (uiState.isLoadingOlderTranscript) {
+                                                HyloLoadingIndicator(
+                                                    modifier = Modifier.size(16.dp),
+                                                    contentDescription = "Loading older messages",
+                                                )
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                            }
+                                            Text(
+                                                text = "Load older",
+                                                style = MaterialTheme.typography.labelLargeEmphasized,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            items(
+                                items = uiState.timeline,
+                                key = { it.itemKey },
+                            ) { item ->
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = horizontalGutter),
-                                    contentAlignment = Alignment.Center,
+                                    contentAlignment = Alignment.TopCenter,
                                 ) {
-                                    OutlinedButton(
-                                        onClick = onLoadOlderTranscript,
-                                        enabled = !uiState.isLoadingOlderTranscript,
-                                        shape = HyloShapeTokens.Full,
+                                    Box(
                                         modifier = Modifier
-                                            .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
-                                            .testTag(ChatTestTags.CHAT_LOAD_OLDER_TRANSCRIPT_BUTTON),
+                                            .widthIn(max = 720.dp)
+                                            .fillMaxWidth(),
                                     ) {
-                                        if (uiState.isLoadingOlderTranscript) {
-                                            HyloLoadingIndicator(
-                                                modifier = Modifier.size(16.dp),
-                                                contentDescription = "Loading older messages",
-                                            )
-                                            Spacer(modifier = Modifier.width(8.dp))
+                                        when (item) {
+                                            is TimelineItem.CompactionDivider -> {
+                                                CompactionDividerRow(item = item)
+                                            }
+
+                                            is TimelineItem.UserMessage -> {
+                                                UserPromptCapsule(
+                                                    item = item,
+                                                    isExpandedWidth = isExpandedWidth,
+                                                    canRewind = !uiState.isRunning && item.rowId != null,
+                                                    linkPreviewsEnabled = effectiveDisplay.showLinkPreviews,
+                                                    onCopy = {
+                                                        clipboard.setText(AnnotatedString(item.text))
+                                                    },
+                                                    onEditAndRewind = { rowId ->
+                                                        onRewindToUserMessage(rowId, item.text)
+                                                    },
+                                                )
+                                            }
+
+                                            is TimelineItem.AssistantTurn -> {
+                                                AssistantTurnBlock(
+                                                    turn = item,
+                                                    sessionId = uiState.activeSessionId.orEmpty(),
+                                                    genUiTarget = uiState.genUiTarget,
+                                                    genUiRepository = genUiRepository,
+                                                    genUiLivingRegistry = genUiLivingRegistry,
+                                                    availableProfiles = uiState.availableProfiles,
+                                                    agentDisplayName = uiState.agentDisplayName,
+                                                    agentShapeId = uiState.agentShapeId,
+                                                    isExpandedWidth = isExpandedWidth,
+                                                    isLatestAssistantTurn = item.itemKey == lastAssistantTurnKey,
+                                                    canRegenerate = !uiState.isRunning &&
+                                                        hasRegeneratableUserRow &&
+                                                        item.itemKey == lastAssistantTurnKey,
+                                                    chatStyle = chatStyle,
+                                                    streamReplies = streamReplies,
+                                                    displaySettings = effectiveDisplay,
+                                                    onCopyTurn = { text ->
+                                                        clipboard.setText(AnnotatedString(text))
+                                                    },
+                                                    onRegenerate = onRegenerateLastTurn,
+                                                    onSendGenUiPrompt = { prompt ->
+                                                        GenUiSafetyFilter.sanitizePromptToRun(prompt)?.let { safePrompt ->
+                                                            onSendPrompt(safePrompt, false)
+                                                        }
+                                                    },
+                                                    onPrefillComposer = onDraftChanged,
+                                                    onJumpToOwner = onJumpToOwner,
+                                                    pinnedBoards = effectivePinnedBoards,
+                                                )
+                                            }
                                         }
-                                        Text(
-                                            text = "Load older",
-                                            style = MaterialTheme.typography.labelLargeEmphasized,
+                                    }
+                                }
+                            }
+
+                            items(
+                                items = uiState.pendingOutbox,
+                                key = { "pending_outbox_${it.submissionId}" },
+                            ) { pending ->
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = horizontalGutter),
+                                    contentAlignment = Alignment.TopCenter,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .widthIn(max = 720.dp)
+                                            .fillMaxWidth(),
+                                    ) {
+                                        PendingOutboxCapsule(
+                                            entity = pending,
+                                            isConnected = uiState.connectionStatus is ConnectionStatus.Connected,
+                                            isExpandedWidth = isExpandedWidth,
+                                            onRetry = onRetryOutbox,
                                         )
                                     }
-                                }
-                            }
-                        }
-
-                        items(
-                            items = uiState.timeline,
-                            key = { it.itemKey },
-                        ) { item ->
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = horizontalGutter),
-                                contentAlignment = Alignment.TopCenter,
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .widthIn(max = 720.dp)
-                                        .fillMaxWidth(),
-                                ) {
-                                    when (item) {
-                                        is TimelineItem.CompactionDivider -> {
-                                            CompactionDividerRow(item = item)
-                                        }
-
-                                        is TimelineItem.UserMessage -> {
-                                            UserPromptCapsule(
-                                                item = item,
-                                                isExpandedWidth = isExpandedWidth,
-                                                canRewind = !uiState.isRunning && item.rowId != null,
-                                                linkPreviewsEnabled = effectiveDisplay.showLinkPreviews,
-                                                onCopy = {
-                                                    clipboard.setText(AnnotatedString(item.text))
-                                                },
-                                                onEditAndRewind = { rowId ->
-                                                    onRewindToUserMessage(rowId, item.text)
-                                                },
-                                            )
-                                        }
-
-                                        is TimelineItem.AssistantTurn -> {
-                                            AssistantTurnBlock(
-                                                turn = item,
-                                                sessionId = uiState.activeSessionId.orEmpty(),
-                                                genUiTarget = uiState.genUiTarget,
-                                                genUiRepository = genUiRepository,
-                                                genUiLivingRegistry = genUiLivingRegistry,
-                                                availableProfiles = uiState.availableProfiles,
-                                                isExpandedWidth = isExpandedWidth,
-                                                canRegenerate = !uiState.isRunning &&
-                                                    hasRegeneratableUserRow &&
-                                                    item.itemKey == lastAssistantTurnKey,
-                                                chatStyle = chatStyle,
-                                                streamReplies = streamReplies,
-                                                displaySettings = effectiveDisplay,
-                                                onCopyTurn = { text ->
-                                                    clipboard.setText(AnnotatedString(text))
-                                                },
-                                                onRegenerate = onRegenerateLastTurn,
-                                                onSendGenUiPrompt = { prompt ->
-                                                    GenUiSafetyFilter.sanitizePromptToRun(prompt)?.let { safePrompt ->
-                                                        onSendPrompt(safePrompt, false)
-                                                    }
-                                                },
-                                                onPrefillComposer = onDraftChanged,
-                                                onJumpToOwner = onJumpToOwner,
-                                                pinnedBoards = effectivePinnedBoards,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        items(
-                            items = uiState.pendingOutbox,
-                            key = { "pending_outbox_${it.submissionId}" },
-                        ) { pending ->
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = horizontalGutter),
-                                contentAlignment = Alignment.TopCenter,
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .widthIn(max = 720.dp)
-                                        .fillMaxWidth(),
-                                ) {
-                                    PendingOutboxCapsule(
-                                        entity = pending,
-                                        isConnected = uiState.connectionStatus is ConnectionStatus.Connected,
-                                        isExpandedWidth = isExpandedWidth,
-                                        onRetry = onRetryOutbox,
-                                    )
                                 }
                             }
                         }
@@ -779,6 +833,7 @@ fun ChatThreadScreen(
                 }
             }
 
+            val headerColorScheme = MaterialTheme.colorScheme
             Column(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -788,6 +843,10 @@ fun ChatThreadScreen(
                         backdropState = chatBackdropState,
                         shape = RectangleShape,
                         blurRadius = 22.dp,
+                        tintColor = headerColorScheme.surface.copy(
+                            alpha = if (isConversationEmpty) 0.72f else 0.88f,
+                        ),
+                        fallbackColor = headerColorScheme.surface.copy(alpha = 0.96f),
                         showBorder = false,
                         specularHighlight = false,
                     ),
@@ -850,35 +909,60 @@ fun ChatThreadScreen(
                 }
 
                 HorizontalDivider(
-                    thickness = 0.5.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                    thickness = 1.dp,
+                    color = hairlineBorderColor(headerColorScheme),
                 )
             }
 
-            if (listState.canScrollForward && totalTimelineCount > 0) {
-                val jumpBottomOffset = with(density) { dockHeightPx.toDp() + 18.dp }.coerceAtLeast(96.dp)
+            val showJumpToBottom by remember(listState, totalTimelineCount) {
+                derivedStateOf {
+                    if (!listState.canScrollForward || totalTimelineCount <= 0) {
+                        false
+                    } else {
+                        val layoutInfo = listState.layoutInfo
+                        val viewportHeight = (layoutInfo.viewportEndOffset - layoutInfo.viewportStartOffset)
+                            .coerceAtLeast(1)
+                        val visibleItems = layoutInfo.visibleItemsInfo
+                        if (visibleItems.isEmpty()) {
+                            false
+                        } else {
+                            val lastVisible = visibleItems.last()
+                            val avgItemSize = visibleItems.sumOf { it.size } / visibleItems.size.coerceAtLeast(1)
+                            val remainingItems = (layoutInfo.totalItemsCount - 1 - lastVisible.index).coerceAtLeast(0)
+                            val distanceToTail = (lastVisible.offset + lastVisible.size - layoutInfo.viewportEndOffset) +
+                                remainingItems * avgItemSize
+                            distanceToTail > viewportHeight
+                        }
+                    }
+                }
+            }
+            val calmerMotion = LocalHyloCalmerMotion.current
+            val jumpBottomOffset = with(density) { dockHeightPx.toDp() + 14.dp }.coerceAtLeast(88.dp)
+            AnimatedVisibility(
+                visible = showJumpToBottom,
+                enter = if (calmerMotion) {
+                    fadeIn(animationSpec = HyloMotion.effectsFast())
+                } else {
+                    fadeIn(animationSpec = HyloMotion.effectsFast()) +
+                        scaleIn(initialScale = 0.85f, animationSpec = HyloMotion.spatialFast())
+                },
+                exit = if (calmerMotion) {
+                    fadeOut(animationSpec = HyloMotion.effectsFast())
+                } else {
+                    fadeOut(animationSpec = HyloMotion.effectsFast()) +
+                        scaleOut(targetScale = 0.85f, animationSpec = HyloMotion.spatialFast())
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+                    .padding(bottom = jumpBottomOffset),
+            ) {
+                val jumpBg = MaterialTheme.colorScheme.surfaceContainerHigh
                 Box(
                     modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
-                        .padding(end = 16.dp, bottom = jumpBottomOffset)
                         .defaultMinSize(
                             minWidth = HyloMotion.MinimumTouchTarget,
                             minHeight = HyloMotion.MinimumTouchTarget,
-                        )
-                        .shadow(
-                            elevation = 6.dp,
-                            shape = CircleShape,
-                            clip = false,
-                            ambientColor = Color.Black.copy(alpha = 0.16f),
-                            spotColor = Color.Black.copy(alpha = 0.18f),
-                        )
-                        .hyloFrostedGlass(
-                            backdropState = chatBackdropState,
-                            shape = CircleShape,
-                            blurRadius = 18.dp,
-                            tintColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
-                            fallbackColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.94f),
                         )
                         .clip(CircleShape)
                         .clickable(role = Role.Button) {
@@ -889,12 +973,22 @@ fun ChatThreadScreen(
                         .testTag(ChatTestTags.CHAT_JUMP_TO_BOTTOM_BUTTON),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ArrowDownward,
-                        contentDescription = "Jump to latest message",
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.size(20.dp),
-                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = jumpBg.copy(alpha = 0.94f),
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        border = BorderStroke(1.dp, hairlineBorderColor(MaterialTheme.colorScheme)),
+                        shadowElevation = 4.dp,
+                        modifier = Modifier.size(40.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.ArrowDownward,
+                                contentDescription = "Jump to latest message",
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
                 }
             }
 
@@ -908,8 +1002,9 @@ fun ChatThreadScreen(
                         Brush.verticalGradient(
                             colorStops = arrayOf(
                                 0.0f to Color.Transparent,
-                                0.45f to dockBackdropSurface.copy(alpha = 0.14f),
-                                1.0f to dockBackdropSurface.copy(alpha = 0.28f),
+                                0.35f to dockBackdropSurface.copy(alpha = 0.65f),
+                                0.75f to dockBackdropSurface.copy(alpha = 0.92f),
+                                1.0f to dockBackdropSurface,
                             ),
                         ),
                     )
@@ -988,6 +1083,7 @@ fun ChatThreadScreen(
                         QueuedAdmissionsStrip(
                             pendingAdmissions = uiState.pendingAdmissions,
                             queueHeld = uiState.queueHeld == true,
+                            isRunning = uiState.isRunning,
                             onSteerNow = onSteerQueuedAdmission,
                             onRequestEdit = { admission -> editingQueuedAdmission = admission },
                             onResumeQueue = onResumeHeldQueue,
@@ -999,6 +1095,22 @@ fun ChatThreadScreen(
                             suggestions = uiState.slashSuggestions,
                             onSelectSuggestion = onApplySlashSuggestion,
                         )
+                    }
+
+                    val usagePct = uiState.usageSummary.resolvedPercent ?: 0
+                    if (usagePct >= 85) {
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.CenterEnd,
+                        ) {
+                            ContextWarningChip(
+                                percent = usagePct,
+                                onClick = {
+                                    showUsageSheet = true
+                                    onLoadContextBreakdown()
+                                },
+                            )
+                        }
                     }
 
                     FloatingComposerDock(
@@ -1275,8 +1387,18 @@ fun ChatThreadScreen(
     }
 
     if (showModelPickerSheet) {
+        val activeSheetProfile = uiState.availableProfiles.firstOrNull {
+            it.profileName == uiState.profileName
+        }
+        val compactionCount = remember(uiState.timeline) {
+            uiState.timeline.count { it is TimelineItem.CompactionDivider }
+        }
         SessionModelPickerSheet(
             profileName = uiState.profileName,
+            agentDisplayName = uiState.agentDisplayName,
+            agentShapeId = uiState.agentShapeId,
+            agentSeedColorArgb = activeSheetProfile?.seedColorArgb,
+            workspaceLocation = uiState.formatHeaderLocation(showWorkspaceLocationInHeader),
             currentModel = uiState.modelLabel,
             activeProviderSlug = uiState.activeProviderSlug,
             currentModelCapabilities = uiState.currentModelCapabilities,
@@ -1285,6 +1407,8 @@ fun ChatThreadScreen(
             availableReasoningEfforts = uiState.availableReasoningEfforts,
             isSwitchingReasoning = uiState.isSwitchingReasoning,
             providers = uiState.modelProviders,
+            usageSummary = uiState.usageSummary,
+            compactionCount = compactionCount,
             isLoading = uiState.isLoadingModels,
             isSwitching = uiState.isSwitchingModel,
             onRefresh = onRefreshModelOptions,
@@ -1293,6 +1417,15 @@ fun ChatThreadScreen(
                 onSelectSessionModel(modelId, providerSlug)
             },
             onSelectReasoningEffort = onSelectReasoningEffort,
+            onOpenUsageDetails = {
+                showModelPickerSheet = false
+                showUsageSheet = true
+                onLoadContextBreakdown()
+            },
+            onSwitchAgent = {
+                showModelPickerSheet = false
+                onOpenAgentSwitcher()
+            },
             onDismiss = { showModelPickerSheet = false },
         )
     }
@@ -1346,6 +1479,60 @@ fun ChatThreadScreen(
     }
 }
 
+private fun hairlineBorderColor(colorScheme: ColorScheme): Color =
+    if (colorScheme.surface.luminance() < 0.5f) {
+        Color.White.copy(alpha = 0.08f)
+    } else {
+        colorScheme.outlineVariant.copy(alpha = 0.52f)
+    }
+
+private fun secondaryMetaInk(colorScheme: ColorScheme): Color =
+    if (colorScheme.surface.luminance() < 0.5f) {
+        Color(0xFFA1A6B3)
+    } else {
+        colorScheme.onSurfaceVariant
+    }
+
+private fun idleControlInk(colorScheme: ColorScheme): Color =
+    if (colorScheme.surface.luminance() < 0.5f) {
+        Color(0xFFA1A6B3)
+    } else {
+        colorScheme.onSurfaceVariant
+    }
+
+private fun semanticSuccessColor(colorScheme: ColorScheme): Color =
+    if (colorScheme.surface.luminance() < 0.5f) {
+        Color(0xFF4ADE80)
+    } else {
+        Color(0xFF15803D)
+    }
+
+private fun resolveActiveRunStatusLabel(uiState: ChatThreadUiState): String {
+    val activeTurn = uiState.timeline.lastOrNull {
+        it is TimelineItem.AssistantTurn && it.isTurnStreaming
+    } as? TimelineItem.AssistantTurn
+    if (activeTurn != null) {
+        val runningTools = activeTurn.parts
+            .filterIsInstance<AssistantTurnPart.ToolGroup>()
+            .flatMap { it.tools }
+            .filter {
+                it.status == ToolExecutionStatus.RUNNING ||
+                    it.status == ToolExecutionStatus.GENERATING
+            }
+        if (runningTools.size > 1) {
+            return "Running ${runningTools.size} tools…"
+        }
+        val activeTool = runningTools.lastOrNull()?.name?.trim().orEmpty()
+        if (activeTool.isNotEmpty()) {
+            return if (activeTool == "tool_call") "Running tool…" else "Running $activeTool…"
+        }
+        if (activeTurn.isReasoningStreaming) {
+            return "Thinking…"
+        }
+    }
+    return "Working…"
+}
+
 @Composable
 private fun ActiveChatTopBar(
     uiState: ChatThreadUiState,
@@ -1366,336 +1553,576 @@ private fun ActiveChatTopBar(
     onRequestDelete: () -> Unit,
 ) {
     var actionsMenuOpen by remember { mutableStateOf(false) }
-    val usageLabel = uiState.usageSummary.badgeLabel
-    val trailingInset = if (usageLabel != null) 108.dp else 56.dp
-    val leadingInset = if (showBackButton) 56.dp else 8.dp
-    val symmetricCenterPadding = maxOf(leadingInset, trailingInset)
+    val colorScheme = MaterialTheme.colorScheme
+    val calmerMotion = LocalHyloCalmerMotion.current
+    val locationSubtitle = uiState.formatHeaderLocation(showWorkspaceLocationInHeader)
+    val metaInk = secondaryMetaInk(colorScheme)
+    val displayedTitle = uiState.sessionTitle.ifBlank { "New chat" }
+    val activeProfile = remember(uiState.availableProfiles, uiState.profileName) {
+        uiState.availableProfiles.firstOrNull { it.profileName == uiState.profileName }
+    }
+    val providerBrand = remember(uiState.modelLabel, uiState.activeProviderSlug) {
+        resolveModelProviderBrand(uiState.modelLabel, uiState.activeProviderSlug)
+    }
+    val botDisplayName = uiState.agentDisplayName.ifBlank { "Default" }
+    val activeRunLabel = remember(uiState.isRunning, uiState.timeline) {
+        if (uiState.isRunning) resolveActiveRunStatusLabel(uiState) else null
+    }
 
-    Box(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 56.dp)
+            .heightIn(min = 58.dp)
             .padding(
-                horizontal = if (isExpandedWidth) 16.dp else 8.dp,
-                vertical = if (isExpandedWidth) 8.dp else 4.dp,
+                start = if (isExpandedWidth) 12.dp else 0.dp,
+                end = if (isExpandedWidth) 16.dp else 0.dp,
+                top = 2.dp,
+                bottom = 2.dp,
             ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(0.dp),
     ) {
         if (showBackButton) {
             IconButton(
                 onClick = onBack,
                 modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .defaultMinSize(
-                        minWidth = HyloMotion.MinimumTouchTarget,
-                        minHeight = HyloMotion.MinimumTouchTarget,
-                    )
+                    .size(HyloMotion.MinimumTouchTarget)
                     .testTag(ChatTestTags.CHAT_BACK_BUTTON),
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                     contentDescription = "Back to chats",
+                    tint = colorScheme.onSurface,
+                    modifier = Modifier.size(22.dp),
                 )
             }
         }
 
-        val calmerMotion = LocalHyloCalmerMotion.current
-        Column(
+        Box(
             modifier = Modifier
-                .align(Alignment.Center)
-                .padding(horizontal = symmetricCenterPadding)
-                .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally,
+                .weight(1f)
+                .defaultMinSize(minHeight = 56.dp)
+                .clip(HyloShapeTokens.Medium)
+                .combinedClickable(
+                    role = Role.Button,
+                    onClickLabel = "Bot info, model, and context",
+                    onLongClickLabel = "Switch agent",
+                    onClick = onOpenModelPicker,
+                    onLongClick = onOpenAgentSwitcher,
+                )
+                .testTag(ChatTestTags.CHAT_MODEL_PICKER_BUTTON),
+            contentAlignment = Alignment.CenterStart,
         ) {
-            val displayedTitle = uiState.sessionTitle.ifBlank { "New chat" }
-            AnimatedContent(
-                targetState = displayedTitle,
-                transitionSpec = {
-                    if (calmerMotion) {
-                        EnterTransition.None togetherWith ExitTransition.None
-                    } else {
-                        (fadeIn(tween(durationMillis = 220)) + slideInVertically(tween(durationMillis = 220)) { it / 3 })
-                            .togetherWith(fadeOut(tween(durationMillis = 140)))
-                    }
-                },
-                label = "chatHeaderTitle",
-            ) { titleText ->
-                Text(
-                    text = titleText,
-                    style = MaterialTheme.typography.titleMediumEmphasized,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .clip(HyloShapeTokens.Small)
-                        .clickable(
-                            role = Role.Button,
-                            onClickLabel = "Rename thread",
-                            onClick = onOpenRename,
-                        )
-                        .padding(horizontal = 8.dp, vertical = 2.dp)
-                        .then(
-                            if (titleText == displayedTitle) {
-                                Modifier.testTag(ChatTestTags.CHAT_TITLE_BUTTON)
-                            } else {
-                                Modifier
-                            },
-                        ),
-                )
-            }
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
                 modifier = Modifier
-                    .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
-                    .clip(HyloShapeTokens.Full)
-                    .clickable(
-                        role = Role.Button,
-                        onClickLabel = "Change model and thinking level",
-                        onClick = onOpenModelPicker,
-                    )
-                    .padding(horizontal = 8.dp, vertical = 2.dp)
-                    .testTag(ChatTestTags.CHAT_MODEL_PICKER_BUTTON),
-            ) {
-                val thinkingSuffix = uiState.reasoningBadgeLabel?.let { " · $it" }.orEmpty()
-                Text(
-                    text = "@${uiState.profileName} · ${uiState.modelShortLabel}$thinkingSuffix",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = HyloMonoFontFamily,
+                    .fillMaxWidth()
+                    .padding(
+                        start = if (showBackButton) 4.dp else 8.dp,
+                        end = 4.dp,
+                        top = 6.dp,
+                        bottom = 6.dp,
                     ),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    softWrap = false,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .hyloMarquee(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                BotAvatarWithProviderBadge(
+                    displayName = botDisplayName,
+                    shapeId = uiState.agentShapeId,
+                    seedColorArgb = activeProfile?.seedColorArgb,
+                    brand = providerBrand,
+                    isRunning = uiState.isRunning,
+                    avatarSize = 36.dp,
+                    badgeSize = 16.dp,
+                    showProviderBadge = true,
+                    badgeTestTag = ChatTestTags.CHAT_PROVIDER_BADGE,
                 )
-                Icon(
-                    imageVector = Icons.Rounded.ExpandMore,
-                    contentDescription = "Change model and thinking level for this chat",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(14.dp),
-                )
-            }
-            val locationSubtitle = uiState.formatHeaderLocation(showWorkspaceLocationInHeader)
-            if (!locationSubtitle.isNullOrBlank()) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier
-                        .padding(horizontal = 8.dp, vertical = 1.dp)
-                        .testTag(ChatTestTags.CHAT_HEADER_LOCATION_SUBTITLE),
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Folder,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(12.dp),
-                    )
-                    Text(
-                        text = locationSubtitle,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = HyloMonoFontFamily,
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Row(
+                        modifier = Modifier.heightIn(min = 24.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Text(
+                            text = botDisplayName,
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontSize = 16.sp,
+                                lineHeight = 20.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            color = colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (uiState.isRunning) {
+                            HyloLoadingIndicator(
+                                modifier = Modifier.size(11.dp),
+                                contentDescription = "Active run",
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.ExpandMore,
+                                contentDescription = null,
+                                tint = metaInk.copy(alpha = 0.72f),
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (!uiState.isCanonicalTeammateThread) {
+                            AnimatedContent(
+                                targetState = displayedTitle,
+                                transitionSpec = {
+                                    if (calmerMotion) {
+                                        EnterTransition.None togetherWith ExitTransition.None
+                                    } else {
+                                        (fadeIn(tween(durationMillis = 220)) + slideInVertically(tween(durationMillis = 220)) { it / 3 })
+                                            .togetherWith(fadeOut(tween(durationMillis = 140)))
+                                    }
+                                },
+                                modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .zIndex(1f),
+                                label = "chatHeaderTitle",
+                            ) { titleText ->
+                                Text(
+                                    text = titleText,
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontSize = 12.sp,
+                                        lineHeight = 16.sp,
+                                    ),
+                                    color = metaInk,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .clip(HyloShapeTokens.ExtraSmall)
+                                        .clickable(
+                                            role = Role.Button,
+                                            onClickLabel = "Rename thread",
+                                            onClick = onOpenRename,
+                                        )
+                                        .padding(horizontal = 2.dp, vertical = 1.dp)
+                                        .then(
+                                            if (titleText == displayedTitle) {
+                                                Modifier.testTag(ChatTestTags.CHAT_TITLE_BUTTON)
+                                            } else {
+                                                Modifier
+                                            },
+                                        ),
+                                )
+                            }
+                            if (!locationSubtitle.isNullOrBlank()) {
+                                Text(
+                                    text = "·",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+                                    color = metaInk.copy(alpha = 0.55f),
+                                )
+                                Text(
+                                    text = locationSubtitle,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = HyloMonoFontFamily,
+                                        fontSize = 11.5.sp,
+                                    ),
+                                    color = metaInk,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .widthIn(max = if (isExpandedWidth) 160.dp else 96.dp)
+                                        .semantics(mergeDescendants = true) {}
+                                        .testTag(ChatTestTags.CHAT_HEADER_LOCATION_SUBTITLE),
+                                )
+                            } else if (activeRunLabel != null) {
+                                Text(
+                                    text = "·",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+                                    color = metaInk.copy(alpha = 0.55f),
+                                )
+                                Text(
+                                    text = activeRunLabel,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 11.5.sp,
+                                    ),
+                                    color = colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        } else {
+                            val botRole = activeProfile?.botTitle?.trim()?.takeIf { it.isNotBlank() }
+                            if (activeRunLabel != null) {
+                                Text(
+                                    text = activeRunLabel,
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontSize = 12.sp,
+                                        lineHeight = 16.sp,
+                                    ),
+                                    color = colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                if (!locationSubtitle.isNullOrBlank()) {
+                                    Text(
+                                        text = "·",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+                                        color = metaInk.copy(alpha = 0.55f),
+                                    )
+                                    Text(
+                                        text = locationSubtitle,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = HyloMonoFontFamily,
+                                            fontSize = 11.5.sp,
+                                        ),
+                                        color = metaInk,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .widthIn(max = if (isExpandedWidth) 160.dp else 96.dp)
+                                            .semantics(mergeDescendants = true) {}
+                                            .testTag(ChatTestTags.CHAT_HEADER_LOCATION_SUBTITLE),
+                                    )
+                                }
+                            } else if (botRole != null && !locationSubtitle.isNullOrBlank()) {
+                                Text(
+                                    text = botRole,
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontSize = 12.sp,
+                                        lineHeight = 16.sp,
+                                    ),
+                                    color = metaInk,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                Text(
+                                    text = "·",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+                                    color = metaInk.copy(alpha = 0.55f),
+                                )
+                                Text(
+                                    text = locationSubtitle,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = HyloMonoFontFamily,
+                                        fontSize = 11.5.sp,
+                                    ),
+                                    color = metaInk,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .widthIn(max = if (isExpandedWidth) 160.dp else 96.dp)
+                                        .semantics(mergeDescendants = true) {}
+                                        .testTag(ChatTestTags.CHAT_HEADER_LOCATION_SUBTITLE),
+                                )
+                            } else if (!locationSubtitle.isNullOrBlank()) {
+                                Text(
+                                    text = locationSubtitle,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = HyloMonoFontFamily,
+                                        fontSize = 11.5.sp,
+                                    ),
+                                    color = metaInk,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .semantics(mergeDescendants = true) {}
+                                        .testTag(ChatTestTags.CHAT_HEADER_LOCATION_SUBTITLE),
+                                )
+                            } else {
+                                Text(
+                                    text = botRole ?: "@${uiState.profileName}",
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontSize = 12.sp,
+                                        lineHeight = 16.sp,
+                                        fontFamily = if (botRole == null) HyloMonoFontFamily else MaterialTheme.typography.bodySmall.fontFamily,
+                                    ),
+                                    color = metaInk,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        Row(
-            modifier = Modifier.align(Alignment.CenterEnd),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            if (usageLabel != null) {
-                ContextUsageMeterChip(
-                    usage = uiState.usageSummary,
-                    label = usageLabel,
-                    onClick = onOpenUsageDetails,
+        Box {
+            IconButton(
+                onClick = { actionsMenuOpen = true },
+                modifier = Modifier
+                    .size(HyloMotion.MinimumTouchTarget)
+                    .testTag(ChatTestTags.CHAT_AGENT_OVERFLOW_AVATAR),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.MoreVert,
+                    contentDescription = "Session actions for ${uiState.agentDisplayName}",
+                    tint = metaInk,
+                    modifier = Modifier.size(20.dp),
                 )
             }
 
-            Box {
-                AgentPolygonAvatar(
-                    shapeId = uiState.agentShapeId,
-                    contentDescription = "Session actions for ${uiState.agentDisplayName}",
-                    monogram = uiState.agentDisplayName.take(1).uppercase(),
-                    active = uiState.isRunning,
-                    visualSize = 36.dp,
-                    onClick = { actionsMenuOpen = true },
-                    modifier = Modifier.testTag(ChatTestTags.CHAT_AGENT_OVERFLOW_AVATAR),
+            HyloSegmentedDropdownMenu(
+                expanded = actionsMenuOpen,
+                onDismissRequest = { actionsMenuOpen = false },
+            ) {
+                HyloSegmentedMenuItem(
+                    text = "Model & thinking",
+                    icon = Icons.Rounded.Tune,
+                    onClick = {
+                        actionsMenuOpen = false
+                        onOpenModelPicker()
+                    },
                 )
-
-                HyloSegmentedDropdownMenu(
-                    expanded = actionsMenuOpen,
-                    onDismissRequest = { actionsMenuOpen = false },
-                ) {
-                    HyloSegmentedMenuItem(
-                        text = "Model & thinking",
-                        icon = Icons.Rounded.Tune,
-                        onClick = {
-                            actionsMenuOpen = false
-                            onOpenModelPicker()
-                        },
-                    )
-                    HyloSegmentedMenuItem(
-                        text = "Chat display",
-                        icon = Icons.Rounded.Visibility,
-                        modifier = Modifier.testTag(ChatTestTags.CHAT_MENU_DISPLAY_SETTINGS),
-                        onClick = {
-                            actionsMenuOpen = false
-                            onOpenDisplaySettings()
-                        },
-                    )
-                    HyloSegmentedMenuItem(
-                        text = "Context breakdown",
-                        icon = Icons.Rounded.DataUsage,
-                        onClick = {
-                            actionsMenuOpen = false
-                            onOpenUsageDetails()
-                        },
-                    )
-                    HyloSegmentedMenuItem(
-                        text = "Checkpoints",
-                        icon = Icons.Rounded.History,
-                        onClick = {
-                            actionsMenuOpen = false
-                            onOpenCheckpoints()
-                        },
-                    )
-                    HyloSegmentedMenuItem(
-                        text = "Branch chat",
-                        icon = Icons.AutoMirrored.Rounded.CallSplit,
-                        enabled = uiState.timeline.isNotEmpty(),
-                        onClick = {
-                            actionsMenuOpen = false
-                            onBranchSession()
-                        },
-                    )
-                    HyloSegmentedMenuItem(
-                        text = "Export Markdown",
-                        icon = Icons.Rounded.Share,
-                        enabled = uiState.timeline.isNotEmpty(),
-                        onClick = {
-                            actionsMenuOpen = false
-                            onExportMarkdown()
-                        },
-                    )
-                    HyloSegmentedMenuItem(
-                        text = "Switch agent",
-                        icon = Icons.Rounded.SmartToy,
-                        onClick = {
-                            actionsMenuOpen = false
-                            onOpenAgentSwitcher()
-                        },
-                    )
-                    HyloSegmentedMenuItem(
-                        text = "Rename thread",
-                        icon = Icons.Rounded.Edit,
-                        onClick = {
-                            actionsMenuOpen = false
-                            onOpenRename()
-                        },
-                    )
-                    HyloSegmentedMenuItem(
-                        text = "Undo last turn",
-                        icon = Icons.AutoMirrored.Rounded.Undo,
-                        enabled = !uiState.isRunning && uiState.timeline.isNotEmpty(),
-                        onClick = {
-                            actionsMenuOpen = false
-                            onRequestUndo()
-                        },
-                    )
-                    HyloSegmentedMenuItem(
-                        text = "Archive",
-                        icon = Icons.Rounded.Archive,
-                        onClick = {
-                            actionsMenuOpen = false
-                            onArchiveSession()
-                        },
-                    )
-                    HyloSegmentedMenuItem(
-                        text = "Delete",
-                        icon = Icons.Rounded.DeleteOutline,
-                        isDestructive = true,
-                        onClick = {
-                            actionsMenuOpen = false
-                            onRequestDelete()
-                        },
-                    )
-                }
+                HyloSegmentedMenuItem(
+                    text = "Chat display",
+                    icon = Icons.Rounded.Visibility,
+                    modifier = Modifier.testTag(ChatTestTags.CHAT_MENU_DISPLAY_SETTINGS),
+                    onClick = {
+                        actionsMenuOpen = false
+                        onOpenDisplaySettings()
+                    },
+                )
+                HyloSegmentedMenuItem(
+                    text = "Context breakdown",
+                    icon = Icons.Rounded.DataUsage,
+                    onClick = {
+                        actionsMenuOpen = false
+                        onOpenUsageDetails()
+                    },
+                )
+                HyloSegmentedMenuItem(
+                    text = "Checkpoints",
+                    icon = Icons.Rounded.History,
+                    onClick = {
+                        actionsMenuOpen = false
+                        onOpenCheckpoints()
+                    },
+                )
+                HyloSegmentedMenuItem(
+                    text = "Branch chat",
+                    icon = Icons.AutoMirrored.Rounded.CallSplit,
+                    enabled = uiState.timeline.isNotEmpty(),
+                    onClick = {
+                        actionsMenuOpen = false
+                        onBranchSession()
+                    },
+                )
+                HyloSegmentedMenuItem(
+                    text = "Export Markdown",
+                    icon = Icons.Rounded.Share,
+                    enabled = uiState.timeline.isNotEmpty(),
+                    onClick = {
+                        actionsMenuOpen = false
+                        onExportMarkdown()
+                    },
+                )
+                HyloSegmentedMenuItem(
+                    text = "Switch agent",
+                    icon = Icons.Rounded.SmartToy,
+                    onClick = {
+                        actionsMenuOpen = false
+                        onOpenAgentSwitcher()
+                    },
+                )
+                HyloSegmentedMenuItem(
+                    text = "Rename thread",
+                    icon = Icons.Rounded.Edit,
+                    onClick = {
+                        actionsMenuOpen = false
+                        onOpenRename()
+                    },
+                )
+                HyloSegmentedMenuItem(
+                    text = "Undo last turn",
+                    icon = Icons.AutoMirrored.Rounded.Undo,
+                    enabled = !uiState.isRunning && uiState.timeline.isNotEmpty(),
+                    onClick = {
+                        actionsMenuOpen = false
+                        onRequestUndo()
+                    },
+                )
+                HyloSegmentedMenuItem(
+                    text = "Archive",
+                    icon = Icons.Rounded.Archive,
+                    onClick = {
+                        actionsMenuOpen = false
+                        onArchiveSession()
+                    },
+                )
+                HyloSegmentedMenuItem(
+                    text = "Delete",
+                    icon = Icons.Rounded.DeleteOutline,
+                    isDestructive = true,
+                    onClick = {
+                        actionsMenuOpen = false
+                        onRequestDelete()
+                    },
+                )
             }
         }
     }
 }
 
+private data class ChatStarterPrompt(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val promptText: String,
+    val icon: ImageVector,
+)
+
+private val DEFAULT_CHAT_STARTERS = listOf(
+    ChatStarterPrompt(
+        id = "briefing",
+        title = "Daily briefing",
+        subtitle = "Routines, inbox & open tasks",
+        promptText = "Give me a quick status briefing on my workspace, recent routine updates, and anything needing my attention.",
+        icon = Icons.Rounded.WbSunny,
+    ),
+    ChatStarterPrompt(
+        id = "workspace",
+        title = "Explore workspace",
+        subtitle = "Map files & recent changes",
+        promptText = "Inspect the current workspace, summarize the project structure, and highlight any recent changes or issues.",
+        icon = Icons.Rounded.Code,
+    ),
+    ChatStarterPrompt(
+        id = "plan",
+        title = "Think through a plan",
+        subtitle = "Break down a goal step by step",
+        promptText = "Help me plan ",
+        icon = Icons.Rounded.Lightbulb,
+    ),
+    ChatStarterPrompt(
+        id = "commands",
+        title = "Slash commands",
+        subtitle = "Skills, tools & / shortcuts",
+        promptText = "/",
+        icon = Icons.Rounded.Terminal,
+    ),
+)
+
 @Composable
-private fun ContextUsageMeterChip(
-    usage: ContextUsageSummary,
-    label: String,
-    onClick: () -> Unit,
+private fun ChatEmptyStage(
+    uiState: ChatThreadUiState,
+    showWorkspaceLocationInHeader: Boolean,
+    minHeightDp: Dp,
+    onPrefillPrompt: (String) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val pct = usage.resolvedPercent ?: 0
-    val (containerColor, inkColor, barColor) = when {
-        pct >= 92 -> Triple(colorScheme.errorContainer, colorScheme.onErrorContainer, colorScheme.error)
-        pct >= 80 -> Triple(colorScheme.tertiaryContainer, colorScheme.onTertiaryContainer, colorScheme.tertiary)
-        else -> Triple(colorScheme.surfaceContainerHigh, colorScheme.onSurface, colorScheme.primary)
+    val haptics = rememberHyloHaptics()
+    val locationSubtitle = uiState.formatHeaderLocation(showWorkspaceLocationInHeader)
+    val metaInk = secondaryMetaInk(colorScheme)
+    val fillThumbZoneHeight = minHeightDp >= 280.dp
+    val activeProfile = remember(uiState.availableProfiles, uiState.profileName) {
+        uiState.availableProfiles.firstOrNull { it.profileName == uiState.profileName }
     }
-    val barFraction = (pct / 100f).coerceIn(0.08f, 1f)
+    val bioText = activeProfile?.description?.trim()?.takeIf { it.isNotBlank() }
+        ?: activeProfile?.botTitle?.trim()?.takeIf { it.isNotBlank() }
+    val stageSubtitle = bioText ?: when {
+        uiState.isCanonicalTeammateThread ->
+            "Persistent teammate · @${uiState.profileName}"
+        !locationSubtitle.isNullOrBlank() ->
+            "Ready in $locationSubtitle"
+        else ->
+            "Ready on @${uiState.profileName}"
+    }
 
-    Box(
-        modifier = Modifier
-            .defaultMinSize(
-                minWidth = HyloMotion.MinimumTouchTarget,
-                minHeight = HyloMotion.MinimumTouchTarget,
+    Column(
+        modifier = modifier
+            .widthIn(max = 560.dp)
+            .then(
+                if (fillThumbZoneHeight) {
+                    Modifier.heightIn(min = minHeightDp)
+                } else {
+                    Modifier
+                },
             )
-            .clickable(role = Role.Button, onClick = onClick)
-            .semantics {
-                contentDescription = "Context window usage $label"
-            }
-            .testTag(ChatTestTags.CHAT_USAGE_CHIP),
-        contentAlignment = Alignment.Center,
+            .testTag(ChatTestTags.CHAT_EMPTY_STAGE),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = if (fillThumbZoneHeight) {
+            Arrangement.SpaceBetween
+        } else {
+            Arrangement.spacedBy(24.dp)
+        },
     ) {
-        Surface(
-            shape = HyloShapeTokens.Full,
-            color = containerColor,
-            contentColor = inkColor,
-            modifier = Modifier.height(32.dp),
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    top = if (fillThumbZoneHeight) 56.dp else 12.dp,
+                    start = 16.dp,
+                    end = 16.dp,
+                ),
+            contentAlignment = Alignment.Center,
         ) {
-            Column(
-                modifier = Modifier
-                    .width(IntrinsicSize.Max)
-                    .padding(horizontal = 10.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = HyloMonoFontFamily,
-                    ),
-                    color = inkColor,
-                )
-                Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = stageSubtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = metaInk,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        FlowRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            DEFAULT_CHAT_STARTERS.forEach { starter ->
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(2.dp)
+                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                         .clip(HyloShapeTokens.Full)
-                        .background(inkColor.copy(alpha = 0.18f)),
+                        .clickable(role = Role.Button) {
+                            haptics(HyloHapticEvent.TICK)
+                            onPrefillPrompt(starter.promptText)
+                        }
+                        .testTag("${ChatTestTags.CHAT_STARTER_CARD_PREFIX}${starter.id}"),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(barFraction)
-                            .height(2.dp)
-                            .background(barColor),
-                    )
+                    Surface(
+                        shape = HyloShapeTokens.Full,
+                        color = colorScheme.surfaceContainer,
+                        contentColor = colorScheme.onSurface,
+                        border = BorderStroke(1.dp, hairlineBorderColor(colorScheme)),
+                        modifier = Modifier.height(38.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = starter.icon,
+                                contentDescription = null,
+                                tint = colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = starter.title,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = colorScheme.onSurface,
+                                maxLines = 1,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1711,164 +2138,342 @@ private fun UserPromptCapsule(
     onCopy: () -> Unit = {},
     onEditAndRewind: (Long) -> Unit = {},
 ) {
-    val maxCapsuleWidth = if (isExpandedWidth) 440.dp else 304.dp
+    val colorScheme = MaterialTheme.colorScheme
     val capsuleShape = RoundedCornerShape(
-        topStart = 20.dp,
-        topEnd = 20.dp,
-        bottomStart = 20.dp,
-        bottomEnd = 4.dp,
+        topStart = 18.dp,
+        topEnd = 18.dp,
+        bottomStart = 18.dp,
+        bottomEnd = 6.dp,
     )
+    var justCopied by remember(item.itemKey) { mutableStateOf(false) }
+    var actionsExpanded by remember(item.itemKey) { mutableStateOf(false) }
+    LaunchedEffect(justCopied) {
+        if (justCopied) {
+            delay(1_500L)
+            justCopied = false
+        }
+    }
+    val structuredDoc = remember(item.text) { StructuredPromptParser.parse(item.text) }
 
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.End,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        if (item.attachments.isNotEmpty()) {
-            val mediaLoader = LocalGatewayMediaLoader.current
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                for (att in item.attachments) {
-                    val fileName = att.path.substringAfterLast('/').ifBlank { "attachment" }
-                    val isImage = att.mime.startsWith("image/", ignoreCase = true) ||
-                        fileName.substringAfterLast('.', "").lowercase(Locale.ROOT) in setOf(
-                            "png", "jpg", "jpeg", "webp", "gif", "bmp",
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val maxCapsuleWidth = if (isExpandedWidth) {
+            minOf(520.dp, maxWidth * 0.84f)
+        } else {
+            (maxWidth * 0.84f).coerceAtLeast(220.dp)
+        }
+
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (item.isSteer) {
+                Surface(
+                    shape = HyloShapeTokens.Full,
+                    color = colorScheme.primaryContainer.copy(alpha = 0.72f),
+                    contentColor = colorScheme.onPrimaryContainer,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Steered",
+                            style = MaterialTheme.typography.labelSmallEmphasized,
                         )
-                    val isPdf = att.mime.equals("application/pdf", ignoreCase = true) ||
-                        fileName.endsWith(".pdf", ignoreCase = true)
-
-                    var loadedMedia by remember(att.path, mediaLoader) {
-                        mutableStateOf<DecodedGatewayMedia?>(null)
                     }
-                    var showLightbox by remember(att.path) { mutableStateOf(false) }
+                }
+            }
 
-                    if (isImage && mediaLoader != null) {
-                        LaunchedEffect(att.path, mediaLoader) {
-                            loadedMedia = mediaLoader.loadMedia(att.path)
-                        }
-                    }
+            if (item.attachments.isNotEmpty()) {
+                val mediaLoader = LocalGatewayMediaLoader.current
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    for (att in item.attachments) {
+                        val fileName = att.path.substringAfterLast('/').ifBlank { "attachment" }
+                        val isImage = att.mime.startsWith("image/", ignoreCase = true) ||
+                            fileName.substringAfterLast('.', "").lowercase(Locale.ROOT) in setOf(
+                                "png", "jpg", "jpeg", "webp", "gif", "bmp",
+                            )
+                        val isPdf = att.mime.equals("application/pdf", ignoreCase = true) ||
+                            fileName.endsWith(".pdf", ignoreCase = true)
 
-                    val media = loadedMedia
-                    if (media != null) {
-                        Surface(
-                            shape = HyloShapeTokens.Medium,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier
-                                .size(64.dp)
-                                .clip(HyloShapeTokens.Medium)
-                                .clickable(role = Role.Button) { showLightbox = true },
-                        ) {
-                            Image(
-                                bitmap = media.bitmap,
-                                contentDescription = fileName,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                            )
+                        var loadedMedia by remember(att.path, mediaLoader) {
+                            mutableStateOf<DecodedGatewayMedia?>(null)
                         }
-                        if (showLightbox) {
-                            ChatMediaLightboxDialog(
-                                media = media,
-                                title = fileName,
-                                onDismiss = { showLightbox = false },
-                            )
+                        var showLightbox by remember(att.path) { mutableStateOf(false) }
+
+                        if (isImage && mediaLoader != null) {
+                            LaunchedEffect(att.path, mediaLoader) {
+                                loadedMedia = mediaLoader.loadMedia(att.path)
+                            }
                         }
-                    } else {
-                        Surface(
-                            shape = HyloShapeTokens.Medium,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+
+                        val media = loadedMedia
+                        if (media != null) {
+                            Surface(
+                                shape = HyloShapeTokens.Medium,
+                                color = colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(1.dp, hairlineBorderColor(colorScheme)),
+                                modifier = Modifier
+                                    .size(64.dp)
+                                    .clip(HyloShapeTokens.Medium)
+                                    .clickable(role = Role.Button) { showLightbox = true },
                             ) {
-                                Icon(
-                                    imageVector = when {
-                                        isImage -> Icons.Rounded.Image
-                                        isPdf -> Icons.Rounded.PictureAsPdf
-                                        else -> Icons.Rounded.Description
-                                    },
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
+                                Image(
+                                    bitmap = media.bitmap,
+                                    contentDescription = fileName,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
                                 )
-                                Text(
-                                    text = fileName.take(24),
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontFamily = HyloMonoFontFamily,
-                                    ),
+                            }
+                            if (showLightbox) {
+                                ChatMediaLightboxDialog(
+                                    media = media,
+                                    title = fileName,
+                                    onDismiss = { showLightbox = false },
                                 )
+                            }
+                        } else {
+                            Surface(
+                                shape = HyloShapeTokens.Medium,
+                                color = colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(1.dp, hairlineBorderColor(colorScheme)),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = when {
+                                            isImage -> Icons.Rounded.Image
+                                            isPdf -> Icons.Rounded.PictureAsPdf
+                                            else -> Icons.Rounded.Description
+                                        },
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text = fileName.take(24),
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = HyloMonoFontFamily,
+                                        ),
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
-        }
 
-        Surface(
-            modifier = Modifier
-                .widthIn(max = maxCapsuleWidth)
-                .testTag("${ChatTestTags.CHAT_USER_CAPSULE_PREFIX}${item.itemKey}"),
-            shape = capsuleShape,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-        ) {
-            SelectionContainer {
-                Text(
-                    text = item.text,
-                    style = MaterialTheme.typography.bodyLarge,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                )
-            }
-        }
-
-        ChatLinkPreviewStrip(
-            text = item.text,
-            enabled = linkPreviewsEnabled,
-            modifier = Modifier.widthIn(max = maxCapsuleWidth),
-        )
-
-        if (item.text.isNotBlank()) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            Surface(
+                modifier = Modifier
+                    .widthIn(max = maxCapsuleWidth)
+                    .clip(capsuleShape)
+                    .clickable(
+                        onClickLabel = "Toggle prompt actions",
+                        enabled = item.text.isNotBlank(),
+                    ) { actionsExpanded = !actionsExpanded }
+                    .testTag("${ChatTestTags.CHAT_USER_CAPSULE_PREFIX}${item.itemKey}"),
+                shape = capsuleShape,
+                color = colorScheme.surfaceContainerHigh,
+                contentColor = colorScheme.onSurface,
+                border = BorderStroke(1.dp, hairlineBorderColor(colorScheme)),
             ) {
-                IconButton(
-                    onClick = onCopy,
-                    modifier = Modifier
-                        .defaultMinSize(
-                            minWidth = HyloMotion.MinimumTouchTarget,
-                            minHeight = HyloMotion.MinimumTouchTarget,
+                SelectionContainer {
+                    if (structuredDoc != null) {
+                        StructuredPromptContent(
+                            document = structuredDoc,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                         )
-                        .testTag("${ChatTestTags.CHAT_COPY_MESSAGE_PREFIX}${item.itemKey}"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ContentCopy,
-                        contentDescription = "Copy prompt",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp),
-                    )
+                    } else {
+                        Text(
+                            text = item.text,
+                            style = MaterialTheme.typography.bodyLarge.copy(
+                                fontSize = 15.5.sp,
+                                lineHeight = 22.5.sp,
+                            ),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        )
+                    }
                 }
-                val rowId = item.rowId
-                if (canRewind && rowId != null) {
+            }
+
+            ChatLinkPreviewStrip(
+                text = item.text,
+                enabled = linkPreviewsEnabled,
+                modifier = Modifier.widthIn(max = maxCapsuleWidth),
+            )
+
+            AnimatedVisibility(visible = actionsExpanded && item.text.isNotBlank()) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     IconButton(
-                        onClick = { onEditAndRewind(rowId) },
+                        onClick = {
+                            justCopied = true
+                            onCopy()
+                        },
                         modifier = Modifier
                             .defaultMinSize(
                                 minWidth = HyloMotion.MinimumTouchTarget,
                                 minHeight = HyloMotion.MinimumTouchTarget,
                             )
-                            .testTag("${ChatTestTags.CHAT_REWIND_MESSAGE_PREFIX}${item.itemKey}"),
+                            .testTag("${ChatTestTags.CHAT_COPY_MESSAGE_PREFIX}${item.itemKey}"),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Edit,
-                            contentDescription = "Rewind and edit prompt",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            imageVector = if (justCopied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                            contentDescription = "Copy prompt",
+                            tint = if (justCopied) semanticSuccessColor(colorScheme) else secondaryMetaInk(colorScheme),
                             modifier = Modifier.size(16.dp),
                         )
                     }
+                    val rowId = item.rowId
+                    if (canRewind && rowId != null) {
+                        IconButton(
+                            onClick = { onEditAndRewind(rowId) },
+                            modifier = Modifier
+                                .defaultMinSize(
+                                    minWidth = HyloMotion.MinimumTouchTarget,
+                                    minHeight = HyloMotion.MinimumTouchTarget,
+                                )
+                                .testTag("${ChatTestTags.CHAT_REWIND_MESSAGE_PREFIX}${item.itemKey}"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = "Rewind and edit prompt",
+                                tint = secondaryMetaInk(colorScheme),
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private val ROUTE_COLUMN_SPLIT_REGEX = Regex("""\s{2,}""")
+
+@Composable
+private fun StructuredPromptContent(
+    document: StructuredPromptDocument,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val metaInk = secondaryMetaInk(colorScheme)
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        document.entries.forEachIndexed { idx, entry ->
+            when (entry) {
+                is StructuredPromptEntry.Section -> {
+                    if (idx > 0) {
+                        HorizontalDivider(
+                            thickness = 1.dp,
+                            color = hairlineBorderColor(colorScheme),
+                        )
+                    }
+                    Text(
+                        text = entry.title.uppercase(Locale.ROOT),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = HyloMonoFontFamily,
+                            fontSize = 11.sp,
+                            letterSpacing = 0.6.sp,
+                        ),
+                        color = metaInk,
+                    )
+                }
+
+                is StructuredPromptEntry.KeyValue -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            text = entry.key.uppercase(Locale.ROOT),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 11.sp,
+                                letterSpacing = 0.5.sp,
+                            ),
+                            color = metaInk,
+                        )
+                        Text(
+                            text = entry.value,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 14.sp,
+                                lineHeight = 19.sp,
+                                fontFamily = if (entry.isMonospace) {
+                                    HyloMonoFontFamily
+                                } else {
+                                    MaterialTheme.typography.bodyMedium.fontFamily
+                                },
+                                fontFeatureSettings = if (entry.isMonospace) "tnum" else null,
+                            ),
+                            color = colorScheme.onSurface,
+                        )
+                    }
+                }
+
+                is StructuredPromptEntry.RouteLine -> {
+                    val columns = remember(entry.text) {
+                        entry.text.split(ROUTE_COLUMN_SPLIT_REGEX)
+                            .map { it.trim() }
+                            .filter { it.isNotEmpty() }
+                    }
+                    if (columns.size == 2) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = columns[0],
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontFamily = HyloMonoFontFamily,
+                                    fontSize = 13.5.sp,
+                                    lineHeight = 19.sp,
+                                    fontFeatureSettings = "tnum",
+                                ),
+                                color = colorScheme.onSurface,
+                            )
+                            Text(
+                                text = columns[1],
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontFamily = HyloMonoFontFamily,
+                                    fontSize = 13.5.sp,
+                                    lineHeight = 19.sp,
+                                    fontFeatureSettings = "tnum",
+                                ),
+                                color = metaInk,
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = entry.text,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontFamily = HyloMonoFontFamily,
+                                fontSize = 13.5.sp,
+                                lineHeight = 19.sp,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            color = colorScheme.onSurface,
+                        )
+                    }
+                }
+
+                is StructuredPromptEntry.PlainLine -> {
+                    Text(
+                        text = entry.text,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = 14.sp,
+                            lineHeight = 19.sp,
+                        ),
+                        color = colorScheme.onSurface,
+                    )
                 }
             }
         }
@@ -1882,42 +2487,61 @@ private fun PendingOutboxCapsule(
     isExpandedWidth: Boolean,
     onRetry: () -> Unit,
 ) {
-    val maxCapsuleWidth = if (isExpandedWidth) 440.dp else 304.dp
+    val colorScheme = MaterialTheme.colorScheme
     val capsuleShape = RoundedCornerShape(
-        topStart = 20.dp,
-        topEnd = 20.dp,
-        bottomStart = 20.dp,
-        bottomEnd = 4.dp,
+        topStart = 18.dp,
+        topEnd = 18.dp,
+        bottomStart = 18.dp,
+        bottomEnd = 6.dp,
     )
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .graphicsLayer { alpha = 0.78f }
-            .testTag("${ChatTestTags.CHAT_PENDING_CAPSULE_PREFIX}${entity.submissionId}"),
-        horizontalAlignment = Alignment.End,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Surface(
-            onClick = onRetry,
-            modifier = Modifier.widthIn(max = maxCapsuleWidth),
-            shape = capsuleShape,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-        ) {
-            Text(
-                text = entity.text,
-                style = MaterialTheme.typography.bodyLarge,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            )
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val maxCapsuleWidth = if (isExpandedWidth) {
+            minOf(520.dp, maxWidth * 0.84f)
+        } else {
+            (maxWidth * 0.84f).coerceAtLeast(220.dp)
         }
-        Text(
-            text = if (isConnected) "Sending..." else "Waiting to reconnect",
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontFamily = HyloMonoFontFamily,
-            ),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer { alpha = 0.82f }
+                .testTag("${ChatTestTags.CHAT_PENDING_CAPSULE_PREFIX}${entity.submissionId}"),
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Surface(
+                onClick = onRetry,
+                modifier = Modifier.widthIn(max = maxCapsuleWidth),
+                shape = capsuleShape,
+                color = colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
+                contentColor = colorScheme.onSurface,
+                border = BorderStroke(1.dp, hairlineBorderColor(colorScheme)),
+            ) {
+                Text(
+                    text = entity.text,
+                    style = MaterialTheme.typography.bodyLarge.copy(
+                        fontSize = 15.5.sp,
+                        lineHeight = 22.5.sp,
+                    ),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                )
+            }
+            Surface(
+                shape = HyloShapeTokens.Full,
+                color = colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, hairlineBorderColor(colorScheme)),
+            ) {
+                Text(
+                    text = if (isConnected) "Sending..." else "Waiting to reconnect",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = HyloMonoFontFamily,
+                    ),
+                    color = secondaryMetaInk(colorScheme),
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+            }
+        }
     }
 }
 
@@ -1929,7 +2553,10 @@ internal fun AssistantTurnBlock(
     genUiRepository: GenUiBoardRepository,
     genUiLivingRegistry: GenUiLivingBoardRegistry,
     availableProfiles: List<AgentProfileEntity> = emptyList(),
+    agentDisplayName: String = "",
+    agentShapeId: AgentShapeId = AgentShapeId.DEFAULT,
     isExpandedWidth: Boolean = false,
+    isLatestAssistantTurn: Boolean = false,
     canRegenerate: Boolean = false,
     chatStyle: ChatStyle = ChatStyle.STANDARD,
     streamReplies: Boolean = true,
@@ -1941,12 +2568,27 @@ internal fun AssistantTurnBlock(
     onJumpToOwner: (String) -> Unit,
     pinnedBoards: PinnedBoardsChatBindings? = null,
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     val hasVisibleReasoning = displaySettings.showThinking &&
         (turn.reasoning.isNotBlank() || turn.isReasoningStreaming)
     val toolGroups = remember(turn.parts) {
         turn.parts.filterIsInstance<AssistantTurnPart.ToolGroup>()
     }
     val visibleToolGroups = if (displaySettings.showToolCalls) toolGroups else emptyList()
+    val regularToolGroups = remember(visibleToolGroups) {
+        visibleToolGroups.flatMap { group ->
+            val chunks = splitToolGroupChunks(group.tools)
+            chunks.mapIndexedNotNull { chunkIdx, chunk ->
+                when (chunk) {
+                    is ToolGroupChunk.Ping -> null
+                    is ToolGroupChunk.Regular -> AssistantTurnPart.ToolGroup(
+                        partId = if (chunks.size == 1) group.partId else "${group.partId}_c$chunkIdx",
+                        tools = chunk.tools,
+                    )
+                }
+            }
+        }
+    }
     val proseSegments = remember(turn.parts) {
         turn.parts.filterIsInstance<AssistantTurnPart.ProseSegment>()
     }
@@ -1956,13 +2598,40 @@ internal fun AssistantTurnBlock(
     val shouldFoldFinishedActivity = displaySettings.foldFinishedTurns &&
         !turn.isTurnStreaming &&
         hasAnswerContent &&
-        (hasVisibleReasoning || visibleToolGroups.isNotEmpty())
+        (hasVisibleReasoning || regularToolGroups.isNotEmpty())
+    val copyableText = remember(turn.parts) {
+        turn.parts.filterIsInstance<AssistantTurnPart.ProseSegment>()
+            .joinToString("\n\n") { it.rawText.trim() }
+            .trim()
+    }
+    var justCopiedTurn by remember(turn.itemKey) { mutableStateOf(false) }
+    var revealOlderActions by remember(turn.itemKey) { mutableStateOf(false) }
+    LaunchedEffect(justCopiedTurn) {
+        if (justCopiedTurn) {
+            delay(1_500L)
+            justCopiedTurn = false
+        }
+    }
+    val showActionRow = !turn.isTurnStreaming &&
+        copyableText.isNotEmpty() &&
+        (isLatestAssistantTurn || revealOlderActions)
 
-    // Borderless assistant container directly on `surface` (`DIRECTION-wave2-chat.md` §2.B),
-    // or clean left-aligned bubble cards when `ChatStyle.BUBBLES` is selected.
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .then(
+                if (!isLatestAssistantTurn && !turn.isTurnStreaming && copyableText.isNotEmpty()) {
+                    Modifier.clickable(
+                        interactionSource = null,
+                        indication = null,
+                        onClickLabel = "Toggle message actions",
+                    ) {
+                        revealOlderActions = !revealOlderActions
+                    }
+                } else {
+                    Modifier
+                },
+            )
             .testTag("${ChatTestTags.CHAT_ASSISTANT_TURN_PREFIX}${turn.itemKey}"),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -1970,13 +2639,14 @@ internal fun AssistantTurnBlock(
             FoldedTurnActivityRow(
                 turnKey = turn.itemKey,
                 reasoningText = if (displaySettings.showThinking) turn.reasoning else "",
-                toolGroups = visibleToolGroups,
+                toolGroups = regularToolGroups,
             )
-        } else if (hasVisibleReasoning) {
-            CollapsibleReasoningDisclosure(
+        } else if (hasVisibleReasoning || regularToolGroups.isNotEmpty()) {
+            UnifiedTurnProcessRail(
                 turnKey = turn.itemKey,
-                reasoningText = turn.reasoning,
-                isStreaming = turn.isReasoningStreaming,
+                reasoningText = if (displaySettings.showThinking) turn.reasoning else "",
+                isReasoningStreaming = displaySettings.showThinking && turn.isReasoningStreaming,
+                toolGroups = regularToolGroups,
             )
         }
 
@@ -2009,23 +2679,23 @@ internal fun AssistantTurnBlock(
                                     if (chatStyle == ChatStyle.BUBBLES) {
                                         Surface(
                                             shape = RoundedCornerShape(
-                                                topStart = 20.dp,
-                                                topEnd = 20.dp,
-                                                bottomStart = 4.dp,
-                                                bottomEnd = 20.dp,
+                                                topStart = 6.dp,
+                                                topEnd = 18.dp,
+                                                bottomStart = 18.dp,
+                                                bottomEnd = 18.dp,
                                             ),
-                                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                            contentColor = MaterialTheme.colorScheme.onSurface,
+                                            color = colorScheme.surfaceContainer,
+                                            contentColor = colorScheme.onSurface,
                                             border = BorderStroke(
                                                 1.dp,
-                                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                                hairlineBorderColor(colorScheme),
                                             ),
                                             modifier = Modifier
                                                 .widthIn(max = if (isExpandedWidth) 620.dp else 332.dp)
                                                 .testTag("${ChatTestTags.CHAT_ASSISTANT_BUBBLE_PREFIX}${part.partId}_$segIdx"),
                                         ) {
                                             SelectionContainer(
-                                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                                             ) {
                                                 MarkdownContent(
                                                     markdown = segment.text,
@@ -2106,28 +2776,12 @@ internal fun AssistantTurnBlock(
                 is AssistantTurnPart.ToolGroup -> {
                     if (!shouldFoldFinishedActivity && displaySettings.showToolCalls) {
                         val toolChunks = remember(part.tools) { splitToolGroupChunks(part.tools) }
-                        toolChunks.forEachIndexed { chunkIdx, chunk ->
-                            when (chunk) {
-                                is ToolGroupChunk.Ping -> {
-                                    AgentPingToolPill(
-                                        tool = chunk.tool,
-                                        availableProfiles = availableProfiles,
-                                    )
-                                }
-
-                                is ToolGroupChunk.Regular -> {
-                                    val chunkPartId = if (toolChunks.size == 1) {
-                                        part.partId
-                                    } else {
-                                        "${part.partId}_c$chunkIdx"
-                                    }
-                                    GroupedToolCallsPill(
-                                        group = AssistantTurnPart.ToolGroup(
-                                            partId = chunkPartId,
-                                            tools = chunk.tools,
-                                        ),
-                                    )
-                                }
+                        toolChunks.forEach { chunk ->
+                            if (chunk is ToolGroupChunk.Ping) {
+                                AgentPingToolPill(
+                                    tool = chunk.tool,
+                                    availableProfiles = availableProfiles,
+                                )
                             }
                         }
                     }
@@ -2135,7 +2789,7 @@ internal fun AssistantTurnBlock(
             }
         }
 
-        if (shouldBufferReply && !bufferedPillShown && !hasVisibleReasoning && visibleToolGroups.isEmpty()) {
+        if (shouldBufferReply && !bufferedPillShown && !hasVisibleReasoning && regularToolGroups.isEmpty()) {
             BufferingReplyPill()
         } else if (turn.isTurnStreaming && turn.parts.isEmpty() && !turn.isReasoningStreaming) {
             Row(
@@ -2152,8 +2806,8 @@ internal fun AssistantTurnBlock(
         if (!turn.turnError.isNullOrBlank()) {
             Surface(
                 shape = HyloShapeTokens.Small,
-                color = MaterialTheme.colorScheme.errorContainer,
-                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                color = colorScheme.errorContainer,
+                contentColor = colorScheme.onErrorContainer,
                 modifier = Modifier
                     .fillMaxWidth()
                     .semantics { liveRegion = LiveRegionMode.Polite },
@@ -2166,11 +2820,6 @@ internal fun AssistantTurnBlock(
             }
         }
 
-        val copyableText = remember(turn.parts) {
-            turn.parts.filterIsInstance<AssistantTurnPart.ProseSegment>()
-                .joinToString("\n\n") { it.rawText.trim() }
-                .trim()
-        }
         if (!turn.isTurnStreaming && copyableText.isNotEmpty()) {
             ChatLinkPreviewStrip(
                 text = copyableText,
@@ -2183,24 +2832,24 @@ internal fun AssistantTurnBlock(
                 modifier = Modifier.testTag("${ChatTestTags.CHAT_MEMORY_UPDATE_PREFIX}${turn.itemKey}"),
             )
         }
-        if (!turn.isTurnStreaming && copyableText.isNotEmpty()) {
+        AnimatedVisibility(visible = showActionRow) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(
-                    onClick = { onCopyTurn(copyableText) },
+                    onClick = {
+                        justCopiedTurn = true
+                        onCopyTurn(copyableText)
+                    },
                     modifier = Modifier
-                        .defaultMinSize(
-                            minWidth = HyloMotion.MinimumTouchTarget,
-                            minHeight = HyloMotion.MinimumTouchTarget,
-                        )
+                        .size(HyloMotion.MinimumTouchTarget)
                         .testTag("${ChatTestTags.CHAT_COPY_MESSAGE_PREFIX}${turn.itemKey}"),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.ContentCopy,
+                        imageVector = if (justCopiedTurn) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
                         contentDescription = "Copy response",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = if (justCopiedTurn) semanticSuccessColor(colorScheme) else secondaryMetaInk(colorScheme),
                         modifier = Modifier.size(16.dp),
                     )
                 }
@@ -2208,16 +2857,13 @@ internal fun AssistantTurnBlock(
                     IconButton(
                         onClick = onRegenerate,
                         modifier = Modifier
-                            .defaultMinSize(
-                                minWidth = HyloMotion.MinimumTouchTarget,
-                                minHeight = HyloMotion.MinimumTouchTarget,
-                            )
+                            .size(HyloMotion.MinimumTouchTarget)
                             .testTag(ChatTestTags.CHAT_REGENERATE_BUTTON),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Refresh,
                             contentDescription = "Regenerate reply",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = secondaryMetaInk(colorScheme),
                             modifier = Modifier.size(16.dp),
                         )
                     }
@@ -2234,10 +2880,11 @@ private fun StreamingProseRailWrapper(
     content: @Composable () -> Unit,
 ) {
     val railAlpha by animateFloatAsState(
-        targetValue = if (isStreaming) 0.45f else 0f,
+        targetValue = if (isStreaming) 0.55f else 0f,
         animationSpec = HyloMotion.effectsFast(),
         label = "streaming_prose_rail_alpha",
     )
+    val colorScheme = MaterialTheme.colorScheme
 
     if (isStreaming || railAlpha > 0.02f) {
         Row(
@@ -2248,10 +2895,18 @@ private fun StreamingProseRailWrapper(
         ) {
             Box(
                 modifier = Modifier
-                    .width(2.dp)
+                    .width(2.5.dp)
                     .fillMaxHeight()
                     .clip(HyloShapeTokens.ExtraSmall)
-                    .background(MaterialTheme.colorScheme.primary.copy(alpha = railAlpha))
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                colorScheme.primary.copy(alpha = railAlpha),
+                                colorScheme.tertiary.copy(alpha = railAlpha * 0.65f),
+                                Color.Transparent,
+                            ),
+                        ),
+                    )
                     .testTag(railTag),
             )
             Box(modifier = Modifier.weight(1f)) {
@@ -2264,300 +2919,382 @@ private fun StreamingProseRailWrapper(
 }
 
 @Composable
-private fun CollapsibleReasoningDisclosure(
+private fun UnifiedTurnProcessRail(
     turnKey: String,
     reasoningText: String,
-    isStreaming: Boolean,
+    isReasoningStreaming: Boolean,
+    toolGroups: List<AssistantTurnPart.ToolGroup>,
 ) {
-    var expanded by rememberSaveable(turnKey) { mutableStateOf(false) }
-    val chevronRotation by animateFloatAsState(
-        targetValue = if (expanded) 180f else 0f,
-        animationSpec = HyloMotion.spatialDefault(),
-        label = "reasoning_chevron",
-    )
     val colorScheme = MaterialTheme.colorScheme
+    val metaInk = secondaryMetaInk(colorScheme)
+    val successColor = semanticSuccessColor(colorScheme)
+    val showReasoning = isReasoningStreaming || reasoningText.isNotBlank()
+    val hasTools = toolGroups.isNotEmpty()
+    if (!showReasoning && !hasTools) return
 
-    Surface(
-        shape = HyloShapeTokens.Medium,
-        color = colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.5f)),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
-                    .clickable(role = Role.Button) { expanded = !expanded }
-                    .semantics {
-                        stateDescription = if (expanded) "Expanded" else "Collapsed"
-                    }
-                    .padding(horizontal = 12.dp)
-                    .testTag("${ChatTestTags.CHAT_REASONING_TOGGLE_PREFIX}$turnKey"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (isStreaming) {
-                    HyloLoadingIndicator(
-                        modifier = Modifier.size(16.dp),
-                        contentDescription = "Thinking",
-                    )
-                    Text(
-                        text = "Thinking...",
-                        style = MaterialTheme.typography.labelLargeEmphasized,
-                        color = colorScheme.primary,
-                        modifier = Modifier.weight(1f),
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Rounded.Psychology,
-                        contentDescription = null,
-                        tint = colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        text = "Thought process",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                Icon(
-                    imageVector = Icons.Rounded.ExpandMore,
-                    contentDescription = null,
-                    tint = colorScheme.onSurfaceVariant,
-                    modifier = Modifier.rotate(chevronRotation),
-                )
-            }
-
-            AnimatedVisibility(
-                visible = expanded && reasoningText.isNotBlank(),
-                enter = expandVertically(animationSpec = HyloMotion.spatialDefault()) +
-                    fadeIn(animationSpec = HyloMotion.effectsFast()),
-                exit = shrinkVertically(animationSpec = HyloMotion.spatialDefault()) +
-                    fadeOut(animationSpec = HyloMotion.effectsFast()),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 240.dp)
-                        .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .width(2.dp)
-                            .fillMaxHeight()
-                            .background(colorScheme.outlineVariant),
-                    )
-                    Text(
-                        text = reasoningText,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colorScheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .weight(1f)
-                            .verticalScroll(rememberScrollState()),
-                    )
-                }
+    var reasoningExpanded by rememberSaveable("reason_$turnKey") { mutableStateOf(false) }
+    var toolsExpanded by rememberSaveable("tools_$turnKey") { mutableStateOf(false) }
+    var thinkingElapsedTenths by remember(turnKey) { mutableLongStateOf(0L) }
+    LaunchedEffect(turnKey, isReasoningStreaming) {
+        if (isReasoningStreaming) {
+            while (true) {
+                delay(100L)
+                thinkingElapsedTenths += 1L
             }
         }
     }
-}
 
-@Composable
-private fun GroupedToolCallsPill(
-    group: AssistantTurnPart.ToolGroup,
-) {
-    var expanded by rememberSaveable(group.partId) { mutableStateOf(false) }
-    val chevronRotation by animateFloatAsState(
-        targetValue = if (expanded) 180f else 0f,
-        animationSpec = HyloMotion.spatialFast(),
-        label = "tool_group_chevron",
+    val reasoningChevronRotation by animateFloatAsState(
+        targetValue = if (reasoningExpanded) 180f else 0f,
+        animationSpec = HyloMotion.spatialDefault(),
+        label = "reasoning_chevron",
     )
-    val colorScheme = MaterialTheme.colorScheme
-    val isActive = group.runningCount > 0
+    val toolsChevronRotation by animateFloatAsState(
+        targetValue = if (toolsExpanded) 180f else 0f,
+        animationSpec = HyloMotion.spatialFast(),
+        label = "tools_chevron",
+    )
+
+    val allTools = remember(toolGroups) { toolGroups.flatMap { it.tools } }
+    val runningCount = remember(allTools) {
+        allTools.count {
+            it.status == ToolExecutionStatus.RUNNING || it.status == ToolExecutionStatus.GENERATING
+        }
+    }
+    val completedCount = remember(allTools) {
+        allTools.count {
+            it.status == ToolExecutionStatus.COMPLETED || it.status == ToolExecutionStatus.FAILED
+        }
+    }
+    val hasFailed = remember(allTools) {
+        allTools.any { it.status == ToolExecutionStatus.FAILED }
+    }
+    val totalDurationSeconds = remember(toolGroups) {
+        val explicit = toolGroups.mapNotNull { it.totalDurationSeconds }
+        if (explicit.isNotEmpty()) explicit.sum() else null
+    }
+    val activeGroup = remember(toolGroups) {
+        toolGroups.lastOrNull { it.runningCount > 0 }
+    }
+    val activeToolName = activeGroup?.activeToolName
+        ?: allTools.lastOrNull {
+            it.status == ToolExecutionStatus.RUNNING || it.status == ToolExecutionStatus.GENERATING
+        }?.name
 
     Surface(
-        shape = HyloShapeTokens.Large,
+        shape = RoundedCornerShape(12.dp),
         color = colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.6f)),
+        border = BorderStroke(1.dp, hairlineBorderColor(colorScheme)),
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("${ChatTestTags.CHAT_TOOL_GROUP_PREFIX}${group.partId}"),
+            .clip(RoundedCornerShape(12.dp)),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
-                    .clickable(role = Role.Button) { expanded = !expanded }
-                    .semantics {
-                        stateDescription = if (expanded) "Expanded" else "Collapsed"
-                    }
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (isActive) {
-                    val activeHeadline = if (group.runningCount > 1) {
-                        "Running ${group.runningCount} tools"
+            if (showReasoning) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                        .clickable(role = Role.Button) { reasoningExpanded = !reasoningExpanded }
+                        .semantics {
+                            stateDescription = if (reasoningExpanded) "Expanded" else "Collapsed"
+                        }
+                        .padding(horizontal = 12.dp)
+                        .testTag("${ChatTestTags.CHAT_REASONING_TOGGLE_PREFIX}$turnKey"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (isReasoningStreaming) {
+                        HyloLoadingIndicator(
+                            modifier = Modifier.size(14.dp),
+                            contentDescription = "Thinking",
+                        )
+                        Text(
+                            text = "Thinking...",
+                            style = MaterialTheme.typography.labelLargeEmphasized,
+                            color = colorScheme.primary,
+                            modifier = Modifier.weight(1f),
+                        )
                     } else {
-                        "Running ${group.activeToolName}"
-                    }
-                    Text(
-                        text = activeHeadline,
-                        style = MaterialTheme.typography.labelLargeEmphasized,
-                        color = colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Surface(
-                        shape = HyloShapeTokens.ExtraSmall,
-                        color = colorScheme.surfaceContainerHigh,
-                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Psychology,
+                            contentDescription = null,
+                            tint = successColor,
+                            modifier = Modifier.size(16.dp),
+                        )
                         Text(
-                            text = "${group.completedCount}/${group.tools.size}",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = HyloMonoFontFamily,
-                            ),
+                            text = "Thought process",
+                            style = MaterialTheme.typography.labelLarge,
                             color = colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            modifier = Modifier.weight(1f),
                         )
                     }
-                } else {
+
+                    if (thinkingElapsedTenths > 0L) {
+                        Text(
+                            text = String.format(Locale.US, "%.1fs", thinkingElapsedTenths / 10.0),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = HyloMonoFontFamily,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            color = metaInk,
+                        )
+                    }
+
                     Icon(
-                        imageVector = if (group.hasFailed) {
-                            Icons.Rounded.Error
-                        } else {
-                            Icons.Rounded.CheckCircle
-                        },
+                        imageVector = Icons.Rounded.ExpandMore,
                         contentDescription = null,
-                        tint = if (group.hasFailed) colorScheme.error else colorScheme.tertiary,
-                        modifier = Modifier.size(18.dp),
+                        tint = metaInk,
+                        modifier = Modifier.rotate(reasoningChevronRotation),
                     )
-                    val total = group.tools.size
-                    Text(
-                        text = "Used $total ${if (total == 1) "tool" else "tools"}",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = colorScheme.onSurface,
-                        modifier = Modifier.weight(1f),
-                    )
-                    val duration = group.totalDurationSeconds
-                    if (duration != null) {
+                }
+
+                AnimatedVisibility(
+                    visible = reasoningExpanded && reasoningText.isNotBlank(),
+                    enter = expandVertically(animationSpec = HyloMotion.spatialDefault()) +
+                        fadeIn(animationSpec = HyloMotion.effectsFast()),
+                    exit = shrinkVertically(animationSpec = HyloMotion.spatialDefault()) +
+                        fadeOut(animationSpec = HyloMotion.effectsFast()),
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        HorizontalDivider(thickness = 1.dp, color = hairlineBorderColor(colorScheme))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 220.dp)
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(2.dp)
+                                    .fillMaxHeight()
+                                    .background(colorScheme.primary.copy(alpha = 0.4f)),
+                            )
+                            Text(
+                                text = reasoningText,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .verticalScroll(rememberScrollState()),
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (showReasoning && hasTools) {
+                HorizontalDivider(thickness = 1.dp, color = hairlineBorderColor(colorScheme))
+            }
+
+            if (hasTools) {
+                val primaryGroupId = toolGroups.first().partId
+                val isToolsActive = activeGroup != null && runningCount > 0
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                        .clickable(role = Role.Button) { toolsExpanded = !toolsExpanded }
+                        .semantics {
+                            stateDescription = if (toolsExpanded) "Expanded" else "Collapsed"
+                        }
+                        .padding(horizontal = 12.dp)
+                        .testTag("${ChatTestTags.CHAT_TOOL_GROUP_PREFIX}$primaryGroupId"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (isToolsActive) {
+                        val activeHeadline = when {
+                            runningCount > 1 -> "Running $runningCount tools"
+                            activeToolName.isNullOrBlank() || activeToolName == "tool_call" -> "Running tool"
+                            else -> "Running $activeToolName"
+                        }
                         Text(
-                            text = String.format(Locale.US, "%.1fs", duration),
-                            style = MaterialTheme.typography.labelSmall.copy(
+                            text = activeHeadline,
+                            style = MaterialTheme.typography.labelLarge.copy(
                                 fontFamily = HyloMonoFontFamily,
+                                fontSize = 13.sp,
                             ),
-                            color = colorScheme.onSurfaceVariant,
+                            color = colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
                         )
+                        Surface(
+                            shape = HyloShapeTokens.Full,
+                            color = colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, hairlineBorderColor(colorScheme)),
+                        ) {
+                            Text(
+                                text = "$completedCount/${allTools.size}",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = HyloMonoFontFamily,
+                                    fontFeatureSettings = "tnum",
+                                ),
+                                color = metaInk,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                    } else {
+                        Icon(
+                            imageVector = if (hasFailed) Icons.Rounded.Error else Icons.Rounded.CheckCircle,
+                            contentDescription = null,
+                            tint = if (hasFailed) colorScheme.error else successColor,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        val total = allTools.size
+                        Text(
+                            text = "Used $total ${if (total == 1) "tool" else "tools"}",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = colorScheme.onSurface,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (totalDurationSeconds != null) {
+                            Text(
+                                text = String.format(Locale.US, "%.1fs", totalDurationSeconds),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = HyloMonoFontFamily,
+                                    fontFeatureSettings = "tnum",
+                                ),
+                                color = metaInk,
+                            )
+                        }
+                    }
+
+                    Icon(
+                        imageVector = Icons.Rounded.ExpandMore,
+                        contentDescription = null,
+                        tint = metaInk,
+                        modifier = Modifier.rotate(toolsChevronRotation),
+                    )
+                }
+
+                AnimatedVisibility(
+                    visible = toolsExpanded,
+                    enter = expandVertically(animationSpec = HyloMotion.spatialDefault()) +
+                        fadeIn(animationSpec = HyloMotion.effectsFast()),
+                    exit = shrinkVertically(animationSpec = HyloMotion.spatialDefault()) +
+                        fadeOut(animationSpec = HyloMotion.effectsFast()),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        HorizontalDivider(thickness = 1.dp, color = hairlineBorderColor(colorScheme))
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            allTools.forEachIndexed { idx, tool ->
+                                if (idx > 0) {
+                                    HorizontalDivider(
+                                        thickness = 1.dp,
+                                        color = hairlineBorderColor(colorScheme),
+                                    )
+                                }
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = tool.name,
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontFamily = HyloMonoFontFamily,
+                                            ),
+                                            color = colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false),
+                                        )
+                                        val badge = when (tool.status) {
+                                            ToolExecutionStatus.GENERATING -> "generating"
+                                            ToolExecutionStatus.RUNNING ->
+                                                tool.progressPercent?.let { "$it%" } ?: "running"
+                                            ToolExecutionStatus.COMPLETED ->
+                                                tool.durationSeconds?.let { String.format(Locale.US, "%.1fs", it) } ?: "done"
+                                            ToolExecutionStatus.FAILED -> "failed"
+                                        }
+                                        Text(
+                                            text = badge,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontFamily = HyloMonoFontFamily,
+                                                fontFeatureSettings = "tnum",
+                                            ),
+                                            color = if (tool.status == ToolExecutionStatus.FAILED) {
+                                                colorScheme.error
+                                            } else {
+                                                metaInk
+                                            },
+                                        )
+                                    }
+                                    if (tool.argSummary.isNotBlank()) {
+                                        Text(
+                                            text = tool.argSummary,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontFamily = HyloMonoFontFamily,
+                                            ),
+                                            color = metaInk,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    if (!tool.outputPreview.isNullOrBlank()) {
+                                        Surface(
+                                            shape = HyloShapeTokens.Small,
+                                            color = colorScheme.surfaceContainerLowest,
+                                            border = BorderStroke(1.dp, hairlineBorderColor(colorScheme)),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Text(
+                                                text = tool.outputPreview,
+                                                style = MaterialTheme.typography.bodySmall.copy(
+                                                    fontFamily = HyloMonoFontFamily,
+                                                ),
+                                                color = metaInk,
+                                                maxLines = 4,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.padding(8.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
-                Icon(
-                    imageVector = Icons.Rounded.ExpandMore,
-                    contentDescription = null,
-                    tint = colorScheme.onSurfaceVariant,
-                    modifier = Modifier.rotate(chevronRotation),
-                )
-            }
-
-            // Strictly active-only wavy bar (`DIRECTION-wave2-chat.md` §2.E & Anti-Pattern #3)
-            if (isActive) {
-                HyloWavyProgressBar(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
-                        .testTag("${ChatTestTags.CHAT_TOOL_WAVY_BAR_PREFIX}${group.partId}"),
-                )
-            }
-
-            AnimatedVisibility(
-                visible = expanded,
-                enter = expandVertically(animationSpec = HyloMotion.spatialDefault()) +
-                    fadeIn(animationSpec = HyloMotion.effectsFast()),
-                exit = shrinkVertically(animationSpec = HyloMotion.spatialDefault()) +
-                    fadeOut(animationSpec = HyloMotion.effectsFast()),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    group.tools.forEachIndexed { idx, tool ->
-                        if (idx > 0) {
-                            HorizontalDivider(
-                                color = colorScheme.outlineVariant.copy(alpha = 0.35f),
-                            )
-                        }
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = tool.name,
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontFamily = HyloMonoFontFamily,
-                                    ),
-                                    color = colorScheme.onSurface,
-                                )
-                                val badge = when (tool.status) {
-                                    ToolExecutionStatus.GENERATING -> "generating"
-                                    ToolExecutionStatus.RUNNING ->
-                                        tool.progressPercent?.let { "$it%" } ?: "running"
-                                    ToolExecutionStatus.COMPLETED ->
-                                        tool.durationSeconds?.let { String.format(Locale.US, "%.1fs", it) } ?: "done"
-                                    ToolExecutionStatus.FAILED -> "failed"
-                                }
-                                Text(
-                                    text = badge,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontFamily = HyloMonoFontFamily,
-                                    ),
-                                    color = if (tool.status == ToolExecutionStatus.FAILED) {
-                                        colorScheme.error
-                                    } else {
-                                        colorScheme.onSurfaceVariant
-                                    },
-                                )
-                            }
-                            if (tool.argSummary.isNotBlank()) {
-                                Text(
-                                    text = tool.argSummary,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontFamily = HyloMonoFontFamily,
-                                    ),
-                                    color = colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            if (!tool.outputPreview.isNullOrBlank()) {
-                                Surface(
-                                    shape = HyloShapeTokens.Small,
-                                    color = colorScheme.surfaceContainerLowest,
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Text(
-                                        text = tool.outputPreview,
-                                        style = MaterialTheme.typography.bodySmall.copy(
-                                            fontFamily = HyloMonoFontFamily,
-                                        ),
-                                        color = colorScheme.onSurfaceVariant,
-                                        maxLines = 4,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(8.dp),
-                                    )
-                                }
-                            }
-                        }
+                // Flush 2.5dp determinate progress bar anchored cleanly to bottom container edge while active.
+                if (activeGroup != null) {
+                    val runningTools = allTools.filter {
+                        it.status == ToolExecutionStatus.RUNNING || it.status == ToolExecutionStatus.GENERATING
+                    }
+                    val activePct = runningTools.lastOrNull()?.progressPercent
+                    val total = allTools.size.coerceAtLeast(1)
+                    val progressFraction = when {
+                        activePct != null -> ((completedCount + activePct / 100f) / total.toFloat()).coerceIn(0.06f, 1f)
+                        else -> ((completedCount + 0.35f) / total.toFloat()).coerceIn(0.08f, 0.96f)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.5.dp)
+                            .background(colorScheme.primary.copy(alpha = 0.16f))
+                            .testTag("${ChatTestTags.CHAT_TOOL_WAVY_BAR_PREFIX}${activeGroup.partId}"),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(progressFraction)
+                                .fillMaxHeight()
+                                .background(colorScheme.primary),
+                        )
                     }
                 }
             }
@@ -2849,12 +3586,21 @@ private fun CompactionDividerRow(
 private fun QueuedAdmissionsStrip(
     pendingAdmissions: List<CanonicalPendingAdmission>,
     queueHeld: Boolean,
+    isRunning: Boolean,
     onSteerNow: (String) -> Unit,
     onRequestEdit: (CanonicalPendingAdmission) -> Unit,
     onResumeQueue: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val firstAdmission = pendingAdmissions.firstOrNull()
+    val firstControls = firstAdmission?.controls
+    val canSteerFirst = firstAdmission != null &&
+        isRunning &&
+        firstAdmission.status == "queued" &&
+        (firstControls == null || "steer" in firstControls)
+    val canEditFirst = firstAdmission != null &&
+        firstAdmission.status == "queued" &&
+        (firstControls == null || "replace" in firstControls)
 
     Surface(
         shape = HyloShapeTokens.Large,
@@ -2894,13 +3640,13 @@ private fun QueuedAdmissionsStrip(
                 }
             }
 
-            if (firstAdmission != null || queueHeld) {
+            if (canSteerFirst || canEditFirst || queueHeld) {
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    if (firstAdmission != null) {
+                    if (canSteerFirst && firstAdmission != null) {
                         Surface(
                             onClick = { onSteerNow(firstAdmission.admissionId) },
                             shape = HyloShapeTokens.Full,
@@ -2920,7 +3666,9 @@ private fun QueuedAdmissionsStrip(
                                 )
                             }
                         }
+                    }
 
+                    if (canEditFirst && firstAdmission != null) {
                         IconButton(
                             onClick = { onRequestEdit(firstAdmission) },
                             modifier = Modifier
@@ -2967,6 +3715,12 @@ private fun QueuedAdmissionsStrip(
 
 
 @OptIn(ExperimentalFoundationApi::class)
+private enum class ComposerActionMode {
+    SEND,
+    STEER,
+    STOP,
+}
+
 @Composable
 private fun FloatingComposerDock(
     uiState: ChatThreadUiState,
@@ -3048,15 +3802,15 @@ private fun FloatingComposerDock(
     val dockHaptics = rememberHyloHaptics()
     val currentDraftText = composerFieldState.text.toString()
     val hasDraftContent = currentDraftText.isNotBlank() || uiState.hasReadyAttachments
-    val splitMode = when {
-        !uiState.isRunning -> HyloSplitSendMode.SEND
-        currentDraftText.isBlank() -> HyloSplitSendMode.STOP
-        else -> HyloSplitSendMode.STEER
+    val actionMode = when {
+        !uiState.isRunning -> ComposerActionMode.SEND
+        currentDraftText.isBlank() -> ComposerActionMode.STOP
+        else -> ComposerActionMode.STEER
     }
-    val leadEnabled = when (splitMode) {
-        HyloSplitSendMode.SEND -> hasDraftContent && !uiState.hasUploadingAttachment
-        HyloSplitSendMode.STOP -> true
-        HyloSplitSendMode.STEER -> currentDraftText.isNotBlank() && !uiState.hasUploadingAttachment
+    val leadEnabled = when (actionMode) {
+        ComposerActionMode.SEND -> hasDraftContent && !uiState.hasUploadingAttachment
+        ComposerActionMode.STOP -> true
+        ComposerActionMode.STEER -> currentDraftText.isNotBlank() && !uiState.hasUploadingAttachment
     }
     val syncDraftBeforeDispatch: () -> Unit = {
         val latest = composerFieldState.text.toString()
@@ -3071,211 +3825,632 @@ private fun FloatingComposerDock(
         }
     }
 
-    HyloFloatingComposerBar(
-        modifier = Modifier.testTag(ChatTestTags.CHAT_COMPOSER_BAR),
-        backdropState = backdropState,
-        topContent = if (uiState.draftAttachments.isNotEmpty()) {
-            {
-                LazyRow(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 8.dp, start = 8.dp, end = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(
-                        items = uiState.draftAttachments,
-                        key = { it.localId },
-                    ) { attachment ->
-                        DraftAttachmentThumbnailPill(
-                            attachment = attachment,
-                            onRemove = { onRemoveAttachment(attachment.localId) },
-                        )
-                    }
-                }
-            }
-        } else {
-            null
-        },
-    ) {
-        IconButton(
-            onClick = onLaunchPhotoPicker,
-            modifier = Modifier
-                .defaultMinSize(
-                    minWidth = HyloMotion.MinimumTouchTarget,
-                    minHeight = HyloMotion.MinimumTouchTarget,
-                )
-                .testTag(ChatTestTags.CHAT_ATTACH_PHOTO_BUTTON),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.AddPhotoAlternate,
-                contentDescription = "Attach media or files",
-                tint = colorScheme.onSurfaceVariant,
-            )
+    var isComposerFocused by remember { mutableStateOf(false) }
+    var isLatchedMultiLine by remember(uiState.activeSessionId) { mutableStateOf(false) }
+    LaunchedEffect(currentDraftText) {
+        if (!currentDraftText.contains('\n') && currentDraftText.length < 12) {
+            isLatchedMultiLine = false
         }
+    }
+    val showDedicatedStop = uiState.isRunning && currentDraftText.isNotBlank()
+    val isTwoRowComposer = isLatchedMultiLine ||
+        currentDraftText.contains('\n') ||
+        uiState.draftAttachments.isNotEmpty() ||
+        showDedicatedStop
 
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .defaultMinSize(minHeight = 44.dp)
-                .padding(vertical = 10.dp, horizontal = 4.dp),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            if (uiState.draftText.isEmpty()) {
-                val placeholder = if (uiState.isRunning) {
-                    "Steer or queue..."
-                } else {
-                    "Ask ${uiState.agentDisplayName}..."
-                }
-                Text(
-                    text = placeholder,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.clearAndSetSemantics {},
-                )
-            }
-            BasicTextField(
-                state = composerFieldState,
-                lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 5),
-                textStyle = MaterialTheme.typography.bodyLarge.copy(
-                    color = colorScheme.onSurface,
-                ),
-                cursorBrush = SolidColor(colorScheme.primary),
-                keyboardOptions = KeyboardOptions(
-                    capitalization = KeyboardCapitalization.Sentences,
-                    imeAction = ImeAction.Default,
-                ),
+    val isDarkSurface = colorScheme.surface.luminance() < 0.5f
+    val borderColor by animateColorAsState(
+        targetValue = if (isComposerFocused || hasDraftContent) {
+            colorScheme.primary.copy(alpha = 0.55f)
+        } else {
+            hairlineBorderColor(colorScheme)
+        },
+        animationSpec = HyloMotion.effectsDefault(),
+        label = "composer_border_color",
+    )
+    val isSlashActive = currentDraftText.trimStart().startsWith("/")
+    val controlInk = idleControlInk(colorScheme)
+    val composerShape = RoundedCornerShape(24.dp)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .shadow(
+                elevation = if (isDarkSurface) 4.dp else 8.dp,
+                shape = composerShape,
+                clip = false,
+                ambientColor = Color.Black.copy(alpha = 0.16f),
+                spotColor = Color.Black.copy(alpha = 0.18f),
+            )
+            .hyloFrostedGlass(
+                backdropState = backdropState,
+                shape = composerShape,
+                blurRadius = 22.dp,
+                borderColor = borderColor,
+                fallbackColor = colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
+            )
+            .testTag(ChatTestTags.CHAT_COMPOSER_BAR),
+    ) {
+        CompositionLocalProvider(LocalContentColor provides colorScheme.onSurface) {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .contentReceiver(receiveContentListener)
-                    .semantics {
-                        contentDescription = if (uiState.isRunning) {
-                            "Steer or queue message for ${uiState.agentDisplayName}"
-                        } else {
-                            "Message ${uiState.agentDisplayName}"
+                    .clip(composerShape),
+            ) {
+                ComposerContextUsageHairline(usage = uiState.usageSummary)
+
+                if (uiState.draftAttachments.isNotEmpty()) {
+                    LazyRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 10.dp, start = 12.dp, end = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(
+                            items = uiState.draftAttachments,
+                            key = { it.localId },
+                        ) { attachment ->
+                            DraftAttachmentThumbnailPill(
+                                attachment = attachment,
+                                onRemove = { onRemoveAttachment(attachment.localId) },
+                            )
                         }
                     }
-                    .testTag(ChatTestTags.CHAT_COMPOSER_INPUT),
-            )
-        }
-
-        // Dedicated Stop pill ONLY when isRunning && draftText.isNotBlank() (`DIRECTION-wave2-chat.md` §3.3)
-        if (uiState.isRunning && uiState.draftText.isNotBlank()) {
-            Box(
-                modifier = Modifier
-                    .defaultMinSize(
-                        minWidth = HyloMotion.MinimumTouchTarget,
-                        minHeight = HyloMotion.MinimumTouchTarget,
-                    )
-                    .clip(CircleShape)
-                    .clickable(role = Role.Button) {
-                        dockHaptics(HyloHapticEvent.REJECT)
-                        onStopTurn()
-                    }
-                    .semantics { contentDescription = "Stop turn" }
-                    .testTag(ChatTestTags.CHAT_DEDICATED_STOP_BUTTON),
-                contentAlignment = Alignment.Center,
-            ) {
-                Surface(
-                    shape = HyloShapeTokens.Full,
-                    color = colorScheme.errorContainer,
-                    contentColor = colorScheme.onErrorContainer,
-                    modifier = Modifier.size(44.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.Stop,
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
                 }
+
+                AutoExpandingComposerLayout(
+                    expanded = isTwoRowComposer,
+                    modifier = Modifier.fillMaxWidth(),
+                    attachSlot = {
+                        Box(
+                            modifier = Modifier
+                                .defaultMinSize(
+                                    minWidth = HyloMotion.MinimumTouchTarget,
+                                    minHeight = HyloMotion.MinimumTouchTarget,
+                                )
+                                .clip(CircleShape)
+                                .clickable(role = Role.Button, onClick = onLaunchPhotoPicker)
+                                .semantics { contentDescription = "Attach media or files" }
+                                .testTag(ChatTestTags.CHAT_ATTACH_PHOTO_BUTTON),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = colorScheme.surfaceContainerHighest.copy(alpha = 0.85f),
+                                contentColor = controlInk,
+                                border = BorderStroke(1.dp, hairlineBorderColor(colorScheme)),
+                                modifier = Modifier.size(38.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Add,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    slashSlot = {
+                        Box(
+                            modifier = Modifier
+                                .defaultMinSize(
+                                    minWidth = HyloMotion.MinimumTouchTarget,
+                                    minHeight = HyloMotion.MinimumTouchTarget,
+                                )
+                                .clip(CircleShape)
+                                .clickable(role = Role.Button) {
+                                    val nextDraft = when {
+                                        currentDraftText.trim() == "/" -> ""
+                                        !isSlashActive -> "/"
+                                        else -> null
+                                    }
+                                    if (nextDraft != null) {
+                                        dockHaptics(HyloHapticEvent.TICK)
+                                        composerFieldState.setTextAndPlaceCursorAtEnd(nextDraft)
+                                        onDraftChanged(nextDraft)
+                                    }
+                                }
+                                .semantics { contentDescription = "Browse slash commands" }
+                                .testTag(ChatTestTags.CHAT_SLASH_TRIGGER_BUTTON),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = if (isSlashActive) {
+                                    colorScheme.primaryContainer
+                                } else {
+                                    colorScheme.surfaceContainerHighest.copy(alpha = 0.85f)
+                                },
+                                contentColor = if (isSlashActive) {
+                                    colorScheme.onPrimaryContainer
+                                } else {
+                                    controlInk
+                                },
+                                border = BorderStroke(1.dp, hairlineBorderColor(colorScheme)),
+                                modifier = Modifier.size(38.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "/",
+                                        style = MaterialTheme.typography.titleSmallEmphasized.copy(
+                                            fontFamily = HyloMonoFontFamily,
+                                        ),
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    inputSlot = {
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            if (currentDraftText.isEmpty()) {
+                                val placeholder = if (uiState.isRunning) {
+                                    "Steer or queue a follow-up..."
+                                } else {
+                                    "Message ${uiState.agentDisplayName.ifBlank { "Default" }}..."
+                                }
+                                Text(
+                                    text = placeholder,
+                                    style = MaterialTheme.typography.bodyLarge.copy(
+                                        fontSize = 15.5.sp,
+                                    ),
+                                    color = secondaryMetaInk(colorScheme),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.clearAndSetSemantics {},
+                                )
+                            }
+                            BasicTextField(
+                                state = composerFieldState,
+                                lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 5),
+                                onTextLayout = { getResult ->
+                                    if ((getResult()?.lineCount ?: 0) > 1) {
+                                        isLatchedMultiLine = true
+                                    }
+                                },
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                    fontSize = 15.5.sp,
+                                    lineHeight = 22.sp,
+                                    color = colorScheme.onSurface,
+                                ),
+                                cursorBrush = SolidColor(colorScheme.primary),
+                                keyboardOptions = KeyboardOptions(
+                                    capitalization = KeyboardCapitalization.Sentences,
+                                    imeAction = ImeAction.Default,
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .onFocusChanged { isComposerFocused = it.isFocused }
+                                    .contentReceiver(receiveContentListener)
+                                    .semantics {
+                                        contentDescription = if (uiState.isRunning) {
+                                            "Steer or queue message for ${uiState.agentDisplayName}"
+                                        } else {
+                                            "Message ${uiState.agentDisplayName}"
+                                        }
+                                    }
+                                    .testTag(ChatTestTags.CHAT_COMPOSER_INPUT),
+                            )
+                        }
+                    },
+                    stopSlot = {
+                        if (showDedicatedStop) {
+                            Box(
+                                modifier = Modifier
+                                    .defaultMinSize(
+                                        minWidth = HyloMotion.MinimumTouchTarget,
+                                        minHeight = HyloMotion.MinimumTouchTarget,
+                                    )
+                                    .clip(CircleShape)
+                                    .clickable(role = Role.Button) {
+                                        dockHaptics(HyloHapticEvent.REJECT)
+                                        onStopTurn()
+                                    }
+                                    .semantics { contentDescription = "Stop turn" }
+                                    .testTag(ChatTestTags.CHAT_DEDICATED_STOP_BUTTON),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Surface(
+                                    shape = HyloShapeTokens.Full,
+                                    color = colorScheme.errorContainer,
+                                    contentColor = colorScheme.onErrorContainer,
+                                    modifier = Modifier.size(40.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Stop,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    sendSlot = {
+                        val actionDescription = when (actionMode) {
+                            ComposerActionMode.SEND -> "Send message"
+                            ComposerActionMode.STEER -> "Steer mid-turn"
+                            ComposerActionMode.STOP -> "Stop turn"
+                        }
+                        val (containerColor, iconTint, iconVector) = when (actionMode) {
+                            ComposerActionMode.STOP -> Triple(
+                                colorScheme.errorContainer,
+                                colorScheme.onErrorContainer,
+                                Icons.Rounded.Stop,
+                            )
+                            ComposerActionMode.SEND, ComposerActionMode.STEER -> if (leadEnabled) {
+                                Triple(colorScheme.primary, colorScheme.onPrimary, Icons.Rounded.ArrowUpward)
+                            } else {
+                                Triple(
+                                    colorScheme.surfaceContainerHighest.copy(alpha = 0.85f),
+                                    controlInk,
+                                    Icons.Rounded.ArrowUpward,
+                                )
+                            }
+                        }
+                        val triggerPrimaryAction: () -> Unit = {
+                            when (actionMode) {
+                                ComposerActionMode.SEND -> {
+                                    dockHaptics(HyloHapticEvent.CONFIRM)
+                                    syncDraftBeforeDispatch()
+                                    maybeDismissKeyboard()
+                                    onSendPrompt(false)
+                                }
+                                ComposerActionMode.STEER -> {
+                                    dockHaptics(HyloHapticEvent.CONFIRM)
+                                    syncDraftBeforeDispatch()
+                                    maybeDismissKeyboard()
+                                    onSteerTurn()
+                                }
+                                ComposerActionMode.STOP -> {
+                                    dockHaptics(HyloHapticEvent.REJECT)
+                                    onStopTurn()
+                                }
+                            }
+                        }
+
+                        Box {
+                            Box(
+                                modifier = Modifier
+                                    .defaultMinSize(
+                                        minWidth = HyloMotion.MinimumTouchTarget,
+                                        minHeight = HyloMotion.MinimumTouchTarget,
+                                    )
+                                    .clip(CircleShape)
+                                    .combinedClickable(
+                                        enabled = leadEnabled,
+                                        role = Role.Button,
+                                        onClickLabel = actionDescription,
+                                        onLongClickLabel = "Send options",
+                                        onClick = triggerPrimaryAction,
+                                        onLongClick = {
+                                            dockHaptics(HyloHapticEvent.TICK)
+                                            splitMenuExpanded = true
+                                        },
+                                    )
+                                    .semantics {
+                                        contentDescription = actionDescription
+                                        if (!leadEnabled) disabled()
+                                    }
+                                    .testTag(ChatTestTags.CHAT_SPLIT_SEND_BUTTON),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = containerColor,
+                                    contentColor = iconTint,
+                                    border = if (!leadEnabled && actionMode != ComposerActionMode.STOP) {
+                                        BorderStroke(1.dp, hairlineBorderColor(colorScheme))
+                                    } else {
+                                        null
+                                    },
+                                    modifier = Modifier.size(if (actionMode == ComposerActionMode.STOP) 40.dp else 38.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = iconVector,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                }
+                            }
+
+                            HyloSegmentedDropdownMenu(
+                                expanded = splitMenuExpanded,
+                                onDismissRequest = { splitMenuExpanded = false },
+                            ) {
+                                HyloSegmentedMenuItem(
+                                    text = "Queue prompt",
+                                    icon = Icons.Rounded.Queue,
+                                    enabled = hasDraftContent && !uiState.hasUploadingAttachment,
+                                    modifier = Modifier.testTag(ChatTestTags.CHAT_MENU_QUEUE),
+                                    onClick = {
+                                        splitMenuExpanded = false
+                                        syncDraftBeforeDispatch()
+                                        maybeDismissKeyboard()
+                                        onSendPrompt(true)
+                                    },
+                                )
+
+                                HyloSegmentedMenuItem(
+                                    text = "Steer mid-turn",
+                                    icon = Icons.Rounded.Bolt,
+                                    enabled = uiState.isRunning && currentDraftText.isNotBlank(),
+                                    modifier = Modifier.testTag(ChatTestTags.CHAT_MENU_STEER),
+                                    onClick = {
+                                        splitMenuExpanded = false
+                                        syncDraftBeforeDispatch()
+                                        maybeDismissKeyboard()
+                                        onSteerTurn()
+                                    },
+                                )
+
+                                if (uiState.isRunning) {
+                                    HyloSegmentedMenuItem(
+                                        text = "Stop turn",
+                                        icon = Icons.Rounded.Stop,
+                                        modifier = Modifier.testTag(ChatTestTags.CHAT_MENU_STOP),
+                                        onClick = {
+                                            splitMenuExpanded = false
+                                            onStopTurn()
+                                        },
+                                    )
+                                }
+
+                                if (uiState.queueHeld == true) {
+                                    HyloSegmentedMenuItem(
+                                        text = "Resume queue",
+                                        icon = Icons.Rounded.PlayArrow,
+                                        modifier = Modifier.testTag(ChatTestTags.CHAT_MENU_RESUME_QUEUE),
+                                        onClick = {
+                                            splitMenuExpanded = false
+                                            onResumeHeldQueue()
+                                        },
+                                    )
+                                }
+
+                                HyloSegmentedMenuItem(
+                                    text = "Undo last turn",
+                                    icon = Icons.AutoMirrored.Rounded.Undo,
+                                    enabled = !uiState.isRunning && uiState.timeline.isNotEmpty(),
+                                    modifier = Modifier.testTag(ChatTestTags.CHAT_MENU_UNDO),
+                                    onClick = {
+                                        splitMenuExpanded = false
+                                        onRequestUndo()
+                                    },
+                                )
+                            }
+                        }
+                    },
+                )
             }
         }
+    }
+}
 
-        HyloSplitSendButton(
-            mode = splitMode,
-            enabled = leadEnabled,
-            expanded = splitMenuExpanded,
-            onLeadClick = {
-                when (splitMode) {
-                    HyloSplitSendMode.SEND -> {
-                        syncDraftBeforeDispatch()
-                        maybeDismissKeyboard()
-                        onSendPrompt(false)
-                    }
-                    HyloSplitSendMode.STEER -> {
-                        syncDraftBeforeDispatch()
-                        maybeDismissKeyboard()
-                        onSteerTurn()
-                    }
-                    HyloSplitSendMode.STOP -> onStopTurn()
-                }
-            },
-            onExpandToggle = { splitMenuExpanded = it },
-            modifier = Modifier.testTag(ChatTestTags.CHAT_SPLIT_SEND_BUTTON),
+@Composable
+private fun ComposerContextUsageHairline(
+    usage: ContextUsageSummary,
+) {
+    val badgeLabel = usage.badgeLabel ?: return
+    val pct = usage.resolvedPercent ?: 0
+    if (pct <= 0) return
+
+    val targetFraction = (pct / 100f).coerceIn(0.03f, 1f)
+    val animatedFraction by animateFloatAsState(
+        targetValue = targetFraction,
+        animationSpec = HyloMotion.effectsDefault(),
+        label = "composer_context_hairline",
+    )
+    val colorScheme = MaterialTheme.colorScheme
+    val isDark = colorScheme.surface.luminance() < 0.5f
+    val fillColor = when {
+        pct >= 88 -> colorScheme.error
+        pct >= 70 -> if (isDark) Color(0xFFF59E0B) else Color(0xFFD97706)
+        else -> colorScheme.primary.copy(alpha = 0.72f)
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(2.dp)
+            .background(hairlineBorderColor(colorScheme).copy(alpha = 0.45f))
+            .semantics {
+                contentDescription = "Context window usage $badgeLabel"
+                progressBarRangeInfo = ProgressBarRangeInfo(
+                    current = (pct / 100f).coerceIn(0f, 1f),
+                    range = 0f..1f,
+                )
+            }
+            .testTag(ChatTestTags.CHAT_USAGE_CHIP),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(animatedFraction)
+                .fillMaxHeight()
+                .background(fillColor),
+        )
+    }
+}
+
+@Composable
+private fun ContextWarningChip(
+    percent: Int,
+    onClick: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val isDark = colorScheme.surface.luminance() < 0.5f
+    val (bg, fg, border) = if (percent >= 92) {
+        Triple(
+            colorScheme.errorContainer.copy(alpha = 0.9f),
+            colorScheme.onErrorContainer,
+            colorScheme.error.copy(alpha = 0.5f),
+        )
+    } else {
+        Triple(
+            if (isDark) Color(0xFF2D2212) else Color(0xFFFEF3C7),
+            if (isDark) Color(0xFFFBBF24) else Color(0xFF92400E),
+            if (isDark) Color(0xFFF59E0B).copy(alpha = 0.45f) else Color(0xFFD97706).copy(alpha = 0.45f),
+        )
+    }
+
+    Box(
+        modifier = Modifier
+            .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+            .clip(HyloShapeTokens.Full)
+            .clickable(role = Role.Button, onClick = onClick)
+            .testTag(ChatTestTags.CHAT_CONTEXT_WARNING_CHIP),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = HyloShapeTokens.Full,
+            color = bg,
+            contentColor = fg,
+            border = BorderStroke(1.dp, border),
+            modifier = Modifier.height(30.dp),
         ) {
-            HyloSegmentedMenuItem(
-                text = "Queue prompt",
-                icon = Icons.Rounded.Queue,
-                enabled = hasDraftContent && !uiState.hasUploadingAttachment,
-                modifier = Modifier.testTag(ChatTestTags.CHAT_MENU_QUEUE),
-                onClick = {
-                    splitMenuExpanded = false
-                    syncDraftBeforeDispatch()
-                    maybeDismissKeyboard()
-                    onSendPrompt(true)
-                },
-            )
-
-            HyloSegmentedMenuItem(
-                text = "Steer mid-turn",
-                icon = Icons.Rounded.Bolt,
-                enabled = uiState.isRunning && currentDraftText.isNotBlank(),
-                modifier = Modifier.testTag(ChatTestTags.CHAT_MENU_STEER),
-                onClick = {
-                    splitMenuExpanded = false
-                    syncDraftBeforeDispatch()
-                    maybeDismissKeyboard()
-                    onSteerTurn()
-                },
-            )
-
-            if (uiState.isRunning) {
-                HyloSegmentedMenuItem(
-                    text = "Stop turn",
-                    icon = Icons.Rounded.Stop,
-                    modifier = Modifier.testTag(ChatTestTags.CHAT_MENU_STOP),
-                    onClick = {
-                        splitMenuExpanded = false
-                        onStopTurn()
-                    },
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "$percent% context · Compact",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = HyloMonoFontFamily,
+                        fontSize = 11.5.sp,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = fg,
+                    maxLines = 1,
                 )
             }
+        }
+    }
+}
 
-            if (uiState.queueHeld == true) {
-                HyloSegmentedMenuItem(
-                    text = "Resume queue",
-                    icon = Icons.Rounded.PlayArrow,
-                    modifier = Modifier.testTag(ChatTestTags.CHAT_MENU_RESUME_QUEUE),
-                    onClick = {
-                        splitMenuExpanded = false
-                        onResumeHeldQueue()
-                    },
-                )
-            }
+@Composable
+private fun AutoExpandingComposerLayout(
+    expanded: Boolean,
+    attachSlot: @Composable () -> Unit,
+    slashSlot: @Composable () -> Unit,
+    inputSlot: @Composable () -> Unit,
+    stopSlot: @Composable () -> Unit,
+    sendSlot: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Layout(
+        content = {
+            Box(modifier = Modifier.layoutId("attach")) { attachSlot() }
+            Box(modifier = Modifier.layoutId("slash")) { slashSlot() }
+            Box(modifier = Modifier.layoutId("input")) { inputSlot() }
+            Box(modifier = Modifier.layoutId("stop")) { stopSlot() }
+            Box(modifier = Modifier.layoutId("send")) { sendSlot() }
+        },
+        modifier = modifier,
+    ) { measurables, constraints ->
+        val attachPlaceable = measurables.first { it.layoutId == "attach" }
+            .measure(constraints.copy(minWidth = 0, minHeight = 0))
+        val slashPlaceable = measurables.first { it.layoutId == "slash" }
+            .measure(constraints.copy(minWidth = 0, minHeight = 0))
+        val stopPlaceable = measurables.first { it.layoutId == "stop" }
+            .measure(constraints.copy(minWidth = 0, minHeight = 0))
+        val sendPlaceable = measurables.first { it.layoutId == "send" }
+            .measure(constraints.copy(minWidth = 0, minHeight = 0))
+        val inputMeasurable = measurables.first { it.layoutId == "input" }
 
-            HyloSegmentedMenuItem(
-                text = "Undo last turn",
-                icon = Icons.AutoMirrored.Rounded.Undo,
-                enabled = !uiState.isRunning && uiState.timeline.isNotEmpty(),
-                modifier = Modifier.testTag(ChatTestTags.CHAT_MENU_UNDO),
-                onClick = {
-                    splitMenuExpanded = false
-                    onRequestUndo()
-                },
+        val sidePad = 4.dp.roundToPx()
+        val itemGap = 2.dp.roundToPx()
+        val stopGap = 12.dp.roundToPx()
+        val hasStop = stopPlaceable.width > 0
+
+        if (!expanded) {
+            val minBarHeight = 56.dp.roundToPx()
+            val rightClusterWidth = sendPlaceable.width +
+                itemGap +
+                slashPlaceable.width +
+                if (hasStop) stopGap + stopPlaceable.width else 0
+            val leftClusterWidth = attachPlaceable.width + itemGap
+            val inputHorizontalGap = 6.dp.roundToPx()
+            val availableInputWidth = (constraints.maxWidth - sidePad * 2 - leftClusterWidth - rightClusterWidth - inputHorizontalGap * 2)
+                .coerceAtLeast(48.dp.roundToPx())
+            val inputPlaceable = inputMeasurable.measure(
+                Constraints(
+                    minWidth = availableInputWidth,
+                    maxWidth = availableInputWidth,
+                    minHeight = 0,
+                    maxHeight = constraints.maxHeight,
+                ),
             )
+            val totalHeight = maxOf(
+                minBarHeight,
+                attachPlaceable.height + 8.dp.roundToPx(),
+                inputPlaceable.height + 16.dp.roundToPx(),
+            )
+
+            layout(constraints.maxWidth, totalHeight) {
+                val attachX = sidePad
+                attachPlaceable.placeRelative(attachX, (totalHeight - attachPlaceable.height) / 2)
+
+                val inputX = attachX + attachPlaceable.width + inputHorizontalGap
+                inputPlaceable.placeRelative(inputX, (totalHeight - inputPlaceable.height) / 2)
+
+                val sendX = constraints.maxWidth - sidePad - sendPlaceable.width
+                sendPlaceable.placeRelative(sendX, (totalHeight - sendPlaceable.height) / 2)
+
+                val slashAnchorX = if (hasStop) {
+                    val stopX = sendX - stopGap - stopPlaceable.width
+                    stopPlaceable.placeRelative(stopX, (totalHeight - stopPlaceable.height) / 2)
+                    stopX - itemGap - slashPlaceable.width
+                } else {
+                    sendX - itemGap - slashPlaceable.width
+                }
+                slashPlaceable.placeRelative(slashAnchorX, (totalHeight - slashPlaceable.height) / 2)
+            }
+        } else {
+            val inputSidePad = 16.dp.roundToPx()
+            val topPad = 12.dp.roundToPx()
+            val rowGap = 4.dp.roundToPx()
+            val bottomPad = 4.dp.roundToPx()
+            val maxInputWidth = (constraints.maxWidth - inputSidePad * 2).coerceAtLeast(48.dp.roundToPx())
+            val inputPlaceable = inputMeasurable.measure(
+                Constraints(
+                    minWidth = maxInputWidth,
+                    maxWidth = maxInputWidth,
+                    minHeight = 28.dp.roundToPx(),
+                    maxHeight = constraints.maxHeight,
+                ),
+            )
+            val toolbarHeight = maxOf(
+                attachPlaceable.height,
+                slashPlaceable.height,
+                stopPlaceable.height,
+                sendPlaceable.height,
+            )
+            val totalHeight = topPad + inputPlaceable.height + rowGap + toolbarHeight + bottomPad
+            val toolbarTop = topPad + inputPlaceable.height + rowGap
+
+            layout(constraints.maxWidth, totalHeight) {
+                inputPlaceable.placeRelative(inputSidePad, topPad)
+
+                val attachX = sidePad
+                attachPlaceable.placeRelative(attachX, toolbarTop + (toolbarHeight - attachPlaceable.height) / 2)
+
+                val slashX = attachX + attachPlaceable.width + itemGap
+                slashPlaceable.placeRelative(slashX, toolbarTop + (toolbarHeight - slashPlaceable.height) / 2)
+
+                val sendX = constraints.maxWidth - sidePad - sendPlaceable.width
+                sendPlaceable.placeRelative(sendX, toolbarTop + (toolbarHeight - sendPlaceable.height) / 2)
+
+                if (hasStop) {
+                    val stopX = sendX - stopGap - stopPlaceable.width
+                    stopPlaceable.placeRelative(stopX, toolbarTop + (toolbarHeight - stopPlaceable.height) / 2)
+                }
+            }
         }
     }
 }
@@ -3433,20 +4608,28 @@ private fun SlashAutocompleteCard(
     suggestions: List<SlashCompletionItem>,
     onSelectSuggestion: (SlashCompletionItem) -> Unit,
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     Surface(
-        shape = HyloShapeTokens.Large,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = HyloShapeTokens.LargeIncreased,
+        color = colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.5f)),
         tonalElevation = 4.dp,
         modifier = Modifier
             .fillMaxWidth()
             .testTag(ChatTestTags.CHAT_SLASH_AUTOCOMPLETE_LIST),
     ) {
-        Column(modifier = Modifier.padding(vertical = 4.dp)) {
+        Column(modifier = Modifier.padding(vertical = 6.dp)) {
+            Text(
+                text = "Slash commands",
+                style = MaterialTheme.typography.labelSmall,
+                color = colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+            )
             suggestions.take(5).forEachIndexed { idx, item ->
                 if (idx > 0) {
                     HorizontalDivider(
                         thickness = 0.5.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                        color = colorScheme.outlineVariant.copy(alpha = 0.35f),
                     )
                 }
                 Row(
@@ -3458,19 +4641,25 @@ private fun SlashAutocompleteCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text(
-                        text = item.display.ifBlank { item.text },
-                        style = MaterialTheme.typography.labelLargeEmphasized.copy(
-                            fontFamily = HyloMonoFontFamily,
-                        ),
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                    )
+                    Surface(
+                        shape = HyloShapeTokens.Small,
+                        color = colorScheme.primaryContainer.copy(alpha = 0.45f),
+                        contentColor = colorScheme.onPrimaryContainer,
+                    ) {
+                        Text(
+                            text = item.display.ifBlank { item.text },
+                            style = MaterialTheme.typography.labelLargeEmphasized.copy(
+                                fontFamily = HyloMonoFontFamily,
+                            ),
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
                     if (item.meta.isNotBlank()) {
                         Text(
                             text = item.meta,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
@@ -3913,6 +5102,10 @@ private fun EditQueuedAdmissionDialog(
 @Composable
 private fun SessionModelPickerSheet(
     profileName: String,
+    agentDisplayName: String = "",
+    agentShapeId: AgentShapeId = AgentShapeId.DEFAULT,
+    agentSeedColorArgb: Int? = null,
+    workspaceLocation: String? = null,
     currentModel: String,
     activeProviderSlug: String,
     currentModelCapabilities: ModelCapabilities?,
@@ -3921,11 +5114,15 @@ private fun SessionModelPickerSheet(
     availableReasoningEfforts: List<String>?,
     isSwitchingReasoning: Boolean,
     providers: List<ModelOptionProvider>,
+    usageSummary: ContextUsageSummary = ContextUsageSummary(),
+    compactionCount: Int = 0,
     isLoading: Boolean,
     isSwitching: Boolean,
     onRefresh: () -> Unit,
     onSelectModel: (modelId: String, providerSlug: String?) -> Unit,
     onSelectReasoningEffort: (String?) -> Unit,
+    onOpenUsageDetails: (() -> Unit)? = null,
+    onSwitchAgent: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberBottomSheetState(
@@ -3973,6 +5170,168 @@ private fun SessionModelPickerSheet(
                 .padding(horizontal = 16.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            val sheetBrand = remember(currentModel, activeProviderSlug) {
+                resolveModelProviderBrand(currentModel, activeProviderSlug)
+            }
+            if (profileName.isNotBlank() || !workspaceLocation.isNullOrBlank() || onSwitchAgent != null) {
+                Surface(
+                    shape = HyloShapeTokens.Medium,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, hairlineBorderColor(MaterialTheme.colorScheme)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        BotAvatarWithProviderBadge(
+                            displayName = agentDisplayName.ifBlank { profileName },
+                            shapeId = agentShapeId,
+                            seedColorArgb = agentSeedColorArgb,
+                            brand = sheetBrand,
+                            isRunning = false,
+                            avatarSize = 40.dp,
+                            badgeSize = 16.dp,
+                            showProviderBadge = true,
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = buildString {
+                                    if (agentDisplayName.isNotBlank()) {
+                                        append(agentDisplayName)
+                                        append(" · ")
+                                    }
+                                    append("@")
+                                    append(profileName.ifBlank { "default" })
+                                },
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontFamily = HyloMonoFontFamily,
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (!workspaceLocation.isNullOrBlank()) {
+                                Text(
+                                    text = workspaceLocation,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = HyloMonoFontFamily,
+                                    ),
+                                    color = secondaryMetaInk(MaterialTheme.colorScheme),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        if (onSwitchAgent != null) {
+                            TextButton(
+                                onClick = onSwitchAgent,
+                                modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+                            ) {
+                                Text(
+                                    text = "Switch agent",
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (usageSummary.badgeLabel != null || onOpenUsageDetails != null) {
+                val contextPct = usageSummary.resolvedPercent ?: 0
+                val contextText = usageSummary.badgeLabel ?: "0%"
+                val colorScheme = MaterialTheme.colorScheme
+                val isDark = colorScheme.surface.luminance() < 0.5f
+                val contextAccent = when {
+                    contextPct >= 88 -> colorScheme.error
+                    contextPct >= 70 -> if (isDark) Color(0xFFF59E0B) else Color(0xFFD97706)
+                    else -> colorScheme.primary
+                }
+                Surface(
+                    shape = HyloShapeTokens.Medium,
+                    color = colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, hairlineBorderColor(colorScheme)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                        .clip(HyloShapeTokens.Medium)
+                        .then(
+                            if (onOpenUsageDetails != null) {
+                                Modifier.clickable(role = Role.Button, onClick = onOpenUsageDetails)
+                            } else {
+                                Modifier
+                            },
+                        ),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = "Context",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = colorScheme.onSurface,
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(3.dp)
+                                .clip(HyloShapeTokens.Full)
+                                .background(hairlineBorderColor(colorScheme)),
+                        ) {
+                            if (contextPct > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth((contextPct / 100f).coerceIn(0.03f, 1f))
+                                        .fillMaxHeight()
+                                        .clip(HyloShapeTokens.Full)
+                                        .background(contextAccent),
+                                )
+                            }
+                        }
+                        Text(
+                            text = contextText,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontFamily = HyloMonoFontFamily,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            color = secondaryMetaInk(colorScheme),
+                        )
+                        if (compactionCount > 0) {
+                            val compactionDesc = "$compactionCount ${if (compactionCount == 1) "compaction" else "compactions"}"
+                            Surface(
+                                shape = HyloShapeTokens.ExtraSmall,
+                                color = colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(1.dp, hairlineBorderColor(colorScheme)),
+                                modifier = Modifier.semantics {
+                                    contentDescription = compactionDesc
+                                },
+                            ) {
+                                Text(
+                                    text = "×$compactionCount",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = HyloMonoFontFamily,
+                                        fontFeatureSettings = "tnum",
+                                    ),
+                                    color = secondaryMetaInk(colorScheme),
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -4318,11 +5677,20 @@ private fun SessionModelPickerSheet(
                 ) {
                     for ((provider, models) in filteredProviders) {
                         item(key = "provider_hdr_${provider.slug}") {
+                            val headerBrand = remember(provider.slug) {
+                                resolveModelProviderBrand("", provider.slug)
+                            }
+                            val headerIsDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
                             Row(
                                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
+                                ProviderLogoGlyph(
+                                    brand = headerBrand,
+                                    tint = headerBrand.accentColor(isDark = headerIsDark),
+                                    modifier = Modifier.size(14.dp),
+                                )
                                 Text(
                                     text = provider.name.ifBlank { provider.slug }.uppercase(Locale.US),
                                     style = MaterialTheme.typography.labelSmallEmphasized,
@@ -4804,23 +6172,32 @@ private fun RoutineDeliveryPreviewSheet(
 
 @Composable
 private fun BufferingReplyPill() {
-    Row(
+    val colorScheme = MaterialTheme.colorScheme
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, hairlineBorderColor(colorScheme)),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 2.dp)
             .testTag(ChatTestTags.CHAT_BUFFERING_REPLY_PILL),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        HyloLoadingIndicator(
-            modifier = Modifier.size(16.dp),
-            contentDescription = "Writing reply",
-        )
-        Text(
-            text = "Writing reply...",
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            HyloLoadingIndicator(
+                modifier = Modifier.size(16.dp),
+                contentDescription = "Writing reply",
+            )
+            Text(
+                text = "Writing reply...",
+                style = MaterialTheme.typography.labelLarge,
+                color = secondaryMetaInk(colorScheme),
+            )
+        }
     }
 }
 
@@ -4837,8 +6214,14 @@ private fun FoldedTurnActivityRow(
         label = "folded_turn_chevron",
     )
     val colorScheme = MaterialTheme.colorScheme
+    val successColor = semanticSuccessColor(colorScheme)
+    val metaInk = secondaryMetaInk(colorScheme)
     val hasReasoning = reasoningText.isNotBlank()
     val totalTools = remember(toolGroups) { toolGroups.sumOf { it.tools.size } }
+    val totalDurationSeconds = remember(toolGroups) {
+        val explicit = toolGroups.mapNotNull { it.totalDurationSeconds }
+        if (explicit.isNotEmpty()) explicit.sum() else null
+    }
     val summaryLabel = when {
         hasReasoning && totalTools > 0 ->
             "Thought · Used $totalTools ${if (totalTools == 1) "tool" else "tools"}"
@@ -4851,45 +6234,74 @@ private fun FoldedTurnActivityRow(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Surface(
-            shape = HyloShapeTokens.Medium,
-            color = colorScheme.surfaceContainerLow,
-            border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.55f)),
-            modifier = Modifier.fillMaxWidth(),
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(role = Role.Button) { expanded = !expanded }
+                .semantics {
+                    stateDescription = if (expanded) "Expanded" else "Collapsed"
+                }
+                .testTag("${ChatTestTags.CHAT_FOLDED_TURN_PREFIX}$turnKey"),
+            contentAlignment = Alignment.Center,
         ) {
-            Row(
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, hairlineBorderColor(colorScheme)),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
-                    .clickable(role = Role.Button) { expanded = !expanded }
-                    .semantics {
-                        stateDescription = if (expanded) "Expanded" else "Collapsed"
-                    }
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
-                    .testTag("${ChatTestTags.CHAT_FOLDED_TURN_PREFIX}$turnKey"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .height(40.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.CheckCircle,
-                    contentDescription = null,
-                    tint = colorScheme.tertiary,
-                    modifier = Modifier.size(16.dp),
-                )
-                Text(
-                    text = summaryLabel,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Icon(
-                    imageVector = Icons.Rounded.ExpandMore,
-                    contentDescription = null,
-                    tint = colorScheme.onSurfaceVariant,
-                    modifier = Modifier.rotate(chevronRotation),
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = successColor.copy(alpha = 0.14f),
+                        modifier = Modifier.size(20.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = successColor,
+                                modifier = Modifier.size(13.dp),
+                            )
+                        }
+                    }
+                    Text(
+                        text = summaryLabel,
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontSize = 13.sp,
+                        ),
+                        color = colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (totalDurationSeconds != null) {
+                        Text(
+                            text = String.format(Locale.US, "%.1fs", totalDurationSeconds),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = HyloMonoFontFamily,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            color = metaInk,
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Rounded.ExpandMore,
+                        contentDescription = null,
+                        tint = metaInk,
+                        modifier = Modifier.rotate(chevronRotation),
+                    )
+                }
             }
         }
 
@@ -4900,21 +6312,12 @@ private fun FoldedTurnActivityRow(
             exit = shrinkVertically(animationSpec = HyloMotion.spatialDefault()) +
                 fadeOut(animationSpec = HyloMotion.effectsFast()),
         ) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (hasReasoning) {
-                    CollapsibleReasoningDisclosure(
-                        turnKey = "${turnKey}_folded",
-                        reasoningText = reasoningText,
-                        isStreaming = false,
-                    )
-                }
-                for (group in toolGroups) {
-                    GroupedToolCallsPill(group = group)
-                }
-            }
+            UnifiedTurnProcessRail(
+                turnKey = "${turnKey}_folded",
+                reasoningText = reasoningText,
+                isReasoningStreaming = false,
+                toolGroups = toolGroups,
+            )
         }
     }
 }

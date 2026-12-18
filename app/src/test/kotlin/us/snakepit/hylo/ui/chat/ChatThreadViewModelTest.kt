@@ -47,6 +47,7 @@ import us.snakepit.hylo.core.network.TokenRefreshCoordinator
 import us.snakepit.hylo.core.network.enforceCleartextEndpointSecurity
 import us.snakepit.hylo.core.protocol.AuthKind
 import us.snakepit.hylo.core.protocol.CanonicalAttachment
+import us.snakepit.hylo.core.protocol.CanonicalPendingAdmission
 import us.snakepit.hylo.core.protocol.CanonicalSnapshot
 import us.snakepit.hylo.core.protocol.CanonicalSnapshotInfo
 import us.snakepit.hylo.core.protocol.GatewayMethods
@@ -680,5 +681,148 @@ class ChatThreadViewModelTest {
         val expected = parseMarkdownBlocks(richDoc)
         val combined = parseMarkdownBlocks(prefix) + parseMarkdownBlocks(tail)
         assertEquals(expected, combined)
+    }
+
+    @Test
+    fun normalSendOnIdleSession_withQueuedGatewayReceiptAndSessionInfo_doesNotFlashQueuedStrip() {
+        connectAndAwait()
+
+        rpcHandlerRef.set { ws, frame ->
+            val id = frame["id"]?.jsonPrimitive?.content ?: return@set false
+            val method = frame["method"]?.jsonPrimitive?.content ?: return@set false
+            when (method) {
+                GatewayMethods.SESSION_TRANSCRIPT -> {
+                    ws.send("""{"jsonrpc":"2.0","id":"$id","result":{"session_id":"sess-hermes-q","rows":[],"next_cursor":null,"reset":false}}""")
+                    true
+                }
+                GatewayMethods.PROMPT_SUBMIT -> {
+                    ws.send(
+                        """{"jsonrpc":"2.0","method":"event","params":{"type":"session.info","seq":1,"session_id":"sess-hermes-q","payload":{"stored_session_id":"sess-hermes-q","running":false,"queue_held":false,"pending":[{"admission_id":"adm-1","ref":{"profile_id":"default","session_id":"sess-hermes-q"},"sequence":1,"status":"queued","authority_epoch":1,"text":"Hello Hermes","controls":["steer","replace"]}]}}}""",
+                    )
+                    ws.send(
+                        """{"jsonrpc":"2.0","id":"$id","result":{"admission_id":"adm-1","status":"queued","authority_epoch":1,"execution_generation":1,"user_row_id":11,"ref":{"profile_id":"default","session_id":"sess-hermes-q"}}}""",
+                    )
+                    true
+                }
+                else -> false
+            }
+        }
+
+        vm.openCreatedSession("m-vm", "default", snapshot("sess-hermes-q", running = false))
+        awaitCondition("idle session opened") { vm.uiState.value.activeSessionId == "sess-hermes-q" }
+
+        val nonEmptyPendingSnapshots = CopyOnWriteArrayList<List<CanonicalPendingAdmission>>()
+        val watcher = collectorScope.launch {
+            vm.uiState.collect { st ->
+                if (st.activeSessionId == "sess-hermes-q" && st.pendingAdmissions.isNotEmpty()) {
+                    nonEmptyPendingSnapshots.add(st.pendingAdmissions)
+                }
+            }
+        }
+        try {
+            vm.sendPrompt(textOverride = "Hello Hermes", queued = false)
+            awaitCondition("prompt admitted into timeline without flashing queued strip") {
+                vm.uiState.value.isRunning &&
+                    vm.uiState.value.timeline.any { it is TimelineItem.UserMessage && it.text == "Hello Hermes" }
+            }
+            assertTrue(
+                "Normal send on idle session must never populate pendingAdmissions, saw: $nonEmptyPendingSnapshots",
+                nonEmptyPendingSnapshots.isEmpty(),
+            )
+
+            val ws = trackedSockets.last()
+            ws.send(
+                """{"jsonrpc":"2.0","method":"event","params":{"type":"session.info","seq":2,"session_id":"sess-hermes-q","payload":{"stored_session_id":"sess-hermes-q","running":true,"queue_held":false,"pending":[{"admission_id":"adm-1","ref":{"profile_id":"default","session_id":"sess-hermes-q"},"sequence":1,"status":"started","authority_epoch":1,"execution_generation":1,"text":"Hello Hermes","controls":[]}]}}}""",
+            )
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(vm.uiState.value.isRunning)
+            assertTrue(vm.uiState.value.pendingAdmissions.isEmpty())
+
+            ws.send(
+                """{"jsonrpc":"2.0","method":"event","params":{"type":"message.start","seq":3,"session_id":"sess-hermes-q","admission_id":"adm-1","execution_generation":1,"payload":{"turn_id":"t-1","display_text":"Hello Hermes"}}}""",
+            )
+            awaitCondition("assistant turn started") {
+                vm.uiState.value.timeline.any { it is TimelineItem.AssistantTurn && it.isTurnStreaming }
+            }
+            assertEquals(1, vm.uiState.value.timeline.count { it is TimelineItem.UserMessage })
+            assertTrue(nonEmptyPendingSnapshots.isEmpty())
+
+            ws.send(
+                """{"jsonrpc":"2.0","method":"event","params":{"type":"message.complete","seq":4,"session_id":"sess-hermes-q","execution_generation":1,"payload":{"turn_id":"t-1","text":"Hi there!"}}}""",
+            )
+            awaitCondition("turn settled") { !vm.uiState.value.isRunning }
+            assertTrue(vm.uiState.value.pendingAdmissions.isEmpty())
+        } finally {
+            watcher.cancel()
+        }
+    }
+
+    @Test
+    fun resumeMidTurnSnapshot_excludesStartedAdmissionAndRetainsOnlyQueuedFollowUps() {
+        connectAndAwait()
+
+        vm.openCreatedSession(
+            "m-vm",
+            "default",
+            CanonicalSnapshot(
+                sessionId = "sess-resume-active",
+                storedSessionId = "sess-resume-active",
+                running = true,
+                authorityEpoch = 1L,
+                executionGeneration = 2L,
+                queueHeld = false,
+                pending = listOf(
+                    CanonicalPendingAdmission(
+                        admissionId = "adm-active",
+                        status = "started",
+                        text = "Currently running prompt",
+                        controls = emptyList(),
+                    ),
+                ),
+                info = CanonicalSnapshotInfo(title = "Running chat"),
+            ),
+        )
+        awaitCondition("running snapshot excludes started admission") {
+            vm.uiState.value.activeSessionId == "sess-resume-active" && vm.uiState.value.isRunning
+        }
+        assertTrue(vm.uiState.value.pendingAdmissions.isEmpty())
+
+        rpcHandlerRef.set { ws, frame ->
+            val id = frame["id"]?.jsonPrimitive?.content ?: return@set false
+            when (frame["method"]?.jsonPrimitive?.content) {
+                GatewayMethods.SESSION_RESUME -> {
+                    ws.send(
+                        """{"jsonrpc":"2.0","id":"$id","result":{"session_id":"sess-resume-2","stored_session_id":"sess-resume-2","running":true,"authority_epoch":1,"execution_generation":3,"queue_held":false,"pending":[{"admission_id":"adm-running","status":"started","sequence":1,"text":"Active turn","controls":[]},{"admission_id":"adm-next","status":"queued","sequence":2,"text":"Next follow up","controls":["steer","replace"]}],"info":{"title":"Two admissions"}}}""",
+                    )
+                    true
+                }
+                GatewayMethods.SESSION_TRANSCRIPT -> {
+                    ws.send("""{"jsonrpc":"2.0","id":"$id","result":{"session_id":"sess-resume-2","rows":[{"row_kind":"message","role":"user","text":"Active turn","row_id":1}],"next_cursor":null,"reset":false}}""")
+                    true
+                }
+                else -> false
+            }
+        }
+
+        vm.openExistingSession(
+            machineId = "m-vm",
+            profileName = "default",
+            sessionId = "sess-resume-2",
+            fallbackTitle = "Two admissions",
+            fallbackModel = "claude-sonnet-4-5",
+        )
+        awaitCondition("resumed session exposes only genuinely queued admission") {
+            vm.uiState.value.activeSessionId == "sess-resume-2" &&
+                vm.uiState.value.isRunning &&
+                vm.uiState.value.pendingAdmissions.map { it.admissionId } == listOf("adm-next")
+        }
+
+        val ws = trackedSockets.last()
+        ws.send(
+            """{"jsonrpc":"2.0","method":"event","params":{"type":"session.info","seq":5,"session_id":"sess-resume-2","payload":{"stored_session_id":"sess-resume-2","running":true,"queue_held":false,"pending":[{"admission_id":"adm-next","status":"started","sequence":2,"text":"Next follow up","controls":[]}]}}}""",
+        )
+        awaitCondition("promoted queued admission removed once started") {
+            vm.uiState.value.isRunning && vm.uiState.value.pendingAdmissions.isEmpty()
+        }
     }
 }

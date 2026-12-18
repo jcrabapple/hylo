@@ -160,6 +160,7 @@ private data class ActiveThreadWorkingState(
     val executionGeneration: Long = 0L,
     val queueHeld: Boolean? = null,
     val pendingAdmissions: List<CanonicalPendingAdmission> = emptyList(),
+    val optimisticTurnAdmissionIds: Set<String> = emptySet(),
     val timeline: List<TimelineItem> = emptyList(),
     val draftText: String = "",
     val draftAttachments: List<DraftImageAttachment> = emptyList(),
@@ -663,7 +664,11 @@ class ChatThreadViewModel internal constructor(
             sessionRevision = snapshot.revision,
             executionGeneration = snapshot.executionGeneration,
             queueHeld = snapshot.queueHeld,
-            pendingAdmissions = snapshot.pending,
+            pendingAdmissions = filterDisplayableQueuedAdmissions(
+                rawPending = snapshot.pending,
+                isSessionRunning = snapshot.running,
+                queueHeld = snapshot.queueHeld,
+            ),
             timeline = mapTranscriptMessagesToTimeline(initialMessages),
             draftText = restoredDraft,
             draftAttachments = restoredAttachments,
@@ -2140,11 +2145,27 @@ class ChatThreadViewModel internal constructor(
                 if (!matchesTarget) {
                     return@update state
                 }
-                val isQueuedOutcome = entity.queued || result.status == "queued"
+                val isQueuedOutcome = entity.queued || (
+                    result.status == "queued" && (
+                        state.isRunning ||
+                            state.queueHeld == true ||
+                            state.pendingAdmissions.isNotEmpty()
+                        )
+                    )
                 val effectiveAdmissionId = if (isQueuedOutcome) {
                     result.admissionId?.takeIf { it.isNotBlank() } ?: "queued_${entity.submissionId}"
                 } else {
                     null
+                }
+                val admittedNormalId = if (!isQueuedOutcome) {
+                    result.admissionId?.takeIf { it.isNotBlank() }
+                } else {
+                    null
+                }
+                val nextOptimisticIds = if (admittedNormalId != null) {
+                    state.optimisticTurnAdmissionIds + admittedNormalId
+                } else {
+                    state.optimisticTurnAdmissionIds
                 }
                 val nextAdmissions = if (isQueuedOutcome && effectiveAdmissionId != null) {
                     val alreadyListed = state.pendingAdmissions.any { it.admissionId == effectiveAdmissionId }
@@ -2188,6 +2209,7 @@ class ChatThreadViewModel internal constructor(
                     authorityEpoch = result.authorityEpoch ?: state.authorityEpoch,
                     executionGeneration = result.executionGeneration ?: state.executionGeneration,
                     pendingAdmissions = nextAdmissions,
+                    optimisticTurnAdmissionIds = nextOptimisticIds,
                     timeline = nextTimeline,
                 )
             }
@@ -2484,7 +2506,12 @@ class ChatThreadViewModel internal constructor(
                 sessionRevision = snapshot.revision,
                 executionGeneration = snapshot.executionGeneration,
                 queueHeld = snapshot.queueHeld,
-                pendingAdmissions = snapshot.pending,
+                pendingAdmissions = filterDisplayableQueuedAdmissions(
+                    rawPending = snapshot.pending,
+                    isSessionRunning = snapshot.running,
+                    queueHeld = snapshot.queueHeld,
+                ),
+                optimisticTurnAdmissionIds = emptySet(),
                 usageSummary = resolvedUsage,
                 sessionCwd = resolvedCwd,
                 sessionProjectName = resolvedProject,
@@ -2717,10 +2744,19 @@ class ChatThreadViewModel internal constructor(
                         isTurnStreaming = true,
                     )
                 }
+                val nextOptimisticIds = state.optimisticTurnAdmissionIds.let { ids ->
+                    val envAdm = envelope.admissionId
+                    when {
+                        !envAdm.isNullOrBlank() -> ids - envAdm
+                        matchingInFlight != null || promotedAdmission != null -> emptySet()
+                        else -> ids
+                    }
+                }
                 state.copy(
                     isRunning = true,
                     statusCaption = null,
                     pendingAdmissions = cleanedAdmissions,
+                    optimisticTurnAdmissionIds = nextOptimisticIds,
                     timeline = nextTimeline,
                 )
             }
@@ -2956,6 +2992,10 @@ class ChatThreadViewModel internal constructor(
                     isRunning = false,
                     usageSummary = updatedUsage,
                     statusCaption = null,
+                    pendingAdmissions = baseState.pendingAdmissions.filter {
+                        it.status == "queued" && it.steering != true
+                    },
+                    optimisticTurnAdmissionIds = emptySet(),
                     timeline = nextTimeline,
                 )
             }
@@ -3016,6 +3056,7 @@ class ChatThreadViewModel internal constructor(
             is GatewayEvent.Error -> {
                 state.copy(
                     isRunning = false,
+                    optimisticTurnAdmissionIds = emptySet(),
                     statusNotice = event.payload.message.ifBlank { "Gateway error" },
                     statusNoticeIsError = true,
                 )
@@ -3172,6 +3213,48 @@ class ChatThreadViewModel internal constructor(
                 val provider = (obj["provider"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
                 val nextModel = model ?: state.modelLabel
                 val eventTitle = extractTitleFromJsonPayload(obj, state.activeSessionId, state.storedSessionId)
+                val nextQueueHeld = if ("queue_held" in obj) {
+                    (obj["queue_held"] as? JsonPrimitive)?.booleanOrNull
+                } else {
+                    state.queueHeld
+                }
+                val serverRunning = (obj["running"] as? JsonPrimitive)?.booleanOrNull
+                val decodedPending = (obj["pending"] as? JsonArray)?.let { pendingEl ->
+                    runCatching {
+                        HyloJson.decodeFromJsonElement(
+                            ListSerializer(CanonicalPendingAdmission.serializer()),
+                            pendingEl,
+                        )
+                    }.getOrNull()
+                }
+                val nextOptimisticIds = if (decodedPending != null) {
+                    val stillBootingQueuedIds = decodedPending
+                        .asSequence()
+                        .filter { it.status == "queued" }
+                        .map { it.admissionId }
+                        .toSet()
+                    state.optimisticTurnAdmissionIds intersect stillBootingQueuedIds
+                } else {
+                    state.optimisticTurnAdmissionIds
+                }
+                val hasBootingOptimistic = nextOptimisticIds.isNotEmpty() && decodedPending != null &&
+                    decodedPending.any { it.status == "queued" && it.admissionId in nextOptimisticIds }
+                val nextRunning = when {
+                    serverRunning == true -> true
+                    serverRunning == false && hasBootingOptimistic -> true
+                    serverRunning == false -> false
+                    else -> state.isRunning
+                }
+                val nextPending = if (decodedPending != null) {
+                    filterDisplayableQueuedAdmissions(
+                        rawPending = decodedPending,
+                        isSessionRunning = serverRunning == true,
+                        queueHeld = nextQueueHeld,
+                        optimisticTurnAdmissionIds = nextOptimisticIds,
+                    )
+                } else {
+                    state.pendingAdmissions
+                }
                 state.copy(
                     sessionRevision = nextRev,
                     executionGeneration = nextGen,
@@ -3183,6 +3266,10 @@ class ChatThreadViewModel internal constructor(
                     reasoningEffortWire = eventEffortWire?.let { ReasoningEffortLadder.normalizeForDisplay(it) }
                         ?: state.reasoningEffortWire,
                     usageSummary = state.usageSummary.copy(model = nextModel),
+                    isRunning = nextRunning,
+                    queueHeld = nextQueueHeld,
+                    pendingAdmissions = nextPending,
+                    optimisticTurnAdmissionIds = nextOptimisticIds,
                 )
             }
 
@@ -4965,4 +5052,23 @@ private fun attachMemoryNoteToLatestTurn(
     val merged = mergeMemoryUpdateNote(last.memoryUpdateNote, note)
     if (merged == last.memoryUpdateNote) return timeline
     return timeline.dropLast(1) + last.copy(memoryUpdateNote = merged)
+}
+
+internal fun filterDisplayableQueuedAdmissions(
+    rawPending: List<CanonicalPendingAdmission>,
+    isSessionRunning: Boolean,
+    queueHeld: Boolean?,
+    optimisticTurnAdmissionIds: Set<String> = emptySet(),
+): List<CanonicalPendingAdmission> {
+    val hasRunningOrBlocking = isSessionRunning ||
+        rawPending.any { it.status == "started" || it.status == "unknown" }
+    val queuedOnly = rawPending.filter { adm ->
+        adm.status == "queued" && adm.steering != true
+    }
+    if (queuedOnly.isEmpty()) return emptyList()
+    if (!hasRunningOrBlocking && queueHeld != true) {
+        if (queuedOnly.size == 1) return emptyList()
+        return queuedOnly.filterNot { it.admissionId in optimisticTurnAdmissionIds }
+    }
+    return queuedOnly
 }

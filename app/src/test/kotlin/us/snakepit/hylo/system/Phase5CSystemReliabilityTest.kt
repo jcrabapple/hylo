@@ -5,6 +5,7 @@ import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
+import android.content.pm.ServiceInfo
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.ListenableWorker
 import androidx.work.WorkInfo
@@ -26,6 +27,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
@@ -394,6 +396,14 @@ class Phase5CSystemReliabilityTest {
         val stopped = Shadows.shadowOf(app).nextStoppedService
         assertNotNull(stopped)
         assertTrue(stopped.component!!.className.endsWith("HyloTeammateKeepAliveService"))
+    }
+
+    @Test
+    fun keepAliveService_onTimeout_stopsForegroundAndStopsSelf() {
+        val controller = Robolectric.buildService(HyloTeammateKeepAliveService::class.java).create()
+        val service = controller.get()
+        service.onTimeout(1, ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING)
+        assertTrue(Shadows.shadowOf(service).isStoppedBySelf)
     }
 
     private class FakeSyncEntryPoint(

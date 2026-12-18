@@ -1,6 +1,5 @@
 package us.snakepit.hylo.system.notifications
 
-import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
@@ -2411,14 +2410,13 @@ class HyloLiveUpdateManager private constructor(
             powerManager?.isIgnoringBatteryOptimizations(context.packageName) == true
         }.getOrDefault(false)
 
-        @SuppressLint("BatteryLife")
         fun buildBatteryOptimizationSettingsIntent(
             context: Context,
             isAlreadyIgnoring: Boolean = isIgnoringBatteryOptimizations(context),
         ): Intent {
             val intent = if (!isAlreadyIgnoring) {
                 Intent(
-                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                     "package:${context.packageName}".toUri(),
                 )
             } else {

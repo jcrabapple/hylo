@@ -27,6 +27,7 @@ object OnboardingTestTags {
     const val SESSION_TOKEN_INPUT = "session_token_input"
     const val VERIFY_SESSION_TOKEN_BUTTON = "verify_session_token_button"
     const val DISMISS_SESSION_TOKEN_SHEET_BUTTON = "dismiss_session_token_sheet_button"
+    const val PRIVACY_POLICY_LINK = "onboarding_privacy_policy_link"
 
     // Nous Portal & Hermes Cloud Agents
     const val NOUS_PORTAL_CARD = "onboarding_nous_portal_card"
