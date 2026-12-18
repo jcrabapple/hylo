@@ -50,6 +50,7 @@ import us.snakepit.hylo.core.network.countEmptySessions
 import java.util.Locale
 import us.snakepit.hylo.core.network.deleteEmptySessions
 import us.snakepit.hylo.core.network.searchSessions
+import us.snakepit.hylo.core.network.GatewaySessionEngine
 import us.snakepit.hylo.core.network.sendRpc
 import us.snakepit.hylo.core.protocol.CanonicalClientIdentity
 import us.snakepit.hylo.core.protocol.CanonicalCreateParams
@@ -1401,9 +1402,8 @@ class ChatsHubViewModel private constructor(
         viewModelScope.launch {
             transientState.update { it.copy(isLoadingOlder = true) }
             try {
-                val page = gatewaySessionEngine.sendRpc<CanonicalListParams, CanonicalListResult>(
+                val page = listSessionsWithLegacyFallback(
                     machineId = current.machineId,
-                    method = GatewayMethods.SESSION_LIST,
                     params = CanonicalListParams(
                         profile = targetProfile,
                         scope = "stored",
@@ -1979,6 +1979,30 @@ class ChatsHubViewModel private constructor(
         }
     }
 
+    private suspend fun listSessionsWithLegacyFallback(
+        machineId: String,
+        params: CanonicalListParams,
+    ): CanonicalListResult =
+        try {
+            gatewaySessionEngine.sendRpc<CanonicalListParams, CanonicalListResult>(
+                machineId = machineId,
+                method = GatewayMethods.SESSION_LIST,
+                params = params,
+            )
+        } catch (err: GatewaySessionEngine.GatewayRpcException) {
+            val isExtraInput = err.rpcError.code == 4000 &&
+                err.rpcError.message.contains("Extra inputs are not permitted", ignoreCase = true)
+            if (!isExtraInput) throw err
+            gatewaySessionEngine.sendRpc<CanonicalListParams, CanonicalListResult>(
+                machineId = machineId,
+                method = GatewayMethods.SESSION_LIST,
+                params = CanonicalListParams(
+                    profile = params.profile,
+                    limit = params.limit,
+                ),
+            )
+        }
+
     private suspend fun fetchAndMergeSingleProfile(
         machineId: String,
         profileName: String,
@@ -1987,9 +2011,8 @@ class ChatsHubViewModel private constructor(
     ): String? {
         val (firstStoredResult, liveResult) = coroutineScope {
             val storedDeferred = async {
-                gatewaySessionEngine.sendRpc<CanonicalListParams, CanonicalListResult>(
+                listSessionsWithLegacyFallback(
                     machineId = machineId,
-                    method = GatewayMethods.SESSION_LIST,
                     params = CanonicalListParams(
                         profile = profileName,
                         scope = "stored",
@@ -2001,9 +2024,8 @@ class ChatsHubViewModel private constructor(
             }
             val liveDeferred = async {
                 runCatching {
-                    gatewaySessionEngine.sendRpc<CanonicalListParams, CanonicalListResult>(
+                    listSessionsWithLegacyFallback(
                         machineId = machineId,
-                        method = GatewayMethods.SESSION_LIST,
                         params = CanonicalListParams(
                             profile = profileName,
                             scope = "live",
@@ -2032,9 +2054,8 @@ class ChatsHubViewModel private constructor(
                 } < TARGET_INITIAL_INTERACTIVE_COUNT
             ) {
                 val nextPage = runCatching {
-                    gatewaySessionEngine.sendRpc<CanonicalListParams, CanonicalListResult>(
+                    listSessionsWithLegacyFallback(
                         machineId = machineId,
-                        method = GatewayMethods.SESSION_LIST,
                         params = CanonicalListParams(
                             profile = profileName,
                             scope = "stored",
