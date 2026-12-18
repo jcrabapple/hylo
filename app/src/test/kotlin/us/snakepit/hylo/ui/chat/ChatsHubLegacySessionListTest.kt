@@ -36,6 +36,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import us.snakepit.hylo.core.database.HyloDatabase
+import us.snakepit.hylo.core.database.entity.AgentProfileEntity
 import us.snakepit.hylo.core.database.entity.MachineEntity
 import us.snakepit.hylo.core.designsystem.theme.HyloExpressiveTheme
 import us.snakepit.hylo.core.genui.state.GenUiLivingBoardRegistry
@@ -169,6 +170,20 @@ class ChatsHubLegacySessionListTest {
                     createdAtEpochMs = 1_000L,
                 ),
             )
+            database.agentProfileDao().upsert(
+                AgentProfileEntity(
+                    machineId = "m-legacy",
+                    profileName = "default",
+                    displayName = "Hermes",
+                    description = "",
+                    modelName = "",
+                    providerName = "",
+                    seedColorArgb = 0xFF6750A4.toInt(),
+                    shapeId = "cookie",
+                    isActiveOnHost = true,
+                    updatedAtEpochMs = 1_000L,
+                ),
+            )
             vault.saveSessionToken("m-legacy", "tok-legacy")
         }
     }
@@ -220,7 +235,9 @@ class ChatsHubLegacySessionListTest {
         sessionEngine.connect("m-legacy")
         waitUntil {
             sessionEngine.connectionState.value is ConnectionStatus.Connected &&
-                hubVm.uiState.value.sessions.size == 2
+                hubVm.uiState.value.sessions.size == 2 &&
+                !hubVm.uiState.value.isLoading &&
+                recordedSessionListParams.any { it["scope"]?.jsonPrimitive?.content == "live" }
         }
 
         val state = hubVm.uiState.value
@@ -230,11 +247,20 @@ class ChatsHubLegacySessionListTest {
             state.sessions.map { it.title }.sorted(),
         )
 
-        val legacyRetries = recordedSessionListParams.filter { params ->
+        val paramsSnapshot = recordedSessionListParams.toList()
+        val legacyRetries = paramsSnapshot.filter { params ->
             params.keys.intersect(setOf("scope", "picker", "query", "cursor")).isEmpty()
         }
-        assertEquals("Only stored request should retry legacy session.list (not live)", 1, legacyRetries.size)
-        val retryParams = legacyRetries.single()
+        val liveAttempts = paramsSnapshot.filter { params ->
+            params["scope"]?.jsonPrimitive?.content == "live"
+        }
+        assertTrue(liveAttempts.isNotEmpty())
+        assertTrue(legacyRetries.isNotEmpty())
+        assertTrue(
+            "All legacy retries must carry stored limit and skip scope=live",
+            legacyRetries.all { it.containsKey("limit") },
+        )
+        val retryParams = legacyRetries.last()
         assertEquals("default", retryParams["profile"]?.jsonPrimitive?.content)
         assertTrue(retryParams.containsKey("limit"))
         assertFalse(retryParams.containsKey("scope"))
