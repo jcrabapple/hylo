@@ -1,13 +1,13 @@
 # Hylo Teammate Mode (Grok-Bot Parity on Hermes Agent) — Implementation Plan
 
 *Created: 2026-12-16*  
-*Updated: 2026-12-17 (Updated after `v1.5.0` — Phases 1, 2, 3A, 4, 5 + Bot Mode & Chat Settings shipped)*
-*Status: In Progress — Phases 1, 2, 3A, 4, 5 + Bot-First Mode & Chat Settings Shipped (`v1.3.0`–`v1.5.0`); Phase 3B and Wave 6 Voice Deferred*
-*Target Repos: `~/projects/Hylo` (`us.snakepit.hylo`, Android Kotlin/Compose, 7 modules, Room v5) + Hermes Gateway Webapp (`hermes webapp` / `hermes gateway`)*
+*Updated: 2026-12-17 (Updated after `v1.6.0` release and post-release One UI widget polish `c2bd196` / `cb4c39b`)*
+*Status: Phases 1, 2, 3A, 4, 5 + Bot-First Mode, Chat Settings & Nous Portal Shipped (`v1.3.0`-`v1.6.0`); Phase 3B, Wave 6 Voice & Optional Phase 5B Push Bridge Deferred*
+*Target Repos: `~/projects/Hylo` (`us.snakepit.hylo`, `github.com/jcrabapple/hylo`, Android Kotlin/Compose, 7 modules, Room v5) + Hermes Gateway Webapp (`hermes webapp` / `hermes gateway`)*
 
 ---
 
-## 0. Current Progress & Remaining Roadmap (as of `v1.5.0` + Phase 5C)
+## 0. Current Progress & Remaining Roadmap (as of `v1.6.0` + post-release widget polish)
 
 ### Completed in `v1.3.0`
 - **Phase 1 — Persistent Teammate Threads & Routine Inbox Routing (`Chats` + `Agents`):**
@@ -33,25 +33,37 @@
   - Added `ChatSettingsSubScreen` under `Host > Config > Settings > Chat` featuring **Standard** vs **Bubbles** preview cards, **Dismiss keyboard after sending**, **Workspace location** header subtitle toggle (`~` path collapse vs. project name), **Stream replies** toggle (holding in-flight prose behind a `"Writing reply..."` pill until finished when off), **In New Chats** defaults (**Tool calls**, **Thinking**, **Fold finished turns**, **Link previews**, **Memory updates**), **Open links in Hylo** (Chrome Custom Tabs via `ChatUrlOpener` with browser fallback), and Group Room **Activity emoji** (`resolveRoomActivityEmoji`).
   - Added per-chat **Chat display** bottom sheet in active chats' top-right avatar overflow menu with 200-entry capped DataStore persistence (`ChatDisplayOverrides`) and **Reset to defaults** (`ChatSettingsPhase2Test`, `HyloDatabaseTest`).
 
-### Completed in `v1.5.0` (Shipped Alongside Teammate Mode)
+### Completed in `v1.5.0`
 - **Phase 4 — Deterministic Standing Approval Rules ("Auto Review") & Cross-Bot Pings:**
   - Added `approval_rules_v1` support (`/api/profiles/{name}/approval-rules`, `/compile`, `/simulate`), `ApprovalCard` armed-`Always` rule-scope preview, `Agents > [Profile] > Guardrails` (`ApprovalRulesSheet`), and teammate-branded `agent.ping` tool pill in `ChatThreadScreen`.
-- **Phase 5 — Pinned Living Boards & Multi-Profile Android 16 Presence (`:core:genui` + `:app/system`):**
-  - **5A Foundation:** WorkManager 2.10.1 catalog wiring, `GenUiLivingBoardRegistry` pinned scopes, `LivingBriefWidgetSnapshot` extractor, `HyloPreferencesRepository` Phase 5 prefs (`keepTeammateAlertsLiveEnabled`, `backgroundPeriodicSyncEnabled`, `cachedLivingBriefJson`), and signed intent builders (`openBrowserHandoffIntent`, `openTeammateIntent`, `openBoardIntent`, `openAndroid16SystemIntent`).
-  - **5B Pinned Boards UI:** `PinnedBoardsManager` persistence + snapshot cache, `GenUiBoardHost` `"Pin to Teammate"` / `"Pin to Today"` controls, `ActiveAgentHeroCard` Living Board drawer, `ChatsHub` Today pill/sheet in Classic and Bot Mode, and Phase 5 deep-link routing (`routePhaseFiveAction`).
-  - **5C Android 16 Presence, Tier 5A Sync/Keep-Alive & Home Widgets:** `LiveTurnStage.BROWSER_HANDOFF` progress + tap-to-open signed browser handoff alerts with zero one-tap actions; `HyloBackgroundSyncWorker` + `HyloBackgroundSyncScheduler` (15-min WorkManager periodic sync with `NetworkType.CONNECTED`); opt-in `HyloTeammateKeepAliveService` foreground keep-alive with stop action; **Android 16 System > BACKGROUND RELIABILITY** switches and **HOME SCREEN** widget pin rows; 48dp M3E XML `RemoteViews` **Teammates Quick-DM** and **Living Brief** widgets plus updated Quick Launcher / Recent Chats widgets, all using signed `EXTRA_INTERNAL_TOKEN` intents.
 - **Specific Routine vs. Live-Chat Notification Controls & Bot Mode Polish:**
-  - Per-routine notification mode/approval overrides, bot-mode header and interactive guide, and security/resilience hardening.
+  - Per-routine notification mode/approval overrides (`NotificationSettingsSubScreen`), bot-mode header and interactive mode guide (`ChatModeGuideSheet`), and security/resilience hardening (`WindowSecureGuard`, `full_backup_content.xml`).
 - **Sign in with Nous Portal (Hermes Cloud Agents & Subscription Models):**
-  - First-class **"Sign in with Nous Portal"** onboarding and **Manage Hosts** flow (RFC 8252 PKCE via Chrome Custom Tab, Android Keystore token storage), cloud agent auto-discovery, and Nous subscription model / quota visibility.
+  - First-class **"Sign in with Nous Portal"** onboarding and **Manage Hosts** flow (RFC 8628 device code + PKCE fallback, Android Keystore token storage), cloud agent auto-discovery/wake, RFC 8693 machine pass exchange, and Nous subscription model / quota visibility.
+
+### Completed in `v1.6.0` (`19f5e13`, GitHub Release live)
+- **Phase 5 — Pinned Living Boards, Android 16 Presence & Home Widgets (`:core:genui` + `:app/system`, 367/367 tests across 7 modules, 0 lint errors, signed 18 MB release APK):**
+  - **5A Foundation (`30b7311`):** WorkManager `2.10.1` catalog wiring, `GenUiLivingBoardRegistry` pinned scopes (`pinned::profile::<name>`, `pinned::today`), pure-Kotlin `LivingBriefWidgetSnapshot` extractor, `HyloPreferencesRepository` Phase 5 prefs (`pinnedTodayBoardId`, `pinnedTodayBoardProfile`, `cachedLivingBriefJson`, `keepTeammateAlertsLiveEnabled`, `backgroundPeriodicSyncEnabled`), optional `PUT /api/profiles/{name}/pinned-board` sync with graceful `404`/`405`/`501`/`-32601` fallback, and constant-time `EXTRA_INTERNAL_TOKEN` signed intents (`openBrowserHandoffIntent`, `openTeammateIntent`, `openBoardIntent`, `openAndroid16SystemIntent`).
+  - **5B Pinned Boards UI (`571153b`):** `PinnedBoardsManager` persistence + snapshot cache, `GenUiBoardHost` `"Pin to Teammate"` / `"Pin to Today"` / `"Unpin"` overflow controls, single-surface `ActiveAgentHeroCard` Living Board drawer, `ChatsHub` Today pill/icon button and bottom sheet in Classic and Bot Mode, `cron.changed`/`sessions.changed` in-place refresh, and `routePhaseFiveAction` deep-link routing.
+  - **5C Presence, Tier 5A Sync/Keep-Alive & Home Widgets (`68ca3ca`):** `LiveTurnStage.BROWSER_HANDOFF` progress + zero-action signed tap-to-open browser handoff alerts; `HyloBackgroundSyncWorker` + `HyloBackgroundSyncScheduler` (15-min WorkManager periodic sync with `NetworkType.CONNECTED`); opt-in `HyloTeammateKeepAliveService` (`foregroundServiceType="dataSync"`) with immediate start/stop reconciliation in **Android 16 System > BACKGROUND RELIABILITY**; 48dp M3E XML `RemoteViews` **Teammates Quick-DM** and **Living Brief** widgets with WCAG-verified Light/Dark/Material You tokens and **HOME SCREEN** pin rows.
+  - **Review & Critique Fix Round (`dcac37e`, `P5-REVIEW-R2` APPROVED, `P5-CRITIQUE-R2` HOLDS 0/0/0):** Added `isTodayBoard` persistence on fallback teammate Living Brief snapshots, 48dp `SnackbarHost` `"Open"` discovery snackbars, offline unread cache preservation, keep-alive start-failure preference rollback, handoff state carry-over across live updates, single-flight pinned-board refresh, single-surface hero drawer, and widget `minHeight`/`minResizeHeight` & odd-count symmetry fixes.
+
+### Post-`v1.6.0` Widget Polish (on local `main`, pending push / `v1.6.1`)
+- **One UI / API 31+ Widget Corners (`c2bd196`):** Added `drawable-v31/widget_m3e_surface.xml` using `@android:dimen/system_app_widget_background_radius`, removed the clipped outer stroke, and enabled `clipToOutline="true"` (`tools:targetApi="s"`) on all 4 widget roots.
+- **Teammates 4x2 Grid Balance (`cb4c39b`):** Weighted both 2x2 teammate rows to fill vertical height cleanly (`minHeight="48dp"` preserved) and changed default placement height to 4x2 (`targetCellHeight="2"`).
 
 ### Remaining Work
+- **Immediate (`v1.6.1` polish, optional small cleanup):**
+  - Push `c2bd196` and `cb4c39b` after confirming widget rendering on Galaxy S26 (and optionally cut `v1.6.1`).
+  - Minor non-blocking `P5-REVIEW-R2` tidy-up: clear `cachedLivingBriefJson` immediately in `PinnedBoardsManager.unpinFromToday()` (or re-cache fallback teammate brief right away) instead of waiting for the next background worker sync.
 - **Phase 3B (Deferred / Experimental) — Show-Once Browser Workflow Capture ("Teach Routine"):**
   - `browser_record_v1` semantic DOM/AX recorder with fail-closed password/OTP/PII scrubbing, `Record` controls in `LiveBrowserSheet`, and Draft `SKILL.md` review sheet.
 - **Chat Settings Deferred Voice Controls (Wave 6 — Voice & Audio Stack):**
   - **Collapsed Voice Button** (`Voice message` / `Live voice`) and **Dictation** (`On this phone` / `Hermes`) once Hylo adds composer mic capture (`RECORD_AUDIO`), on-device STT, and Hermes `/api/audio/*` Live Voice streaming.
+- **Phase 5B Background Push Wake Bridge (Optional Future):**
+  - Self-hosted UnifiedPush / `ntfy` wake bridge for low-battery background alerts when the opt-in keep-alive foreground service is disabled.
 - **Hermes Gateway Companion Extensions (optional):**
-  - Verify/ship companion backend support (`browser_handoff_v1`, `browser_stream_v1`, `event_triggers_v1`, optional `teammate_cron_delivery_v1`, `approval_rules_v1`, `agent_ping_v1`, `browser_record_v1`) while keeping Hylo gracefully degraded on stock gateways.
+  - Verify/ship companion backend support (`browser_handoff_v1`, `browser_stream_v1`, `event_triggers_v1`, optional `teammate_cron_delivery_v1`, `approval_rules_v1`, `agent_ping_v1`, `PUT /api/profiles/{name}/pinned-board`, `browser_record_v1`) while keeping Hylo gracefully degraded on stock gateways.
 
 ---
 
@@ -466,10 +478,11 @@ export JAVA_HOME="$HOME/.jdks/ms-21.0.9" ANDROID_HOME="$HOME/Android/Sdk"
 | **Phase 3A** | Unified Event Triggers (Webhook/Mail/GitHub) | Medium (HMAC router, dedup, framing, `/api/triggers/*`) | `Routines` `All \| Schedule \| Events` filter, trigger editor, delivery logs | Medium | **3rd** | **Done (`v1.3.0`)** |
 | **App Mode & Chat UX** | Bot/Classic modes + Chat Settings & per-chat display + Host polish | **None** | Room v5, `BotModeChatsContent`, `ChatSettingsSubScreen`, `ChatDisplaySettingsSheet`, Host/Shell polish | Low-Medium | **Companion** | **Done (`v1.4.0`)** |
 | **Phase 4** | Deterministic `approval_rules.yaml` + Guardrails UI + `agent.ping` | Medium (4-tier evaluator, `/compile`, `agent.ping` tool) | `ApprovalCard` rule preview, `Agents > Guardrails`, ping tool pill | Medium | **4th** | **Done (`v1.5.0`)** |
-| **Phase 5** | Pinned Living Boards + Multi-Profile Android 16 Presence + Widgets | Minimal (optional pinned-board sync + profile tag on events) | `HyloLiveUpdateManager` attribution, `GenUiBoardHost` pinning, `RemoteViews` widgets, WorkManager sync + keep-alive service | Low-Medium | **5th** | **Done (`v1.5.0`)** |
+| **Phase 5** | Pinned Living Boards + Multi-Profile Android 16 Presence + Widgets | Minimal (optional pinned-board sync + profile tag on events) | `HyloLiveUpdateManager` attribution & `BROWSER_HANDOFF`, `GenUiBoardHost` pinning, `RemoteViews` 48dp widgets, WorkManager sync + keep-alive service | Low-Medium | **5th** | **Done (`v1.6.0`)** |
 | **Phase 3B** | Show-Once Browser Recorder ("Teach Routine") | High (CDP DOM/AX observer, PII scrubber, `SKILL.md` synthesizer) | Record controls in `LiveBrowserSheet`, Draft Skill review sheet | High | **6th** | **Remaining (Deferred)** |
 | **Chat Voice Settings** | Collapsed Voice Button & Dictation modes | `/api/audio/*` Live Voice + server STT | Composer mic (`RECORD_AUDIO`), local STT, Wave 6 audio integration | Medium | **Wave 6** | **Remaining (Deferred)** |
-| **Nous Portal Sign-In** | Direct Nous Portal OAuth for Hermes Cloud agents & subscription models | Nous Portal OAuth + `/api/cloud/*` agent discovery & subscription model routing | Onboarding & Manage Hosts **Sign in with Nous Portal** (device code + Keystore), cloud agent auto-discovery, Nous subscription model & quota UI | Medium | **Next / Parallel** | **Done (`v1.5.0`)** |
+| **Phase 5B Push Bridge** | Self-hosted UnifiedPush / `ntfy` wake bridge | Push wake relay | UnifiedPush receiver waking background sync without FGS | Low-Medium | **Optional** | **Remaining (Optional)** |
+| **Nous Portal Sign-In** | Direct Nous Portal OAuth for Hermes Cloud agents & subscription models | Nous Portal OAuth + `/api/cloud/*` agent discovery & subscription model routing | Onboarding & Manage Hosts **Sign in with Nous Portal** (device code + Keystore), cloud agent auto-discovery, Nous subscription model & quota UI | Medium | **Parallel** | **Done (`v1.5.0`)** |
 
-### Delivery Checkpoint (`v1.5.0` + Phase 5C)
-Phases **1**, **2**, and **3A** landed in **`v1.3.0`**, followed in **`v1.4.0`** by **Bot Mode / Classic Mode**, **Chat Settings & Per-Chat Display Controls**, at-a-glance active-agent indicators, and Host control-plane polish. In **`v1.5.0`** Hylo shipped **Phase 4** (`approval_rules_v1`, `ApprovalRulesSheet` Guardrails, `Always` scope preview, `agent.ping`), **Phase 5** (5A pinned-board scopes/prefs/signed intents, 5B Pinned Living Boards UI + deep-link routing, 5C `BROWSER_HANDOFF` Live Updates + Tier 5A WorkManager sync/opt-in keep-alive + 48dp M3E Teammates/Living Brief Home Widgets), **Nous Portal Login & Hermes Cloud Agents**, **Specific Routine vs. Live-Chat Notification Controls**, **Bot Mode Header & Interactive Guide**, and security/resilience hardening. Remaining work is deferred **Phase 3B** (show-once browser workflow capture) and **Wave 6 Voice/Dictation** (plus optional Hermes Gateway companion extensions).
+### Delivery Checkpoint (`v1.6.0` + post-release widget polish)
+Phases **1**, **2**, and **3A** landed in **`v1.3.0`**, followed in **`v1.4.0`** by **Bot Mode / Classic Mode**, **Chat Settings & Per-Chat Display Controls**, active-agent indicators, and Host control-plane polish. In **`v1.5.0`** Hylo shipped **Phase 4** (`approval_rules_v1`, `ApprovalRulesSheet`, `agent.ping`), **Nous Portal Login & Hermes Cloud Agents**, **Specific Routine vs. Live-Chat Notification Controls**, **Bot Mode Header & Guide**, and security hardening. In **`v1.6.0`** (`19f5e13`) Hylo shipped **Phase 5** (5A pinned-board scopes/prefs/signed intents, 5B Pinned Living Boards UI + deep-link routing, 5C `BROWSER_HANDOFF` Live Updates + Tier 5A WorkManager sync/opt-in keep-alive + 48dp M3E Teammates/Living Brief Home Widgets, plus `P5-FIX` `dcac37e` verified by `P5-REVIEW-R2` APPROVED and `P5-CRITIQUE-R2` HOLDS `0/0/0`, 367/367 tests across 7 modules). Post-release widget corner & Teammates 4x2 grid fixes (`c2bd196`, `cb4c39b`) sit on local `main` ready for `v1.6.1`. Remaining work is optional `v1.6.1` polish (`unpinFromToday()` immediate brief cache clear), deferred **Phase 3B** (show-once browser workflow capture), **Wave 6 Voice/Dictation**, optional **Phase 5B** UnifiedPush/`ntfy` wake bridge, and optional Hermes Gateway companion extensions.
