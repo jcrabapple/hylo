@@ -50,7 +50,6 @@ import us.snakepit.hylo.core.network.countEmptySessions
 import java.util.Locale
 import us.snakepit.hylo.core.network.deleteEmptySessions
 import us.snakepit.hylo.core.network.searchSessions
-import us.snakepit.hylo.core.network.GatewaySessionEngine
 import us.snakepit.hylo.core.network.sendRpc
 import us.snakepit.hylo.core.protocol.CanonicalClientIdentity
 import us.snakepit.hylo.core.protocol.CanonicalCreateParams
@@ -1990,17 +1989,45 @@ class ChatsHubViewModel private constructor(
                 params = params,
             )
         } catch (err: GatewaySessionEngine.GatewayRpcException) {
-            val isExtraInput = err.rpcError.code == 4000 &&
-                err.rpcError.message.contains("Extra inputs are not permitted", ignoreCase = true)
+            val hasModernParams = params.scope != null ||
+                params.picker != null ||
+                params.query != null ||
+                params.cursor != null
+            val isExtraInput = hasModernParams &&
+                (err.rpcError.code == 4000 || err.rpcError.code == JsonRpcErrorCodes.INVALID_PARAMS) &&
+                (err.rpcError.message.contains("Extra inputs are not permitted", ignoreCase = true) ||
+                    err.rpcError.message.contains("unexpected keyword argument", ignoreCase = true))
             if (!isExtraInput) throw err
-            gatewaySessionEngine.sendRpc<CanonicalListParams, CanonicalListResult>(
+
+            // Legacy `session.list` on stock Hermes only lists stored sessions and has no cursor pagination.
+            if (params.scope.equals("live", ignoreCase = true) || !params.cursor.isNullOrBlank()) {
+                return CanonicalListResult(
+                    sessions = emptyList(),
+                    scope = params.scope ?: "stored",
+                )
+            }
+
+            val fallback = gatewaySessionEngine.sendRpc<CanonicalListParams, CanonicalListResult>(
                 machineId = machineId,
                 method = GatewayMethods.SESSION_LIST,
                 params = CanonicalListParams(
                     profile = params.profile,
                     limit = params.limit,
+                    title = params.title,
+                    includeHidden = params.includeHidden,
                 ),
             )
+            val rawQuery = params.query?.trim().orEmpty()
+            val filteredSessions = if (rawQuery.isNotEmpty()) {
+                fallback.sessions.filter { row ->
+                    row.title.contains(rawQuery, ignoreCase = true) ||
+                        row.effectiveSessionId.contains(rawQuery, ignoreCase = true) ||
+                        row.preview.orEmpty().contains(rawQuery, ignoreCase = true)
+                }
+            } else {
+                fallback.sessions
+            }
+            fallback.copy(sessions = filteredSessions, nextCursor = null)
         }
 
     private suspend fun fetchAndMergeSingleProfile(
