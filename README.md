@@ -28,30 +28,30 @@ Hylo (`app.pixelmark.hylo`) is a native Jetpack Compose Android companion and fu
 <table align="center">
   <tr>
     <td align="center" width="33%">
-      <strong>Chats Hub</strong><br>
-      <img src="docs/screenshots/01-chats-hub.png" width="240" alt="Chats Hub showing pinned threads, pill filters, dual M3E FABs, and frosted navigation bar" />
+      <strong>Onboarding &amp; Login</strong><br>
+      <img src="docs/screenshots/01-login-onboarding.png" width="240" alt="Link your gateway onboarding screen showing Nous Portal sign-in, gateway URL setup, and battery optimization guidance" />
     </td>
     <td align="center" width="33%">
-      <strong>Active Chat &amp; Inline GenUI</strong><br>
-      <img src="docs/screenshots/02-active-chat-genui.png" width="240" alt="Active chat showing Markdown, LaTeX math, inline GenUI KPIs and combo chart, and frosted composer bar" />
+      <strong>Chats Hub &amp; Teammates</strong><br>
+      <img src="docs/screenshots/02-chats-hub.png" width="240" alt="Chats Hub displaying teammate chips, pinned threads, recent sessions, search pill, and frosted navigation bar" />
     </td>
     <td align="center" width="33%">
-      <strong>Multi-Agent Studio</strong><br>
-      <img src="docs/screenshots/03-agents-studio.png" width="240" alt="Agents Studio displaying hero agent identity card, polygon avatar, and profile switcher" />
+      <strong>Editorial Chat &amp; Markdown</strong><br>
+      <img src="docs/screenshots/03-active-chat-editorial.png" width="240" alt="Editorial chat screen with bot-first header, provider badge, proportional Markdown headings, GFM table copy, code wrap toggle, and hairline context meter" />
     </td>
   </tr>
   <tr>
     <td align="center" width="33%">
+      <strong>Inline GenUI Living Boards</strong><br>
+      <img src="docs/screenshots/04-active-chat-genui.png" width="240" alt="Active chat embedding an inline native GenUI Living Board with KPIs, combo throughput chart, and interactive release gate checklist" />
+    </td>
+    <td align="center" width="33%">
+      <strong>Multi-Agent Studio</strong><br>
+      <img src="docs/screenshots/05-agents-studio.png" width="240" alt="Agents Studio displaying active polygon avatar hero card, Guardrails, SOUL.md, Living Board drawer, and teammate profiles" />
+    </td>
+    <td align="center" width="33%">
       <strong>Routines &amp; Kanban</strong><br>
-      <img src="docs/screenshots/04-routines-kanban.png" width="240" alt="Routines hub showing native Kanban task columns and agent assignments" />
-    </td>
-    <td align="center" width="33%">
-      <strong>Host Control &amp; App Settings</strong><br>
-      <img src="docs/screenshots/05-host-settings.png" width="240" alt="Host Config Settings showing APP SETTINGS and categorized Hermes Gateway configuration" />
-    </td>
-    <td align="center" width="33%">
-      <strong>Appearance &amp; Motion</strong><br>
-      <img src="docs/screenshots/06-appearance-sheet.png" width="240" alt="Appearance and motion sheet with Agent, Dynamic, and Hylo palettes, Dark/Light/AMOLED, and Calmer Motion" />
+      <img src="docs/screenshots/06-routines-kanban.png" width="240" alt="Routines hub showing native Kanban sprint columns, assignee chips, and priority task cards" />
     </td>
   </tr>
 </table>
