@@ -1439,7 +1439,10 @@ internal fun GenUiSingleBlockRenderer(
             is GenUiBlock.Link -> {
                 Row(
                     modifier = Modifier
-                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                        .defaultMinSize(
+                            minWidth = HyloMotion.MinimumTouchTarget,
+                            minHeight = HyloMotion.MinimumTouchTarget,
+                        )
                         .clip(HyloShapeTokens.Small)
                         .clickable(role = Role.Button) { onOpenUrl?.invoke(block.url) }
                         .padding(horizontal = 8.dp, vertical = 6.dp),
@@ -1766,7 +1769,10 @@ internal fun GenUiSingleBlockRenderer(
                                 },
                                 modifier = if (item.url != null && onOpenUrl != null) {
                                     Modifier
-                                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                        .defaultMinSize(
+                                            minWidth = HyloMotion.MinimumTouchTarget,
+                                            minHeight = HyloMotion.MinimumTouchTarget,
+                                        )
                                         .clickable(role = Role.Button, onClickLabel = "Open link") { onOpenUrl(item.url) }
                                         .padding(vertical = 12.dp)
                                 } else {
@@ -1788,7 +1794,10 @@ internal fun GenUiSingleBlockRenderer(
                         },
                         modifier = if (block.url != null && onOpenUrl != null) {
                             Modifier
-                                .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                .defaultMinSize(
+                                    minWidth = HyloMotion.MinimumTouchTarget,
+                                    minHeight = HyloMotion.MinimumTouchTarget,
+                                )
                                 .clickable(role = Role.Button, onClickLabel = "Open link") { onOpenUrl(block.url) }
                                 .padding(vertical = 12.dp)
                         } else {

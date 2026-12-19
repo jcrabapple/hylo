@@ -92,6 +92,8 @@ import app.pixelmark.hylo.core.genui.model.GenUiBlock
 import app.pixelmark.hylo.core.genui.model.GenUiNumberFormatter
 import app.pixelmark.hylo.core.genui.model.ImageSlideSpec
 import app.pixelmark.hylo.core.genui.model.KpiFigure
+import app.pixelmark.hylo.core.genui.model.SimPileSpec
+import app.pixelmark.hylo.core.genui.model.SimViewKind
 import app.pixelmark.hylo.core.genui.safety.GenUiSafetyFilter
 import app.pixelmark.hylo.core.genui.state.GenUiBoardStateHolder
 import app.pixelmark.hylo.core.genui.state.GenUiFormValue
@@ -568,15 +570,26 @@ internal fun GenUiFormBlockView(
                         }
 
                         FormFieldKind.SLIDER -> {
-                            val num = (currentValues[field.id] as? GenUiFormValue.SliderNumber)?.number
+                            val safeMin = if (field.min.isFinite()) field.min.toFloat() else 0f
+                            val safeMax = if (field.max.isFinite() && field.max > field.min) {
+                                field.max.toFloat()
+                            } else {
+                                safeMin + 100f
+                            }
+                            val rawNum = (currentValues[field.id] as? GenUiFormValue.SliderNumber)?.number
                                 ?: field.initialNumber
+                            val safeVal = if (rawNum.isFinite()) {
+                                rawNum.toFloat().coerceIn(safeMin, safeMax)
+                            } else {
+                                safeMin
+                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Slider(
-                                    value = num.toFloat(),
+                                    value = safeVal,
                                     onValueChange = { raw ->
                                         val snapped = snapSliderValue(raw.toDouble(), field.min, field.max, field.step)
                                         stateHolder.updateFormField(
@@ -585,14 +598,14 @@ internal fun GenUiFormBlockView(
                                             GenUiFormValue.SliderNumber(snapped),
                                         )
                                     },
-                                    valueRange = field.min.toFloat()..field.max.toFloat(),
+                                    valueRange = safeMin..safeMax,
                                     modifier = Modifier
                                         .weight(1f)
                                         .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                                 )
                                 Text(
                                     text = GenUiNumberFormatter.formatWithUnit(
-                                        GenUiNumberFormatter.formatNumber(num),
+                                        GenUiNumberFormatter.formatNumber(safeVal.toDouble()),
                                         field.unit,
                                     ),
                                     style = MaterialTheme.typography.labelMedium.copy(fontFamily = HyloMonoFontFamily),
@@ -763,12 +776,15 @@ private fun GenUiParameterSliderRow(
                 )
             }
         }
+        val safeMin = if (spec.min.isFinite()) spec.min.toFloat() else 0f
+        val safeMax = if (spec.max.isFinite() && spec.max > spec.min) spec.max.toFloat() else safeMin + 100f
+        val safeValue = if (currentValue.isFinite()) currentValue.toFloat().coerceIn(safeMin, safeMax) else safeMin
         Slider(
-            value = currentValue.toFloat(),
+            value = safeValue,
             onValueChange = { raw ->
                 onValueChange(snapSliderValue(raw.toDouble(), spec.min, spec.max, spec.step))
             },
-            valueRange = spec.min.toFloat()..spec.max.toFloat(),
+            valueRange = safeMin..safeMax,
             modifier = Modifier
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
@@ -777,15 +793,23 @@ private fun GenUiParameterSliderRow(
     }
 }
 
-private fun snapSliderValue(
+internal fun snapSliderValue(
     raw: Double,
     min: Double,
     max: Double,
     step: Double,
 ): Double {
-    if (step <= 0.0) return raw.coerceIn(min, max)
-    val steps = ((raw - min) / step).roundToInt()
-    return (min + steps * step).coerceIn(min, max)
+    if (!min.isFinite() || !max.isFinite() || max <= min) {
+        return if (min.isFinite()) min else 0.0
+    }
+    if (raw == Double.POSITIVE_INFINITY) return max
+    if (!raw.isFinite()) return min
+    if (!step.isFinite() || step <= 0.0) return raw.coerceIn(min, max)
+    val ratio = (raw - min) / step
+    if (!ratio.isFinite()) return raw.coerceIn(min, max)
+    val steps = kotlin.math.round(ratio)
+    val snapped = min + steps * step
+    return if (snapped.isFinite()) snapped.coerceIn(min, max) else raw.coerceIn(min, max)
 }
 
 private fun evaluateLiveCalculatorChart(
@@ -905,17 +929,23 @@ internal fun GenUiSimulateBlockView(
 
             // Evaluated once per (sliders, step) change rather than on every recomposition, and laid
             // out two per row like the calculator so phones keep readable figures.
-            val pileFigures = remember(simulate, baseVars, currentT) {
+            val pileValues = remember(simulate, baseVars, currentT) {
                 simulate.piles.map { pile ->
-                    val v = GenUiFormulaEvaluator.evaluate(
+                    pile to GenUiFormulaEvaluator.evaluate(
                         pile.formula,
                         baseVars + (simulate.timeAxis.varName to currentT),
                     )
+                }
+            }
+            val pileFigures = remember(pileValues, simulate.unit) {
+                pileValues.map { (pile, v) ->
                     KpiFigure(
                         label = pile.name,
                         displayValue = v?.let {
                             GenUiNumberFormatter.formatWithUnit(GenUiNumberFormatter.formatNumber(it), simulate.unit)
                         } ?: "–",
+                        numericValue = v,
+                        unit = simulate.unit,
                     )
                 }
             }
@@ -948,40 +978,143 @@ internal fun GenUiSimulateBlockView(
                 )
             }
 
-            val simChart = remember(simulate, baseVars, currentStep) {
-                val maxStepShown = currentStep.coerceAtLeast(1)
-                val sampleStride = (maxStepShown / 40).coerceAtLeast(1)
-                val stepIndices = (0..maxStepShown step sampleStride).toList()
-                val xLabels = stepIndices.map { idx ->
-                    GenUiNumberFormatter.formatWithUnit(
-                        GenUiNumberFormatter.formatNumber(idx * simulate.timeAxis.step),
-                        simulate.timeAxis.unit,
-                    )
-                }
-                val series = simulate.piles.map { pile ->
-                    val data = stepIndices.map { idx ->
-                        val tVal = idx * simulate.timeAxis.step
-                        GenUiFormulaEvaluator.evaluate(
-                            pile.formula,
-                            baseVars + (simulate.timeAxis.varName to tVal),
+            if (simulate.viewKind == SimViewKind.DOTS) {
+                GenUiSimulateDotsView(
+                    simulate = simulate,
+                    pileValues = pileValues,
+                    currentT = currentT,
+                    palette = palette,
+                )
+            } else {
+                val simChart = remember(simulate, baseVars, currentStep) {
+                    val maxStepShown = currentStep.coerceAtLeast(1)
+                    val sampleStride = (maxStepShown / 40).coerceAtLeast(1)
+                    val stepIndices = (0..maxStepShown step sampleStride).toList()
+                    val xLabels = stepIndices.map { idx ->
+                        GenUiNumberFormatter.formatWithUnit(
+                            GenUiNumberFormatter.formatNumber(idx * simulate.timeAxis.step),
+                            simulate.timeAxis.unit,
                         )
                     }
-                    ChartSeriesSpec(name = pile.name, data = data)
+                    val series = simulate.piles.map { pile ->
+                        val data = stepIndices.map { idx ->
+                            val tVal = idx * simulate.timeAxis.step
+                            GenUiFormulaEvaluator.evaluate(
+                                pile.formula,
+                                baseVars + (simulate.timeAxis.varName to tVal),
+                            )
+                        }
+                        ChartSeriesSpec(name = pile.name, data = data)
+                    }
+                    GenUiBlock.Chart(
+                        title = null,
+                        kind = ChartKind.LINE,
+                        unit = simulate.unit,
+                        xLabels = xLabels,
+                        series = series,
+                        path = "${simulate.path}.simchart",
+                    )
                 }
-                GenUiBlock.Chart(
-                    title = null,
-                    kind = ChartKind.LINE,
-                    unit = simulate.unit,
-                    xLabels = xLabels,
-                    series = series,
-                    path = "${simulate.path}.simchart",
+                GenUiChartBlockView(
+                    chart = simChart,
+                    isExpanded = isExpanded,
+                    palette = palette,
                 )
             }
-            GenUiChartBlockView(
-                chart = simChart,
-                isExpanded = isExpanded,
-                palette = palette,
-            )
+        }
+    }
+}
+
+@Composable
+private fun GenUiSimulateDotsView(
+    simulate: GenUiBlock.Simulate,
+    pileValues: List<Pair<SimPileSpec, Double?>>,
+    currentT: Double,
+    palette: GenUiColorPalette,
+) {
+    val maxVal = pileValues.mapNotNull { it.second?.takeIf { v -> v.isFinite() && v > 0.0 } }.maxOrNull() ?: 0.0
+    val effectivePerDot = simulate.perDot?.takeIf { it > 0.0 }
+        ?: if (maxVal > 60.0) kotlin.math.ceil(maxVal / 60.0) else 1.0
+    val dotCounts = remember(pileValues, effectivePerDot) {
+        pileValues.map { (_, v) ->
+            if (v == null || !v.isFinite() || v <= 0.0) 0 else (v / effectivePerDot).roundToInt().coerceIn(0, 120)
+        }
+    }
+    val timeText = GenUiNumberFormatter.formatWithUnit(
+        GenUiNumberFormatter.formatNumber(currentT),
+        simulate.timeAxis.unit,
+    )
+
+    Surface(
+        shape = HyloShapeTokens.Small,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("genui_sim_dots_${simulate.path}"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = simulate.startLabel ?: "t = $timeText",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = "1 dot = ${GenUiNumberFormatter.formatWithUnit(GenUiNumberFormatter.formatNumber(effectivePerDot), simulate.unit)}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            pileValues.forEachIndexed { idx, (pile, _) ->
+                val count = dotCounts.getOrNull(idx) ?: 0
+                val dotColor = palette.seriesColor(idx)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = pile.name + (pile.adds?.let { " ($it)" }.orEmpty()),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "$count dots",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
+                            color = dotColor,
+                        )
+                    }
+                    val colsPerRow = 15
+                    val rows = ((count + colsPerRow - 1) / colsPerRow).coerceAtLeast(1)
+                    androidx.compose.foundation.Canvas(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height((rows * 12).dp),
+                    ) {
+                        val r = 4.dp.toPx()
+                        val pitch = 12.dp.toPx()
+                        for (d in 0 until count) {
+                            val row = d / colsPerRow
+                            val col = d % colsPerRow
+                            drawCircle(
+                                color = dotColor,
+                                radius = r,
+                                center = Offset(col * pitch + r, row * pitch + r),
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -1283,11 +1416,7 @@ internal fun GenUiFlowBlockView(
     stateHolder: GenUiBoardStateHolder,
 ) {
     val linkedSteps = remember(allBlocksOnBoard, flow.id) {
-        if (flow.id == null) {
-            null
-        } else {
-            allBlocksOnBoard.filterIsInstance<GenUiBlock.Steps>().firstOrNull { it.targetFlowId == flow.id }
-        }
+        flow.id?.let { findLinkedStepsBlock(allBlocksOnBoard, it) }
     }
     val activeStepIdx = linkedSteps?.let { stateHolder.activeStepIndices[it.stateKey] ?: 0 }
     val litNodeId = linkedSteps?.items?.getOrNull(activeStepIdx ?: 0)?.targetNodeId
@@ -1369,6 +1498,28 @@ internal fun GenUiFlowBlockView(
             }
         }
     }
+}
+
+internal fun findLinkedStepsBlock(
+    blocks: List<GenUiBlock>,
+    flowId: String,
+): GenUiBlock.Steps? {
+    for (block in blocks) {
+        when (block) {
+            is GenUiBlock.Steps -> if (block.targetFlowId == flowId) return block
+            is GenUiBlock.Section -> findLinkedStepsBlock(block.children, flowId)?.let { return it }
+            is GenUiBlock.Row -> findLinkedStepsBlock(block.children, flowId)?.let { return it }
+            is GenUiBlock.Columns -> findLinkedStepsBlock(block.children, flowId)?.let { return it }
+            is GenUiBlock.Grid -> findLinkedStepsBlock(block.children, flowId)?.let { return it }
+            is GenUiBlock.Tabs -> {
+                for (tab in block.tabs) {
+                    findLinkedStepsBlock(tab.children, flowId)?.let { return it }
+                }
+            }
+            else -> Unit
+        }
+    }
+    return null
 }
 
 @OptIn(ExperimentalLayoutApi::class)

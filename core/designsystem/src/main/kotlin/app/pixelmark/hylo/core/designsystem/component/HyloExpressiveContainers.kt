@@ -76,10 +76,10 @@ import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -355,7 +355,7 @@ fun <T> HyloConnectedButtonGroup(
             horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
         ) {
             items.forEachIndexed { index, item ->
-                val selected = selectedItem == item
+                val isSelected = selectedItem == item
                 val tagModifier = itemTestTag?.invoke(item)?.let { Modifier.testTag(it) } ?: Modifier
                 val buttonContent: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
                     Row(
@@ -382,12 +382,17 @@ fun <T> HyloConnectedButtonGroup(
                 val buttonModifier = Modifier
                     .weight(1f)
                     .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
-                    .semantics { role = accessibilityRole }
+                    .semantics {
+                        role = accessibilityRole
+                        if (accessibilityRole == Role.Tab) {
+                            selected = isSelected
+                        }
+                    }
                     .then(tagModifier)
 
                 if (items.size == 1) {
                     ToggleButton(
-                        checked = selected,
+                        checked = isSelected,
                         onCheckedChange = {
                             haptics(HyloHapticEvent.TICK)
                             onSelect(item)
@@ -404,7 +409,7 @@ fun <T> HyloConnectedButtonGroup(
                         else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
                     }
                     ToggleButton(
-                        checked = selected,
+                        checked = isSelected,
                         onCheckedChange = {
                             haptics(HyloHapticEvent.TICK)
                             onSelect(item)

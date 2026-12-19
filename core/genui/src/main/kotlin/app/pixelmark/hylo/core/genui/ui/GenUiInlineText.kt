@@ -41,6 +41,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.commonmark.ext.gfm.strikethrough.Strikethrough
@@ -460,15 +461,20 @@ private fun RenderGenUiMathBlock(latex: String) {
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier
             .fillMaxWidth()
-            .semantics { contentDescription = "Math formula: $latex" },
+            .semantics(mergeDescendants = true) {
+                contentDescription = "Math formula: ${latex.take(4_096)}"
+            },
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val minW = maxWidth
-            Box(
-                modifier = Modifier
+            val minW = if (constraints.hasBoundedWidth) maxWidth else Dp.Unspecified
+            val scrollWrapper = if (constraints.hasBoundedWidth) {
+                Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-            ) {
+                    .horizontalScroll(rememberScrollState())
+            } else {
+                Modifier
+            }
+            Box(modifier = scrollWrapper) {
                 Box(
                     modifier = Modifier
                         .widthIn(min = minW)

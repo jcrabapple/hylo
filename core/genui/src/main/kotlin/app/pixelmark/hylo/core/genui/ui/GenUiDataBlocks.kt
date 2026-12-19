@@ -757,6 +757,7 @@ internal fun GenUiStructuredTableView(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RenderStructuredTableCell(
     row: StructuredTableRow,
@@ -768,11 +769,61 @@ private fun RenderStructuredTableCell(
         if (row.sources.isEmpty()) {
             Text(text = "–", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
-            Text(
-                text = row.sources.joinToString(", ") { it.label },
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary,
-            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                for (src in row.sources) {
+                    val srcUrl = src.url
+                    val clickable = srcUrl != null && onOpenUrl != null
+                    Surface(
+                        shape = HyloShapeTokens.ExtraSmall,
+                        color = if (clickable) {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHighest
+                        },
+                        contentColor = if (clickable) {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = if (clickable) {
+                            Modifier
+                                .defaultMinSize(
+                                    minWidth = HyloMotion.MinimumTouchTarget,
+                                    minHeight = HyloMotion.MinimumTouchTarget,
+                                )
+                                .clip(HyloShapeTokens.ExtraSmall)
+                                .clickable(role = Role.Button, onClickLabel = "Open source ${src.label}") {
+                                    onOpenUrl(srcUrl)
+                                }
+                        } else {
+                            Modifier
+                        },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = src.label,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    textDecoration = if (srcUrl != null) TextDecoration.Underline else TextDecoration.None,
+                                ),
+                            )
+                            if (srcUrl != null) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(12.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
         return
     }
@@ -823,7 +874,10 @@ private fun RenderStructuredTableCell(
                 color = if (url != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                 modifier = if (url != null && onOpenUrl != null) {
                     Modifier
-                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                        .defaultMinSize(
+                            minWidth = HyloMotion.MinimumTouchTarget,
+                            minHeight = HyloMotion.MinimumTouchTarget,
+                        )
                         .clickable(role = Role.Button, onClickLabel = "Open link") { onOpenUrl(url) }
                         .padding(vertical = 12.dp)
                 } else {

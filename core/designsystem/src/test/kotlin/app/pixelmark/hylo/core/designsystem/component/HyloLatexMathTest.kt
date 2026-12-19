@@ -1,7 +1,9 @@
 package app.pixelmark.hylo.core.designsystem.component
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
@@ -175,5 +177,77 @@ class HyloLatexMathTest {
             }
         }
         composeTestRule.waitForIdle()
+    }
+
+    @Test
+    fun latexParser_capsInputCharsAstNodesAndMatrixGridDimensions() {
+        fun countAstNodes(node: LatexNode): Int = 1 + when (node) {
+            is LatexNode.Group -> node.children.sumOf(::countAstNodes)
+            is LatexNode.Script -> countAstNodes(node.base) +
+                (node.sub?.let(::countAstNodes) ?: 0) +
+                (node.sup?.let(::countAstNodes) ?: 0)
+            is LatexNode.Fraction -> countAstNodes(node.numerator) + countAstNodes(node.denominator)
+            is LatexNode.Radical -> (node.index?.let(::countAstNodes) ?: 0) + countAstNodes(node.radicand)
+            is LatexNode.BigOp -> (node.sub?.let(::countAstNodes) ?: 0) + (node.sup?.let(::countAstNodes) ?: 0)
+            is LatexNode.Delimited -> countAstNodes(node.body)
+            is LatexNode.Accent -> countAstNodes(node.body)
+            is LatexNode.Matrix -> node.rows.flatten().sumOf(::countAstNodes)
+            is LatexNode.TextRun, is LatexNode.Operator, is LatexNode.Space, LatexNode.LineBreak -> 0
+        }
+
+        // 1. > 4,096 chars + > 512 AST nodes
+        val hugeInput = "x + ".repeat(1_500) + "y"
+        assertTrue(hugeInput.length > 4_096)
+        val parsedHuge = parseLatexMath(hugeInput)
+        val totalNodes = parsedHuge.sumOf(::countAstNodes)
+        assertTrue("Expected AST nodes <= 512 but was $totalNodes", totalNodes in 1..512)
+
+        // 2. Matrix grid > 32 x 16: verify both row cap (<= 32) and column cap (<= 16)
+        val tallMatrixLatex = "\\begin{pmatrix}\n" +
+            List(40) { "a & b" }.joinToString(" \\\\\n") +
+            "\n\\end{pmatrix}"
+        val tallMatrix = parseLatexMath(tallMatrixLatex).filterIsInstance<LatexNode.Matrix>().single()
+        assertEquals(32, tallMatrix.rows.size)
+
+        val wideRow = (1..25).joinToString(" & ") { "a" }
+        val wideMatrixLatex = "\\begin{pmatrix}\n" +
+            List(4) { wideRow }.joinToString(" \\\\\n") +
+            "\n\\end{pmatrix}"
+        val wideMatrix = parseLatexMath(wideMatrixLatex).filterIsInstance<LatexNode.Matrix>().single()
+        assertEquals(4, wideMatrix.rows.size)
+        assertTrue("Expected <= 16 cols per row", wideMatrix.rows.all { it.size == 16 })
+    }
+
+    @Test
+    fun blockMathCard_unboundedHorizontalConstraints_doesNotThrow() {
+        composeTestRule.setContent {
+            HyloExpressiveTheme {
+                Box(
+                    modifier = Modifier.wrapContentWidth(unbounded = true),
+                ) {
+                    HyloMathBlockCard(
+                        latex = """\frac{a + b}{c + d}""",
+                        copyTestTag = "unbounded_math_copy",
+                    )
+                }
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("unbounded_math_copy").assertIsDisplayed()
+    }
+
+    @Test
+    fun deeplyNestedStructuralLatex_rendersAllSinglePassLayoutsCleanly() {
+        // Depth-16 nested Fraction/Radical/Delimited/Accent/Matrix: would trigger O(2^16) intrinsic queries with IntrinsicSize
+        val nested = (1..8).fold("""\hat{x} + \begin{pmatrix} 1 & 2 \\ 3 & 4 \end{pmatrix}""") { acc, _ ->
+            """\frac{\sqrt{$acc}}{\left(y\right)}"""
+        }
+        composeTestRule.setContent {
+            HyloExpressiveTheme {
+                HyloLatexBlockMathView(latex = nested)
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("1", substring = true).assertExists()
     }
 }

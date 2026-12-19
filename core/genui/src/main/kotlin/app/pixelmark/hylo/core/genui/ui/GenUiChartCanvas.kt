@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -87,6 +88,9 @@ fun GenUiChartBlockView(
         buildChartReadoutText(chart, selectedIndex)
     }
     val yExtent = remember(chart) { computeChartNumericExtent(chart) }
+    val chartProjection = remember(chart) { buildChartDrawProjection(chart) }
+    val strokePath = remember { Path() }
+    val fillPath = remember { Path() }
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -147,7 +151,9 @@ fun GenUiChartBlockView(
             ) {
                 if (chart.kind != ChartKind.PIE && chart.kind != ChartKind.DONUT && yExtent != null) {
                     Column(
-                        modifier = Modifier.height(chartHeight),
+                        modifier = Modifier
+                            .height(chartHeight)
+                            .widthIn(max = 84.dp),
                         verticalArrangement = Arrangement.SpaceBetween,
                         horizontalAlignment = Alignment.End,
                     ) {
@@ -160,7 +166,7 @@ fun GenUiChartBlockView(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Text(
-                            text = GenUiNumberFormatter.formatNumber((yExtent.first + yExtent.second) / 2.0),
+                            text = GenUiNumberFormatter.formatNumber((yExtent.first * 0.5) + (yExtent.second * 0.5)),
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontFamily = HyloMonoFontFamily,
                                 fontSize = 10.sp,
@@ -222,6 +228,9 @@ fun GenUiChartBlockView(
                             gridColor = gridColor,
                             extent = yExtent ?: (0.0 to 1.0),
                             selectedIndex = selectedIndex,
+                            projection = chartProjection,
+                            strokePath = strokePath,
+                            fillPath = fillPath,
                         )
                     }
                 }
@@ -321,6 +330,83 @@ fun GenUiChartBlockView(
     }
 }
 
+private val GRID_LINE_FRACTIONS = floatArrayOf(0f, 0.5f, 1f)
+
+internal data class ChartDrawProjection(
+    val waterfallBars: List<WaterfallBarSpec> = emptyList(),
+    val scatterMinX: Double = 0.0,
+    val scatterMaxX: Double = 1.0,
+    val pieMaxVal: Double = 0.0,
+    val pieScaledTotal: Double = 0.0,
+)
+
+internal fun safeAddFinite(a: Double, b: Double): Double {
+    if (!a.isFinite() || !b.isFinite()) return 0.0
+    if (a > 0.0 && b > Double.MAX_VALUE - a) return Double.MAX_VALUE
+    if (a < 0.0 && b < -Double.MAX_VALUE - a) return -Double.MAX_VALUE
+    return a + b
+}
+
+internal fun safeNormalize(value: Double, minV: Double, maxV: Double): Double {
+    if (!value.isFinite() || !minV.isFinite() || !maxV.isFinite()) return 0.5
+    val halfMin = minV * 0.5
+    val halfMax = maxV * 0.5
+    val halfSpan = halfMax - halfMin
+    if (!halfSpan.isFinite() || abs(halfSpan) <= 1e-12) return 0.5
+    val clamped = value.coerceIn(minV, maxV)
+    val norm = ((clamped * 0.5) - halfMin) / halfSpan
+    return if (norm.isFinite()) norm.coerceIn(0.0, 1.0) else 0.5
+}
+
+internal fun buildChartDrawProjection(chart: GenUiBlock.Chart): ChartDrawProjection {
+    return when (chart.kind) {
+        ChartKind.WATERFALL -> ChartDrawProjection(
+            waterfallBars = computeWaterfallBars(chart.series.firstOrNull()?.waterfallPoints.orEmpty()),
+        )
+        ChartKind.SCATTER -> {
+            var minX = Double.POSITIVE_INFINITY
+            var maxX = Double.NEGATIVE_INFINITY
+            for (s in chart.series) {
+                for (pt in s.scatterPoints) {
+                    if (pt.x.isFinite()) {
+                        if (pt.x < minX) minX = pt.x
+                        if (pt.x > maxX) maxX = pt.x
+                    }
+                }
+            }
+            if (!minX.isFinite() || !maxX.isFinite()) {
+                ChartDrawProjection(scatterMinX = 0.0, scatterMaxX = 1.0)
+            } else {
+                val halfSpan = (maxX * 0.5) - (minX * 0.5)
+                if (abs(halfSpan) < 0.5e-9) {
+                    if (minX > -Double.MAX_VALUE + 1.0) minX -= 1.0
+                    if (maxX < Double.MAX_VALUE - 1.0) maxX += 1.0
+                }
+                ChartDrawProjection(scatterMinX = minX, scatterMaxX = maxX)
+            }
+        }
+        ChartKind.PIE, ChartKind.DONUT -> {
+            val values = chart.series.firstOrNull()?.data.orEmpty()
+            var maxVal = 0.0
+            for (v in values) {
+                if (v != null && v.isFinite() && v > maxVal) maxVal = v
+            }
+            if (maxVal <= 0.0) {
+                ChartDrawProjection()
+            } else {
+                var scaledTotal = 0.0
+                for (v in values) {
+                    if (v != null && v.isFinite() && v > 0.0) {
+                        scaledTotal += v / maxVal
+                    }
+                }
+                ChartDrawProjection(pieMaxVal = maxVal, pieScaledTotal = scaledTotal)
+            }
+        }
+        else -> ChartDrawProjection()
+    }
+}
+
 internal data class ChartLegendEntry(
     val label: String,
     val color: Color,
@@ -355,7 +441,7 @@ internal fun computeWaterfallBars(
             )
         } else if (pt.value != null) {
             val before = running
-            running += pt.value
+            running = safeAddFinite(running, pt.value)
             moved = true
             WaterfallBarSpec(
                 start = before,
@@ -382,10 +468,12 @@ internal fun buildLegendItems(
 ): List<ChartLegendEntry> {
     if (chart.kind == ChartKind.PIE || chart.kind == ChartKind.DONUT) {
         val values = chart.series.firstOrNull()?.data.orEmpty()
-        val positiveTotal = values.filterNotNull().filter { it > 0.0 }.sum().takeIf { it > 0.0 } ?: return emptyList()
+        val maxVal = values.filterNotNull().filter { it.isFinite() && it > 0.0 }.maxOrNull() ?: return emptyList()
+        val scaledTotal = values.filterNotNull().filter { it.isFinite() && it > 0.0 }.sumOf { it / maxVal }.takeIf { it > 0.0 }
+            ?: return emptyList()
         return chart.xLabels.mapIndexedNotNull { i, label ->
-            val v = values.getOrNull(i)?.takeIf { it > 0.0 } ?: return@mapIndexedNotNull null
-            val pct = ((v / positiveTotal) * 100.0).toInt()
+            val v = values.getOrNull(i)?.takeIf { it.isFinite() && it > 0.0 } ?: return@mapIndexedNotNull null
+            val pct = (((v / maxVal) / scaledTotal) * 100.0).toInt()
             ChartLegendEntry(
                 label = "$label ($pct%)",
                 color = palette.seriesColor(i),
@@ -418,8 +506,8 @@ internal fun computeChartNumericExtent(chart: GenUiBlock.Chart): Pair<Double, Do
                 var posSum = 0.0
                 var negSum = 0.0
                 for (s in chart.series) {
-                    val v = s.data.getOrNull(xIdx) ?: continue
-                    if (v >= 0.0) posSum += v else negSum += v
+                    val v = s.data.getOrNull(xIdx)?.takeIf { it.isFinite() } ?: continue
+                    if (v >= 0.0) posSum = safeAddFinite(posSum, v) else negSum = safeAddFinite(negSum, v)
                 }
                 values += posSum
                 values += negSum
@@ -455,12 +543,14 @@ internal fun computeChartNumericExtent(chart: GenUiBlock.Chart): Pair<Double, Do
             chart.series.forEach { s -> s.data.filterNotNull().forEach(values::add) }
         }
     }
-    if (values.isEmpty()) return 0.0 to 1.0
-    var minV = values.min()
-    var maxV = values.max()
-    if (abs(maxV - minV) < 1e-9) {
-        minV -= 1.0
-        maxV += 1.0
+    val finiteValues = values.filter { it.isFinite() }
+    if (finiteValues.isEmpty()) return 0.0 to 1.0
+    var minV = finiteValues.min()
+    var maxV = finiteValues.max()
+    val halfSpan = (maxV * 0.5) - (minV * 0.5)
+    if (!halfSpan.isFinite() || abs(halfSpan) < 0.5e-9) {
+        if (minV > -Double.MAX_VALUE + 1.0) minV -= 1.0
+        if (maxV < Double.MAX_VALUE - 1.0) maxV += 1.0
     }
     return minV to maxV
 }
@@ -479,8 +569,9 @@ internal fun resolveTappedBucket(
     when (chart.kind) {
         ChartKind.PIE, ChartKind.DONUT -> {
             val values = chart.series.firstOrNull()?.data.orEmpty()
-            val total = values.filterNotNull().filter { it > 0.0 }.sum()
-            if (total <= 0.0) return -1
+            val maxVal = values.filterNotNull().filter { it.isFinite() && it > 0.0 }.maxOrNull() ?: return -1
+            val scaledTotal = values.filterNotNull().filter { it.isFinite() && it > 0.0 }.sumOf { it / maxVal }
+            if (scaledTotal <= 0.0) return -1
             val cx = w / 2f
             val cy = h / 2f
             val dx = tapOffset.x - cx
@@ -488,8 +579,8 @@ internal fun resolveTappedBucket(
             val angleDeg = ((atan2(dy.toDouble(), dx.toDouble()) * 180.0 / PI) + 90.0 + 360.0) % 360.0
             var acc = 0.0
             for (i in chart.xLabels.indices) {
-                val v = values.getOrNull(i)?.takeIf { it > 0.0 } ?: continue
-                val sweep = (v / total) * 360.0
+                val v = values.getOrNull(i)?.takeIf { it.isFinite() && it > 0.0 } ?: continue
+                val sweep = ((v / maxVal) / scaledTotal) * 360.0
                 if (angleDeg in acc..(acc + sweep)) return i
                 acc += sweep
             }
@@ -510,23 +601,18 @@ internal fun resolveTappedBucket(
         ChartKind.SCATTER -> {
             val pts = chart.series.flatMap { it.scatterPoints }
             if (pts.isEmpty()) return -1
-            var minX = pts.minOf { it.x }
-            var maxX = pts.maxOf { it.x }
-            if (abs(maxX - minX) < 1e-9) {
-                minX -= 1.0
-                maxX += 1.0
-            }
-            val xSpan = maxX - minX
+            val projection = buildChartDrawProjection(chart)
+            val minX = projection.scatterMinX
+            val maxX = projection.scatterMaxX
             val (minV, maxV) = extent
-            val ySpan = (maxV - minV).takeIf { it > 1e-9 } ?: 1.0
             val usableW = (w - 2f * horizontalPadPx).coerceAtLeast(1f)
             val usableH = (h - 2f * verticalPadPx).coerceAtLeast(1f)
             var bestIdx = -1
             var bestDist = Double.POSITIVE_INFINITY
             pts.forEachIndexed { idx, pt ->
                 val pyVal = pt.y ?: return@forEachIndexed
-                val px = (((pt.x - minX) / xSpan).coerceIn(0.0, 1.0) * usableW + horizontalPadPx).toFloat()
-                val py = (h - (((pyVal - minV) / ySpan).coerceIn(0.0, 1.0) * usableH) - verticalPadPx).toFloat()
+                val px = (safeNormalize(pt.x, minX, maxX) * usableW + horizontalPadPx).toFloat()
+                val py = (h - (safeNormalize(pyVal, minV, maxV) * usableH) - verticalPadPx).toFloat()
                 val dist = hypot((tapOffset.x - px).toDouble(), (tapOffset.y - py).toDouble())
                 if (dist < bestDist) {
                     bestDist = dist
@@ -600,6 +686,9 @@ private fun DrawScope.drawChartByKind(
     gridColor: Color,
     extent: Pair<Double, Double>,
     selectedIndex: Int,
+    projection: ChartDrawProjection,
+    strokePath: Path,
+    fillPath: Path,
 ) {
     val w = size.width
     val h = size.height
@@ -607,7 +696,7 @@ private fun DrawScope.drawChartByKind(
 
     if (chart.kind != ChartKind.PIE && chart.kind != ChartKind.DONUT) {
         // 3 quiet horizontal reference hairlines
-        for (frac in listOf(0f, 0.5f, 1f)) {
+        for (frac in GRID_LINE_FRACTIONS) {
             val y = h * frac
             drawLine(
                 color = gridColor,
@@ -619,24 +708,24 @@ private fun DrawScope.drawChartByKind(
     }
 
     val (minV, maxV) = extent
-    val span = (maxV - minV).takeIf { it > 1e-9 } ?: 1.0
     fun yFor(value: Double): Float {
-        val norm = ((value - minV) / span).coerceIn(0.0, 1.0)
+        val norm = safeNormalize(value, minV, maxV)
         return (h - (norm * (h - 8.dp.toPx())) - 4.dp.toPx()).toFloat()
     }
 
     when (chart.kind) {
         ChartKind.PIE, ChartKind.DONUT -> {
             val values = chart.series.firstOrNull()?.data.orEmpty()
-            val total = values.filterNotNull().filter { it > 0.0 }.sum()
-            if (total <= 0.0) return
+            val maxVal = projection.pieMaxVal
+            val scaledTotal = projection.pieScaledTotal
+            if (maxVal <= 0.0 || scaledTotal <= 0.0) return
             val diameter = min(w, h) * 0.86f
             val topLeft = Offset((w - diameter) / 2f, (h - diameter) / 2f)
             val arcSize = Size(diameter, diameter)
             var startAngle = -90f
             for (i in chart.xLabels.indices) {
-                val v = values.getOrNull(i)?.takeIf { it > 0.0 } ?: continue
-                val sweep = ((v / total) * 360.0).toFloat()
+                val v = values.getOrNull(i)?.takeIf { it.isFinite() && it > 0.0 } ?: continue
+                val sweep = (((v / maxVal) / scaledTotal) * 360.0).toFloat()
                 val color = palette.seriesColor(i)
                 if (chart.kind == ChartKind.DONUT) {
                     val strokeW = if (i == selectedIndex) 26.dp.toPx() else 20.dp.toPx()
@@ -666,12 +755,12 @@ private fun DrawScope.drawChartByKind(
         ChartKind.HBAR -> {
             val count = chart.xLabels.size.coerceAtLeast(1)
             val rowH = h / count
-            val zeroX = (((0.0 - minV) / span).coerceIn(0.0, 1.0) * w).toFloat()
+            val zeroX = (safeNormalize(0.0, minV, maxV) * w).toFloat()
             chart.series.forEachIndexed { sIdx, s ->
                 val seriesH = (rowH * 0.72f) / chart.series.size.coerceAtLeast(1)
                 for (i in 0 until count) {
-                    val v = s.data.getOrNull(i) ?: continue
-                    val targetX = (((v - minV) / span).coerceIn(0.0, 1.0) * w).toFloat()
+                    val v = s.data.getOrNull(i)?.takeIf { it.isFinite() } ?: continue
+                    val targetX = (safeNormalize(v, minV, maxV) * w).toFloat()
                     val left = min(zeroX, targetX)
                     val barW = max(2.dp.toPx(), abs(targetX - zeroX))
                     val top = i * rowH + (rowH * 0.14f) + sIdx * seriesH
@@ -718,16 +807,16 @@ private fun DrawScope.drawChartByKind(
                 var negAcc = 0.0
                 val x = i * slotW + (slotW - barW) / 2f
                 chart.series.forEachIndexed { sIdx, s ->
-                    val v = s.data.getOrNull(i) ?: return@forEachIndexed
+                    val v = s.data.getOrNull(i)?.takeIf { it.isFinite() } ?: return@forEachIndexed
                     val fromVal: Double
                     val toVal: Double
                     if (v >= 0.0) {
                         fromVal = posAcc
-                        posAcc += v
+                        posAcc = safeAddFinite(posAcc, v)
                         toVal = posAcc
                     } else {
                         fromVal = negAcc
-                        negAcc += v
+                        negAcc = safeAddFinite(negAcc, v)
                         toVal = negAcc
                     }
                     val y1 = yFor(fromVal)
@@ -742,8 +831,7 @@ private fun DrawScope.drawChartByKind(
         }
 
         ChartKind.WATERFALL -> {
-            val pts = chart.series.firstOrNull()?.waterfallPoints.orEmpty()
-            val bars = computeWaterfallBars(pts)
+            val bars = projection.waterfallBars
             val count = bars.size.coerceAtLeast(1)
             val slotW = w / count
             val barW = slotW * 0.66f
@@ -808,20 +896,13 @@ private fun DrawScope.drawChartByKind(
         }
 
         ChartKind.SCATTER -> {
-            val allX = chart.series.flatMap { s -> s.scatterPoints.map { it.x } }
-            if (allX.isEmpty()) return
-            var minX = allX.min()
-            var maxX = allX.max()
-            if (abs(maxX - minX) < 1e-9) {
-                minX -= 1.0
-                maxX += 1.0
-            }
-            val xSpan = maxX - minX
+            val minX = projection.scatterMinX
+            val maxX = projection.scatterMaxX
             chart.series.forEachIndexed { sIdx, s ->
                 val c = palette.seriesColor(sIdx)
                 s.scatterPoints.forEach { pt ->
                     val py = pt.y ?: return@forEach
-                    val px = ((((pt.x - minX) / xSpan).coerceIn(0.0, 1.0)) * (w - 12.dp.toPx()) + 6.dp.toPx()).toFloat()
+                    val px = (safeNormalize(pt.x, minX, maxX) * (w - 12.dp.toPx()) + 6.dp.toPx()).toFloat()
                     drawCircle(
                         color = c,
                         radius = 4.5.dp.toPx(),
@@ -865,8 +946,8 @@ private fun DrawScope.drawChartByKind(
                 } else {
                     palette.seriesColor(sIdx)
                 }
-                val strokePath = Path()
-                val fillPath = Path()
+                strokePath.reset()
+                fillPath.reset()
                 var segmentOpen = false
                 var segmentStartX = 0f
                 var lastX = 0f
@@ -943,26 +1024,27 @@ internal fun GenUiSparklineCanvas(
     color: Color,
     modifier: Modifier = Modifier,
 ) {
-    val nonNull = remember(points) { points.filterNotNull() }
+    val nonNull = remember(points) { points.filterNotNull().filter { it.isFinite() } }
     if (nonNull.size < 2) return
     val minV = remember(nonNull) { nonNull.min() }
     val maxV = remember(nonNull) { nonNull.max() }
-    val span = (maxV - minV).takeIf { hypot(it, 0.0) > 1e-9 } ?: 1.0
+    val path = remember { Path() }
 
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
         if (w <= 2f || h <= 2f) return@Canvas
-        val path = Path()
+        path.reset()
         var open = false
         for (i in points.indices) {
-            val v = points[i]
+            val v = points[i]?.takeIf { it.isFinite() }
             if (v == null) {
                 open = false
                 continue
             }
             val x = (i.toFloat() / (points.size - 1).coerceAtLeast(1).toFloat()) * w
-            val y = (h - (((v - minV) / span) * (h - 4.dp.toPx())) - 2.dp.toPx()).toFloat()
+            val norm = safeNormalize(v, minV, maxV)
+            val y = (h - (norm * (h - 4.dp.toPx())) - 2.dp.toPx()).toFloat()
             if (!open) {
                 path.moveTo(x, y)
                 open = true

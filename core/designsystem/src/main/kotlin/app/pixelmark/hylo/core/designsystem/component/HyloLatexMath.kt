@@ -11,12 +11,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -48,6 +46,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -62,6 +61,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -669,23 +670,106 @@ sealed interface LatexNode {
 }
 
 private const val MAX_LATEX_DEPTH: Int = 24
+private const val MAX_LATEX_INPUT_CHARS: Int = 4_096
+private const val MAX_LATEX_AST_NODES: Int = 512
+private const val MAX_MATRIX_ROWS: Int = 32
+private const val MAX_MATRIX_COLS: Int = 16
+
+private class LatexNodeBudget(var remaining: Int = MAX_LATEX_AST_NODES)
 
 fun parseLatexMath(latex: String): List<LatexNode> {
     if (latex.isBlank()) return emptyList()
+    val bounded = if (latex.length > MAX_LATEX_INPUT_CHARS) latex.take(MAX_LATEX_INPUT_CHARS) else latex
     return runCatching {
-        LatexParser(latex).parseTopLevel()
+        val parsed = LatexParser(bounded).parseTopLevel()
+        capLatexAstNodes(parsed, MAX_LATEX_AST_NODES)
     }.getOrElse {
-        listOf(LatexNode.TextRun(latex.trim(), LatexFontStyle.UPRIGHT))
+        listOf(LatexNode.TextRun(bounded.trim(), LatexFontStyle.UPRIGHT))
     }
+}
+
+private fun capLatexAstNodes(nodes: List<LatexNode>, maxNodes: Int): List<LatexNode> {
+    val budget = intArrayOf(maxNodes)
+    fun capNode(node: LatexNode): LatexNode? {
+        if (budget[0] <= 0) return null
+        budget[0]--
+        return when (node) {
+            is LatexNode.TextRun,
+            is LatexNode.Operator,
+            is LatexNode.Space,
+            LatexNode.LineBreak,
+            -> node
+            is LatexNode.Group -> {
+                val capped = node.children.mapNotNull(::capNode)
+                if (capped.isEmpty()) LatexNode.TextRun("", LatexFontStyle.UPRIGHT) else node.copy(children = capped)
+            }
+            is LatexNode.Script -> {
+                val base = capNode(node.base) ?: LatexNode.TextRun("", LatexFontStyle.UPRIGHT)
+                val sub = node.sub?.let(::capNode)
+                val sup = node.sup?.let(::capNode)
+                node.copy(base = base, sub = sub, sup = sup)
+            }
+            is LatexNode.Fraction -> {
+                val num = capNode(node.numerator) ?: LatexNode.TextRun("", LatexFontStyle.UPRIGHT)
+                val den = capNode(node.denominator) ?: LatexNode.TextRun("", LatexFontStyle.UPRIGHT)
+                node.copy(numerator = num, denominator = den)
+            }
+            is LatexNode.Radical -> {
+                val idx = node.index?.let(::capNode)
+                val rad = capNode(node.radicand) ?: LatexNode.TextRun("", LatexFontStyle.UPRIGHT)
+                node.copy(index = idx, radicand = rad)
+            }
+            is LatexNode.BigOp -> node.copy(
+                sub = node.sub?.let(::capNode),
+                sup = node.sup?.let(::capNode),
+            )
+            is LatexNode.Delimited -> node.copy(
+                body = capNode(node.body) ?: LatexNode.TextRun("", LatexFontStyle.UPRIGHT),
+            )
+            is LatexNode.Accent -> node.copy(
+                body = capNode(node.body) ?: LatexNode.TextRun("", LatexFontStyle.UPRIGHT),
+            )
+            is LatexNode.Matrix -> {
+                val cappedRows = mutableListOf<List<LatexNode>>()
+                for (row in node.rows.take(MAX_MATRIX_ROWS)) {
+                    if (budget[0] <= 0) break
+                    val cappedRow = row.take(MAX_MATRIX_COLS).mapNotNull(::capNode)
+                    if (cappedRow.isNotEmpty()) cappedRows += cappedRow
+                }
+                node.copy(rows = cappedRows)
+            }
+        }
+    }
+    // Single pass: only if total count exceeds maxNodes do we rebuild, keeping common path zero-alloc
+    fun countNodes(node: LatexNode): Int = 1 + when (node) {
+        is LatexNode.Group -> node.children.sumOf(::countNodes)
+        is LatexNode.Script -> countNodes(node.base) + (node.sub?.let(::countNodes) ?: 0) + (node.sup?.let(::countNodes) ?: 0)
+        is LatexNode.Fraction -> countNodes(node.numerator) + countNodes(node.denominator)
+        is LatexNode.Radical -> (node.index?.let(::countNodes) ?: 0) + countNodes(node.radicand)
+        is LatexNode.BigOp -> (node.sub?.let(::countNodes) ?: 0) + (node.sup?.let(::countNodes) ?: 0)
+        is LatexNode.Delimited -> countNodes(node.body)
+        is LatexNode.Accent -> countNodes(node.body)
+        is LatexNode.Matrix -> node.rows.flatten().sumOf(::countNodes)
+        is LatexNode.TextRun, is LatexNode.Operator, is LatexNode.Space, LatexNode.LineBreak -> 0
+    }
+    if (nodes.sumOf(::countNodes) <= maxNodes) return nodes
+    return nodes.mapNotNull(::capNode)
 }
 
 private class LatexParser(
     private val src: String,
     initialDepth: Int = 0,
+    private val nodeBudget: LatexNodeBudget = LatexNodeBudget(),
 ) {
     private val len = src.length
     private var pos = 0
     private var currentDepth = initialDepth
+
+    private fun consumeNodeBudget(count: Int = 1): Boolean {
+        if (nodeBudget.remaining < count) return false
+        nodeBudget.remaining -= count
+        return true
+    }
 
     private inline fun <T> enterNested(fallback: () -> T, block: () -> T): T {
         if (currentDepth >= MAX_LATEX_DEPTH) return fallback()
@@ -718,6 +802,10 @@ private class LatexParser(
         var infixSplitIndex = -1
 
         while (pos < len) {
+            if (nodeBudget.remaining <= 0) {
+                pos = len
+                break
+            }
             skipWhitespace()
             if (pos >= len) break
 
@@ -741,7 +829,9 @@ private class LatexParser(
                     if (stopAtLineBreak) break
                     pos += 2
                     consumeOptionalBracketArg()
-                    nodes += LatexNode.LineBreak
+                    if (consumeNodeBudget()) {
+                        nodes += LatexNode.LineBreak
+                    }
                     continue
                 }
                 val cmd = peekCommandName()
@@ -753,9 +843,15 @@ private class LatexParser(
                 }
             }
 
+            if (!consumeNodeBudget()) {
+                pos = len
+                break
+            }
             val nextNode = parseScriptedItem(defaultFontStyle = defaultFontStyle)
             if (nextNode != null) {
                 nodes += nextNode
+            } else {
+                nodeBudget.remaining++
             }
         }
 
@@ -957,7 +1053,11 @@ private class LatexParser(
                         if (currentDepth >= MAX_LATEX_DEPTH) {
                             return LatexNode.TextRun("[$content]", LatexFontStyle.UPRIGHT)
                         }
-                        val inner = LatexParser(content, initialDepth = currentDepth + 1).parseTopLevel()
+                        val inner = LatexParser(
+                            src = content,
+                            initialDepth = currentDepth + 1,
+                            nodeBudget = nodeBudget,
+                        ).parseTopLevel()
                         return wrapNodes(inner)
                     }
                     depth--
@@ -1276,6 +1376,10 @@ private class LatexParser(
                     parseRawBraceGroup()
                     break
                 }
+                if (rows.size >= MAX_MATRIX_ROWS || nodeBudget.remaining <= 0) {
+                    skipRemainingEnvironmentBody()
+                    break
+                }
                 val currentRow = mutableListOf<LatexNode>()
                 while (pos < len) {
                     skipWhitespace()
@@ -1284,6 +1388,10 @@ private class LatexParser(
                         pos += 2
                         consumeOptionalBracketArg()
                         break
+                    }
+                    if (currentRow.size >= MAX_MATRIX_COLS || nodeBudget.remaining <= 0) {
+                        skipToEndOfMatrixRow()
+                        continue
                     }
                     val cellNodes = parseSequence(
                         stopAtEndEnv = envName,
@@ -1325,6 +1433,33 @@ private class LatexParser(
             rightDelim = rightDelim,
             alignMode = alignMode,
         )
+    }
+
+    private fun skipToEndOfMatrixRow() {
+        while (pos < len) {
+            if (peekCommandName() == "end") return
+            if (peekTwoCharNewline()) return
+            pos++
+        }
+    }
+
+    private fun skipRemainingEnvironmentBody() {
+        var nested = 0
+        while (pos < len) {
+            val cmd = peekCommandName()
+            if (cmd == "begin") {
+                nested++
+                pos += 6
+                parseRawBraceGroup()
+            } else if (cmd == "end") {
+                pos += 4
+                parseRawBraceGroup()
+                if (nested == 0) return
+                nested--
+            } else {
+                pos++
+            }
+        }
     }
 
     private fun parseDelimiterToken(): String {
@@ -2194,15 +2329,18 @@ fun HyloMathBlockCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .semantics(mergeDescendants = true) {
-                        contentDescription = "Math formula: $latex"
+                        contentDescription = "Math formula: ${latex.take(MAX_LATEX_INPUT_CHARS)}"
                     },
             ) {
-                val stageMinWidth = maxWidth
-                Box(
-                    modifier = Modifier
+                val stageMinWidth = if (constraints.hasBoundedWidth) maxWidth else Dp.Unspecified
+                val scrollWrapper = if (constraints.hasBoundedWidth) {
+                    Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                ) {
+                        .horizontalScroll(rememberScrollState())
+                } else {
+                    Modifier
+                }
+                Box(modifier = scrollWrapper) {
                     Box(
                         modifier = Modifier
                             .widthIn(min = stageMinWidth)
@@ -2470,98 +2608,104 @@ private fun RenderBlockLatexNode(
 
         is LatexNode.Fraction -> {
             val childSize = if (node.displayStyle) smallFontSize else scriptFontSize
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier
-                    .width(IntrinsicSize.Max)
-                    .padding(horizontal = 3.dp),
-            ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
-                ) {
-                    RenderBlockLatexNode(
-                        node = node.numerator,
-                        textColor = textColor,
-                        accentColor = accentColor,
-                        fontSize = childSize,
-                        depth = depth + 1,
-                    )
-                }
-                if (node.hasBar) {
+            Layout(
+                modifier = Modifier.padding(horizontal = 3.dp),
+                content = {
                     Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 2.dp)
-                            .height(1.25.dp)
-                            .background(textColor.copy(alpha = 0.88f)),
-                    )
-                } else {
-                    Spacer(modifier = Modifier.height(4.dp))
-                }
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
-                ) {
-                    RenderBlockLatexNode(
-                        node = node.denominator,
-                        textColor = textColor,
-                        accentColor = accentColor,
-                        fontSize = childSize,
-                        depth = depth + 1,
-                    )
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                    ) {
+                        RenderBlockLatexNode(
+                            node = node.numerator,
+                            textColor = textColor,
+                            accentColor = accentColor,
+                            fontSize = childSize,
+                            depth = depth + 1,
+                        )
+                    }
+                    if (node.hasBar) {
+                        Box(
+                            modifier = Modifier
+                                .padding(vertical = 2.dp)
+                                .height(1.25.dp)
+                                .background(textColor.copy(alpha = 0.88f)),
+                        )
+                    } else {
+                        Spacer(modifier = Modifier.height(4.dp))
+                    }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                    ) {
+                        RenderBlockLatexNode(
+                            node = node.denominator,
+                            textColor = textColor,
+                            accentColor = accentColor,
+                            fontSize = childSize,
+                            depth = depth + 1,
+                        )
+                    }
+                },
+            ) { measurables, constraints ->
+                val childConstraints = constraints.copy(minWidth = 0, minHeight = 0)
+                val numP = measurables[0].measure(childConstraints)
+                val denP = measurables[2].measure(childConstraints)
+                val contentW = maxOf(numP.width, denP.width)
+                val barP = measurables[1].measure(
+                    Constraints(
+                        minWidth = contentW,
+                        maxWidth = contentW,
+                        minHeight = 0,
+                        maxHeight = childConstraints.maxHeight,
+                    ),
+                )
+                val totalH = numP.height + barP.height + denP.height
+                val layoutW = contentW.coerceIn(constraints.minWidth, constraints.maxWidth)
+                val layoutH = totalH.coerceIn(constraints.minHeight, constraints.maxHeight)
+                layout(layoutW, layoutH) {
+                    numP.placeRelative((layoutW - numP.width) / 2, 0)
+                    barP.placeRelative((layoutW - barP.width) / 2, numP.height)
+                    denP.placeRelative((layoutW - denP.width) / 2, numP.height + barP.height)
                 }
             }
         }
 
         is LatexNode.Radical -> {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .height(IntrinsicSize.Min)
-                    .padding(horizontal = 2.dp),
-            ) {
-                if (node.index != null) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.Top)
-                            .padding(top = 1.dp, end = 1.dp),
-                    ) {
-                        RenderBlockLatexNode(
-                            node = node.index,
-                            textColor = textColor,
-                            accentColor = accentColor,
-                            fontSize = limitFontSize,
-                            depth = depth + 1,
+            val hasIndex = node.index != null
+            Layout(
+                modifier = Modifier.padding(horizontal = 2.dp),
+                content = {
+                    if (node.index != null) {
+                        Box(
+                            modifier = Modifier.padding(top = 1.dp, end = 1.dp),
+                        ) {
+                            RenderBlockLatexNode(
+                                node = node.index,
+                                textColor = textColor,
+                                accentColor = accentColor,
+                                fontSize = limitFontSize,
+                                depth = depth + 1,
+                            )
+                        }
+                    }
+                    Canvas(modifier = Modifier.width(12.dp)) {
+                        val w = size.width
+                        val h = size.height
+                        val strokePx = 1.35.dp.toPx()
+                        val path = Path().apply {
+                            moveTo(0.5f, h * 0.62f)
+                            lineTo(w * 0.25f, h * 0.54f)
+                            lineTo(w * 0.56f, h - strokePx)
+                            lineTo(w, strokePx)
+                        }
+                        drawPath(
+                            path = path,
+                            color = textColor,
+                            style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round),
                         )
                     }
-                }
-                Canvas(
-                    modifier = Modifier
-                        .width(12.dp)
-                        .fillMaxHeight(),
-                ) {
-                    val w = size.width
-                    val h = size.height
-                    val strokePx = 1.35.dp.toPx()
-                    val path = Path().apply {
-                        moveTo(0.5f, h * 0.62f)
-                        lineTo(w * 0.25f, h * 0.54f)
-                        lineTo(w * 0.56f, h - strokePx)
-                        lineTo(w, strokePx)
-                    }
-                    drawPath(
-                        path = path,
-                        color = textColor,
-                        style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round),
-                    )
-                }
-                Column(
-                    modifier = Modifier.width(IntrinsicSize.Max),
-                ) {
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth()
                             .height(1.25.dp)
                             .background(textColor.copy(alpha = 0.9f)),
                     )
@@ -2576,6 +2720,40 @@ private fun RenderBlockLatexNode(
                             depth = depth + 1,
                         )
                     }
+                },
+            ) { measurables, constraints ->
+                val childConstraints = constraints.copy(minWidth = 0, minHeight = 0)
+                val offset = if (hasIndex) 1 else 0
+                val radicandP = measurables[offset + 2].measure(childConstraints)
+                val overbarP = measurables[offset + 1].measure(
+                    Constraints(
+                        minWidth = radicandP.width,
+                        maxWidth = radicandP.width,
+                        minHeight = 0,
+                        maxHeight = childConstraints.maxHeight,
+                    ),
+                )
+                val rightH = overbarP.height + radicandP.height
+                val indexP = if (hasIndex) measurables[0].measure(childConstraints) else null
+                val radicalP = measurables[offset].measure(
+                    Constraints(
+                        minWidth = 0,
+                        maxWidth = childConstraints.maxWidth,
+                        minHeight = rightH,
+                        maxHeight = rightH,
+                    ),
+                )
+                val totalW = (indexP?.width ?: 0) + radicalP.width + radicandP.width
+                val totalH = maxOf(rightH, indexP?.height ?: 0)
+                val layoutW = totalW.coerceIn(constraints.minWidth, constraints.maxWidth)
+                val layoutH = totalH.coerceIn(constraints.minHeight, constraints.maxHeight)
+                val rightTopY = (layoutH - rightH) / 2
+                val xStart = indexP?.width ?: 0
+                layout(layoutW, layoutH) {
+                    indexP?.placeRelative(0, 0)
+                    radicalP.placeRelative(xStart, rightTopY)
+                    overbarP.placeRelative(xStart + radicalP.width, rightTopY)
+                    radicandP.placeRelative(xStart + radicalP.width, rightTopY + overbarP.height)
                 }
             }
         }
@@ -2702,19 +2880,12 @@ private fun RenderBlockLatexNode(
         }
 
         is LatexNode.Delimited -> {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.height(IntrinsicSize.Min),
+            LatexDelimitedRowLayout(
+                leftDelim = node.left,
+                rightDelim = node.right,
+                delimColor = textColor,
+                delimGap = 2.dp,
             ) {
-                if (node.left.isNotEmpty()) {
-                    LatexStretchedDelimiter(
-                        symbol = node.left,
-                        color = textColor,
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .padding(end = 2.dp),
-                    )
-                }
                 Box(modifier = Modifier.padding(vertical = 2.dp)) {
                     RenderBlockLatexNode(
                         node = node.body,
@@ -2724,33 +2895,18 @@ private fun RenderBlockLatexNode(
                         depth = depth + 1,
                     )
                 }
-                if (node.right.isNotEmpty()) {
-                    LatexStretchedDelimiter(
-                        symbol = node.right,
-                        color = textColor,
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .padding(start = 2.dp),
-                    )
-                }
             }
         }
 
         is LatexNode.Matrix -> {
-            val colCount = node.rows.maxOfOrNull { it.size } ?: 0
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.height(IntrinsicSize.Min),
+            val boundedRows = node.rows.take(MAX_MATRIX_ROWS)
+            val colCount = (boundedRows.maxOfOrNull { it.size } ?: 0).coerceAtMost(MAX_MATRIX_COLS)
+            LatexDelimitedRowLayout(
+                leftDelim = node.leftDelim,
+                rightDelim = node.rightDelim,
+                delimColor = textColor,
+                delimGap = 4.dp,
             ) {
-                if (node.leftDelim.isNotEmpty()) {
-                    LatexStretchedDelimiter(
-                        symbol = node.leftDelim,
-                        color = textColor,
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .padding(end = 4.dp),
-                    )
-                }
                 Column(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     horizontalAlignment = when (node.alignMode) {
@@ -2759,7 +2915,7 @@ private fun RenderBlockLatexNode(
                     },
                     modifier = Modifier.padding(vertical = 2.dp),
                 ) {
-                    node.rows.forEach { rowCells ->
+                    boundedRows.forEach { rowCells ->
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(
@@ -2790,100 +2946,167 @@ private fun RenderBlockLatexNode(
                         }
                     }
                 }
-                if (node.rightDelim.isNotEmpty()) {
-                    LatexStretchedDelimiter(
-                        symbol = node.rightDelim,
-                        color = textColor,
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .padding(start = 4.dp),
-                    )
-                }
             }
         }
 
         is LatexNode.Accent -> {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.width(IntrinsicSize.Max),
-            ) {
-                if (node.kind != LatexAccentKind.UNDERLINE) {
-                    Canvas(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(
+            val isUnderline = node.kind == LatexAccentKind.UNDERLINE
+            Layout(
+                content = {
+                    RenderBlockLatexNode(
+                        node = node.body,
+                        textColor = textColor,
+                        accentColor = accentColor,
+                        fontSize = fontSize,
+                        depth = depth + 1,
+                    )
+                    if (isUnderline) {
+                        Box(
+                            modifier = Modifier
+                                .padding(top = 1.5.dp)
+                                .height(1.2.dp)
+                                .background(textColor),
+                        )
+                    } else {
+                        Canvas(
+                            modifier = Modifier.height(
                                 when (node.kind) {
                                     LatexAccentKind.BAR, LatexAccentKind.OVERLINE -> 3.dp
                                     else -> 6.dp
                                 },
                             ),
-                    ) {
-                        val w = size.width
-                        val h = size.height
-                        val strokePx = 1.2.dp.toPx()
-                        when (node.kind) {
-                            LatexAccentKind.BAR, LatexAccentKind.OVERLINE -> {
-                                drawLine(
-                                    color = textColor,
-                                    start = Offset(0f, h * 0.5f),
-                                    end = Offset(w, h * 0.5f),
-                                    strokeWidth = strokePx,
-                                    cap = StrokeCap.Round,
-                                )
-                            }
-                            LatexAccentKind.HAT -> {
-                                val p = Path().apply {
-                                    moveTo(w * 0.1f, h * 0.85f)
-                                    lineTo(w * 0.5f, h * 0.2f)
-                                    lineTo(w * 0.9f, h * 0.85f)
+                        ) {
+                            val w = size.width
+                            val h = size.height
+                            val strokePx = 1.2.dp.toPx()
+                            when (node.kind) {
+                                LatexAccentKind.BAR, LatexAccentKind.OVERLINE -> {
+                                    drawLine(
+                                        color = textColor,
+                                        start = Offset(0f, h * 0.5f),
+                                        end = Offset(w, h * 0.5f),
+                                        strokeWidth = strokePx,
+                                        cap = StrokeCap.Round,
+                                    )
                                 }
-                                drawPath(p, color = textColor, style = Stroke(strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round))
-                            }
-                            LatexAccentKind.VEC -> {
-                                val y = h * 0.55f
-                                drawLine(textColor, Offset(0f, y), Offset(w - 1f, y), strokePx, StrokeCap.Round)
-                                val head = Path().apply {
-                                    moveTo(w - min(w * 0.35f, 4.dp.toPx()), y - 2.2.dp.toPx())
-                                    lineTo(w - 0.5f, y)
-                                    lineTo(w - min(w * 0.35f, 4.dp.toPx()), y + 2.2.dp.toPx())
+                                LatexAccentKind.HAT -> {
+                                    val p = Path().apply {
+                                        moveTo(w * 0.1f, h * 0.85f)
+                                        lineTo(w * 0.5f, h * 0.2f)
+                                        lineTo(w * 0.9f, h * 0.85f)
+                                    }
+                                    drawPath(p, color = textColor, style = Stroke(strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round))
                                 }
-                                drawPath(head, color = textColor, style = Stroke(strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round))
-                            }
-                            LatexAccentKind.TILDE -> {
-                                val p = Path().apply {
-                                    moveTo(0f, h * 0.7f)
-                                    cubicTo(w * 0.33f, h * 0.1f, w * 0.66f, h * 1.1f, w, h * 0.35f)
+                                LatexAccentKind.VEC -> {
+                                    val y = h * 0.55f
+                                    drawLine(textColor, Offset(0f, y), Offset(w - 1f, y), strokePx, StrokeCap.Round)
+                                    val head = Path().apply {
+                                        moveTo(w - min(w * 0.35f, 4.dp.toPx()), y - 2.2.dp.toPx())
+                                        lineTo(w - 0.5f, y)
+                                        lineTo(w - min(w * 0.35f, 4.dp.toPx()), y + 2.2.dp.toPx())
+                                    }
+                                    drawPath(head, color = textColor, style = Stroke(strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round))
                                 }
-                                drawPath(p, color = textColor, style = Stroke(strokePx, cap = StrokeCap.Round))
+                                LatexAccentKind.TILDE -> {
+                                    val p = Path().apply {
+                                        moveTo(0f, h * 0.7f)
+                                        cubicTo(w * 0.33f, h * 0.1f, w * 0.66f, h * 1.1f, w, h * 0.35f)
+                                    }
+                                    drawPath(p, color = textColor, style = Stroke(strokePx, cap = StrokeCap.Round))
+                                }
+                                LatexAccentKind.DOT -> {
+                                    drawCircle(color = textColor, radius = 1.25.dp.toPx(), center = Offset(w * 0.5f, h * 0.55f))
+                                }
+                                LatexAccentKind.DDOT -> {
+                                    drawCircle(color = textColor, radius = 1.1.dp.toPx(), center = Offset(w * 0.33f, h * 0.55f))
+                                    drawCircle(color = textColor, radius = 1.1.dp.toPx(), center = Offset(w * 0.67f, h * 0.55f))
+                                }
+                                LatexAccentKind.UNDERLINE -> Unit
                             }
-                            LatexAccentKind.DOT -> {
-                                drawCircle(color = textColor, radius = 1.25.dp.toPx(), center = Offset(w * 0.5f, h * 0.55f))
-                            }
-                            LatexAccentKind.DDOT -> {
-                                drawCircle(color = textColor, radius = 1.1.dp.toPx(), center = Offset(w * 0.33f, h * 0.55f))
-                                drawCircle(color = textColor, radius = 1.1.dp.toPx(), center = Offset(w * 0.67f, h * 0.55f))
-                            }
-                            LatexAccentKind.UNDERLINE -> Unit
                         }
                     }
-                }
-                RenderBlockLatexNode(
-                    node = node.body,
-                    textColor = textColor,
-                    accentColor = accentColor,
-                    fontSize = fontSize,
-                    depth = depth + 1,
+                },
+            ) { measurables, constraints ->
+                val childConstraints = constraints.copy(minWidth = 0, minHeight = 0)
+                val bodyP = measurables[0].measure(childConstraints)
+                val accentW = bodyP.width.coerceAtLeast(1)
+                val accentP = measurables[1].measure(
+                    Constraints(
+                        minWidth = accentW,
+                        maxWidth = accentW,
+                        minHeight = 0,
+                        maxHeight = childConstraints.maxHeight,
+                    ),
                 )
-                if (node.kind == LatexAccentKind.UNDERLINE) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 1.5.dp)
-                            .height(1.2.dp)
-                            .background(textColor),
-                    )
+                val layoutW = maxOf(bodyP.width, accentP.width).coerceIn(constraints.minWidth, constraints.maxWidth)
+                val layoutH = (bodyP.height + accentP.height).coerceIn(constraints.minHeight, constraints.maxHeight)
+                layout(layoutW, layoutH) {
+                    if (isUnderline) {
+                        bodyP.placeRelative((layoutW - bodyP.width) / 2, 0)
+                        accentP.placeRelative((layoutW - accentP.width) / 2, bodyP.height)
+                    } else {
+                        accentP.placeRelative((layoutW - accentP.width) / 2, 0)
+                        bodyP.placeRelative((layoutW - bodyP.width) / 2, accentP.height)
+                    }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun LatexDelimitedRowLayout(
+    leftDelim: String,
+    rightDelim: String,
+    delimColor: Color,
+    delimGap: Dp,
+    bodyContent: @Composable () -> Unit,
+) {
+    val hasLeft = leftDelim.isNotEmpty()
+    val hasRight = rightDelim.isNotEmpty()
+    Layout(
+        content = {
+            if (hasLeft) {
+                LatexStretchedDelimiter(
+                    symbol = leftDelim,
+                    color = delimColor,
+                    modifier = Modifier.padding(end = delimGap),
+                )
+            }
+            bodyContent()
+            if (hasRight) {
+                LatexStretchedDelimiter(
+                    symbol = rightDelim,
+                    color = delimColor,
+                    modifier = Modifier.padding(start = delimGap),
+                )
+            }
+        },
+    ) { measurables, constraints ->
+        val childConstraints = constraints.copy(minWidth = 0, minHeight = 0)
+        val bodyIdx = if (hasLeft) 1 else 0
+        val bodyP = measurables[bodyIdx].measure(childConstraints)
+        val h = bodyP.height
+        val delimConstraints = Constraints(
+            minWidth = 0,
+            maxWidth = childConstraints.maxWidth,
+            minHeight = h,
+            maxHeight = h,
+        )
+        val leftP = if (hasLeft) measurables[0].measure(delimConstraints) else null
+        val rightP = if (hasRight) measurables[bodyIdx + 1].measure(delimConstraints) else null
+        val totalW = (leftP?.width ?: 0) + bodyP.width + (rightP?.width ?: 0)
+        val layoutW = totalW.coerceIn(constraints.minWidth, constraints.maxWidth)
+        val layoutH = h.coerceIn(constraints.minHeight, constraints.maxHeight)
+        layout(layoutW, layoutH) {
+            var x = 0
+            if (leftP != null) {
+                leftP.placeRelative(x, 0)
+                x += leftP.width
+            }
+            bodyP.placeRelative(x, 0)
+            x += bodyP.width
+            rightP?.placeRelative(x, 0)
         }
     }
 }

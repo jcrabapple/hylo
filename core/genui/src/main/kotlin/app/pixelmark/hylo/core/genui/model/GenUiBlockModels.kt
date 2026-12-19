@@ -189,7 +189,7 @@ object GenUiNumberFormatter {
         if (abs(normalized - asLong.toDouble()) < 1e-9 && abs(normalized) < 1e15) {
             return NumberFormat.getIntegerInstance(Locale.US).format(asLong)
         }
-        if (abs(normalized) >= 1.0) {
+        if (abs(normalized) >= 1.0 && abs(normalized) < 1e15) {
             val nf = NumberFormat.getNumberInstance(Locale.US).apply {
                 minimumFractionDigits = 0
                 maximumFractionDigits = 2

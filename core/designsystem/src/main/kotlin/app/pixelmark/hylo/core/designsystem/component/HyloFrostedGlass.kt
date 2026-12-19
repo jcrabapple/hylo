@@ -44,6 +44,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import app.pixelmark.hylo.core.designsystem.color.HyloColorTokens
 import kotlin.math.ceil
 
@@ -69,7 +71,8 @@ class HyloBackdropState internal constructor(
         private set
     internal val drawTick: Long
         get() = overlayDrawTick
-    private var lastOverlayNotifyNanos: Long = 0L
+    private var lastOverlayFlushNanos: Long = 0L
+    private val flushSignals = Channel<Long>(Channel.CONFLATED)
 
     fun invalidate() {
         sourceDrawTick += 1L
@@ -77,17 +80,38 @@ class HyloBackdropState internal constructor(
     }
 
     internal fun notifySourceRecorded(nowNanos: Long = System.nanoTime()) {
-        if (lastOverlayNotifyNanos == 0L || (nowNanos - lastOverlayNotifyNanos) >= 16_000_000L) {
-            lastOverlayNotifyNanos = nowNanos
+        // Never mutate Compose Snapshot state during Draw; enqueue for the Composition-scoped loop.
+        flushSignals.trySend(nowNanos)
+    }
+
+    internal suspend fun runFlushLoop() {
+        for (recordedNanos in flushSignals) {
+            var latestNanos = recordedNanos
+            val elapsed = latestNanos - lastOverlayFlushNanos
+            if (lastOverlayFlushNanos != 0L && elapsed in 0L until OVERLAY_THROTTLE_NANOS) {
+                val remainingMs = ((OVERLAY_THROTTLE_NANOS - elapsed) / 1_000_000L).coerceIn(1L, 16L)
+                delay(remainingMs)
+                while (true) {
+                    val newer = flushSignals.tryReceive().getOrNull() ?: break
+                    latestNanos = newer
+                }
+            }
+            lastOverlayFlushNanos = latestNanos
             overlayDrawTick += 1L
         }
     }
 }
 
+private const val OVERLAY_THROTTLE_NANOS: Long = 16_000_000L
+
 @Composable
 fun rememberHyloBackdropState(): HyloBackdropState {
     val sourceLayer = rememberGraphicsLayer()
-    return remember(sourceLayer) { HyloBackdropState(sourceLayer) }
+    val state = remember(sourceLayer) { HyloBackdropState(sourceLayer) }
+    LaunchedEffect(state) {
+        state.runFlushLoop()
+    }
+    return state
 }
 
 /**

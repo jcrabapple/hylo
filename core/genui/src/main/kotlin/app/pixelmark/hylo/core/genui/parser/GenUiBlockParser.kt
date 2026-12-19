@@ -84,6 +84,11 @@ import kotlin.math.abs
  */
 object GenUiBlockParser {
     private const val MAX_CONTAINER_DEPTH = 6
+    private const val MAX_RESPONSE_BLOCKS = 64
+    private const val MAX_TAB_CHILDREN = 24
+    private const val MAX_CHART_POINTS = 200
+    private const val SLIDER_BOUND_ABS = 1e12
+    private const val SLIDER_MAX_SPAN = 1e12
     private val DATE_DISPLAY_FMT = DateTimeFormatter.ofPattern("EEE d MMM", Locale.US)
     private val DAY_SHORT_FMT = DateTimeFormatter.ofPattern("EEE", Locale.US)
     private val ACCESSED_DATE_REGEX = Regex("""(\d{4}-\d{2}-\d{2})""")
@@ -94,7 +99,7 @@ object GenUiBlockParser {
         val checklistOccurrences = mutableMapOf<String, Int>()
         val boardAlign = GenUiAlign.fromRaw(response.align)
         val boardTextAlign = GenUiAlign.fromRaw(response.textAlign)
-        val parsedBlocks = response.blocks.mapIndexedNotNull { index, raw ->
+        val parsedBlocks = response.blocks.take(MAX_RESPONSE_BLOCKS).mapIndexedNotNull { index, raw ->
             parseOne(
                 element = raw,
                 path = index.toString(),
@@ -483,7 +488,7 @@ object GenUiBlockParser {
             val label = tabObj.firstText("label", "title", maxLength = 40) ?: return@mapIndexedNotNull null
             val badge = tabObj.int("badge")?.takeIf { it in 1..999 }
             val rawChildren = tabObj.firstArray("children", "blocks") ?: return@mapIndexedNotNull null
-            val children = rawChildren.mapIndexedNotNull { childIdx, childEl ->
+            val children = rawChildren.take(MAX_TAB_CHILDREN).mapIndexedNotNull { childIdx, childEl ->
                 parseOne(
                     element = childEl,
                     path = "$path.tabs.$tabIdx.children.$childIdx",
@@ -1084,6 +1089,7 @@ object GenUiBlockParser {
         val toneChange = obj.rawStr("tone")?.trim() == "change" && kind == ChartKind.LINE
 
         var xLabels = obj.array("x")
+            ?.take(MAX_CHART_POINTS)
             ?.map { el ->
                 (el as? JsonPrimitive)?.asCellString(40).orEmpty()
             }
@@ -1164,7 +1170,8 @@ object GenUiBlockParser {
                 val firstSeries = rawSeriesList.firstOrNull()
                 val hasArrays = firstSeries != null && (firstSeries["low"] is JsonArray || firstSeries["high"] is JsonArray)
                 val rangePoints = if (!hasArrays) {
-                    firstSeries?.array("points")?.mapNotNull { it as? JsonObject } ?: topPoints
+                    firstSeries?.array("points")?.take(MAX_CHART_POINTS)?.mapNotNull { it as? JsonObject }
+                        ?: topPoints?.take(MAX_CHART_POINTS)
                 } else {
                     null
                 }
@@ -1929,14 +1936,16 @@ object GenUiBlockParser {
                     diagnostics += "$path: rejected unsafe tile '$title'."
                     return@mapNotNull null
                 }
+                val explicitImage = GenUiSafetyFilter.sanitizeHttpUrl(tObj.rawStr("image") ?: tObj.rawStr("src"))
+                val clickUrl = GenUiSafetyFilter.sanitizeHttpUrl(tObj.rawStr("href") ?: tObj.rawStr("url"))
                 TileCardSpec(
                     title = title,
                     subtitle = tObj.str("subtitle", maxLength = 160),
                     badge = tObj.str("badge", maxLength = 32),
-                    imageUrl = GenUiSafetyFilter.sanitizeHttpUrl(tObj.rawStr("image") ?: tObj.rawStr("url")),
+                    imageUrl = explicitImage,
                     run = GenUiSafetyFilter.sanitizePromptToRun(rawRun),
                     ask = GenUiSafetyFilter.sanitizePromptToRun(rawAsk),
-                    url = GenUiSafetyFilter.sanitizeHttpUrl(tObj.rawStr("href")),
+                    url = clickUrl,
                 )
             }
         if (items.isEmpty()) return drop(diagnostics, path, "tiles has no valid items")
@@ -1987,9 +1996,22 @@ object GenUiBlockParser {
             if ((kind == FormFieldKind.SELECT || kind == FormFieldKind.RADIO || kind == FormFieldKind.CHECKBOX) && options.isEmpty()) {
                 return@mapNotNull null
             }
-            val min = fObj.finiteDouble("min") ?: 0.0
-            val max = (fObj.finiteDouble("max") ?: 100.0).takeIf { it > min } ?: (min + 100.0)
-            val step = (fObj.finiteDouble("step") ?: 1.0).takeIf { it > 0.0 } ?: 1.0
+            var min = (fObj.finiteDouble("min") ?: 0.0).coerceIn(-SLIDER_BOUND_ABS, SLIDER_BOUND_ABS)
+            val maxLimit = (min + SLIDER_MAX_SPAN).coerceAtMost(SLIDER_BOUND_ABS)
+            val rawMax = fObj.finiteDouble("max")?.coerceIn(-SLIDER_BOUND_ABS, maxLimit)
+            val max = if (rawMax != null && rawMax > min) {
+                rawMax
+            } else if (min < maxLimit) {
+                (min + 100.0).coerceAtMost(maxLimit)
+            } else {
+                min = SLIDER_BOUND_ABS - 100.0
+                SLIDER_BOUND_ABS
+            }
+            val span = (max - min).coerceAtLeast(1e-9)
+            val step = (fObj.finiteDouble("step") ?: 1.0)
+                .takeIf { it > 0.0 }
+                ?.coerceAtMost(span)
+                ?: 1.0.coerceAtMost(span)
             val ends = fObj.array("ends")
                 ?.takeIf { it.size == 2 }
                 ?.let { arr ->
@@ -2090,13 +2112,24 @@ object GenUiBlockParser {
             ?.takeIf { Regex("^[A-Za-z_][A-Za-z0-9_]{0,23}$").matches(it) }
             ?: return null
         if (!seenIds.add(id)) return null
-        val min = inObj.finiteDouble("min") ?: 0.0
-        val explicitVal = inObj.finiteDouble("value")
-        val defaultMax = if (explicitVal != null && explicitVal > 0.0) explicitVal * 2.0 else 100.0
-        val max = (inObj.finiteDouble("max") ?: defaultMax).takeIf { it > min } ?: return null
+        val min = (inObj.finiteDouble("min") ?: 0.0).coerceIn(-SLIDER_BOUND_ABS, SLIDER_BOUND_ABS)
+        val explicitVal = inObj.finiteDouble("value")?.coerceIn(-SLIDER_BOUND_ABS, SLIDER_BOUND_ABS)
+        val defaultMax = if (explicitVal != null && explicitVal > 0.0) {
+            (explicitVal * 2.0).coerceAtMost(SLIDER_BOUND_ABS)
+        } else {
+            100.0
+        }
+        val maxLimit = (min + SLIDER_MAX_SPAN).coerceAtMost(SLIDER_BOUND_ABS)
+        val max = (inObj.finiteDouble("max") ?: defaultMax)
+            .coerceIn(-SLIDER_BOUND_ABS, maxLimit)
+            .takeIf { it > min } ?: return null
+        val span = max - min
         val initial = (explicitVal ?: min).coerceIn(min, max)
-        val defaultStep = ((max - min) / 100.0).takeIf { it > 0.0 } ?: 1.0
-        val step = (inObj.finiteDouble("step") ?: defaultStep).takeIf { it > 0.0 } ?: defaultStep
+        val defaultStep = (span / 100.0).takeIf { it > 0.0 } ?: 1.0
+        val step = (inObj.finiteDouble("step") ?: defaultStep)
+            .takeIf { it > 0.0 }
+            ?.coerceAtMost(span)
+            ?: defaultStep
         return CalcInputSpec(
             id = id,
             label = inObj.firstText("label", "title", maxLength = 60) ?: id,
@@ -2305,9 +2338,12 @@ private fun JsonObject.firstArray(vararg keys: String): JsonArray? {
     return null
 }
 
-private fun JsonObject.doubleOrNullList(key: String): List<Double?> {
+private fun JsonObject.doubleOrNullList(
+    key: String,
+    maxItems: Int = 200,
+): List<Double?> {
     val arr = array(key) ?: return emptyList()
-    return arr.map { el ->
+    return arr.take(maxItems).map { el ->
         when (el) {
             is JsonNull -> null
             is JsonPrimitive -> if (el.isString || el.booleanOrNull != null) null else el.doubleOrNull?.takeIf { it.isFinite() }

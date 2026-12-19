@@ -3,6 +3,7 @@ package app.pixelmark.hylo.core.genui.state
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -111,8 +112,18 @@ class GenUiBoardStateHolder(
     val flippedCards: SnapshotStateMap<String, Set<Int>> = mutableStateMapOf()
 
     private val userTouchedChecklists = LinkedHashSet<String>()
+    private val touchedRemoteKeys = LinkedHashSet<String>()
     private val remoteStateMirror = LinkedHashMap<String, JsonElement>()
     private val stateLock = Any()
+    private val snapshotWriteLock = Any()
+
+    private inline fun withSnapshotWrite(crossinline block: () -> Unit) {
+        synchronized(snapshotWriteLock) {
+            Snapshot.withMutableSnapshot {
+                block()
+            }
+        }
+    }
 
     fun setExpandedFullScreen(expanded: Boolean) {
         _isExpandedFullScreen.value = expanded
@@ -124,32 +135,48 @@ class GenUiBoardStateHolder(
 
     /**
      * Hydrates persisted `/blocks/{id}/state` entries without clobbering checklists the user has
-     * already tapped locally while the request was in flight (`savedState.ts` `ticksAfterLoad`).
+     * already tapped locally while the request was in flight (`savedState.ts` `ticksAfterLoad`),
+     * while refreshing untouched checklists in [remoteStateMirror] so subsequent saves preserve
+     * remote updates.
      */
     internal fun applyRemoteBoardState(
         remoteState: JsonObject,
         board: ParsedGenUiBoard,
     ) {
         val checklists = collectChecklists(board.blocks)
+        val localTicksToApply = LinkedHashMap<String, Set<Int>>()
         synchronized(stateLock) {
+            val currentTouchedKeys = LinkedHashSet<String>(touchedRemoteKeys)
+            for (checklist in checklists) {
+                if (checklist.identityStateKey in userTouchedChecklists) {
+                    currentTouchedKeys += checklist.identityStateKey
+                    currentTouchedKeys += checklist.stateKey
+                }
+            }
             for ((k, v) in remoteState) {
-                if (!remoteStateMirror.containsKey(k)) {
+                if (k !in currentTouchedKeys) {
                     remoteStateMirror[k] = v
                 }
             }
-        }
-        for (checklist in checklists) {
-            val localKey = checklist.identityStateKey
-            val isTouched = synchronized(stateLock) { localKey in userTouchedChecklists }
-            if (isTouched) continue
+            for (checklist in checklists) {
+                val localKey = checklist.identityStateKey
+                if (localKey in userTouchedChecklists) continue
 
-            val savedElement = remoteState[checklist.identityStateKey]
-                ?: remoteState[checklist.stateKey]
-            val parsedTicks = parseSavedTickIndices(savedElement, checklist.items.size)
-            if (parsedTicks != null) {
-                checklistTicks[localKey] = parsedTicks
-            } else if (!checklistTicks.containsKey(localKey)) {
-                checklistTicks[localKey] = checklist.initialTicks
+                val savedElement = remoteState[checklist.identityStateKey]
+                    ?: remoteState[checklist.stateKey]
+                val parsedTicks = parseSavedTickIndices(savedElement, checklist.items.size)
+                if (parsedTicks != null) {
+                    localTicksToApply[localKey] = parsedTicks
+                } else if (!checklistTicks.containsKey(localKey)) {
+                    localTicksToApply[localKey] = checklist.initialTicks
+                }
+            }
+        }
+        if (localTicksToApply.isNotEmpty()) {
+            withSnapshotWrite {
+                for ((k, v) in localTicksToApply) {
+                    checklistTicks[k] = v
+                }
             }
         }
     }
@@ -169,13 +196,17 @@ class GenUiBoardStateHolder(
         } else {
             current + itemIndex
         }
-        checklistTicks[localKey] = updated
+        withSnapshotWrite {
+            checklistTicks[localKey] = updated
+        }
 
         val currentReady = _loadState.value as? GenUiBoardLoadState.Ready
         val isLiving = (currentReady?.latestVersion ?: 1) >= 2 || currentReady?.isUpdatedInPlace == true
 
         val snapshotToSave: JsonObject = synchronized(stateLock) {
             userTouchedChecklists += localKey
+            touchedRemoteKeys += checklist.identityStateKey
+            touchedRemoteKeys += checklist.stateKey
             val hasExistingIdentityKeys = remoteStateMirror.keys.any { it.startsWith("k:") }
             val doorKey = if (isLiving || hasExistingIdentityKeys) {
                 checklist.identityStateKey
@@ -194,7 +225,9 @@ class GenUiBoardStateHolder(
 
     fun selectTab(tabsBlock: GenUiBlock.Tabs, index: Int) {
         if (index in tabsBlock.tabs.indices) {
-            activeTabs[tabsBlock.stateKey] = index
+            withSnapshotWrite {
+                activeTabs[tabsBlock.stateKey] = index
+            }
         }
     }
 
@@ -202,7 +235,10 @@ class GenUiBoardStateHolder(
         expandedSections[section.stateKey] ?: section.openByDefault
 
     fun toggleSection(section: GenUiBlock.Section) {
-        expandedSections[section.stateKey] = !isSectionExpanded(section)
+        val next = !isSectionExpanded(section)
+        withSnapshotWrite {
+            expandedSections[section.stateKey] = next
+        }
     }
 
     fun currentCalculatorInputs(
@@ -227,7 +263,9 @@ class GenUiBoardStateHolder(
         val current = currentCalculatorInputs(stateKey, specs).toMutableMap()
         val spec = specs.firstOrNull { it.id == inputId } ?: return
         current[inputId] = newValue.coerceIn(spec.min, spec.max)
-        calculatorValues[stateKey] = current
+        withSnapshotWrite {
+            calculatorValues[stateKey] = current
+        }
     }
 
     fun currentFormValues(form: GenUiBlock.Form): Map<String, GenUiFormValue> {
@@ -253,10 +291,12 @@ class GenUiBoardStateHolder(
     ) {
         val updated = currentFormValues(form).toMutableMap()
         updated[fieldId] = value
-        formDrafts[form.stateKey] = updated
-        // Editing after a prior send re-arms the form if user modifies fields.
-        if (formSubmitted[form.stateKey] == true) {
-            formSubmitted[form.stateKey] = false
+        withSnapshotWrite {
+            formDrafts[form.stateKey] = updated
+            // Editing after a prior send re-arms the form if user modifies fields.
+            if (formSubmitted[form.stateKey] == true) {
+                formSubmitted[form.stateKey] = false
+            }
         }
     }
 
@@ -289,7 +329,9 @@ class GenUiBoardStateHolder(
     }
 
     fun markFormSubmitted(form: GenUiBlock.Form) {
-        formSubmitted[form.stateKey] = true
+        withSnapshotWrite {
+            formSubmitted[form.stateKey] = true
+        }
     }
 
     fun currentTableState(
@@ -304,7 +346,9 @@ class GenUiBoardStateHolder(
         transform: (GenUiTableUiState) -> GenUiTableUiState,
     ) {
         val next = transform(currentTableState(stateKey, initialPage))
-        tableStates[stateKey] = next
+        withSnapshotWrite {
+            tableStates[stateKey] = next
+        }
     }
 
     private fun hasFormAnswer(value: GenUiFormValue?): Boolean = when (value) {
