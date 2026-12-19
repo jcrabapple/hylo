@@ -10,9 +10,11 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import app.pixelmark.hylo.core.network.CleartextRequestPolicy
 import app.pixelmark.hylo.core.network.withCleartextPolicy
+import app.pixelmark.hylo.ui.chat.BoundedResponseBodyInterceptor
 import app.pixelmark.hylo.ui.chat.PublicOnlyDns
 import app.pixelmark.hylo.ui.chat.PublicOnlyPreviewNetworkInterceptor
 import java.io.IOException
+import java.util.concurrent.TimeUnit
 
 /**
  * Builds Hylo's shared Coil 3 [ImageLoader] backed directly by Hylo's hardened,
@@ -39,6 +41,7 @@ object HardenedCoilImageLoader {
         pairedOriginProvider: () -> HttpUrl? = { null },
     ): Call.Factory {
         val publicOnlyClient = sharedOkHttpClient.newBuilder()
+            .callTimeout(15, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(false)
             .dns(PublicOnlyDns())
@@ -49,6 +52,7 @@ object HardenedCoilImageLoader {
                 }
                 chain.proceed(req)
             }
+            .addInterceptor(BoundedResponseBodyInterceptor())
             .addNetworkInterceptor(PublicOnlyPreviewNetworkInterceptor())
             .build()
 

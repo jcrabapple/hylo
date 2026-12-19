@@ -764,6 +764,7 @@ private fun RoomEventCard(
                             MarkdownContent(
                                 markdown = text,
                                 keyPrefix = "room_${event.eventId}_${event.seq}",
+                                linkPreviewsEnabled = linkPreviewsEnabled,
                             )
                         }
                     }
@@ -772,6 +773,7 @@ private fun RoomEventCard(
                         MarkdownContent(
                             markdown = text,
                             keyPrefix = "room_${event.eventId}_${event.seq}",
+                            linkPreviewsEnabled = linkPreviewsEnabled,
                         )
                     }
                 }

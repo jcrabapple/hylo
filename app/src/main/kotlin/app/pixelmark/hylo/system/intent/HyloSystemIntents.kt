@@ -268,12 +268,18 @@ object HyloSystemIntents {
         requestId: String,
         notificationId: Int,
         approveOnce: Boolean,
+        machineId: String = "",
+        profileName: String = "",
+        sessionId: String = "",
     ): Intent = Intent(context, HyloNotificationActionReceiver::class.java).apply {
         action = ACTION_NOTIFICATION_APPROVAL
         putExtra(EXTRA_INTERNAL_TOKEN, getOrCreateInternalToken(context))
         putExtra(EXTRA_REQUEST_ID, requestId)
         putExtra(EXTRA_NOTIFICATION_ID, notificationId)
         putExtra(EXTRA_APPROVED_ONCE, approveOnce)
+        if (machineId.isNotBlank()) putExtra(EXTRA_MACHINE_ID, machineId)
+        if (profileName.isNotBlank()) putExtra(EXTRA_PROFILE_NAME, profileName)
+        if (sessionId.isNotBlank()) putExtra(EXTRA_SESSION_ID, sessionId)
     }
 
     fun notificationClarifyReplyIntent(
@@ -281,12 +287,18 @@ object HyloSystemIntents {
         requestId: String,
         questionId: String,
         notificationId: Int,
+        machineId: String = "",
+        profileName: String = "",
+        sessionId: String = "",
     ): Intent = Intent(context, HyloNotificationActionReceiver::class.java).apply {
         action = ACTION_NOTIFICATION_CLARIFY_REPLY
         putExtra(EXTRA_INTERNAL_TOKEN, getOrCreateInternalToken(context))
         putExtra(EXTRA_REQUEST_ID, requestId)
         putExtra(EXTRA_QUESTION_ID, questionId)
         putExtra(EXTRA_NOTIFICATION_ID, notificationId)
+        if (machineId.isNotBlank()) putExtra(EXTRA_MACHINE_ID, machineId)
+        if (profileName.isNotBlank()) putExtra(EXTRA_PROFILE_NAME, profileName)
+        if (sessionId.isNotBlank()) putExtra(EXTRA_SESSION_ID, sessionId)
     }
 
     fun notificationQuickReplyIntent(
@@ -506,7 +518,7 @@ object HyloSystemIntents {
         uri: Uri,
         intentType: String?,
     ): Boolean {
-        if (!isSafeExternalImageUri(context, uri)) return false
+        if (!isSafeExternalContentUri(context, uri)) return false
         val resolvedMime = runCatching { context.contentResolver.getType(uri) }.getOrNull()
         return if (resolvedMime != null) {
             resolvedMime.startsWith("image/", ignoreCase = true)
@@ -534,7 +546,7 @@ object HyloSystemIntents {
         ?.take(MAX_SHARED_TEXT_CHARS)
 }
 
-internal fun isSafeExternalImageUri(context: Context, uri: Uri): Boolean {
+internal fun isSafeExternalContentUri(context: Context, uri: Uri): Boolean {
     if (!uri.scheme.equals("content", ignoreCase = true)) return false
     val rawAuthority = uri.authority?.trim().orEmpty()
     if (rawAuthority.isEmpty()) return false
@@ -542,9 +554,13 @@ internal fun isSafeExternalImageUri(context: Context, uri: Uri): Boolean {
     if (authority.isEmpty()) return false
     val pkg = context.packageName
     if (authority.equals(pkg, ignoreCase = true) ||
-        authority.startsWith("$pkg.", ignoreCase = true)
+        authority.startsWith("$pkg.", ignoreCase = true) ||
+        authority.startsWith("$pkg:", ignoreCase = true)
     ) {
         return false
     }
     return true
 }
+
+internal fun isSafeExternalImageUri(context: Context, uri: Uri): Boolean =
+    isSafeExternalContentUri(context, uri)

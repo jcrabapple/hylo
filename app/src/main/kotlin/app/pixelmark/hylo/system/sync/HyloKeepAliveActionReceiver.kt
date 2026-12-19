@@ -28,11 +28,12 @@ class HyloKeepAliveActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (!HyloSystemIntents.hasValidInternalToken(context, intent)) return
         if (intent.action != HyloSystemIntents.ACTION_STOP_KEEP_ALIVE) return
+        HyloTeammateKeepAliveService.markStopRequestedAndStop(context)
         val pendingResult = goAsync()
         engineScope.launch {
             try {
                 runCatching { preferencesRepository.setKeepTeammateAlertsLiveEnabled(false) }
-                HyloTeammateKeepAliveService.stop(context)
+                HyloTeammateKeepAliveService.markStopRequestedAndStop(context)
             } finally {
                 pendingResult.finish()
             }

@@ -9,6 +9,7 @@ import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import app.pixelmark.hylo.core.database.dao.AgentProfileDao
 import app.pixelmark.hylo.core.database.dao.MachineDao
@@ -25,6 +26,7 @@ import app.pixelmark.hylo.core.network.sendRpc
 import app.pixelmark.hylo.core.protocol.GatewayMethods
 import app.pixelmark.hylo.core.protocol.InboxListParams
 import app.pixelmark.hylo.core.protocol.InboxListResult
+import app.pixelmark.hylo.system.notifications.HyloLiveUpdateManager
 import app.pixelmark.hylo.system.widget.HyloWidgetUpdater
 import app.pixelmark.hylo.system.widget.WidgetInboxCache
 
@@ -43,6 +45,12 @@ interface HyloBackgroundSyncEntryPoint {
     fun preferencesRepository(): HyloPreferencesRepository
     fun genUiBoardRepository(): GenUiBoardRepository
     fun gatewaySessionEngine(): GatewaySessionEngine
+}
+
+@EntryPoint
+@InstallIn(SingletonComponent::class)
+internal interface HyloForegroundStateEntryPoint {
+    fun liveUpdateManager(): HyloLiveUpdateManager
 }
 
 /**
@@ -98,83 +106,126 @@ class HyloBackgroundSyncWorker(
         val profileNames = profiles.map { it.profileName }.ifEmpty { listOf(activeProfile) }
 
         val engine = runCatching { entryPoint.gatewaySessionEngine() }.getOrNull()
-        if (engine != null) {
-            ensureConnected(engine, machine)
-        }
+        val openedForSync = engine != null && engine.connectionState.value is ConnectionStatus.Disconnected
+        try {
+            if (engine != null) {
+                ensureConnected(engine, machine)
+            }
 
-        if (engine != null && engine.connectionState.value is ConnectionStatus.Connected) {
-            val existingCounts = WidgetInboxCache.readCounts(applicationContext, machine.machineId)
-            val unreadCounts = LinkedHashMap<String, Int>()
-            var anyInboxSuccess = false
-            for (name in profileNames.take(12)) {
-                val fetchedCount = try {
-                    engine.sendRpc<InboxListParams, InboxListResult>(
-                        machineId = machine.machineId,
-                        method = GatewayMethods.INBOX_LIST,
-                        params = InboxListParams(profile = name, limit = 20),
-                    ).unreadCount.also { anyInboxSuccess = true }
+            if (
+                engine != null &&
+                engine.connectionState.value is ConnectionStatus.Connected &&
+                engine.activeMachineId.value == machine.machineId
+            ) {
+                val existingCounts = WidgetInboxCache.readCounts(applicationContext, machine.machineId)
+                val unreadCounts = LinkedHashMap<String, Int>()
+                var anyInboxSuccess = false
+                for (name in profileNames.take(12)) {
+                    val fetchedCount = try {
+                        engine.sendRpc<InboxListParams, InboxListResult>(
+                            machineId = machine.machineId,
+                            method = GatewayMethods.INBOX_LIST,
+                            params = InboxListParams(profile = name, limit = 20),
+                        ).unreadCount.also { anyInboxSuccess = true }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Throwable) {
+                        existingCounts[name] ?: 0
+                    }
+                    if (fetchedCount > 0) unreadCounts[name] = fetchedCount
+                }
+                if (anyInboxSuccess) {
+                    WidgetInboxCache.updateCounts(applicationContext, machine.machineId, unreadCounts)
+                }
+            }
+
+            val repository = entryPoint.genUiBoardRepository()
+            val todayBoardId = prefs.pinnedTodayBoardId
+            val fallbackProfile = profiles.firstOrNull { !it.pinnedBoardId.isNullOrBlank() }
+            val isTodayBoard = !todayBoardId.isNullOrBlank()
+            val boardId = todayBoardId ?: fallbackProfile?.pinnedBoardId
+            val boardProfile = if (isTodayBoard) {
+                prefs.pinnedTodayBoardProfile?.takeIf { it.isNotBlank() } ?: activeProfile
+            } else {
+                fallbackProfile?.profileName ?: activeProfile
+            }
+            if (!boardId.isNullOrBlank()) {
+                try {
+                    val target = machine.toGenUiGatewayTarget(profileOverride = boardProfile)
+                    repository.loadOrRefreshBoard(target, boardId, forceRefresh = true)
+                    val ready = repository.stateHolderFor(target, boardId).loadState.value
+                        as? GenUiBoardLoadState.Ready
+                    if (ready != null) {
+                        val snapshot = LivingBriefSnapshotExtractor.extract(
+                            board = ready.board,
+                            blockId = boardId,
+                            profileName = boardProfile,
+                            isTodayBoard = isTodayBoard,
+                        )
+                        entryPoint.preferencesRepository().setCachedLivingBriefJson(
+                            Json.encodeToString(LivingBriefWidgetSnapshot.serializer(), snapshot),
+                        )
+                    }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Throwable) {
-                    existingCounts[name] ?: 0
+                    // Best-effort Living Brief refresh; keep the cached snapshot on failure.
                 }
-                if (fetchedCount > 0) unreadCounts[name] = fetchedCount
             }
-            if (anyInboxSuccess) {
-                WidgetInboxCache.updateCounts(applicationContext, machine.machineId, unreadCounts)
-            }
-        }
 
-        val repository = entryPoint.genUiBoardRepository()
-        val todayBoardId = prefs.pinnedTodayBoardId
-        val fallbackProfile = profiles.firstOrNull { !it.pinnedBoardId.isNullOrBlank() }
-        val isTodayBoard = !todayBoardId.isNullOrBlank()
-        val boardId = todayBoardId ?: fallbackProfile?.pinnedBoardId
-        val boardProfile = if (isTodayBoard) {
-            prefs.pinnedTodayBoardProfile?.takeIf { it.isNotBlank() } ?: activeProfile
-        } else {
-            fallbackProfile?.profileName ?: activeProfile
-        }
-        if (!boardId.isNullOrBlank()) {
-            try {
-                val target = machine.toGenUiGatewayTarget(profileOverride = boardProfile)
-                repository.loadOrRefreshBoard(target, boardId, forceRefresh = true)
-                val ready = repository.stateHolderFor(target, boardId).loadState.value
-                    as? GenUiBoardLoadState.Ready
-                if (ready != null) {
-                    val snapshot = LivingBriefSnapshotExtractor.extract(
-                        board = ready.board,
-                        blockId = boardId,
-                        profileName = boardProfile,
-                        isTodayBoard = isTodayBoard,
-                    )
-                    entryPoint.preferencesRepository().setCachedLivingBriefJson(
-                        Json.encodeToString(LivingBriefWidgetSnapshot.serializer(), snapshot),
-                    )
+            HyloWidgetUpdater.refreshAllWidgetsNow(applicationContext)
+            return Result.success()
+        } finally {
+            if (engine != null && openedForSync) {
+                val appInForeground = resolveAppInForeground()
+                if (!prefs.keepTeammateAlertsLiveEnabled && !appInForeground) {
+                    runCatching { engine.disconnect() }
                 }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Throwable) {
-                // Best-effort Living Brief refresh; keep the cached snapshot on failure.
             }
         }
-
-        HyloWidgetUpdater.refreshAllWidgetsNow(applicationContext)
-        return Result.success()
     }
 
-    private fun ensureConnected(engine: GatewaySessionEngine, machine: MachineEntity) {
-        val state = engine.connectionState.value
-        if (state is ConnectionStatus.Connected || state is ConnectionStatus.Connecting) return
-        if (state is ConnectionStatus.ReauthRequired) return
-        runCatching { engine.connect(machine.machineId, force = false) }
+    private fun resolveAppInForeground(): Boolean {
+        isAppInForegroundOverride?.let { return it.invoke() }
+        return runCatching {
+            EntryPointAccessors.fromApplication(
+                applicationContext.applicationContext,
+                HyloForegroundStateEntryPoint::class.java,
+            ).liveUpdateManager().isAppInForeground()
+        }.getOrDefault(false)
+    }
+
+    private suspend fun ensureConnected(engine: GatewaySessionEngine, machine: MachineEntity) {
+        when (engine.connectionState.value) {
+            is ConnectionStatus.Connected,
+            is ConnectionStatus.ReauthRequired,
+            -> return
+            is ConnectionStatus.Disconnected -> {
+                runCatching { engine.connect(machine.machineId, force = false) }
+            }
+            is ConnectionStatus.Connecting,
+            is ConnectionStatus.Reconnecting,
+            -> Unit
+        }
+        withTimeoutOrNull(connectTimeoutMs) {
+            engine.connectionState.first {
+                it is ConnectionStatus.Connected || it is ConnectionStatus.ReauthRequired
+            }
+        }
     }
 
     companion object {
         const val MAX_ATTEMPTS: Int = 3
+        const val CONNECT_TIMEOUT_MS: Long = 8_000L
 
         /** Test seam for the mandatory WorkManager framework-path test. */
         @Volatile
         internal var entryPointOverride: HyloBackgroundSyncEntryPoint? = null
+
+        @Volatile
+        internal var connectTimeoutMs: Long = CONNECT_TIMEOUT_MS
+
+        @Volatile
+        internal var isAppInForegroundOverride: (() -> Boolean)? = null
     }
 }

@@ -1,9 +1,18 @@
 package app.pixelmark.hylo.ui.common
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.view.View
+import android.view.ViewParent
 import android.view.Window
 import android.view.WindowManager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogWindowProvider
 import java.util.WeakHashMap
 
 /**
@@ -62,4 +71,38 @@ fun EnforceWindowFlagSecure(window: Window?) {
             }
         }
     }
+}
+
+@Composable
+fun EnforceCurrentWindowsFlagSecure() {
+    val view = LocalView.current
+    val context = LocalContext.current
+    val activityWindow = remember(view, context) {
+        view.context.findActivityWindow() ?: context.findActivityWindow()
+    }
+    val dialogWindow = remember(view) { view.findDialogWindow() }
+    EnforceWindowFlagSecure(activityWindow)
+    if (dialogWindow != null && dialogWindow !== activityWindow) {
+        EnforceWindowFlagSecure(dialogWindow)
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+private fun Context.findActivityWindow(): Window? = findActivity()?.window
+
+private fun View.findDialogWindow(): Window? {
+    if (this is DialogWindowProvider) return window
+    var cursor: ViewParent? = parent
+    while (cursor != null) {
+        if (cursor is DialogWindowProvider) {
+            return cursor.window
+        }
+        cursor = cursor.parent
+    }
+    return null
 }

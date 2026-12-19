@@ -1,6 +1,5 @@
 package app.pixelmark.hylo.ui.chat
 
-import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -10,6 +9,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import app.pixelmark.hylo.core.network.HermesGatewayRestClient
+import app.pixelmark.hylo.system.intent.isSafeExternalContentUri
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -124,13 +124,8 @@ class AndroidFileAttachmentReader(
 ) : FileAttachmentReader {
 
     override suspend fun read(uri: Uri): EncodedFileAttachment = withContext(ioDispatcher) {
-        if (!ContentResolver.SCHEME_CONTENT.equals(uri.scheme, ignoreCase = true)) {
+        if (!isSafeExternalContentUri(context, uri)) {
             throw IOException("Unsupported or disallowed file URI")
-        }
-        val authority = uri.authority?.lowercase(Locale.ROOT).orEmpty()
-        val pkgLower = context.packageName.lowercase(Locale.ROOT)
-        if (authority.isEmpty() || authority == pkgLower || authority.startsWith("$pkgLower.")) {
-            throw IOException("Internal app URIs cannot be attached as documents")
         }
 
         val resolver = context.contentResolver

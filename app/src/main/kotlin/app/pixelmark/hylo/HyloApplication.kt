@@ -7,8 +7,10 @@ import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import dagger.hilt.android.HiltAndroidApp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -59,6 +61,8 @@ class HyloApplication : Application(), SingletonImageLoader.Factory {
 
     private val allowPrivateCleartextFlag = AtomicBoolean(false)
     private val pairedOriginRef = AtomicReference<HttpUrl?>(null)
+    @Volatile
+    private var keepAliveReconcileJob: Job? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -66,6 +70,9 @@ class HyloApplication : Application(), SingletonImageLoader.Factory {
             ForegroundActivityTracker { inForeground ->
                 if (::liveUpdateManagerProvider.isInitialized) {
                     liveUpdateManagerProvider.get().setAppInForeground(inForeground)
+                }
+                if (inForeground && BuildConfig.ENABLE_KEEP_ALIVE_FGS) {
+                    reconcileKeepAliveFromPreferences()
                 }
             },
         )
@@ -83,18 +90,15 @@ class HyloApplication : Application(), SingletonImageLoader.Factory {
                         this@HyloApplication,
                         prefs.backgroundPeriodicSyncEnabled,
                     )
-                    if (BuildConfig.ENABLE_KEEP_ALIVE_FGS) {
-                        HyloTeammateKeepAliveService.reconcile(
-                            this@HyloApplication,
-                            prefs.keepTeammateAlertsLiveEnabled,
-                        )
-                    }
                 } catch (_: SecurityException) {
-                    // Foreground-service or WorkManager permission blocked; app boot must never crash.
+                    // WorkManager permission blocked; app boot must never crash.
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (_: Throwable) {
                     // Best-effort background reconciliation on app boot.
                 }
             }
+            reconcileKeepAliveFromPreferences()
         }
         if (::engineScope.isInitialized && ::machineDaoProvider.isInitialized) {
             engineScope.launch {
@@ -124,6 +128,31 @@ class HyloApplication : Application(), SingletonImageLoader.Factory {
                 }
             }
         }
+    }
+
+    internal fun reconcileKeepAliveFromPreferences(): Job? {
+        if (!BuildConfig.ENABLE_KEEP_ALIVE_FGS) return null
+        if (!::engineScope.isInitialized || !::preferencesRepositoryProvider.isInitialized) return null
+        val genAtStart = HyloTeammateKeepAliveService.reconcileGeneration()
+        keepAliveReconcileJob?.cancel()
+        val job = engineScope.launch {
+            try {
+                val prefs = preferencesRepositoryProvider.get().preferences.first()
+                HyloTeammateKeepAliveService.reconcileIfUnchanged(
+                    context = this@HyloApplication,
+                    enabled = prefs.keepTeammateAlertsLiveEnabled,
+                    expectedGeneration = genAtStart,
+                )
+            } catch (_: SecurityException) {
+                // Foreground-service permission blocked; app boot must never crash.
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                // Best-effort keep-alive reconciliation.
+            }
+        }
+        keepAliveReconcileJob = job
+        return job
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader =

@@ -244,6 +244,7 @@ fun HyloAppRoot(
                 LaunchedEffect(
                     pendingSystemAction?.eventId,
                     deckState.primaryMachine?.machineId,
+                    deckState.profiles,
                     deckState.connectionStatus,
                 ) {
                     val event = pendingSystemAction ?: return@LaunchedEffect

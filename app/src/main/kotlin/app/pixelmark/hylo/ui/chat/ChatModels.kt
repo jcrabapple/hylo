@@ -124,6 +124,7 @@ object ChatTestTags {
     const val CHAT_ATTACHMENT_PILL_PREFIX = "chat_attachment_pill_"
     const val CHAT_ATTACHMENT_REMOVE_PREFIX = "chat_attachment_remove_"
     const val CHAT_MEDIA_IMAGE_PREFIX = "chat_media_image_"
+    const val CHAT_MEDIA_TAP_TO_LOAD_PREFIX = "chat_media_tap_to_load_"
     const val CHAT_MEDIA_LIGHTBOX = "chat_media_lightbox"
     const val CHAT_MEDIA_LIGHTBOX_SHARE = "chat_media_lightbox_share"
     const val CHAT_MEDIA_LIGHTBOX_CLOSE = "chat_media_lightbox_close"

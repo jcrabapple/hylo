@@ -62,9 +62,12 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import app.pixelmark.hylo.core.database.dao.MachineDao
+import app.pixelmark.hylo.core.database.entity.MachineEntity
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
+import app.pixelmark.hylo.core.genui.safety.GenUiSafetyFilter
 import app.pixelmark.hylo.core.network.HermesGatewayRestClient
 import app.pixelmark.hylo.core.network.getGatewayMediaDataUrl
 import app.pixelmark.hylo.core.network.getGatewayMediaProxyDataUrl
@@ -166,7 +169,8 @@ class AuthenticatedGatewayMediaLoader private constructor(
                 source.startsWith("/api/media/proxy", ignoreCase = true) -> {
                     val targetUrl = source.toUri().getQueryParameter("url")?.trim()?.takeIf { it.isNotEmpty() }
                         ?: return null
-                    restClient.getGatewayMediaProxyDataUrl(machine, targetUrl).dataUrl
+                    val validatedTarget = validateProxyTargetUrl(targetUrl, machine) ?: return null
+                    restClient.getGatewayMediaProxyDataUrl(machine, validatedTarget).dataUrl
                 }
 
                 source.startsWith("/api/media", ignoreCase = true) -> {
@@ -178,28 +182,36 @@ class AuthenticatedGatewayMediaLoader private constructor(
                 source.startsWith("https://", ignoreCase = true) ||
                     source.startsWith("http://", ignoreCase = true) -> {
                     val parsed = source.toUri()
+                    val sourceHttpUrl = source.toHttpUrlOrNull() ?: return null
+                    val pairedHttpUrl = machine.baseUrl.trim().toHttpUrlOrNull()
+                    val samePairedOrigin = sourceHttpUrl.matchesOrigin(pairedHttpUrl)
                     val remotePath = if (parsed.path.equals("/api/media", ignoreCase = true)) {
                         parsed.getQueryParameter("path")?.trim()?.takeIf { it.isNotEmpty() }
                     } else {
                         null
                     }
-                    val sourceHttpUrl = source.toHttpUrlOrNull()
-                    val pairedHttpUrl = machine.baseUrl.trim().toHttpUrlOrNull()
-                    val samePairedOrigin = sourceHttpUrl != null &&
-                        pairedHttpUrl != null &&
-                        sourceHttpUrl.scheme.equals(pairedHttpUrl.scheme, ignoreCase = true) &&
-                        sourceHttpUrl.host.equals(pairedHttpUrl.host, ignoreCase = true) &&
-                        sourceHttpUrl.port == pairedHttpUrl.port
-                    if (remotePath != null) {
-                        restClient.getGatewayMediaDataUrl(machine, remotePath).dataUrl
-                    } else if (
-                        source.startsWith("https://", ignoreCase = true) ||
-                        (machine.allowPrivateCleartext && samePairedOrigin)
-                    ) {
-                        restClient.getGatewayMediaProxyDataUrl(machine, source).dataUrl
-                    } else {
-                        null
+                    when {
+                        remotePath != null && samePairedOrigin -> {
+                            restClient.getGatewayMediaDataUrl(machine, remotePath).dataUrl
+                        }
+                        remotePath != null -> {
+                            null
+                        }
+                        parsed.path.equals("/api/media/proxy", ignoreCase = true) && samePairedOrigin -> {
+                            val targetUrl = parsed.getQueryParameter("url")?.trim()?.takeIf { it.isNotEmpty() }
+                                ?: return null
+                            val validatedTarget = validateProxyTargetUrl(targetUrl, machine) ?: return null
+                            restClient.getGatewayMediaProxyDataUrl(machine, validatedTarget).dataUrl
+                        }
+                        else -> {
+                            val validatedTarget = validateProxyTargetUrl(source, machine) ?: return null
+                            restClient.getGatewayMediaProxyDataUrl(machine, validatedTarget).dataUrl
+                        }
                     }
+                }
+
+                source.startsWith("//") || URI_SCHEME_PREFIX_REGEX.containsMatchIn(source) -> {
+                    null
                 }
 
                 else -> {
@@ -213,18 +225,51 @@ class AuthenticatedGatewayMediaLoader private constructor(
         }
     }
 
+    private fun HttpUrl.matchesOrigin(other: HttpUrl?): Boolean =
+        other != null &&
+            scheme.equals(other.scheme, ignoreCase = true) &&
+            host.equals(other.host, ignoreCase = true) &&
+            port == other.port
+
+    private fun validateProxyTargetUrl(
+        rawUrl: String,
+        machine: MachineEntity,
+    ): String? {
+        val targetHttpUrl = rawUrl.toHttpUrlOrNull() ?: return null
+        val pairedHttpUrl = machine.baseUrl.trim().toHttpUrlOrNull()
+        val samePairedOrigin = targetHttpUrl.matchesOrigin(pairedHttpUrl)
+        if (samePairedOrigin && (targetHttpUrl.isHttps || machine.allowPrivateCleartext)) {
+            return targetHttpUrl.toString()
+        }
+        val sanitized = GenUiSafetyFilter.sanitizeHttpUrl(rawUrl, httpsOnly = true) ?: return null
+        val sanitizedHttpUrl = sanitized.toHttpUrlOrNull() ?: return null
+        if (!isPublicPreviewHost(sanitizedHttpUrl.host)) return null
+        return sanitized
+    }
+
     private suspend fun decodeImageDataUrl(dataUrl: String): DecodedGatewayMedia? = withContext(ioDispatcher) {
-        val match = DATA_URL_REGEX.matchEntire(dataUrl.trim()) ?: return@withContext null
-        val mime = match.groupValues[1].trim().lowercase(Locale.ROOT)
-        if (!mime.startsWith("image/") || mime == "image/svg+xml") {
+        val trimmed = dataUrl.trim()
+        val (mime, bodyStart) = parseImageDataUrlHeader(trimmed) ?: return@withContext null
+        val bodyLength = trimmed.length - bodyStart
+        if (bodyLength <= 0 || bodyLength.toLong() > MAX_BASE64_CHARS) {
             return@withContext null
         }
-        val encodedBody = match.groupValues[2]
-        if (encodedBody.length.toLong() > MAX_BASE64_CHARS) {
-            return@withContext null
+        val ascii = ByteArray(bodyLength)
+        for (i in 0 until bodyLength) {
+            val ch = trimmed[bodyStart + i]
+            val valid = ch in 'A'..'Z' ||
+                ch in 'a'..'z' ||
+                ch in '0'..'9' ||
+                ch == '+' ||
+                ch == '/' ||
+                ch == '=' ||
+                ch == '\r' ||
+                ch == '\n'
+            if (!valid) return@withContext null
+            ascii[i] = ch.code.toByte()
         }
         val rawBytes = runCatching {
-            Base64.decode(encodedBody, Base64.DEFAULT)
+            Base64.decode(ascii, 0, bodyLength, Base64.DEFAULT)
         }.getOrNull()?.takeIf { it.isNotEmpty() && it.size <= MAX_DECODE_BYTES } ?: return@withContext null
 
         val boundsOpts = BitmapFactory.Options().apply {
@@ -272,10 +317,22 @@ class AuthenticatedGatewayMediaLoader private constructor(
         private const val MAX_DECODE_BYTES = 25 * 1024 * 1024
         private const val MAX_BASE64_CHARS = (MAX_DECODE_BYTES.toLong() * 4L / 3L) + 16L
         private const val MAX_DECODE_DIMENSION_PX = 2048
-        private val DATA_URL_REGEX = Regex(
-            "^data:([^;,\\s]+)(?:;[^,;\\s]+)*;base64,([A-Za-z0-9+/=\\r\\n]+)$",
-            RegexOption.IGNORE_CASE,
-        )
+        private val URI_SCHEME_PREFIX_REGEX = Regex("^[A-Za-z][A-Za-z0-9+.-]{1,}:")
+
+        internal fun parseImageDataUrlHeader(trimmed: String): Pair<String, Int>? {
+            if (!trimmed.startsWith("data:", ignoreCase = true)) return null
+            val commaIdx = trimmed.indexOf(',')
+            if (commaIdx <= 5 || commaIdx > 256) return null
+            val header = trimmed.substring(5, commaIdx)
+            val markerIdx = header.lastIndexOf(";base64", ignoreCase = true)
+            if (markerIdx <= 0 || markerIdx + 7 != header.length) return null
+            val mimeAndParams = header.substring(0, markerIdx)
+            val parts = mimeAndParams.split(';')
+            if (parts.any { it.isEmpty() || it.any(Char::isWhitespace) }) return null
+            val mime = parts[0].trim().lowercase(Locale.ROOT)
+            if (!mime.startsWith("image/") || mime == "image/svg+xml") return null
+            return mime to (commaIdx + 1)
+        }
     }
 }
 

@@ -2700,6 +2700,7 @@ internal fun AssistantTurnBlock(
                                                 MarkdownContent(
                                                     markdown = segment.text,
                                                     keyPrefix = "${part.partId}_md_$segIdx",
+                                                    linkPreviewsEnabled = displaySettings.showLinkPreviews,
                                                 )
                                             }
                                         }
@@ -2708,6 +2709,7 @@ internal fun AssistantTurnBlock(
                                             MarkdownContent(
                                                 markdown = segment.text,
                                                 keyPrefix = "${part.partId}_md_$segIdx",
+                                                linkPreviewsEnabled = displaySettings.showLinkPreviews,
                                             )
                                         }
                                     }

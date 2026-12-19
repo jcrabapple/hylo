@@ -224,6 +224,21 @@ object HyloWidgetUpdater {
     ): RemoteViews = RemoteViews(context.packageName, R.layout.widget_hylo_quick_launcher).apply {
         setTextViewText(R.id.widget_host_title, snapshot.hostDisplayName)
         setTextViewText(R.id.widget_profile_subtitle, "@${snapshot.activeProfileName}")
+        setContentDescription(
+            R.id.widget_root,
+            "${snapshot.hostDisplayName}, active teammate @${snapshot.activeProfileName} quick launcher",
+        )
+        setContentDescription(
+            R.id.widget_profile_subtitle,
+            "Active teammate @${snapshot.activeProfileName}",
+        )
+        setContentDescription(
+            R.id.widget_btn_new_chat,
+            "Start new chat with @${snapshot.activeProfileName}",
+        )
+        setContentDescription(R.id.widget_btn_agents, "Open Agents")
+        setContentDescription(R.id.widget_btn_routines, "Open Routines")
+        setContentDescription(R.id.widget_btn_host, "Open Host")
 
         setOnClickPendingIntent(
             R.id.widget_btn_new_chat,
@@ -265,6 +280,14 @@ object HyloWidgetUpdater {
     ): RemoteViews = RemoteViews(context.packageName, R.layout.widget_hylo_recent_chats).apply {
         setTextViewText(R.id.widget_recents_host, snapshot.hostDisplayName)
         setTextViewText(R.id.widget_recents_profile, "@${snapshot.activeProfileName} · Recent chats")
+        setContentDescription(
+            R.id.widget_recents_profile,
+            "Active teammate @${snapshot.activeProfileName}, Recent chats",
+        )
+        setContentDescription(
+            R.id.widget_recents_btn_new,
+            "Start new chat with @${snapshot.activeProfileName}",
+        )
         setOnClickPendingIntent(
             R.id.widget_recents_btn_new,
             HyloSystemIntents.activityPendingIntent(
@@ -281,6 +304,10 @@ object HyloWidgetUpdater {
         )
         if (snapshot.recentSessions.isEmpty()) {
             setViewVisibility(R.id.widget_recents_empty, View.VISIBLE)
+            setContentDescription(
+                R.id.widget_recents_empty,
+                "No recent chats yet. Activate New to start.",
+            )
             rowIds.forEach { setViewVisibility(it, View.GONE) }
         } else {
             setViewVisibility(R.id.widget_recents_empty, View.GONE)
@@ -288,11 +315,16 @@ object HyloWidgetUpdater {
                 val session = snapshot.recentSessions.getOrNull(idx)
                 if (session == null) {
                     setViewVisibility(viewId, View.GONE)
+                    setContentDescription(viewId, null)
                 } else {
                     setViewVisibility(viewId, View.VISIBLE)
                     val title = session.title.ifBlank { session.preview.ifBlank { session.sessionId } }
                     val prefix = if (session.isRunning) "● " else ""
                     setTextViewText(viewId, "$prefix$title")
+                    setContentDescription(
+                        viewId,
+                        if (session.isRunning) "Open running chat: $title" else "Open chat: $title",
+                    )
                     setOnClickPendingIntent(
                         viewId,
                         HyloSystemIntents.activityPendingIntent(
@@ -348,6 +380,10 @@ object HyloWidgetUpdater {
                 if (empty) R.string.widget_teammates_open_hylo else R.string.widget_teammates_chats,
             ),
         )
+        setContentDescription(
+            headerButtonId,
+            if (empty) "Open Hylo Agents" else "Open Chats",
+        )
         setOnClickPendingIntent(
             headerButtonId,
             HyloSystemIntents.activityPendingIntent(
@@ -402,18 +438,31 @@ object HyloWidgetUpdater {
                     val keepSymmetricSlot = (teammates.size == 1 && idx == 1) ||
                         (teammates.size == 3 && idx == 3)
                     setViewVisibility(tileId, if (keepSymmetricSlot) View.INVISIBLE else View.GONE)
+                    setContentDescription(tileId, null)
                 } else {
                     setViewVisibility(tileId, View.VISIBLE)
-                    setTextViewText(nameIds[idx], profile.displayLabel())
+                    val label = profile.displayLabel()
+                    setTextViewText(nameIds[idx], label)
                     val running = profile.profileName in snapshot.runningProfiles
                     setViewVisibility(dotIds[idx], if (running) View.VISIBLE else View.GONE)
+                    setContentDescription(dotIds[idx], if (running) "Running" else "")
 
                     val pendingAttention = snapshot.pendingAttentionByProfile[profile.profileName] ?: 0
                     val unread = snapshot.unreadByProfile[profile.profileName] ?: 0
                     val total = pendingAttention + unread
+                    val badgeDesc = when {
+                        pendingAttention > 0 && unread > 0 ->
+                            "$pendingAttention pending ${if (pendingAttention == 1) "approval" else "approvals"}, $unread unread"
+                        pendingAttention > 0 ->
+                            "$pendingAttention pending ${if (pendingAttention == 1) "approval" else "approvals"}"
+                        unread > 0 ->
+                            "$unread unread ${if (unread == 1) "message" else "messages"}"
+                        else -> ""
+                    }
                     if (total > 0) {
                         setViewVisibility(badgeIds[idx], View.VISIBLE)
                         setTextViewText(badgeIds[idx], if (total > 9) "9+" else total.toString())
+                        setContentDescription(badgeIds[idx], badgeDesc)
                         if (pendingAttention > 0) {
                             setInt(badgeIds[idx], "setBackgroundResource", R.drawable.widget_m3e_error_pill)
                             setTextColor(badgeIds[idx], ContextCompat.getColor(context, R.color.widget_on_error))
@@ -423,7 +472,19 @@ object HyloWidgetUpdater {
                         }
                     } else {
                         setViewVisibility(badgeIds[idx], View.GONE)
+                        setContentDescription(badgeIds[idx], null)
                     }
+
+                    val tileDescription = buildString {
+                        append("Open teammate ")
+                        append(label)
+                        if (running) append(", running")
+                        if (badgeDesc.isNotEmpty()) {
+                            append(", ")
+                            append(badgeDesc)
+                        }
+                    }
+                    setContentDescription(tileId, tileDescription)
 
                     setOnClickPendingIntent(
                         tileId,
@@ -485,6 +546,9 @@ object HyloWidgetUpdater {
             setTextViewText(R.id.widget_brief_title, "Living Brief")
             setTextViewText(R.id.widget_brief_subtitle, subtitle)
             setTextViewText(R.id.widget_brief_btn_open, context.getString(R.string.widget_living_brief_chats))
+            setContentDescription(R.id.widget_brief_root, "Living Brief, no board pinned. Open Chats")
+            setContentDescription(R.id.widget_brief_header, "Living Brief, $subtitle")
+            setContentDescription(R.id.widget_brief_btn_open, "Open Chats")
             val chatsPendingIntent = HyloSystemIntents.activityPendingIntent(
                 context = context,
                 requestCode = REQ_LIVING_BRIEF_BODY,
@@ -496,7 +560,10 @@ object HyloWidgetUpdater {
             setViewVisibility(R.id.widget_brief_empty_title, View.VISIBLE)
             setViewVisibility(R.id.widget_brief_empty_body, View.VISIBLE)
             setViewVisibility(kpiRowId, View.GONE)
-            lineIds.forEach { setViewVisibility(it, View.GONE) }
+            lineIds.forEach {
+                setViewVisibility(it, View.GONE)
+                setContentDescription(it, null)
+            }
         } else {
             val age = relativeAge(brief.updatedAtEpochMs)
             val subtitle = buildString {
@@ -506,6 +573,9 @@ object HyloWidgetUpdater {
             setTextViewText(R.id.widget_brief_title, brief.title)
             setTextViewText(R.id.widget_brief_subtitle, subtitle)
             setTextViewText(R.id.widget_brief_btn_open, context.getString(R.string.widget_living_brief_open))
+            setContentDescription(R.id.widget_brief_root, "Open Living Brief: ${brief.title}")
+            setContentDescription(R.id.widget_brief_header, "Living Brief: ${brief.title}, $subtitle")
+            setContentDescription(R.id.widget_brief_btn_open, "Open Living Brief: ${brief.title}")
             val openBoardIntent = HyloSystemIntents.openBoardIntent(
                 context = context,
                 machineId = snapshot.machineId,
@@ -537,9 +607,11 @@ object HyloWidgetUpdater {
                     val kpi = brief.kpis.getOrNull(idx)
                     if (kpi == null) {
                         setViewVisibility(cardId, View.GONE)
+                        setContentDescription(cardId, null)
                     } else {
                         setViewVisibility(cardId, View.VISIBLE)
-                        setTextViewText(kpiValueIds[idx], kpi.formattedValue())
+                        val formattedVal = kpi.formattedValue()
+                        setTextViewText(kpiValueIds[idx], formattedVal)
                         setTextViewText(kpiLabelIds[idx], kpi.label)
                         val change = kpi.change?.takeIf { it.isNotBlank() }
                         if (change != null) {
@@ -548,6 +620,16 @@ object HyloWidgetUpdater {
                         } else {
                             setViewVisibility(kpiChangeIds[idx], View.GONE)
                         }
+                        val kpiDesc = buildString {
+                            append(kpi.label)
+                            append(": ")
+                            append(formattedVal)
+                            if (change != null) {
+                                append(", ")
+                                append(change)
+                            }
+                        }
+                        setContentDescription(cardId, kpiDesc)
                     }
                 }
             }
@@ -565,6 +647,7 @@ object HyloWidgetUpdater {
                 val line = if (idx < maxLinesForHeight) brief.lines.getOrNull(idx) else null
                 if (line == null) {
                     setViewVisibility(lineId, View.GONE)
+                    setContentDescription(lineId, null)
                 } else {
                     setViewVisibility(lineId, View.VISIBLE)
                     val prefix = when (line.checked) {
@@ -573,6 +656,14 @@ object HyloWidgetUpdater {
                         null -> "• "
                     }
                     setTextViewText(lineId, prefix + line.text)
+                    setContentDescription(
+                        lineId,
+                        when (line.checked) {
+                            true -> "Completed: ${line.text}"
+                            false -> "Not completed: ${line.text}"
+                            null -> line.text
+                        },
+                    )
                     setTextColor(lineId, if (line.checked == true) onSurfaceVariant else onSurface)
                 }
             }

@@ -21,6 +21,8 @@ import app.pixelmark.hylo.core.network.di.GatewayEngineScope
 import app.pixelmark.hylo.core.network.sendRpc
 import app.pixelmark.hylo.core.protocol.ApprovalChoice
 import app.pixelmark.hylo.core.protocol.ApprovalResult
+import app.pixelmark.hylo.core.protocol.CanonicalResumeParams
+import app.pixelmark.hylo.core.protocol.CanonicalSnapshot
 import app.pixelmark.hylo.core.protocol.CanonicalSubmitParams
 import app.pixelmark.hylo.core.protocol.ClarifyResult
 import app.pixelmark.hylo.core.protocol.GatewayMethods
@@ -67,27 +69,70 @@ class HyloNotificationActionReceiver : BroadcastReceiver() {
     private suspend fun ensureConnectedForColdStart(
         targetMachineId: String?,
         expectedRequestId: String? = null,
+        sessionId: String? = null,
+        profileName: String? = null,
     ) {
-        if (gatewaySessionEngine.connectionState.value is ConnectionStatus.Disconnected) {
+        val currentStatus = gatewaySessionEngine.connectionState.value
+        val needsTargetSwitch = !targetMachineId.isNullOrBlank() &&
+            gatewaySessionEngine.activeMachineId.value != targetMachineId
+        if (currentStatus is ConnectionStatus.Disconnected || needsTargetSwitch) {
             if (!targetMachineId.isNullOrBlank()) {
                 gatewaySessionEngine.connect(machineId = targetMachineId, force = false)
             } else {
                 gatewaySessionEngine.reconnect()
             }
             withTimeoutOrNull(coldStartConnectTimeoutMs) {
-                gatewaySessionEngine.connectionState.first {
-                    it is ConnectionStatus.Connected || it is ConnectionStatus.ReauthRequired
+                gatewaySessionEngine.connectionState.first { status ->
+                    (status is ConnectionStatus.Connected &&
+                        (targetMachineId.isNullOrBlank() || status.machineId == targetMachineId)) ||
+                        status is ConnectionStatus.ReauthRequired
+                }
+            }
+        } else if (currentStatus is ConnectionStatus.Connecting || currentStatus is ConnectionStatus.Reconnecting) {
+            withTimeoutOrNull(coldStartConnectTimeoutMs) {
+                gatewaySessionEngine.connectionState.first { status ->
+                    status is ConnectionStatus.Connected || status is ConnectionStatus.ReauthRequired
                 }
             }
         }
+
         if (
             expectedRequestId != null &&
             gatewaySessionEngine.connectionState.value is ConnectionStatus.Connected &&
-            gatewaySessionEngine.pendingServerRequests.value.none { it.id == expectedRequestId }
+            gatewaySessionEngine.pendingServerRequests.value.none {
+                it.id == expectedRequestId && (targetMachineId == null || it.machineId == targetMachineId)
+            }
         ) {
-            withTimeoutOrNull(1_500L) {
-                gatewaySessionEngine.pendingServerRequests.first { list ->
-                    list.any { it.id == expectedRequestId }
+            val resolvedMachineId = targetMachineId
+                ?: (gatewaySessionEngine.connectionState.value as? ConnectionStatus.Connected)?.machineId
+                ?: gatewaySessionEngine.activeMachineId.value
+            if (!resolvedMachineId.isNullOrBlank() && !sessionId.isNullOrBlank()) {
+                try {
+                    gatewaySessionEngine.sendRpc<CanonicalResumeParams, CanonicalSnapshot>(
+                        machineId = resolvedMachineId,
+                        method = GatewayMethods.SESSION_RESUME,
+                        params = CanonicalResumeParams(
+                            sessionId = sessionId,
+                            profile = profileName?.takeIf { it.isNotBlank() } ?: "default",
+                            omitMessages = true,
+                        ),
+                    )
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    // Best-effort hydration; fall back to waiting briefly on pendingServerRequests below.
+                }
+            }
+            if (gatewaySessionEngine.pendingServerRequests.value.none {
+                    it.id == expectedRequestId && (targetMachineId == null || it.machineId == targetMachineId)
+                }
+            ) {
+                withTimeoutOrNull(1_500L) {
+                    gatewaySessionEngine.pendingServerRequests.first { list ->
+                        list.any {
+                            it.id == expectedRequestId && (targetMachineId == null || it.machineId == targetMachineId)
+                        }
+                    }
                 }
             }
         }
@@ -109,10 +154,19 @@ class HyloNotificationActionReceiver : BroadcastReceiver() {
                 val approveOnce = intent.getBooleanExtra(HyloSystemIntents.EXTRA_APPROVED_ONCE, false)
 
                 val targetMachineId = intent.getStringExtra(HyloSystemIntents.EXTRA_MACHINE_ID)?.trim()?.takeIf { it.isNotBlank() }
-                ensureConnectedForColdStart(targetMachineId = targetMachineId, expectedRequestId = requestId)
+                val profileName = intent.getStringExtra(HyloSystemIntents.EXTRA_PROFILE_NAME)?.trim()?.takeIf { it.isNotBlank() }
+                val sessionId = intent.getStringExtra(HyloSystemIntents.EXTRA_SESSION_ID)?.trim()?.takeIf { it.isNotBlank() }
+                ensureConnectedForColdStart(
+                    targetMachineId = targetMachineId,
+                    expectedRequestId = requestId,
+                    sessionId = sessionId,
+                    profileName = profileName,
+                )
 
                 val pending = gatewaySessionEngine.pendingServerRequests.value
-                    .firstOrNull { it.id == requestId }
+                    .firstOrNull {
+                        it.id == requestId && (targetMachineId == null || it.machineId == targetMachineId)
+                    }
                     ?.payload as? ServerRequestPayload.Approval
                     ?: return false
 
@@ -145,10 +199,19 @@ class HyloNotificationActionReceiver : BroadcastReceiver() {
                 if (requestId.isEmpty() || questionId.isEmpty() || replyText.isEmpty()) return false
 
                 val targetMachineId = intent.getStringExtra(HyloSystemIntents.EXTRA_MACHINE_ID)?.trim()?.takeIf { it.isNotBlank() }
-                ensureConnectedForColdStart(targetMachineId = targetMachineId, expectedRequestId = requestId)
+                val profileName = intent.getStringExtra(HyloSystemIntents.EXTRA_PROFILE_NAME)?.trim()?.takeIf { it.isNotBlank() }
+                val sessionId = intent.getStringExtra(HyloSystemIntents.EXTRA_SESSION_ID)?.trim()?.takeIf { it.isNotBlank() }
+                ensureConnectedForColdStart(
+                    targetMachineId = targetMachineId,
+                    expectedRequestId = requestId,
+                    sessionId = sessionId,
+                    profileName = profileName,
+                )
 
                 val pending = gatewaySessionEngine.pendingServerRequests.value
-                    .firstOrNull { it.id == requestId }
+                    .firstOrNull {
+                        it.id == requestId && (targetMachineId == null || it.machineId == targetMachineId)
+                    }
                     ?.payload as? ServerRequestPayload.Clarify
                     ?: return false
                 val question = pending.params.questions.singleOrNull() ?: return false

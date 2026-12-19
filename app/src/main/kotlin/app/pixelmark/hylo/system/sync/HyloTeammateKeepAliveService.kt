@@ -23,6 +23,7 @@ import app.pixelmark.hylo.core.network.ConnectionStatus
 import app.pixelmark.hylo.core.network.GatewaySessionEngine
 import app.pixelmark.hylo.core.network.di.GatewayEngineScope
 import app.pixelmark.hylo.system.intent.HyloSystemIntents
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 
 /**
@@ -205,6 +206,31 @@ class HyloTeammateKeepAliveService : Service() {
                 true
             } catch (_: Throwable) {
                 false
+            }
+        }
+
+        private val reconcileLock = Any()
+        private val reconcileGen = AtomicLong(0L)
+
+        internal fun reconcileGeneration(): Long = reconcileGen.get()
+
+        internal fun markStopRequestedAndStop(context: Context): Boolean {
+            synchronized(reconcileLock) {
+                reconcileGen.incrementAndGet()
+                return stop(context)
+            }
+        }
+
+        internal fun reconcileIfUnchanged(
+            context: Context,
+            enabled: Boolean,
+            expectedGeneration: Long,
+        ): Boolean {
+            if (!BuildConfig.ENABLE_KEEP_ALIVE_FGS) return false
+            synchronized(reconcileLock) {
+                if (reconcileGen.get() != expectedGeneration) return false
+                reconcile(context, enabled)
+                return true
             }
         }
 

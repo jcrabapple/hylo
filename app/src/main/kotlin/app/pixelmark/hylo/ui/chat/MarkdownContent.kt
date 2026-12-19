@@ -80,6 +80,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.commonmark.ext.gfm.strikethrough.Strikethrough
 import org.commonmark.ext.gfm.strikethrough.StrikethroughExtension
 import org.commonmark.ext.gfm.tables.TableBlock
@@ -123,6 +125,12 @@ import org.commonmark.node.Text as CmText
 
 val LocalChatReadingTypography: ProvidableCompositionLocal<ChatReadingTypography> =
     compositionLocalOf { ChatReadingTypography.DEFAULT }
+
+val LocalLinkPreviewsEnabled: ProvidableCompositionLocal<Boolean> =
+    compositionLocalOf { true }
+
+val LocalPairedGatewayOrigin: ProvidableCompositionLocal<String?> =
+    compositionLocalOf { null }
 
 @Immutable
 internal data class ResolvedReadingMetrics(
@@ -196,6 +204,7 @@ fun MarkdownContent(
     modifier: Modifier = Modifier,
     keyPrefix: String = "md",
     readingTypography: ChatReadingTypography = LocalChatReadingTypography.current,
+    linkPreviewsEnabled: Boolean = LocalLinkPreviewsEnabled.current,
     onOpenUrl: ((String) -> Unit)? = null,
 ) {
     if (markdown.isBlank()) return
@@ -249,6 +258,7 @@ fun MarkdownContent(
                     metrics = metrics,
                     bodyFontFamily = bodyFontFamily,
                     wrapCodeByDefault = readingTypography.wrapCodeLines,
+                    linkPreviewsEnabled = linkPreviewsEnabled,
                     onOpenUrl = resolvedUrlOpener,
                 )
             }
@@ -738,6 +748,7 @@ private fun MarkdownBlockView(
     metrics: ResolvedReadingMetrics,
     bodyFontFamily: FontFamily?,
     wrapCodeByDefault: Boolean,
+    linkPreviewsEnabled: Boolean,
     onOpenUrl: (String) -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -852,6 +863,7 @@ private fun MarkdownBlockView(
                             metrics = metrics,
                             bodyFontFamily = bodyFontFamily,
                             wrapCodeByDefault = wrapCodeByDefault,
+                            linkPreviewsEnabled = linkPreviewsEnabled,
                             onOpenUrl = onOpenUrl,
                         )
                     }
@@ -893,6 +905,7 @@ private fun MarkdownBlockView(
                                     metrics = metrics,
                                     bodyFontFamily = bodyFontFamily,
                                     wrapCodeByDefault = wrapCodeByDefault,
+                                    linkPreviewsEnabled = linkPreviewsEnabled,
                                     onOpenUrl = onOpenUrl,
                                 )
                             }
@@ -916,6 +929,7 @@ private fun MarkdownBlockView(
             MarkdownRemoteMediaBlock(
                 block = block,
                 blockKey = blockKey,
+                linkPreviewsEnabled = linkPreviewsEnabled,
             )
         }
 
@@ -925,19 +939,67 @@ private fun MarkdownBlockView(
     }
 }
 
+private fun HttpUrl.matchesOrigin(other: HttpUrl?): Boolean =
+    other != null &&
+        scheme.equals(other.scheme, ignoreCase = true) &&
+        host.equals(other.host, ignoreCase = true) &&
+        port == other.port
+
+internal fun isCrossOriginMarkdownMediaSource(
+    source: String,
+    pairedOriginUrl: String? = null,
+): Boolean {
+    val trimmed = source.trim()
+    if (trimmed.isEmpty() || trimmed.startsWith("data:", ignoreCase = true)) return false
+    val pairedHttpUrl = pairedOriginUrl?.trim()?.toHttpUrlOrNull()
+    if (trimmed.startsWith("/api/media/proxy", ignoreCase = true)) {
+        val targetUrl = runCatching { trimmed.toUri().getQueryParameter("url")?.trim() }.getOrNull()
+        val targetHttpUrl = targetUrl?.toHttpUrlOrNull() ?: return true
+        return !targetHttpUrl.matchesOrigin(pairedHttpUrl)
+    }
+    if (trimmed.startsWith("https://", ignoreCase = true) ||
+        trimmed.startsWith("http://", ignoreCase = true)
+    ) {
+        val sourceHttpUrl = trimmed.toHttpUrlOrNull() ?: return true
+        return !sourceHttpUrl.matchesOrigin(pairedHttpUrl)
+    }
+    return false
+}
+
+private fun externalImageSourceLabel(source: String): String {
+    val trimmed = source.trim()
+    val candidate = if (trimmed.startsWith("/api/media/proxy", ignoreCase = true)) {
+        runCatching { trimmed.toUri().getQueryParameter("url")?.trim() }.getOrNull().orEmpty()
+    } else {
+        trimmed
+    }
+    return candidate.toHttpUrlOrNull()?.host
+        ?: trimmed.substringAfterLast('/').take(40).ifBlank { "External image" }
+}
+
 @Composable
 private fun MarkdownRemoteMediaBlock(
     block: MdBlockNode.ImageBlock,
     blockKey: String,
+    linkPreviewsEnabled: Boolean,
 ) {
     val mediaLoader = LocalGatewayMediaLoader.current
+    val pairedOriginUrl = LocalPairedGatewayOrigin.current
     val colorScheme = MaterialTheme.colorScheme
+    val isCrossOrigin = remember(block.source, pairedOriginUrl) {
+        isCrossOriginMarkdownMediaSource(block.source, pairedOriginUrl)
+    }
+    var userRequestedLoad by remember(block.source) { mutableStateOf(false) }
+    val shouldLoad = !isCrossOrigin || linkPreviewsEnabled || userRequestedLoad
+
     var loadedMedia by remember(block.source, mediaLoader) { mutableStateOf<DecodedGatewayMedia?>(null) }
-    var isLoading by remember(block.source, mediaLoader) { mutableStateOf(mediaLoader != null) }
+    var isLoading by remember(block.source, mediaLoader, shouldLoad) {
+        mutableStateOf(mediaLoader != null && shouldLoad)
+    }
     var showLightbox by remember { mutableStateOf(false) }
 
-    LaunchedEffect(block.source, mediaLoader) {
-        if (mediaLoader == null) {
+    LaunchedEffect(block.source, mediaLoader, shouldLoad) {
+        if (mediaLoader == null || !shouldLoad) {
             isLoading = false
             return@LaunchedEffect
         }
@@ -998,6 +1060,45 @@ private fun MarkdownRemoteMediaBlock(
                     style = MaterialTheme.typography.labelMedium,
                     color = colorScheme.onSurfaceVariant,
                 )
+            }
+        }
+    } else if (!shouldLoad && mediaLoader != null) {
+        val hostLabel = block.alt.ifBlank { externalImageSourceLabel(block.source) }
+        Surface(
+            shape = HyloShapeTokens.Medium,
+            color = colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, colorScheme.outlineVariant),
+            modifier = Modifier
+                .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                .clip(HyloShapeTokens.Medium)
+                .clickable(role = Role.Button) { userRequestedLoad = true }
+                .testTag("${ChatTestTags.CHAT_MEDIA_TAP_TO_LOAD_PREFIX}$blockKey"),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Image,
+                    contentDescription = null,
+                    tint = colorScheme.primary,
+                    modifier = Modifier.size(18.dp),
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        text = "Tap to load external image",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colorScheme.onSurface,
+                    )
+                    Text(
+                        text = hostLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     } else {

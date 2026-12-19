@@ -148,6 +148,8 @@ import app.pixelmark.hylo.ui.chat.ChatsHubUiState
 import app.pixelmark.hylo.ui.chat.ChatsHubViewModel
 import app.pixelmark.hylo.ui.chat.LocalChatReadingTypography
 import app.pixelmark.hylo.ui.chat.LocalHyloUrlOpener
+import app.pixelmark.hylo.ui.chat.LocalLinkPreviewsEnabled
+import app.pixelmark.hylo.ui.chat.LocalPairedGatewayOrigin
 import app.pixelmark.hylo.ui.chat.PinnedBoardHostDeps
 import app.pixelmark.hylo.ui.chat.PinnedBoardsChatBindings
 import app.pixelmark.hylo.ui.chat.TwoPaneEmptyChatStage
@@ -304,6 +306,8 @@ fun StudioDeckShell(
         LocalHyloSpotlightMenuState provides spotlightMenuState,
         LocalHyloUrlOpener provides effectiveLaunchUrl,
         LocalChatReadingTypography provides uiState.preferences.readingTypography,
+        LocalLinkPreviewsEnabled provides uiState.preferences.linkPreviewsEnabled,
+        LocalPairedGatewayOrigin provides uiState.primaryMachine?.baseUrl,
     ) {
     if (useWideRail) {
         val railState = rememberWideNavigationRailState()

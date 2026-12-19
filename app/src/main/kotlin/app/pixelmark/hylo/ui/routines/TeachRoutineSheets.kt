@@ -43,11 +43,11 @@ import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -60,7 +60,7 @@ import app.pixelmark.hylo.core.designsystem.motion.rememberHyloHaptics
 import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
 import app.pixelmark.hylo.core.designsystem.type.HyloMonoFontFamily
 import app.pixelmark.hylo.core.protocol.BrowserSessionDescriptor
-import app.pixelmark.hylo.ui.common.EnforceWindowFlagSecure
+import app.pixelmark.hylo.ui.common.EnforceCurrentWindowsFlagSecure
 
 @Composable
 internal fun TeachRoutineLauncherSheet(
@@ -334,12 +334,11 @@ internal fun DraftSkillReviewSheet(
     ) -> Unit,
 ) {
     val haptics = rememberHyloHaptics()
-    val hostView = LocalView.current
-    EnforceWindowFlagSecure((hostView.context as? android.app.Activity)?.window)
+    EnforceCurrentWindowsFlagSecure()
 
     var skillName by rememberSaveable(draft.recordingId) { mutableStateOf(draft.skillName) }
     var skillCategory by rememberSaveable(draft.recordingId) { mutableStateOf(draft.skillCategory) }
-    var skillMarkdown by rememberSaveable(draft.recordingId) { mutableStateOf(draft.skillMarkdown) }
+    var skillMarkdown by remember(draft.recordingId) { mutableStateOf(draft.skillMarkdown) }
     var stepsExpanded by rememberSaveable(draft.recordingId) { mutableStateOf(draft.steps.isNotEmpty()) }
     var scheduleExpanded by rememberSaveable(draft.recordingId) { mutableStateOf(false) }
     var routineName by rememberSaveable(draft.recordingId) { mutableStateOf(draft.suggestedRoutineName) }
@@ -351,11 +350,13 @@ internal fun DraftSkillReviewSheet(
 
     HyloBottomSheet(
         onDismissRequest = onDismiss,
+        secure = true,
         sheetState = rememberBottomSheetState(
             initialValue = SheetValue.Expanded,
             enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
         ),
     ) {
+        EnforceCurrentWindowsFlagSecure()
         Column(
             modifier = Modifier
                 .fillMaxWidth()

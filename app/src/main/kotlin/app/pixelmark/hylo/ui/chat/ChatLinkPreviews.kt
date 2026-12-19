@@ -55,6 +55,10 @@ import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
+import okhttp3.ResponseBody.Companion.asResponseBody
+import okio.Buffer
+import okio.ForwardingSource
+import okio.buffer
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
 import app.pixelmark.hylo.core.genui.safety.GenUiSafetyFilter
@@ -154,40 +158,63 @@ internal fun isPublicPreviewAddress(
     }
     val bytes = addr.address
     if (bytes.size == 4) {
-        return isPublicIpv4(bytes[0].toInt() and 0xFF, bytes[1].toInt() and 0xFF)
+        return isPublicIpv4(
+            b0 = bytes[0].toInt() and 0xFF,
+            b1 = bytes[1].toInt() and 0xFF,
+            b2 = bytes[2].toInt() and 0xFF,
+            b3 = bytes[3].toInt() and 0xFF,
+        )
     } else if (bytes.size == 16) {
-        // IPv4-mapped IPv6 ::ffff:0:0/96 or IPv4-compatible IPv6 ::w.x.y.z
+        // IPv4-mapped IPv6 ::ffff:0:0/96
         val isIpv4Mapped = (0..9).all { bytes[it] == 0.toByte() } &&
             bytes[10] == 0xFF.toByte() &&
             bytes[11] == 0xFF.toByte()
-        val isIpv4Compatible = (0..11).all { bytes[it] == 0.toByte() }
-        if (isIpv4Mapped || isIpv4Compatible) {
+        if (isIpv4Mapped) {
             val b0 = bytes[12].toInt() and 0xFF
             val b1 = bytes[13].toInt() and 0xFF
+            val b2 = bytes[14].toInt() and 0xFF
+            val b3 = bytes[15].toInt() and 0xFF
             if (allowLoopbackForTests && b0 == 127) {
                 return true
             }
-            return isPublicIpv4(b0, b1)
+            return isPublicIpv4(b0, b1, b2, b3)
         }
         val b0 = bytes[0].toInt() and 0xFF
         val b1 = bytes[1].toInt() and 0xFF
-        // Unique Local IPv6 fc00::/7
-        if ((b0 and 0xFE) == 0xFC) return false
-        // Link-local IPv6 fe80::/10
-        if (b0 == 0xFE && (b1 and 0xC0) == 0x80) return false
+        val b2 = bytes[2].toInt() and 0xFF
+        val b3 = bytes[3].toInt() and 0xFF
+        val b4 = bytes[4].toInt() and 0xFF
+        val b5 = bytes[5].toInt() and 0xFF
+        // Global Unicast (2000::/3) allowlist — blocks NAT64 (64:ff9b::/96, 64:ff9b:1::/48),
+        // SIIT (::ffff:0:0:0/96), ULA (fc00::/7), link-local (fe80::/10), discard (100::/64), etc.
+        if ((b0 and 0xE0) != 0x20) return false
+        // Reject Teredo (2001:0000::/32)
+        if (b0 == 0x20 && b1 == 0x01 && b2 == 0x00 && b3 == 0x00) return false
+        // Reject IPv6 Benchmarking (2001:0002::/48)
+        if (b0 == 0x20 && b1 == 0x01 && b2 == 0x00 && b3 == 0x02 && b4 == 0x00 && b5 == 0x00) return false
+        // Reject Documentation (2001:db8::/32)
+        if (b0 == 0x20 && b1 == 0x01 && b2 == 0x0D && b3 == 0xB8) return false
+        // Reject 6to4 (2002::/16)
+        if (b0 == 0x20 && b1 == 0x02) return false
+        return true
     }
-    return true
+    return false
 }
 
-private fun isPublicIpv4(b0: Int, b1: Int): Boolean {
-    if (b0 == 0) return false
-    if (b0 == 10) return false
-    if (b0 == 100 && b1 in 64..127) return false
-    if (b0 == 127) return false
-    if (b0 == 169 && b1 == 254) return false
-    if (b0 == 172 && b1 in 16..31) return false
-    if (b0 == 192 && b1 == 168) return false
-    if (b0 >= 224) return false
+private fun isPublicIpv4(b0: Int, b1: Int, b2: Int, @Suppress("UNUSED_PARAMETER") b3: Int): Boolean {
+    if (b0 == 0) return false // 0.0.0.0/8
+    if (b0 == 10) return false // 10.0.0.0/8
+    if (b0 == 100 && b1 in 64..127) return false // 100.64.0.0/10
+    if (b0 == 127) return false // 127.0.0.0/8
+    if (b0 == 169 && b1 == 254) return false // 169.254.0.0/16
+    if (b0 == 172 && b1 in 16..31) return false // 172.16.0.0/12
+    if (b0 == 192 && b1 == 0 && b2 == 0) return false // 192.0.0.0/24
+    if (b0 == 192 && b1 == 0 && b2 == 2) return false // 192.0.2.0/24 (TEST-NET-1)
+    if (b0 == 192 && b1 == 168) return false // 192.168.0.0/16
+    if (b0 == 198 && b1 in 18..19) return false // 198.18.0.0/15 (Benchmarking / TUN proxies)
+    if (b0 == 198 && b1 == 51 && b2 == 100) return false // 198.51.100.0/24 (TEST-NET-2)
+    if (b0 == 203 && b1 == 0 && b2 == 113) return false // 203.0.113.0/24 (TEST-NET-3)
+    if (b0 >= 224) return false // Multicast / Reserved
     return true
 }
 
@@ -247,6 +274,38 @@ internal class PublicOnlyPreviewNetworkInterceptor(
             throw IOException("Link preview peer address is not public")
         }
         return chain.proceed(request)
+    }
+}
+
+internal const val MAX_PREVIEW_RESPONSE_BYTES: Long = 15L * 1024L * 1024L
+
+internal class BoundedResponseBodyInterceptor(
+    private val maxBytes: Long = MAX_PREVIEW_RESPONSE_BYTES,
+) : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val response = chain.proceed(chain.request())
+        val body = response.body ?: return response
+        val contentLength = body.contentLength()
+        if (contentLength > maxBytes) {
+            body.close()
+            throw IOException("Preview response exceeded $maxBytes byte limit ($contentLength bytes)")
+        }
+        val cappedSource = object : ForwardingSource(body.source()) {
+            private var totalRead = 0L
+
+            override fun read(sink: Buffer, byteCount: Long): Long {
+                val bytesRead = super.read(sink, byteCount)
+                if (bytesRead > 0L) {
+                    totalRead += bytesRead
+                    if (totalRead > maxBytes) {
+                        throw IOException("Preview response stream exceeded $maxBytes byte limit")
+                    }
+                }
+                return bytesRead
+            }
+        }.buffer()
+        val cappedBody = cappedSource.asResponseBody(body.contentType(), contentLength)
+        return response.newBuilder().body(cappedBody).build()
     }
 }
 
@@ -363,12 +422,13 @@ class ChatLinkPreviewRepository internal constructor(
 
     // Derived directly from Hylo's hardened shared OkHttpClient (`D11`) — never instantiated bare.
     internal val previewClient: OkHttpClient = okHttpClient.newBuilder()
-        .callTimeout(5, TimeUnit.SECONDS)
+        .callTimeout(15, TimeUnit.SECONDS)
         .connectTimeout(4, TimeUnit.SECONDS)
         .readTimeout(4, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(false)
         .dns(PublicOnlyDns(baseDns = baseDns, allowLoopbackForTests = allowLoopbackForTests))
+        .addInterceptor(BoundedResponseBodyInterceptor())
         .addNetworkInterceptor(PublicOnlyPreviewNetworkInterceptor(allowLoopbackForTests = allowLoopbackForTests))
         .build()
 

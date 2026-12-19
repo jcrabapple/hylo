@@ -392,6 +392,8 @@ class HyloLiveUpdateManager private constructor(
         }
     }
 
+    fun isAppInForeground(): Boolean = appInForeground.get()
+
     fun setAppInForeground(inForeground: Boolean) {
         val changed = appInForeground.getAndSet(inForeground) != inForeground
         if (!changed) return
@@ -1816,6 +1818,18 @@ class HyloLiveUpdateManager private constructor(
         postNotificationSafely(approvalNotificationId(request.id), notification)
     }
 
+    private fun buildPublicNotification(
+        channelId: String,
+        publicText: String,
+        category: String,
+    ): Notification = NotificationCompat.Builder(context, channelId)
+        .setSmallIcon(R.drawable.ic_hylo_notification)
+        .setContentTitle("Hylo")
+        .setContentText(publicText)
+        .setCategory(category)
+        .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+        .build()
+
     internal fun buildLiveUpdateNotification(
         snapshot: LiveTurnSnapshot,
         notificationId: Int = LIVE_UPDATE_NOTIFICATION_ID,
@@ -1837,8 +1851,14 @@ class HyloLiveUpdateManager private constructor(
             intent = tapIntent,
         )
 
+        val publicVersion = buildPublicNotification(
+            channelId = CHANNEL_LIVE_UPDATES,
+            publicText = "Agent turn active",
+            category = NotificationCompat.CATEGORY_PROGRESS,
+        )
+
         return if (Build.VERSION.SDK_INT >= 36) {
-            buildAndroid16LiveUpdateNotification(snapshot, contentIntent)
+            buildAndroid16LiveUpdateNotification(snapshot, contentIntent, publicVersion)
         } else {
             NotificationCompat.Builder(context, CHANNEL_LIVE_UPDATES)
                 .setSmallIcon(R.drawable.ic_hylo_notification)
@@ -1849,6 +1869,8 @@ class HyloLiveUpdateManager private constructor(
                 .setOnlyAlertOnce(true)
                 .setCategory(NotificationCompat.CATEGORY_PROGRESS)
                 .setProgress(100, snapshot.progress.coerceIn(0, 100), false)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setPublicVersion(publicVersion)
                 .setContentIntent(contentIntent)
                 .build()
         }
@@ -1858,6 +1880,7 @@ class HyloLiveUpdateManager private constructor(
     private fun buildAndroid16LiveUpdateNotification(
         snapshot: LiveTurnSnapshot,
         contentIntent: android.app.PendingIntent,
+        publicVersion: Notification,
     ): Notification {
         val progressStyle = Notification.ProgressStyle()
             .setStyledByProgress(true)
@@ -1881,6 +1904,8 @@ class HyloLiveUpdateManager private constructor(
             .addExtras(Bundle().apply { putBoolean(EXTRA_REQUEST_PROMOTED_ONGOING, true) })
             .setShortCriticalText(snapshot.shortChipText)
             .setCategory(Notification.CATEGORY_PROGRESS)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicVersion)
             .setStyle(progressStyle)
             .setContentIntent(contentIntent)
             .build()
@@ -1993,6 +2018,14 @@ class HyloLiveUpdateManager private constructor(
             .setGroup(groupKey)
             .setOnlyAlertOnce(true)
             .setAutoCancel(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(
+                buildPublicNotification(
+                    channelId = channelId,
+                    publicText = "Action required in Hylo",
+                    category = NotificationCompat.CATEGORY_MESSAGE,
+                ),
+            )
             .setContentIntent(contentIntent)
 
         when (val payload = request.payload) {
@@ -2007,6 +2040,9 @@ class HyloLiveUpdateManager private constructor(
                             requestId = request.id,
                             notificationId = notifId,
                             approveOnce = true,
+                            machineId = request.machineId,
+                            profileName = resolvedProfile,
+                            sessionId = request.sessionId,
                         ),
                         mutable = false,
                     )
@@ -2018,11 +2054,22 @@ class HyloLiveUpdateManager private constructor(
                             requestId = request.id,
                             notificationId = notifId,
                             approveOnce = false,
+                            machineId = request.machineId,
+                            profileName = resolvedProfile,
+                            sessionId = request.sessionId,
                         ),
                         mutable = false,
                     )
-                    builder.addAction(0, "Approve once", approveIntent)
-                    builder.addAction(0, "Deny", denyIntent)
+                    builder.addAction(
+                        NotificationCompat.Action.Builder(0, "Approve once", approveIntent)
+                            .setAuthenticationRequired(true)
+                            .build(),
+                    )
+                    builder.addAction(
+                        NotificationCompat.Action.Builder(0, "Deny", denyIntent)
+                            .setAuthenticationRequired(true)
+                            .build(),
+                    )
                 }
             }
 
@@ -2050,6 +2097,9 @@ class HyloLiveUpdateManager private constructor(
                             requestId = request.id,
                             questionId = singleQuestion.qid,
                             notificationId = notifId,
+                            machineId = request.machineId,
+                            profileName = resolvedProfile,
+                            sessionId = request.sessionId,
                         ),
                         mutable = true,
                     )
@@ -2057,6 +2107,7 @@ class HyloLiveUpdateManager private constructor(
                         NotificationCompat.Action.Builder(0, "Reply", replyPendingIntent)
                             .addRemoteInput(remoteInput)
                             .setAllowGeneratedReplies(false)
+                            .setAuthenticationRequired(true)
                             .build(),
                     )
                 }
@@ -2113,11 +2164,20 @@ class HyloLiveUpdateManager private constructor(
             .setGroup(GROUP_CHAT_REPLIES)
             .setOnlyAlertOnce(true)
             .setAutoCancel(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(
+                buildPublicNotification(
+                    channelId = CHANNEL_CHAT_REPLIES,
+                    publicText = "New reply in Hylo",
+                    category = NotificationCompat.CATEGORY_MESSAGE,
+                ),
+            )
             .setContentIntent(contentIntent)
             .addAction(
                 NotificationCompat.Action.Builder(0, "Reply", replyPendingIntent)
                     .addRemoteInput(remoteInput)
                     .setAllowGeneratedReplies(false)
+                    .setAuthenticationRequired(true)
                     .build(),
             )
             .build()
@@ -2146,6 +2206,14 @@ class HyloLiveUpdateManager private constructor(
             .setGroup(groupKey)
             .setOnlyAlertOnce(onlyAlertOnce)
             .setAutoCancel(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(
+                buildPublicNotification(
+                    channelId = channelId,
+                    publicText = "Hylo status update",
+                    category = NotificationCompat.CATEGORY_STATUS,
+                ),
+            )
             .setContentIntent(contentIntent)
             .build()
     }
