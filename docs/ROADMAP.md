@@ -3,7 +3,7 @@
 *Updated: 2026-12-14*
 *Status: Wave 1 Spec & Implementation Plan Approved*
 
-Hylo (`us.snakepit.hylo`) is a ground-up native Android chat and management application for **Hermes Agent**, built with **Jetpack Compose Material 3 Expressive (`1.5.0`)** and targeting the **canonical Hermes Gateway Webapp** contract exclusively.
+Hylo (`app.pixelmark.hylo`) is a ground-up native Android chat and management application for **Hermes Agent**, built with **Jetpack Compose Material 3 Expressive (`1.5.0`)** and targeting the **canonical Hermes Gateway Webapp** contract exclusively.
 
 ---
 
@@ -99,7 +99,7 @@ Each wave follows its own **Design Spec -> Implementation Plan -> TDD Build & Ve
 
 ### Wave 5: Android 16 System Integration
 - Android 16 Live Updates (`Notification.ProgressStyle` + promoted ongoing notifications for in-flight turns and subagents) and high-priority background approval/clarify/secret alerts.
-- Quick Settings tile (`TileService`) for instant Hylo chat launch, system Share Sheet target (`ACTION_SEND` / `ACTION_SEND_MULTIPLE` for text/URLs/images), and home-screen Material 3 Expressive widgets (Quick Launcher & Recent Chats).
+- Quick Settings tile (`TileService`) for instant Hylo chat launch, system Share Sheet target (`ACTION_SEND` / `ACTION_SEND_MULTIPLE` for text/URLs/images), and home-screen Material 3 Expressive widgets (Quick Launcher, Recent Chats, Teammates, and Living Brief).
 
 ### Wave 6: Spring-Morphing Voice Stage & Read-Aloud
 - Persistent Read-Aloud / Live Voice mini-pill expanding via spatial springs into the full Voice Stage (`/api/audio/voice-live/*`, `/api/audio/transcribe-stream`, `/api/audio/speak-stream`, `MediaSession`, barge-in).

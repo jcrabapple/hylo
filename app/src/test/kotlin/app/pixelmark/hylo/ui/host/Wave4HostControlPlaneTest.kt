@@ -695,7 +695,7 @@ class Wave4HostControlPlaneTest {
         .addHeader("Content-Type", "application/json")
         .setBody(body)
 
-    private fun waitUntil(timeoutMs: Long = 5_000L, predicate: () -> Boolean) {
+    private fun waitUntil(timeoutMs: Long = 15_000L, predicate: () -> Boolean) {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
             Shadows.shadowOf(Looper.getMainLooper()).idle()

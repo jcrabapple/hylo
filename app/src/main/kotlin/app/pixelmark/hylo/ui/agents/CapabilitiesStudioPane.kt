@@ -71,6 +71,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
@@ -101,29 +104,17 @@ fun CapabilitiesStudioPane(
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.fillMaxSize()) {
-        Row(
+        HyloConnectedButtonGroup(
+            items = CapabilitiesSubTab.entries,
+            selectedItem = uiState.selectedCapabilitiesSubTab,
+            onSelect = viewModel::selectCapabilitiesSubTab,
+            labelProvider = { subTab -> subTab.label },
+            itemTestTag = { "${AgentsStudioTestTags.CAP_SUBTAB_PREFIX}${it.name}" },
+            accessibilityRole = Role.Tab,
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            CapabilitiesSubTab.entries.forEach { subTab ->
-                FilterChip(
-                    selected = uiState.selectedCapabilitiesSubTab == subTab,
-                    onClick = { viewModel.selectCapabilitiesSubTab(subTab) },
-                    label = {
-                        Text(
-                            text = subTab.label,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    },
-                    modifier = Modifier.testTag("${AgentsStudioTestTags.CAP_SUBTAB_PREFIX}${subTab.name}"),
-                )
-            }
-        }
+        )
 
         when (uiState.selectedCapabilitiesSubTab) {
             CapabilitiesSubTab.SKILLS -> SkillsHubSubPane(
@@ -162,7 +153,10 @@ private fun SkillsHubSubPane(
     viewModel: AgentsStudioViewModel,
     modifier: Modifier = Modifier,
 ) {
-    var pendingUninstallSkill by remember { mutableStateOf<InstalledSkillItem?>(null) }
+    var pendingUninstallSkillName by rememberSaveable { mutableStateOf<String?>(null) }
+    val pendingUninstallSkill = pendingUninstallSkillName?.let { name ->
+        uiState.installedSkills.firstOrNull { it.name == name }
+    }
     var localStatusFilterName by rememberSaveable { mutableStateOf(SkillLocalFilter.ALL.name) }
     val localStatusFilter = SkillLocalFilter.entries.firstOrNull { it.name == localStatusFilterName }
         ?: SkillLocalFilter.ALL
@@ -355,18 +349,13 @@ private fun SkillsHubSubPane(
             }
             itemsIndexed(
                 items = uiState.skillHubSearchResults,
-                key = { _, item -> "hub_${item.identifier}_${item.name}" },
-            ) { idx, item ->
-                HyloGroupedRowContainer(
-                    index = idx,
-                    count = uiState.skillHubSearchResults.size,
-                    outerRadius = 20.dp,
-                    innerRadius = 6.dp,
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                ) {
+                key = { idx, item -> "hub_${item.identifier}_${item.name}#$idx" },
+            ) { _, item ->
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
-                        modifier = Modifier.padding(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
@@ -397,6 +386,11 @@ private fun SkillsHubSubPane(
                             Text(if (item.installed) "Installed" else "Install")
                         }
                     }
+                    HorizontalDivider(
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
                 }
             }
         }
@@ -472,7 +466,7 @@ private fun SkillsHubSubPane(
                     onToggleEnabled = { viewModel.toggleSkill(skill.name, it) },
                     onToggleLocked = { viewModel.lockSkill(skill.name, !skill.locked) },
                     onEditSkill = { viewModel.openSkillEditor(skill.name) },
-                    onUninstall = { pendingUninstallSkill = skill },
+                    onUninstall = { pendingUninstallSkillName = skill.name },
                     modifier = Modifier.padding(horizontal = 16.dp),
                 )
             }
@@ -482,7 +476,7 @@ private fun SkillsHubSubPane(
     val skillToRemove = pendingUninstallSkill
     if (skillToRemove != null) {
         AlertDialog(
-            onDismissRequest = { pendingUninstallSkill = null },
+            onDismissRequest = { pendingUninstallSkillName = null },
             title = { Text("Remove skill?", style = MaterialTheme.typography.titleLargeEmphasized) },
             text = {
                 Text(
@@ -493,7 +487,7 @@ private fun SkillsHubSubPane(
             confirmButton = {
                 Button(
                     onClick = {
-                        pendingUninstallSkill = null
+                        pendingUninstallSkillName = null
                         viewModel.uninstallSkill(skillToRemove.name)
                     },
                     colors = ButtonDefaults.buttonColors(
@@ -507,7 +501,7 @@ private fun SkillsHubSubPane(
             },
             dismissButton = {
                 TextButton(
-                    onClick = { pendingUninstallSkill = null },
+                    onClick = { pendingUninstallSkillName = null },
                     modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                 ) {
                     Text("Cancel")
@@ -684,7 +678,9 @@ private fun InstalledSkillRow(
                         haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
                         onToggleEnabled(next)
                     },
-                    modifier = Modifier.testTag("${AgentsStudioTestTags.SKILLS_TOGGLE_PREFIX}${skill.name}"),
+                    modifier = Modifier
+                        .semantics { contentDescription = "Enable or disable skill ${skill.name}" }
+                        .testTag("${AgentsStudioTestTags.SKILLS_TOGGLE_PREFIX}${skill.name}"),
                 )
             }
             if (skill.description.isNotBlank()) {
@@ -936,7 +932,9 @@ private fun ToolsetRow(
                     haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
                     onToggle(next)
                 },
-                modifier = Modifier.testTag("${AgentsStudioTestTags.TOOLSET_TOGGLE_PREFIX}${toolset.name}"),
+                modifier = Modifier
+                    .semantics { contentDescription = "Enable or disable toolset ${toolset.name}" }
+                    .testTag("${AgentsStudioTestTags.TOOLSET_TOGGLE_PREFIX}${toolset.name}"),
             )
         }
     }
@@ -1051,7 +1049,9 @@ private fun PluginRow(
                     haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
                     onToggle(next)
                 },
-                modifier = Modifier.testTag("${AgentsStudioTestTags.PLUGIN_TOGGLE_PREFIX}${plugin.name}"),
+                modifier = Modifier
+                    .semantics { contentDescription = "Enable or disable plugin ${plugin.name}" }
+                    .testTag("${AgentsStudioTestTags.PLUGIN_TOGGLE_PREFIX}${plugin.name}"),
             )
         }
     }
@@ -1066,8 +1066,8 @@ private fun McpSubPane(
     onLaunchExternalUrl: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var showAddServerDialog by remember { mutableStateOf(false) }
-    var pendingDeleteServerName by remember { mutableStateOf<String?>(null) }
+    var showAddServerDialog by rememberSaveable { mutableStateOf(false) }
+    var pendingDeleteServerName by rememberSaveable { mutableStateOf<String?>(null) }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -1269,6 +1269,9 @@ private fun McpServerRow(
                     onCheckedChange = { next ->
                         haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
                         onToggleEnabled(next)
+                    },
+                    modifier = Modifier.semantics {
+                        contentDescription = "Enable or disable MCP server ${entry.name}"
                     },
                 )
             }

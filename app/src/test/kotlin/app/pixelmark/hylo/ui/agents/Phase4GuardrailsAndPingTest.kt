@@ -484,10 +484,19 @@ class Phase4GuardrailsAndPingTest {
             recordedRestRequests.any { it.first == "PUT /api/profiles/default/approval-rules/rule-allow-notes" },
         )
 
-        // Delete rule -> DELETE.
+        // Delete Deny rule -> confirmation dialog first (MED-16), then DELETE.
         composeTestRule.onNodeWithTag("${AgentsStudioTestTags.GUARDRAILS_RULE_DELETE_PREFIX}rule-deny-push")
             .assertHeightIsAtLeast(48.dp)
             .performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Delete Deny guardrail?").assertIsDisplayed()
+        assertTrue(
+            vm.uiState.value.guardrailsEditor?.rules?.any { it.id == "rule-deny-push" } == true,
+        )
+        assertFalse(
+            recordedRestRequests.any { it.first == "DELETE /api/profiles/default/approval-rules/rule-deny-push" },
+        )
+        composeTestRule.onNodeWithText("Delete rule").performClick()
         awaitCondition("rule deleted") {
             vm.uiState.value.guardrailsEditor?.rules?.none { it.id == "rule-deny-push" } == true
         }

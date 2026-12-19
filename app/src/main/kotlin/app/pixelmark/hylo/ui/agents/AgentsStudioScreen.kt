@@ -305,12 +305,24 @@ private fun AgentsProfilesPane(
     heroLivingBoard: HeroLivingBoardConfig? = null,
     modifier: Modifier = Modifier,
 ) {
-    var showCreateDialog by remember { mutableStateOf(false) }
-    var showImportDialog by remember { mutableStateOf(false) }
-    var identityEditTarget by remember { mutableStateOf<AgentProfileEntity?>(null) }
-    var renameTarget by remember { mutableStateOf<AgentProfileEntity?>(null) }
-    var deleteTarget by remember { mutableStateOf<AgentProfileEntity?>(null) }
-    var detailEditTarget by remember { mutableStateOf<AgentProfileEntity?>(null) }
+    var showCreateDialog by rememberSaveable { mutableStateOf(false) }
+    var showImportDialog by rememberSaveable { mutableStateOf(false) }
+    var identityEditProfileName by rememberSaveable { mutableStateOf<String?>(null) }
+    var renameProfileName by rememberSaveable { mutableStateOf<String?>(null) }
+    var deleteProfileName by rememberSaveable { mutableStateOf<String?>(null) }
+    var detailEditProfileName by rememberSaveable { mutableStateOf<String?>(null) }
+    val identityEditTarget = identityEditProfileName?.let { name ->
+        uiState.profiles.firstOrNull { it.profileName == name }
+    }
+    val renameTarget = renameProfileName?.let { name ->
+        uiState.profiles.firstOrNull { it.profileName == name }
+    }
+    val deleteTarget = deleteProfileName?.let { name ->
+        uiState.profiles.firstOrNull { it.profileName == name }
+    }
+    val detailEditTarget = detailEditProfileName?.let { name ->
+        uiState.profiles.firstOrNull { it.profileName == name }
+    }
 
     val activeProfile = uiState.activeProfile
 
@@ -332,13 +344,13 @@ private fun AgentsProfilesPane(
                     isBusy = uiState.isMutatingProfile,
                     onOpenSoul = { onOpenSoulEditor(activeProfile) },
                     onOpenGuardrails = { onOpenGuardrails(activeProfile) },
-                    onCustomizeIdentity = { identityEditTarget = activeProfile },
+                    onCustomizeIdentity = { identityEditProfileName = activeProfile.profileName },
                     onOpenBotChat = { onOpenBotChat(activeProfile) },
                     onExport = { onExportAgent(activeProfile.profileName) },
-                    onEditDetails = { detailEditTarget = activeProfile },
-                    onRename = { renameTarget = activeProfile },
+                    onEditDetails = { detailEditProfileName = activeProfile.profileName },
+                    onRename = { renameProfileName = activeProfile.profileName },
                     onDelete = if (activeProfile.profileName != MachineEntity.DEFAULT_PROFILE_NAME) {
-                        { deleteTarget = activeProfile }
+                        { deleteProfileName = activeProfile.profileName }
                     } else {
                         null
                     },
@@ -514,7 +526,7 @@ private fun AgentsProfilesPane(
                             ) {
                                 Text("Bot Chat", style = MaterialTheme.typography.labelMediumEmphasized)
                             }
-                            var profileActionsExpanded by remember { mutableStateOf(false) }
+                            var profileActionsExpanded by rememberSaveable(profile.profileName) { mutableStateOf(false) }
                             Box {
                                 IconButton(
                                     onClick = { profileActionsExpanded = true },
@@ -544,7 +556,7 @@ private fun AgentsProfilesPane(
                                         text = "Style",
                                         onClick = {
                                             profileActionsExpanded = false
-                                            identityEditTarget = profile
+                                            identityEditProfileName = profile.profileName
                                         },
                                     )
                                     HyloSegmentedMenuItem(
@@ -554,7 +566,7 @@ private fun AgentsProfilesPane(
                                         ),
                                         onClick = {
                                             profileActionsExpanded = false
-                                            renameTarget = profile
+                                            renameProfileName = profile.profileName
                                         },
                                     )
                                     if (profile.profileName != MachineEntity.DEFAULT_PROFILE_NAME) {
@@ -564,7 +576,7 @@ private fun AgentsProfilesPane(
                                             modifier = Modifier.testTag("delete_${profile.profileName}"),
                                             onClick = {
                                                 profileActionsExpanded = false
-                                                deleteTarget = profile
+                                                deleteProfileName = profile.profileName
                                             },
                                         )
                                     }
@@ -651,10 +663,10 @@ private fun AgentsProfilesPane(
         AgentIdentityPickerSheet(
             profile = idTarget,
             onSave = { seedArgb, shapeId ->
-                identityEditTarget = null
+                identityEditProfileName = null
                 onUpdateIdentity(idTarget.profileName, seedArgb, shapeId)
             },
-            onDismiss = { identityEditTarget = null },
+            onDismiss = { identityEditProfileName = null },
         )
     }
 
@@ -663,17 +675,17 @@ private fun AgentsProfilesPane(
         RenameAgentDialog(
             profile = rnTarget,
             onConfirm = { newName ->
-                renameTarget = null
+                renameProfileName = null
                 onRenameAgent(rnTarget.profileName, newName)
             },
-            onDismiss = { renameTarget = null },
+            onDismiss = { renameProfileName = null },
         )
     }
 
     val delTarget = deleteTarget
     if (delTarget != null) {
         AlertDialog(
-            onDismissRequest = { deleteTarget = null },
+            onDismissRequest = { deleteProfileName = null },
             title = { Text("Delete @${delTarget.profileName}?", style = MaterialTheme.typography.titleLargeEmphasized) },
             text = {
                 Text(
@@ -684,7 +696,7 @@ private fun AgentsProfilesPane(
             confirmButton = {
                 Button(
                     onClick = {
-                        deleteTarget = null
+                        deleteProfileName = null
                         onDeleteAgent(delTarget.profileName)
                     },
                     colors = ButtonDefaults.buttonColors(
@@ -697,7 +709,7 @@ private fun AgentsProfilesPane(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { deleteTarget = null }) {
+                TextButton(onClick = { deleteProfileName = null }) {
                     Text("Cancel")
                 }
             },
@@ -709,7 +721,7 @@ private fun AgentsProfilesPane(
         EditAgentDetailsDialog(
             profile = editDetails,
             onSave = { desc, provider, model ->
-                detailEditTarget = null
+                detailEditProfileName = null
                 if (desc != editDetails.description) {
                     onUpdateDescription(editDetails.profileName, desc)
                 }
@@ -719,7 +731,7 @@ private fun AgentsProfilesPane(
                     onUpdateModel(editDetails.profileName, provider, model)
                 }
             },
-            onDismiss = { detailEditTarget = null },
+            onDismiss = { detailEditProfileName = null },
         )
     }
 }
@@ -739,7 +751,7 @@ private fun ActiveAgentHeroCard(
     onDelete: (() -> Unit)? = null,
     livingBoard: HeroLivingBoardConfig? = null,
 ) {
-    var heroMenuExpanded by remember { mutableStateOf(false) }
+    var heroMenuExpanded by rememberSaveable(profile.profileName) { mutableStateOf(false) }
     val resolvedName = profile.displayLabel()
     val heroPadding = if (LocalConfiguration.current.screenWidthDp < 360) 16.dp else 20.dp
     Surface(
@@ -1039,10 +1051,10 @@ private fun AgentIdentityPickerSheet(
     onSave: (seedColorArgb: Int, shapeId: AgentShapeId) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var selectedShape by remember(profile.profileName) {
+    var selectedShape by rememberSaveable(profile.profileName) {
         mutableStateOf(AgentShapeId.fromIdOrDefault(profile.shapeId))
     }
-    var selectedSeed by remember(profile.profileName) {
+    var selectedSeed by rememberSaveable(profile.profileName) {
         mutableIntStateOf(profile.seedColorArgb)
     }
     val haptics = rememberHyloHaptics()
@@ -1216,10 +1228,10 @@ private fun CreateAgentDialog(
     onConfirm: (name: String, description: String, soul: String, cloneFrom: String?, provider: String?, model: String?) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var name by remember { mutableStateOf("") }
-    var description by remember { mutableStateOf("") }
-    var soul by remember { mutableStateOf("") }
-    var cloneFrom by remember { mutableStateOf<String?>(null) }
+    var name by rememberSaveable { mutableStateOf("") }
+    var description by rememberSaveable { mutableStateOf("") }
+    var soul by rememberSaveable { mutableStateOf("") }
+    var cloneFrom by rememberSaveable { mutableStateOf<String?>(null) }
     val haptics = rememberHyloHaptics()
 
     HyloBottomSheet(
@@ -1404,8 +1416,8 @@ private fun ImportAgentDialog(
     onConfirm: (archivePath: String, targetName: String?) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var archivePath by remember { mutableStateOf("") }
-    var targetName by remember { mutableStateOf("") }
+    var archivePath by rememberSaveable { mutableStateOf("") }
+    var targetName by rememberSaveable { mutableStateOf("") }
 
     AlertDialog(
         onDismissRequest = onDismiss,

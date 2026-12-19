@@ -74,6 +74,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -89,6 +90,7 @@ import app.pixelmark.hylo.ui.host.formatRoutineAlertBadgeLabel
 import app.pixelmark.hylo.ui.host.routineAlertBadgeStyle
 import app.pixelmark.hylo.core.designsystem.component.AgentShapeId
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
+import app.pixelmark.hylo.core.designsystem.component.HyloConnectedButtonGroup
 import app.pixelmark.hylo.core.designsystem.component.HyloGroupedRowContainer
 import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator
 import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedDropdownMenu
@@ -101,6 +103,8 @@ import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
 import app.pixelmark.hylo.core.designsystem.type.HyloMonoFontFamily
 import app.pixelmark.hylo.core.protocol.CronBlueprintEntry
 import app.pixelmark.hylo.core.protocol.CronJobItem
+import app.pixelmark.hylo.core.protocol.CronRunRow
+import app.pixelmark.hylo.core.protocol.EventTriggerDeliveryItem
 import app.pixelmark.hylo.core.protocol.EventTriggerItem
 import app.pixelmark.hylo.core.protocol.InboxItem
 import java.time.Instant
@@ -121,17 +125,42 @@ internal fun CronRoutinesPane(
     modifier: Modifier = Modifier,
 ) {
     var isCreateSheetOpen by rememberSaveable { mutableStateOf(false) }
-    var editingJob by remember { mutableStateOf<CronJobItem?>(null) }
-    var pendingDeleteJob by remember { mutableStateOf<CronJobItem?>(null) }
+    var editingJobKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingDeleteJobKey by rememberSaveable { mutableStateOf<String?>(null) }
     var isCreateTriggerOpen by rememberSaveable { mutableStateOf(false) }
-    var editingTrigger by remember { mutableStateOf<EventTriggerItem?>(null) }
-    var pendingDeleteTrigger by remember { mutableStateOf<EventTriggerItem?>(null) }
+    var editingTriggerKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingDeleteTriggerKey by rememberSaveable { mutableStateOf<String?>(null) }
     var showAlertsPolicySheet by rememberSaveable { mutableStateOf(false) }
     var showTeachLauncherSheet by rememberSaveable { mutableStateOf(false) }
-    var alertSheetTarget by remember { mutableStateOf<Triple<String, String, String>?>(null) } // (routineKey, title, profile)
+    var alertSheetRoutineKey by rememberSaveable { mutableStateOf<String?>(null) }
     var cronStatusFilterName by rememberSaveable { mutableStateOf(CronStatusFilter.ALL.name) }
     val cronStatusFilter = CronStatusFilter.entries.firstOrNull { it.name == cronStatusFilterName }
         ?: CronStatusFilter.ALL
+    val editingJob = editingJobKey?.let { key ->
+        uiState.cronJobs.firstOrNull { cronJobIdentity(it) == key }
+    }
+    val pendingDeleteJob = pendingDeleteJobKey?.let { key ->
+        uiState.cronJobs.firstOrNull { cronJobIdentity(it) == key }
+    }
+    val editingTrigger = editingTriggerKey?.let { key ->
+        uiState.eventTriggers.firstOrNull { eventTriggerIdentity(it) == key }
+    }
+    val pendingDeleteTrigger = pendingDeleteTriggerKey?.let { key ->
+        uiState.eventTriggers.firstOrNull { eventTriggerIdentity(it) == key }
+    }
+    val alertSheetTarget: Triple<String, String, String>? = alertSheetRoutineKey?.let { routineKey ->
+        val job = uiState.cronJobs.firstOrNull {
+            RoutineNotificationKey.cron(it.effectiveProfile, it.id) == routineKey
+        }
+        val trigger = uiState.eventTriggers.firstOrNull {
+            RoutineNotificationKey.trigger(it.effectiveProfile, it.id) == routineKey
+        }
+        Triple(
+            routineKey,
+            job?.displayTitle ?: trigger?.displayTitle ?: routineKey,
+            job?.effectiveProfile ?: trigger?.effectiveProfile ?: "",
+        )
+    }
 
     val triggersSupported = uiState.eventTriggersUnavailableReason == null
     val showEventsSection = (uiState.routineFilter == RoutineListFilter.ALL ||
@@ -306,69 +335,68 @@ internal fun CronRoutinesPane(
             val errorCount = uiState.cronJobs.count {
                 it.state.equals("error", ignoreCase = true) || !it.lastError.isNullOrBlank()
             }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                primaryFilters.forEach { filter ->
-                    val countSuffix = when (filter) {
-                        RoutineListFilter.ALL -> if (totalAllItems > 0) " ($totalAllItems)" else ""
-                        RoutineListFilter.SCHEDULED -> if (uiState.cronJobs.isNotEmpty()) " (${uiState.cronJobs.size})" else ""
-                        RoutineListFilter.EVENTS -> if (uiState.eventTriggers.isNotEmpty()) " (${uiState.eventTriggers.size})" else ""
-                    }
-                    FilterChip(
-                        selected = uiState.routineFilter == filter &&
-                            (filter != RoutineListFilter.ALL || cronStatusFilter == CronStatusFilter.ALL),
-                        onClick = {
-                            viewModel.setRoutineFilter(filter)
-                            if (filter == RoutineListFilter.ALL) {
-                                cronStatusFilterName = CronStatusFilter.ALL.name
-                            }
-                        },
-                        shape = HyloShapeTokens.Full,
-                        label = {
-                            Text(
-                                text = "${filter.label}$countSuffix",
-                                style = MaterialTheme.typography.labelMediumEmphasized,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                        },
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
-                            .testTag("${RoutinesTestTags.ROUTINE_FILTER_PREFIX}${filter.name}"),
-                    )
-                }
+                val selectedPrimaryFilter = primaryFilters.firstOrNull { it == uiState.routineFilter }
+                    ?: RoutineListFilter.ALL
+                HyloConnectedButtonGroup(
+                    items = primaryFilters,
+                    selectedItem = selectedPrimaryFilter,
+                    onSelect = { filter ->
+                        viewModel.setRoutineFilter(filter)
+                        if (filter == RoutineListFilter.ALL) {
+                            cronStatusFilterName = CronStatusFilter.ALL.name
+                        }
+                    },
+                    labelProvider = { filter ->
+                        val countSuffix = when (filter) {
+                            RoutineListFilter.ALL -> if (totalAllItems > 0) " ($totalAllItems)" else ""
+                            RoutineListFilter.SCHEDULED -> if (uiState.cronJobs.isNotEmpty()) " (${uiState.cronJobs.size})" else ""
+                            RoutineListFilter.EVENTS -> if (uiState.eventTriggers.isNotEmpty()) " (${uiState.eventTriggers.size})" else ""
+                        }
+                        "${filter.label}$countSuffix"
+                    },
+                    itemTestTag = { "${RoutinesTestTags.ROUTINE_FILTER_PREFIX}${it.name}" },
+                    accessibilityRole = Role.Tab,
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 if (showCronSection && uiState.cronJobs.size >= 2) {
-                    listOf(
-                        CronStatusFilter.ACTIVE to activeCount,
-                        CronStatusFilter.PAUSED to pausedCount,
-                        CronStatusFilter.ERRORS to errorCount,
-                    ).forEach { (statusOption, count) ->
-                        val isSelected = cronStatusFilter == statusOption
-                        val label = if (count > 0) "${statusOption.label} ($count)" else statusOption.label
-                        FilterChip(
-                            selected = isSelected,
-                            onClick = {
-                                cronStatusFilterName = if (isSelected) {
-                                    CronStatusFilter.ALL.name
-                                } else {
-                                    statusOption.name
-                                }
-                            },
-                            shape = HyloShapeTokens.Full,
-                            label = {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelMediumEmphasized,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
-                            },
-                            modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
-                        )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf(
+                            CronStatusFilter.ACTIVE to activeCount,
+                            CronStatusFilter.PAUSED to pausedCount,
+                            CronStatusFilter.ERRORS to errorCount,
+                        ).forEach { (statusOption, count) ->
+                            val isSelected = cronStatusFilter == statusOption
+                            val label = if (count > 0) "${statusOption.label} ($count)" else statusOption.label
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = {
+                                    cronStatusFilterName = if (isSelected) {
+                                        CronStatusFilter.ALL.name
+                                    } else {
+                                        statusOption.name
+                                    }
+                                },
+                                shape = HyloShapeTokens.Full,
+                                label = {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMediumEmphasized,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
+                                },
+                                modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+                            )
+                        }
                     }
                 }
             }
@@ -547,7 +575,7 @@ internal fun CronRoutinesPane(
                 }
                 itemsIndexed(
                     items = filteredTriggers,
-                    key = { _, trigger -> "trigger_${trigger.id.ifBlank { trigger.name }}" },
+                    key = { idx, trigger -> cronTriggerItemKey(trigger, idx) },
                 ) { idx, trigger ->
                     val triggerKey = RoutineNotificationKey.trigger(trigger.effectiveProfile, trigger.id)
                     EventTriggerCard(
@@ -560,14 +588,14 @@ internal fun CronRoutinesPane(
                         effectiveAlertBehavior = uiState.effectiveRoutineBehavior(triggerKey),
                         globalAlertMode = uiState.routineNotificationMode,
                         onConfigureAlerts = {
-                            alertSheetTarget = Triple(triggerKey, trigger.displayTitle, trigger.effectiveProfile)
+                            alertSheetRoutineKey = triggerKey
                         },
                         onTest = { viewModel.openTriggerTestDialog(trigger) },
                         onPauseOrResume = { viewModel.pauseOrResumeEventTrigger(trigger) },
                         onOpenDeliveries = { viewModel.openTriggerDeliveries(trigger) },
-                        onEdit = { editingTrigger = trigger },
+                        onEdit = { editingTriggerKey = eventTriggerIdentity(trigger) },
                         onRotateSecret = { viewModel.rotateTriggerSecret(trigger) },
-                        onDelete = { pendingDeleteTrigger = trigger },
+                        onDelete = { pendingDeleteTriggerKey = eventTriggerIdentity(trigger) },
                     )
                 }
             }
@@ -585,7 +613,7 @@ internal fun CronRoutinesPane(
                 }
                 itemsIndexed(
                     items = filteredJobs,
-                    key = { _, job -> "cron_${job.id.ifBlank { job.name }}" },
+                    key = { idx, job -> cronJobItemKey(job, idx) },
                 ) { idx, job ->
                     val cronKey = RoutineNotificationKey.cron(job.effectiveProfile, job.id)
                     CronJobCard(
@@ -597,14 +625,14 @@ internal fun CronRoutinesPane(
                         effectiveAlertBehavior = uiState.effectiveRoutineBehavior(cronKey),
                         globalAlertMode = uiState.routineNotificationMode,
                         onConfigureAlerts = {
-                            alertSheetTarget = Triple(cronKey, job.displayTitle, job.effectiveProfile)
+                            alertSheetRoutineKey = cronKey
                         },
                         onTrigger = { viewModel.triggerCronRoutine(job) },
                         onPauseOrResume = { viewModel.pauseOrResumeCronRoutine(job) },
                         onOpenRuns = { viewModel.openCronJobRuns(job) },
-                        onEdit = { editingJob = job },
+                        onEdit = { editingJobKey = cronJobIdentity(job) },
                         onCancel = { viewModel.cancelCronRoutine(job) },
-                        onDelete = { pendingDeleteJob = job },
+                        onDelete = { pendingDeleteJobKey = cronJobIdentity(job) },
                     )
                 }
             }
@@ -615,7 +643,7 @@ internal fun CronRoutinesPane(
     if (deleteTargetJob != null) {
         val haptics = rememberHyloHaptics()
         AlertDialog(
-            onDismissRequest = { pendingDeleteJob = null },
+            onDismissRequest = { pendingDeleteJobKey = null },
             title = { Text("Delete routine?", style = MaterialTheme.typography.titleLargeEmphasized) },
             text = {
                 Text(
@@ -627,7 +655,7 @@ internal fun CronRoutinesPane(
                 Button(
                     onClick = {
                         haptics(HyloHapticEvent.REJECT)
-                        pendingDeleteJob = null
+                        pendingDeleteJobKey = null
                         viewModel.deleteCronRoutine(deleteTargetJob)
                     },
                     colors = ButtonDefaults.buttonColors(
@@ -641,7 +669,7 @@ internal fun CronRoutinesPane(
             },
             dismissButton = {
                 TextButton(
-                    onClick = { pendingDeleteJob = null },
+                    onClick = { pendingDeleteJobKey = null },
                     modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                 ) {
                     Text("Cancel")
@@ -675,7 +703,7 @@ internal fun CronRoutinesPane(
             existingJob = job,
             deliveryTargets = uiState.deliveryTargets.map { it.id }.ifEmpty { listOf("local", "inbox") },
             isBusy = uiState.isBusy,
-            onDismiss = { editingJob = null },
+            onDismiss = { editingJobKey = null },
             onSave = { name, schedule, prompt, deliver, _, _ ->
                 viewModel.updateCronRoutine(
                     job = job,
@@ -683,7 +711,7 @@ internal fun CronRoutinesPane(
                     schedule = schedule,
                     prompt = prompt,
                     deliver = deliver,
-                    onComplete = { editingJob = null },
+                    onComplete = { editingJobKey = null },
                 )
             },
         )
@@ -713,7 +741,7 @@ internal fun CronRoutinesPane(
     if (deleteTargetTrigger != null) {
         val haptics = rememberHyloHaptics()
         AlertDialog(
-            onDismissRequest = { pendingDeleteTrigger = null },
+            onDismissRequest = { pendingDeleteTriggerKey = null },
             title = { Text("Delete event trigger?", style = MaterialTheme.typography.titleLargeEmphasized) },
             text = {
                 Text(
@@ -725,7 +753,7 @@ internal fun CronRoutinesPane(
                 Button(
                     onClick = {
                         haptics(HyloHapticEvent.REJECT)
-                        pendingDeleteTrigger = null
+                        pendingDeleteTriggerKey = null
                         viewModel.deleteEventTrigger(deleteTargetTrigger)
                     },
                     colors = ButtonDefaults.buttonColors(
@@ -739,7 +767,7 @@ internal fun CronRoutinesPane(
             },
             dismissButton = {
                 TextButton(
-                    onClick = { pendingDeleteTrigger = null },
+                    onClick = { pendingDeleteTriggerKey = null },
                     modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                 ) {
                     Text("Cancel")
@@ -780,7 +808,7 @@ internal fun CronRoutinesPane(
             deliveryTargets = uiState.deliveryTargets.map { it.id },
             isBusy = uiState.isBusy,
             onRotateSecret = { viewModel.rotateTriggerSecret(trigger) },
-            onDismiss = { editingTrigger = null },
+            onDismiss = { editingTriggerKey = null },
             onSave = { name, source, profile, filterExpr, prompt, deliver, cooldown, maxRuns ->
                 viewModel.updateEventTrigger(
                     trigger = trigger,
@@ -792,7 +820,7 @@ internal fun CronRoutinesPane(
                     deliver = deliver,
                     cooldownSeconds = cooldown,
                     maxRunsPerDay = maxRuns,
-                    onComplete = { editingTrigger = null },
+                    onComplete = { editingTriggerKey = null },
                 )
             },
         )
@@ -856,10 +884,10 @@ internal fun CronRoutinesPane(
             globalMode = uiState.routineNotificationMode,
             currentOverride = uiState.routineAlertOverrideFor(routineKey),
             onSelectOverride = { nextOverride ->
-                alertSheetTarget = null
+                alertSheetRoutineKey = null
                 viewModel.setRoutineAlertOverride(routineKey, nextOverride)
             },
-            onDismiss = { alertSheetTarget = null },
+            onDismiss = { alertSheetRoutineKey = null },
         )
     }
 
@@ -1457,7 +1485,7 @@ private fun CronRunsSheet(
                         .height(360.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    items(runs, key = { it.id.ifBlank { it.startedAtDisplay } }) { run ->
+                    itemsIndexed(runs, key = { idx, run -> cronRunItemKey(job, run, idx) }) { _, run ->
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -1554,7 +1582,10 @@ internal fun BlueprintsGalleryPane(
     viewModel: RoutinesViewModel,
     modifier: Modifier = Modifier,
 ) {
-    var selectedBlueprint by remember { mutableStateOf<CronBlueprintEntry?>(null) }
+    var selectedBlueprintKey by rememberSaveable { mutableStateOf<String?>(null) }
+    val selectedBlueprint = selectedBlueprintKey?.let { key ->
+        uiState.blueprints.firstOrNull { it.key == key }
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -1622,7 +1653,7 @@ internal fun BlueprintsGalleryPane(
         } else {
             itemsIndexed(
                 items = uiState.filteredBlueprints,
-                key = { _, blueprint -> blueprint.key },
+                key = { idx, blueprint -> "${blueprint.key}#$idx" },
             ) { idx, blueprint ->
                 HyloGroupedRowContainer(
                     index = idx,
@@ -1680,7 +1711,7 @@ internal fun BlueprintsGalleryPane(
                             horizontalArrangement = Arrangement.End,
                         ) {
                             FilledTonalButton(
-                                onClick = { selectedBlueprint = blueprint },
+                                onClick = { selectedBlueprintKey = blueprint.key },
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             ) {
                                 Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1698,12 +1729,12 @@ internal fun BlueprintsGalleryPane(
         BlueprintInstantiateSheet(
             blueprint = bp,
             isBusy = uiState.isBusy,
-            onDismiss = { selectedBlueprint = null },
+            onDismiss = { selectedBlueprintKey = null },
             onInstantiate = { values ->
                 viewModel.instantiateBlueprint(
                     blueprintKey = bp.key,
                     values = values,
-                    onComplete = { selectedBlueprint = null },
+                    onComplete = { selectedBlueprintKey = null },
                 )
             },
         )
@@ -1889,7 +1920,7 @@ internal fun CronInboxPane(
         } else {
             itemsIndexed(
                 items = uiState.inboxItems,
-                key = { _, item -> item.sessionId.ifBlank { "${item.jobId}_${item.deliveredAt}" } },
+                key = { idx, item -> cronInboxItemKey(item, idx) },
             ) { idx, item ->
                 InboxEntryCard(
                     item = item,
@@ -2005,6 +2036,31 @@ private fun InboxEntryCard(
         }
     }
 }
+
+internal fun cronJobIdentity(job: CronJobItem): String =
+    "${job.effectiveProfile}|${job.id.ifBlank { job.name }}"
+
+internal fun eventTriggerIdentity(trigger: EventTriggerItem): String =
+    "${trigger.effectiveProfile}|${trigger.id.ifBlank { trigger.name }}"
+
+internal fun cronInboxItemKey(item: InboxItem, idx: Int): String =
+    "inbox_${item.jobId}_${item.sessionId}_${item.deliveredAt}#$idx"
+
+internal fun cronTriggerItemKey(trigger: EventTriggerItem, idx: Int): String =
+    "trigger_${trigger.effectiveProfile}_${trigger.id.ifBlank { trigger.name }}#$idx"
+
+internal fun cronJobItemKey(job: CronJobItem, idx: Int): String =
+    "cron_${job.effectiveProfile}_${job.id.ifBlank { job.name }}#$idx"
+
+internal fun cronRunItemKey(job: CronJobItem, run: CronRunRow, idx: Int): String =
+    "run_${job.effectiveProfile}_${run.id.ifBlank { run.startedAtDisplay }}#$idx"
+
+internal fun eventTriggerDeliveryItemKey(
+    trigger: EventTriggerItem,
+    item: EventTriggerDeliveryItem,
+    idx: Int,
+): String =
+    "delivery_${trigger.effectiveProfile}_${item.id.ifBlank { "${item.receivedAt.orEmpty()}_${item.summary}" }}#$idx"
 
 internal enum class CronStatusFilter(val label: String) {
     ALL("All"),

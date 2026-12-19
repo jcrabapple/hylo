@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -323,7 +324,7 @@ internal fun EventTriggerCard(
                     Text(alertLabel)
                 }
 
-                var overflowExpanded by remember { mutableStateOf(false) }
+                var overflowExpanded by rememberSaveable(trigger.id) { mutableStateOf(false) }
                 Box {
                     IconButton(
                         onClick = { overflowExpanded = true },
@@ -884,7 +885,10 @@ internal fun EventTriggerDeliveriesSheet(
                             .heightIn(max = 420.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        items(deliveries, key = { it.id.ifBlank { "${it.receivedAt}_${it.summary}" } }) { item ->
+                        itemsIndexed(
+                            deliveries,
+                            key = { idx, item -> eventTriggerDeliveryItemKey(trigger, item, idx) },
+                        ) { _, item ->
                             val isRejected = item.status in setOf("signature_failed", "rate_limited", "failed")
                             Surface(
                                 shape = HyloShapeTokens.Large,

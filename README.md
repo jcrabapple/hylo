@@ -6,7 +6,7 @@
 
 **Native Android Material 3 Expressive client and control plane for [Hermes Agent](https://github.com/NousResearch/hermes-agent)**
 
-[![Android 10+](https://img.shields.io/badge/Android-10%2B%20(API%2029%E2%80%9336)-3DDC84?logo=android&logoColor=white)](app/build.gradle.kts)
+[![Android 10+](https://img.shields.io/badge/Android-10%2B%20(API%2029%E2%80%9337)-3DDC84?logo=android&logoColor=white)](app/build.gradle.kts)
 [![Compose M3E](https://img.shields.io/badge/Compose%20M3E-1.5.0-6750A4?logo=jetpackcompose&logoColor=white)](gradle/libs.versions.toml)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.3.20-7F52FF?logo=kotlin&logoColor=white)](gradle/libs.versions.toml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -20,6 +20,10 @@
 ## Overview
 
 Hylo (`app.pixelmark.hylo`) is a native Jetpack Compose Android companion and full operational control plane for the canonical **Hermes Gateway Webapp** (`hermes webapp` / `hermes gateway`). It pairs Material 3 Expressive motion, HCT per-agent theming, and Android 16 system integration with hardware-backed credential security and offline-resilient session delivery.
+
+Hylo ships as two distribution flavors from the same source tree:
+- **`play`** — Google Play submission build. `ENABLE_KEEP_ALIVE_FGS=false`; omits `FOREGROUND_SERVICE_REMOTE_MESSAGING` and the indefinite keep-alive foreground service.
+- **`foss`** — direct open-source build. Retains the strictly opt-in *"Keep teammate alerts live"* foreground service (disabled by default).
 
 ---
 
@@ -73,7 +77,7 @@ Hylo (`app.pixelmark.hylo`) is a native Jetpack Compose Android companion and fu
   - Manage **Cron** jobs, **Blueprints**, **Inbox** runs, and native **Kanban** boards.
   - Full remote host control across **Workspace** (Files editor, multipart upload, Git stage/diff/commit/push/PR/worktrees), **Runtime** (Subagents, Background Processes, Memory & Learning Graph), **Config** (App Settings, Android 16 System controls, searchable schema config menus, raw YAML, `.env` secrets), and **Ops** (Analytics, Live Logs, Doctor, Security Audit, Hermes Update).
 - **Android 16 Integration & Security**
-  - Promoted Android 16 **Live Updates** (`Notification.ProgressStyle`), high-priority approval alerts, Quick Settings tile, Android Share Sheet receiver (`text/plain` & `image/*`), and Material 3 Expressive Home Widgets (**Quick Launcher** & **Recent Chats**).
+  - Promoted Android 16 **Live Updates** (`Notification.ProgressStyle`), high-priority approval alerts, Quick Settings tile, Android Share Sheet receiver (`text/plain` & `image/*`), and Material 3 Expressive Home Widgets (**Quick Launcher**, **Recent Chats**, **Teammates**, and **Living Brief**).
   - Hardware-backed Android Keystore AES-GCM token storage, RFC 8252 loopback PKCE broker + Deployment Session Token auth, singleflight token refresh, and a fail-closed cleartext policy (HTTPS everywhere; HTTP/WS allowed only after explicit opt-in and DNS resolution inside loopback, RFC1918, IPv6 ULA, or Tailscale CGNAT `100.64.0.0/10`).
 
 ---
@@ -95,7 +99,7 @@ Hylo (`app.pixelmark.hylo`) is a native Jetpack Compose Android companion and fu
 ## Prerequisites
 
 - **JDK 21** (required to run Gradle/Kotlin Android builds)
-- **Android SDK** targeting **API 36** (`minSdk = 29`, `targetSdk = 36`, `compileSdk = 36`)
+- **Android SDK** targeting **API 36** (`minSdk = 29`, `targetSdk = 36`, `compileSdk = 37`)
 - A reachable **Hermes Gateway Webapp** host (`hermes webapp` / `hermes gateway`, HTTPS tunnel or opt-in private LAN / Tailscale IP)
 
 ---
@@ -109,26 +113,29 @@ Hylo (`app.pixelmark.hylo`) is a native Jetpack Compose Android companion and fu
    cd hylo
    ```
 
-2. **Build the debug APK**
+2. **Build a debug APK** (pick your distribution flavor)
 
    ```bash
    export JAVA_HOME=/path/to/jdk-21
    export ANDROID_HOME=/path/to/Android/Sdk
-   ./gradlew :app:assembleDebug
+   ./gradlew :app:assembleFossDebug   # FOSS flavor (opt-in keep-alive FGS)
+   ./gradlew :app:assemblePlayDebug   # Play flavor (no remote-messaging FGS)
    ```
 
 3. *(Optional)* **Build a signed release APK**
 
-   Signing properties are read from Gradle properties, gitignored `local.properties`, or environment variables (`HYLO_KEYSTORE_PATH`, `HYLO_KEYSTORE_PASSWORD`, `HYLO_KEY_ALIAS`, `HYLO_KEY_PASSWORD`). When omitted, `:app:assembleRelease` falls back to an unsigned release build.
+   Signing properties are read from Gradle properties, gitignored `local.properties`, or environment variables (`HYLO_KEYSTORE_PATH`, `HYLO_KEYSTORE_PASSWORD`, `HYLO_KEY_ALIAS`, `HYLO_KEY_PASSWORD`). When omitted, the release tasks fall back to unsigned release builds.
 
    ```bash
-   ./gradlew :app:assembleRelease
+   ./gradlew :app:assemblePlayRelease   # Play submission build
+   ./gradlew :app:assembleFossRelease   # FOSS direct distribution build
    ```
 
 4. **Install onto a device or emulator and connect**
 
    ```bash
-   adb install -r app/build/outputs/apk/debug/app-debug.apk
+   adb install -r app/build/outputs/apk/foss/debug/app-foss-debug.apk
+   # or: adb install -r app/build/outputs/apk/play/debug/app-play-debug.apk
    ```
 
    Open **Hylo**, enter your Hermes Gateway URL (enable **Allow private LAN or Tailscale HTTP** under **Advanced network options** when connecting over plain LAN/Tailscale HTTP), tap **Check host**, and sign in via PKCE or Deployment Session Token.
@@ -147,13 +154,13 @@ Run all unit test suites across every module plus Android Lint:
   :core:genui:testDebugUnitTest \
   :core:network:testDebugUnitTest \
   :core:security:testDebugUnitTest \
-  :app:testDebugUnitTest \
-  :app:lintDebug
+  :app:testFossDebugUnitTest :app:testPlayDebugUnitTest \
+  :app:lintFossDebug :app:lintPlayDebug
 ```
 
 Expected result:
-- `BUILD SUCCESSFUL` with **0** test failures, errors, or skipped cases across all 7 modules.
-- `app/build/reports/lint-results-debug.txt` reports **0** lint errors.
+- `BUILD SUCCESSFUL` with **0** test failures, errors, or skipped cases across all 7 modules in both `foss` and `play` flavors.
+- `app/build/reports/lint-results-fossDebug.txt` and `lint-results-playDebug.txt` report **0** lint errors.
 
 ---
 
@@ -166,7 +173,7 @@ Expected result:
 - **Live Updates appear as standard notifications on Android 16**
   Open **Host > Config > Settings > APP SETTINGS > Android 16 System > Live Updates Settings** and ensure promoted ongoing notifications and app notification permissions are enabled.
 - **Gradle build fails with Java toolchain / class file errors**
-  Verify `JAVA_HOME` points to JDK 21 (AGP `8.13.2` and Kotlin `2.3.20` require Java 17–21 runtime).
+  Verify `JAVA_HOME` points to JDK 21 (AGP `9.1.0` and Kotlin `2.3.20` require Java 17–21 runtime).
 
 ---
 
@@ -175,4 +182,4 @@ Expected result:
 - Licensed under the [MIT License](LICENSE).
 - Privacy policy is documented in [PRIVACY.md](PRIVACY.md).
 - Release history is tracked in [CHANGELOG.md](CHANGELOG.md).
-- Bundled SIL Open Font License typefaces (`Google Sans Flex`, `JetBrains Mono`) are documented in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- Bundled SIL Open Font License typefaces (`Google Sans Flex`, `JetBrains Mono`), CommonMark Java (BSD-2-Clause), MaterialKolor (MIT), and Apache-2.0 components are documented with full license texts in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

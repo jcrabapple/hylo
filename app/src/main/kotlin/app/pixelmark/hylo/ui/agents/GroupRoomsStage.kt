@@ -80,6 +80,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.mapSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -163,7 +166,7 @@ private fun GroupRoomsRoster(
     onCreateRoom: (String, List<RoomMemberInput>) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var showCreateSheet by remember { mutableStateOf(false) }
+    var showCreateSheet by rememberSaveable { mutableStateOf(false) }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -334,9 +337,9 @@ private fun ActiveGroupRoomConversation(
     showRoomActivityEmoji: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
-    var showSettingsSheet by remember { mutableStateOf(false) }
-    var showMembersSheet by remember { mutableStateOf(false) }
-    var showDisbandConfirm by remember { mutableStateOf(false) }
+    var showSettingsSheet by rememberSaveable(room.roomId) { mutableStateOf(false) }
+    var showMembersSheet by rememberSaveable(room.roomId) { mutableStateOf(false) }
+    var showDisbandConfirm by rememberSaveable(room.roomId) { mutableStateOf(false) }
 
     val driver = uiState.activeRoomDriverStatus
     val isWorking = driver?.working == true || driver?.running == true
@@ -934,7 +937,7 @@ private fun CreateOrEditRoomMembersSheet(
     onDismiss: () -> Unit,
     initialMembers: List<RoomMember> = emptyList(),
 ) {
-    var roomName by remember { mutableStateOf(initialName) }
+    var roomName by rememberSaveable { mutableStateOf(initialName) }
     val initialByKey = remember(initialMembers) {
         initialMembers.associateBy { it.profile.ifBlank { it.memberId } }
     }
@@ -965,7 +968,19 @@ private fun CreateOrEditRoomMembersSheet(
         }
         out
     }
-    val selectedSet = remember(candidates, initialSelectedProfiles) {
+    val selectedSet = rememberSaveable(
+        candidates.size,
+        saver = listSaver<androidx.compose.runtime.snapshots.SnapshotStateMap<String, Boolean>, String>(
+            save = { map -> map.filterValues { it }.keys.toList() },
+            restore = { keys ->
+                mutableStateMapOf<String, Boolean>().apply {
+                    candidates.forEach { candidate ->
+                        put(candidate.selectionKey, candidate.selectionKey in keys)
+                    }
+                }
+            },
+        ),
+    ) {
         mutableStateMapOf<String, Boolean>().apply {
             if (initialMembers.isNotEmpty()) {
                 initialMembers.forEach { member ->
@@ -976,7 +991,22 @@ private fun CreateOrEditRoomMembersSheet(
             }
         }
     }
-    val handleOverrides = remember(candidates) {
+    val handleOverrides = rememberSaveable(
+        candidates.size,
+        saver = mapSaver(
+            save = { map -> map.toMap() },
+            restore = { saved ->
+                mutableStateMapOf<String, String>().apply {
+                    candidates.forEach { candidate ->
+                        put(
+                            candidate.selectionKey,
+                            saved[candidate.selectionKey] as? String ?: candidate.profileName,
+                        )
+                    }
+                }
+            },
+        ),
+    ) {
         mutableStateMapOf<String, String>().apply {
             availableProfiles.forEach { put(it.profileName, it.profileName) }
             initialMembers.forEach { member ->
@@ -1044,30 +1074,32 @@ private fun CreateOrEditRoomMembersSheet(
             )
             candidates.forEach { candidate ->
                 val checked = selectedSet[candidate.selectionKey] == true
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
-                        .toggleable(
-                            value = checked,
-                            role = Role.Checkbox,
-                            onValueChange = { selectedSet[candidate.selectionKey] = it },
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                            .toggleable(
+                                value = checked,
+                                role = Role.Checkbox,
+                                onValueChange = { selectedSet[candidate.selectionKey] = it },
+                            )
+                            .testTag("${AgentsStudioTestTags.ROOM_CREATE_MEMBER_PREFIX}${candidate.selectionKey}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Checkbox(
+                            checked = checked,
+                            onCheckedChange = null,
                         )
-                        .testTag("${AgentsStudioTestTags.ROOM_CREATE_MEMBER_PREFIX}${candidate.selectionKey}"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Checkbox(
-                        checked = checked,
-                        onCheckedChange = null,
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(candidate.displayName, style = MaterialTheme.typography.bodyMediumEmphasized)
-                        Text(
-                            "@${candidate.profileName}",
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(candidate.displayName, style = MaterialTheme.typography.bodyMediumEmphasized)
+                            Text(
+                                "@${candidate.profileName}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                     if (checked) {
                         OutlinedTextField(
@@ -1075,7 +1107,10 @@ private fun CreateOrEditRoomMembersSheet(
                             onValueChange = { handleOverrides[candidate.selectionKey] = it },
                             label = { Text("@handle") },
                             singleLine = true,
-                            modifier = Modifier.width(120.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 48.dp, top = 4.dp)
+                                .testTag("room_create_member_handle_${candidate.selectionKey}"),
                         )
                     }
                 }
@@ -1126,10 +1161,10 @@ private fun RoomSettingsSheet(
     onDisband: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var purpose by remember(room.roomId) { mutableStateOf(context.purpose) }
-    var notes by remember(room.roomId) { mutableStateOf(context.notes) }
-    var routing by remember(room.roomId) { mutableStateOf(context.routing.ifBlank { "everyone" }) }
-    var leadMemberId by remember(room.roomId) {
+    var purpose by rememberSaveable(room.roomId) { mutableStateOf(context.purpose) }
+    var notes by rememberSaveable(room.roomId) { mutableStateOf(context.notes) }
+    var routing by rememberSaveable(room.roomId) { mutableStateOf(context.routing.ifBlank { "everyone" }) }
+    var leadMemberId by rememberSaveable(room.roomId) {
         mutableStateOf(context.leadMemberId.ifBlank { room.members.firstOrNull()?.memberId.orEmpty() })
     }
     val haptics = rememberHyloHaptics()

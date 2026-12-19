@@ -167,6 +167,7 @@ import app.pixelmark.hylo.ui.chat.CanonicalTeammateCoordinator
 import app.pixelmark.hylo.ui.chat.PinnedBoardsManager
 import app.pixelmark.hylo.core.genui.state.toGenUiGatewayTarget
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import kotlin.math.roundToInt
@@ -318,6 +319,22 @@ class AgentsStudioViewModel private constructor(
     private var guardrailsRefreshJob: Job? = null
     private val pinnedBoardRefreshLock = Any()
     private var pinnedBoardRefreshJob: Job? = null
+    private val coordinateEpoch = AtomicLong(0L)
+
+    private fun nextCoordinateEpoch(): Long = coordinateEpoch.incrementAndGet()
+
+    private fun isEpochCurrent(epoch: Long): Boolean = coordinateEpoch.get() == epoch
+
+    /**
+     * Epoch-gated state update (APP-02): drops writes from async loaders/mutations that started
+     * before a machine/profile/tab change. Overloads the flow `update` name so existing
+     * `return@update` labels inside transforms stay valid.
+     */
+    private inline fun <T> MutableStateFlow<T>.update(epoch: Long, crossinline transform: (T) -> T) {
+        update { current ->
+            if (!isEpochCurrent(epoch)) current else transform(current)
+        }
+    }
 
     private fun cancelMachineScopedJobs() {
         mcpOAuthPollJob?.cancel()
@@ -452,6 +469,7 @@ class AgentsStudioViewModel private constructor(
                     currentPrimaryMachine.set(machine)
                     val nextCoords = machine?.let { it.machineId to activeProfileSlug(it) }
                     if (previousCoords != null && previousCoords != nextCoords) {
+                        nextCoordinateEpoch()
                         cancelMachineScopedJobs()
                         working.update { prev ->
                             StudioWorkingState(
@@ -478,6 +496,11 @@ class AgentsStudioViewModel private constructor(
                 .collect { connectedMachineId ->
                     if (!connectedMachineId.isNullOrBlank()) {
                         refreshVisibleTab()
+                        if (working.value.selectedTab == AgentsStudioTab.ROOMS &&
+                            working.value.activeRoom != null
+                        ) {
+                            refreshActiveRoomIncremental()
+                        }
                     }
                 }
         }
@@ -487,12 +510,14 @@ class AgentsStudioViewModel private constructor(
             gatewaySessionEngine.events.collect { envelope ->
                 val evt = envelope.event
                 refreshPinnedBoardIfEventTouchesActiveProfile(evt)
-                if (evt is GatewayEvent.GroupsChanged) {
+                if (evt is GatewayEvent.GroupsChanged &&
+                    working.value.selectedTab == AgentsStudioTab.ROOMS
+                ) {
                     val activeRoomId = working.value.activeRoom?.roomId
                     val touched = evt.payload.roomIds
                     if (activeRoomId != null && (touched == null || activeRoomId in touched)) {
                         refreshActiveRoomIncremental()
-                    } else if (working.value.selectedTab == AgentsStudioTab.ROOMS) {
+                    } else {
                         refreshRooms()
                     }
                 }
@@ -501,6 +526,7 @@ class AgentsStudioViewModel private constructor(
     }
 
     fun selectTab(tab: AgentsStudioTab) {
+        nextCoordinateEpoch()
         working.update { it.copy(selectedTab = tab, statusNotice = null) }
         refreshTab(tab)
     }
@@ -527,12 +553,13 @@ class AgentsStudioViewModel private constructor(
             if (pinnedBoardRefreshJob?.isActive == true) return
             working.update { it.copy(isPinnedBoardRefreshing = true) }
             pinnedBoardRefreshJob = viewModelScope.launch {
+                val epoch = coordinateEpoch.get()
                 try {
                     manager.refreshPinnedBoard(target, boardId, profile.profileName)
                 } finally {
                     synchronized(pinnedBoardRefreshLock) {
                         pinnedBoardRefreshJob = null
-                        working.update { it.copy(isPinnedBoardRefreshing = false) }
+                        working.update(epoch) { it.copy(isPinnedBoardRefreshing = false) }
                     }
                 }
             }
@@ -570,6 +597,7 @@ class AgentsStudioViewModel private constructor(
     }
 
     fun selectCapabilitiesSubTab(subTab: CapabilitiesSubTab) {
+        nextCoordinateEpoch()
         working.update { it.copy(selectedCapabilitiesSubTab = subTab, statusNotice = null) }
         refreshCapabilitiesSubTab(subTab)
     }
@@ -596,9 +624,10 @@ class AgentsStudioViewModel private constructor(
     fun refreshProfiles() {
         profilesRefreshJob?.cancel()
         profilesRefreshJob = viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
             val expectedCoords = machine.machineId to activeProfileSlug(machine)
-            working.update { it.copy(isLoadingProfiles = true) }
+            working.update(epoch) { it.copy(isLoadingProfiles = true) }
             try {
                 val listed = if (gatewaySessionEngine.connectionState.value is ConnectionStatus.Connected) {
                     runCatchingNonCancellation {
@@ -631,7 +660,7 @@ class AgentsStudioViewModel private constructor(
                 val canonicalByProfile = listed.profiles
                     .mapNotNull { desc -> desc.canonicalSession?.let { desc.name to it } }
                     .toMap()
-                working.update {
+                working.update(epoch) {
                     if (!matchesActiveMachine(expectedCoords.first)) return@update it
                     it.copy(
                         isLoadingProfiles = false,
@@ -641,7 +670,7 @@ class AgentsStudioViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                working.update {
+                working.update(epoch) {
                     if (!matchesActiveMachine(expectedCoords.first)) return@update it
                     it.copy(
                         isLoadingProfiles = false,
@@ -664,8 +693,9 @@ class AgentsStudioViewModel private constructor(
         val cleanName = name.trim()
         if (cleanName.isEmpty()) return
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
-            working.update { it.copy(isMutatingProfile = true, statusNotice = null) }
+            working.update(epoch) { it.copy(isMutatingProfile = true, statusNotice = null) }
             try {
                 val res = restClient.createProfile(
                     machine = machine,
@@ -681,7 +711,7 @@ class AgentsStudioViewModel private constructor(
                 refreshProfiles()
                 val createdName = res.name.ifBlank { cleanName }
                 val warningTail = res.warnings.firstOrNull()?.let { " ($it)" }.orEmpty()
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         isMutatingProfile = false,
                         statusNotice = "Created agent @$createdName$warningTail",
@@ -691,7 +721,7 @@ class AgentsStudioViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         isMutatingProfile = false,
                         statusNotice = err.message ?: "Failed to create agent",
@@ -709,8 +739,9 @@ class AgentsStudioViewModel private constructor(
         val trimmed = newName.trim()
         if (profileName.isBlank() || trimmed.isEmpty()) return
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
-            working.update { it.copy(isMutatingProfile = true, statusNotice = null) }
+            working.update(epoch) { it.copy(isMutatingProfile = true, statusNotice = null) }
             try {
                 val res = restClient.renameProfile(machine, profileName, trimmed)
                 val updatedSlug = res.name.ifBlank { profileName }
@@ -718,7 +749,7 @@ class AgentsStudioViewModel private constructor(
                     machineDao.updateActiveProfile(machine.machineId, updatedSlug)
                 }
                 refreshProfiles()
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         isMutatingProfile = false,
                         statusNotice = "Renamed agent to ${res.displayName ?: updatedSlug}",
@@ -728,7 +759,7 @@ class AgentsStudioViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         isMutatingProfile = false,
                         statusNotice = err.message ?: "Failed to rename agent",
@@ -750,15 +781,16 @@ class AgentsStudioViewModel private constructor(
             return
         }
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
-            working.update { it.copy(isMutatingProfile = true, statusNotice = null) }
+            working.update(epoch) { it.copy(isMutatingProfile = true, statusNotice = null) }
             try {
                 restClient.deleteProfile(machine, profileName)
                 if (machine.activeProfileName == profileName) {
                     machineDao.updateActiveProfile(machine.machineId, MachineEntity.DEFAULT_PROFILE_NAME)
                 }
                 refreshProfiles()
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         isMutatingProfile = false,
                         statusNotice = "Deleted agent @$profileName",
@@ -768,7 +800,7 @@ class AgentsStudioViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         isMutatingProfile = false,
                         statusNotice = err.message ?: "Failed to delete agent",
@@ -794,6 +826,7 @@ class AgentsStudioViewModel private constructor(
         shapeId: AgentShapeId,
     ) {
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
             agentProfileDao.updateAppearance(
                 machineId = machine.machineId,
@@ -801,7 +834,7 @@ class AgentsStudioViewModel private constructor(
                 seedColorArgb = seedColorArgb,
                 shapeId = shapeId.name,
             )
-            working.update {
+            working.update(epoch) {
                 it.copy(
                     statusNotice = "Updated @$profileName badge & palette",
                     isErrorNotice = false,
@@ -815,12 +848,13 @@ class AgentsStudioViewModel private constructor(
         description: String,
     ) {
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
-            working.update { it.copy(isMutatingProfile = true) }
+            working.update(epoch) { it.copy(isMutatingProfile = true) }
             try {
                 restClient.updateProfileDescription(machine, profileName, description.trim())
                 refreshProfiles()
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         isMutatingProfile = false,
                         statusNotice = "Updated description for @$profileName",
@@ -830,7 +864,7 @@ class AgentsStudioViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         isMutatingProfile = false,
                         statusNotice = err.message ?: "Failed to update description",
@@ -850,12 +884,13 @@ class AgentsStudioViewModel private constructor(
         val cleanProvider = provider.trim()
         if (cleanModel.isEmpty() || cleanProvider.isEmpty()) return
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
-            working.update { it.copy(isMutatingProfile = true) }
+            working.update(epoch) { it.copy(isMutatingProfile = true) }
             try {
                 restClient.updateProfileModel(machine, profileName, cleanProvider, cleanModel)
                 refreshProfiles()
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         isMutatingProfile = false,
                         statusNotice = "Set @$profileName default model to $cleanModel",
@@ -865,7 +900,7 @@ class AgentsStudioViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         isMutatingProfile = false,
                         statusNotice = err.message ?: "Failed to update profile model",
@@ -878,8 +913,9 @@ class AgentsStudioViewModel private constructor(
 
     fun openSoulEditor(profile: AgentProfileEntity) {
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
-            working.update {
+            working.update(epoch) {
                 it.copy(
                     soulEditor = SoulEditorState(
                         profileName = profile.profileName,
@@ -891,7 +927,7 @@ class AgentsStudioViewModel private constructor(
             }
             try {
                 val res = restClient.getProfileSoul(machine, profile.profileName)
-                working.update { state ->
+                working.update(epoch) { state ->
                     if (state.soulEditor?.profileName != profile.profileName ||
                         (state.soulEditor.machineId.isNotBlank() && state.soulEditor.machineId != machine.machineId)
                     ) {
@@ -908,7 +944,7 @@ class AgentsStudioViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         soulEditor = null,
                         statusNotice = err.message ?: "Unable to read SOUL.md",
@@ -929,9 +965,10 @@ class AgentsStudioViewModel private constructor(
     fun saveSoulEditor() {
         val editor = working.value.soulEditor ?: return
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
             if (editor.machineId.isNotBlank() && machine.machineId != editor.machineId) {
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         statusNotice = "Switched host since opening SOUL.md; aborting save",
                         isErrorNotice = true,
@@ -939,10 +976,10 @@ class AgentsStudioViewModel private constructor(
                 }
                 return@launch
             }
-            working.update { it.copy(soulEditor = editor.copy(isSaving = true)) }
+            working.update(epoch) { it.copy(soulEditor = editor.copy(isSaving = true)) }
             try {
                 restClient.updateProfileSoul(machine, editor.profileName, editor.content)
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         soulEditor = null,
                         statusNotice = "Saved SOUL.md for @${editor.profileName}",
@@ -952,7 +989,7 @@ class AgentsStudioViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         soulEditor = editor.copy(isSaving = false),
                         statusNotice = err.message ?: "Failed to save SOUL.md",
@@ -972,8 +1009,9 @@ class AgentsStudioViewModel private constructor(
     fun openGuardrails(profile: AgentProfileEntity) {
         guardrailsRefreshJob?.cancel()
         guardrailsRefreshJob = viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
-            working.update {
+            working.update(epoch) {
                 it.copy(
                     guardrailsEditor = GuardrailsEditorState(
                         profileName = profile.profileName,
@@ -983,7 +1021,7 @@ class AgentsStudioViewModel private constructor(
                     ),
                 )
             }
-            loadGuardrailsForProfile(machine = machine, profileName = profile.profileName)
+            loadGuardrailsForProfile(machine = machine, profileName = profile.profileName, epoch = epoch)
         }
     }
 
@@ -991,8 +1029,9 @@ class AgentsStudioViewModel private constructor(
         val editor = working.value.guardrailsEditor ?: return
         guardrailsRefreshJob?.cancel()
         guardrailsRefreshJob = viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
-            working.update { state ->
+            working.update(epoch) { state ->
                 val current = state.guardrailsEditor ?: return@update state
                 if (current.profileName != editor.profileName) return@update state
                 state.copy(
@@ -1002,7 +1041,7 @@ class AgentsStudioViewModel private constructor(
                     ),
                 )
             }
-            loadGuardrailsForProfile(machine = machine, profileName = editor.profileName)
+            loadGuardrailsForProfile(machine = machine, profileName = editor.profileName, epoch = epoch)
         }
     }
 
@@ -1015,9 +1054,10 @@ class AgentsStudioViewModel private constructor(
         val editor = working.value.guardrailsEditor ?: return
         if (rule.id.isBlank()) return
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
             if (editor.machineId.isNotBlank() && machine.machineId != editor.machineId) {
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         statusNotice = "Switched host since opening Guardrails; aborting rule update",
                         isErrorNotice = true,
@@ -1025,7 +1065,7 @@ class AgentsStudioViewModel private constructor(
                 }
                 return@launch
             }
-            working.update { state ->
+            working.update(epoch) { state ->
                 val current = state.guardrailsEditor ?: return@update state
                 state.copy(guardrailsEditor = current.copy(isMutating = true, errorMessage = null))
             }
@@ -1037,7 +1077,7 @@ class AgentsStudioViewModel private constructor(
                     ruleId = rule.id,
                     request = rule.toUpsertRequest(enabledOverride = nextEnabled),
                 )
-                working.update { state ->
+                working.update(epoch) { state ->
                     val current = state.guardrailsEditor ?: return@update state
                     if (current.profileName != editor.profileName) return@update state
                     val updatedRule = res.rule ?: rule.copy(enabled = nextEnabled)
@@ -1059,6 +1099,7 @@ class AgentsStudioViewModel private constructor(
                     profileName = editor.profileName,
                     fallbackMessage = "Failed to update approval rule",
                     err = err,
+                    epoch = epoch,
                 )
             }
         }
@@ -1068,9 +1109,10 @@ class AgentsStudioViewModel private constructor(
         val editor = working.value.guardrailsEditor ?: return
         if (rule.id.isBlank()) return
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
             if (editor.machineId.isNotBlank() && machine.machineId != editor.machineId) {
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         statusNotice = "Switched host since opening Guardrails; aborting rule deletion",
                         isErrorNotice = true,
@@ -1078,7 +1120,7 @@ class AgentsStudioViewModel private constructor(
                 }
                 return@launch
             }
-            working.update { state ->
+            working.update(epoch) { state ->
                 val current = state.guardrailsEditor ?: return@update state
                 state.copy(guardrailsEditor = current.copy(isMutating = true, errorMessage = null))
             }
@@ -1088,7 +1130,7 @@ class AgentsStudioViewModel private constructor(
                     profileName = editor.profileName,
                     ruleId = rule.id,
                 )
-                working.update { state ->
+                working.update(epoch) { state ->
                     val current = state.guardrailsEditor ?: return@update state
                     if (current.profileName != editor.profileName) return@update state
                     val nextRules = res.rules ?: current.rules.filterNot { it.id == rule.id }
@@ -1107,6 +1149,7 @@ class AgentsStudioViewModel private constructor(
                     profileName = editor.profileName,
                     fallbackMessage = "Failed to delete approval rule",
                     err = err,
+                    epoch = epoch,
                 )
             }
         }
@@ -1129,8 +1172,9 @@ class AgentsStudioViewModel private constructor(
         val trimmed = editor.compileInput.trim()
         if (trimmed.isEmpty()) return
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
-            working.update { state ->
+            working.update(epoch) { state ->
                 val current = state.guardrailsEditor ?: return@update state
                 state.copy(
                     guardrailsEditor = current.copy(
@@ -1145,7 +1189,7 @@ class AgentsStudioViewModel private constructor(
                     profileName = editor.profileName,
                     plainEnglish = trimmed,
                 )
-                working.update { state ->
+                working.update(epoch) { state ->
                     val current = state.guardrailsEditor ?: return@update state
                     if (current.profileName != editor.profileName) return@update state
                     state.copy(
@@ -1161,7 +1205,7 @@ class AgentsStudioViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                working.update { state ->
+                working.update(epoch) { state ->
                     val current = state.guardrailsEditor ?: return@update state
                     if (current.profileName != editor.profileName) return@update state
                     state.copy(
@@ -1188,9 +1232,10 @@ class AgentsStudioViewModel private constructor(
         val editor = working.value.guardrailsEditor ?: return
         val proposal = editor.compiledProposals.getOrNull(proposalIndex) ?: return
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
             if (editor.machineId.isNotBlank() && machine.machineId != editor.machineId) {
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         statusNotice = "Switched host since opening Guardrails; aborting save",
                         isErrorNotice = true,
@@ -1198,7 +1243,7 @@ class AgentsStudioViewModel private constructor(
                 }
                 return@launch
             }
-            working.update { state ->
+            working.update(epoch) { state ->
                 val current = state.guardrailsEditor ?: return@update state
                 state.copy(guardrailsEditor = current.copy(isMutating = true, errorMessage = null))
             }
@@ -1209,7 +1254,7 @@ class AgentsStudioViewModel private constructor(
                     request = proposal.toUpsertRequest(),
                 )
                 var needsReload = false
-                working.update { state ->
+                working.update(epoch) { state ->
                     val current = state.guardrailsEditor ?: return@update state
                     if (current.profileName != editor.profileName) return@update state
                     val remainingProposals = current.compiledProposals.filterIndexed { idx, _ ->
@@ -1244,7 +1289,7 @@ class AgentsStudioViewModel private constructor(
                     )
                 }
                 if (needsReload) {
-                    loadGuardrailsForProfile(machine = machine, profileName = editor.profileName)
+                    loadGuardrailsForProfile(machine = machine, profileName = editor.profileName, epoch = epoch)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -1253,6 +1298,7 @@ class AgentsStudioViewModel private constructor(
                     profileName = editor.profileName,
                     fallbackMessage = "Failed to save standing rule",
                     err = err,
+                    epoch = epoch,
                 )
             }
         }
@@ -1306,8 +1352,9 @@ class AgentsStudioViewModel private constructor(
             )
         }
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
-            working.update { state ->
+            working.update(epoch) { state ->
                 val current = state.guardrailsEditor ?: return@update state
                 state.copy(
                     guardrailsEditor = current.copy(
@@ -1322,7 +1369,7 @@ class AgentsStudioViewModel private constructor(
                     profileName = editor.profileName,
                     request = request,
                 )
-                working.update { state ->
+                working.update(epoch) { state ->
                     val current = state.guardrailsEditor ?: return@update state
                     if (current.profileName != editor.profileName) return@update state
                     state.copy(
@@ -1336,7 +1383,7 @@ class AgentsStudioViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                working.update { state ->
+                working.update(epoch) { state ->
                     val current = state.guardrailsEditor ?: return@update state
                     if (current.profileName != editor.profileName) return@update state
                     state.copy(
@@ -1362,10 +1409,11 @@ class AgentsStudioViewModel private constructor(
     private suspend fun loadGuardrailsForProfile(
         machine: MachineEntity,
         profileName: String,
+        epoch: Long,
     ) {
         try {
             val res = restClient.listApprovalRules(machine = machine, profileName = profileName)
-            working.update { state ->
+            working.update(epoch) { state ->
                 val current = state.guardrailsEditor ?: return@update state
                 if (current.profileName != profileName ||
                     (current.machineId.isNotBlank() && current.machineId != machine.machineId)
@@ -1385,7 +1433,7 @@ class AgentsStudioViewModel private constructor(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (err: Throwable) {
-            working.update { state ->
+            working.update(epoch) { state ->
                 val current = state.guardrailsEditor ?: return@update state
                 if (current.profileName != profileName ||
                     (current.machineId.isNotBlank() && current.machineId != machine.machineId)
@@ -1418,8 +1466,9 @@ class AgentsStudioViewModel private constructor(
         profileName: String,
         fallbackMessage: String,
         err: Throwable,
+        epoch: Long,
     ) {
-        working.update { state ->
+        working.update(epoch) { state ->
             val current = state.guardrailsEditor ?: return@update state
             if (current.profileName != profileName) return@update state
             state.copy(
@@ -1448,11 +1497,12 @@ class AgentsStudioViewModel private constructor(
 
     fun exportAgent(profileName: String) {
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
-            working.update { it.copy(isMutatingProfile = true) }
+            working.update(epoch) { it.copy(isMutatingProfile = true) }
             try {
                 val res = restClient.exportProfile(machine, profileName)
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         isMutatingProfile = false,
                         lastExportedArchivePath = res.archive,
@@ -1463,7 +1513,7 @@ class AgentsStudioViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         isMutatingProfile = false,
                         statusNotice = err.message ?: "Failed to export profile",
@@ -1481,12 +1531,13 @@ class AgentsStudioViewModel private constructor(
         val cleanArchive = archivePath.trim()
         if (cleanArchive.isEmpty()) return
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
-            working.update { it.copy(isMutatingProfile = true) }
+            working.update(epoch) { it.copy(isMutatingProfile = true) }
             try {
                 val res = restClient.importProfile(machine, cleanArchive, targetName)
                 refreshProfiles()
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         isMutatingProfile = false,
                         statusNotice = "Imported agent @${res.name}",
@@ -1496,7 +1547,7 @@ class AgentsStudioViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         isMutatingProfile = false,
                         statusNotice = err.message ?: "Failed to import profile",
@@ -1516,13 +1567,14 @@ class AgentsStudioViewModel private constructor(
         onOpenBotChat: (machineId: String, profileName: String, sessionId: String, title: String, model: String) -> Unit,
     ) {
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
             val existingCanonical = working.value.canonicalSessionsByProfile[profile.profileName]
             val hasFastId = existingCanonical?.resolvedId?.isNotBlank() == true ||
                 existingCanonical?.id?.isNotBlank() == true ||
                 !profile.canonicalSessionId.isNullOrBlank()
             if (!hasFastId) {
-                working.update { it.copy(isMutatingProfile = true) }
+                working.update(epoch) { it.copy(isMutatingProfile = true) }
             }
             try {
                 val target = teammateCoordinator.resolveOrCreateCanonicalThread(
@@ -1530,7 +1582,7 @@ class AgentsStudioViewModel private constructor(
                     profile = profile,
                     knownCanonical = existingCanonical,
                 )
-                working.update { it.copy(isMutatingProfile = false) }
+                working.update(epoch) { it.copy(isMutatingProfile = false) }
                 onOpenBotChat(
                     target.machineId,
                     target.profileName,
@@ -1541,7 +1593,7 @@ class AgentsStudioViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         isMutatingProfile = false,
                         statusNotice = err.message ?: "Unable to open Bot Chat",
@@ -1557,9 +1609,10 @@ class AgentsStudioViewModel private constructor(
     fun refreshRooms() {
         roomsRefreshJob?.cancel()
         roomsRefreshJob = viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
             val profile = activeProfileSlug(machine)
-            working.update { it.copy(isLoadingRooms = true) }
+            working.update(epoch) { it.copy(isLoadingRooms = true) }
             try {
                 val res = gatewaySessionEngine.sendRpc<GroupsListParams, GroupsListResult>(
                     machineId = machine.machineId,
@@ -1570,7 +1623,7 @@ class AgentsStudioViewModel private constructor(
                         limit = 100,
                     ),
                 )
-                working.update {
+                working.update(epoch) {
                     if (!matchesActiveCoordinates(machine.machineId, profile)) return@update it
                     it.copy(
                         rooms = res.rooms,
@@ -1580,7 +1633,7 @@ class AgentsStudioViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                working.update {
+                working.update(epoch) {
                     if (!matchesActiveCoordinates(machine.machineId, profile)) return@update it
                     it.copy(
                         isLoadingRooms = false,
@@ -1608,8 +1661,9 @@ class AgentsStudioViewModel private constructor(
             return
         }
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
-            working.update { it.copy(isMutatingRoom = true, statusNotice = null) }
+            working.update(epoch) { it.copy(isMutatingRoom = true, statusNotice = null) }
             try {
                 val roomId = "room_${UUID.randomUUID().toString().replace("-", "").take(12)}"
                 val created = gatewaySessionEngine.sendRpc<GroupsCreateParams, GroupsCreateResult>(
@@ -1622,7 +1676,7 @@ class AgentsStudioViewModel private constructor(
                         profile = activeProfileSlug(machine),
                     ),
                 )
-                working.update { state ->
+                working.update(epoch) { state ->
                     state.copy(
                         isMutatingRoom = false,
                         rooms = listOf(created.room) + state.rooms.filterNot { it.roomId == created.room.roomId },
@@ -1630,11 +1684,11 @@ class AgentsStudioViewModel private constructor(
                         isErrorNotice = false,
                     )
                 }
-                openRoom(created.room.roomId)
+                if (isEpochCurrent(epoch)) openRoom(created.room.roomId)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         isMutatingRoom = false,
                         statusNotice = err.message ?: "Failed to create room",
@@ -1649,9 +1703,10 @@ class AgentsStudioViewModel private constructor(
         if (roomId.isBlank()) return
         roomOpenJob?.cancel()
         roomOpenJob = viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
             val profile = activeProfileSlug(machine)
-            working.update {
+            working.update(epoch) {
                 it.copy(
                     isLoadingRooms = true,
                     activeRoom = it.rooms.firstOrNull { r -> r.roomId == roomId } ?: RoomDescriptor(roomId = roomId),
@@ -1685,7 +1740,7 @@ class AgentsStudioViewModel private constructor(
                     pages++
                 } while (logRes.hasMore && progressed && pages < 5)
 
-                working.update { state ->
+                working.update(epoch) { state ->
                     if (state.activeRoom?.roomId != roomId || !matchesActiveCoordinates(machine.machineId, profile)) {
                         return@update state
                     }
@@ -1701,7 +1756,7 @@ class AgentsStudioViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                working.update {
+                working.update(epoch) {
                     if (!matchesActiveCoordinates(machine.machineId, profile)) return@update it
                     it.copy(
                         isLoadingRooms = false,
@@ -1731,10 +1786,12 @@ class AgentsStudioViewModel private constructor(
     }
 
     fun refreshActiveRoomIncremental() {
+        if (working.value.selectedTab != AgentsStudioTab.ROOMS) return
         val roomId = working.value.activeRoom?.roomId?.takeIf { it.isNotBlank() } ?: return
         val startCursor = working.value.activeRoomCursor
         roomIncrementalJob?.cancel()
         roomIncrementalJob = viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
             val profile = activeProfileSlug(machine)
             runCatchingNonCancellation {
@@ -1761,7 +1818,7 @@ class AgentsStudioViewModel private constructor(
                     pages++
                 } while (logRes.hasMore && progressed && pages < 5)
 
-                working.update { state ->
+                working.update(epoch) { state ->
                     if (state.activeRoom?.roomId != roomId || !matchesActiveCoordinates(machine.machineId, profile)) {
                         return@update state
                     }
@@ -1786,11 +1843,12 @@ class AgentsStudioViewModel private constructor(
         val threadId = state.activeRoomThreadId.ifBlank { "main" }
 
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
             if (textOverride == null) {
-                working.update { it.copy(roomDraftText = "", isSendingRoomMessage = true) }
+                working.update(epoch) { it.copy(roomDraftText = "", isSendingRoomMessage = true) }
             } else {
-                working.update { it.copy(isSendingRoomMessage = true) }
+                working.update(epoch) { it.copy(isSendingRoomMessage = true) }
             }
             try {
                 val res = gatewaySessionEngine.sendRpc<GroupsSendParams, GroupsSendResult>(
@@ -1806,7 +1864,7 @@ class AgentsStudioViewModel private constructor(
                         profile = activeProfileSlug(machine),
                     ),
                 )
-                working.update { cur ->
+                working.update(epoch) { cur ->
                     if (cur.activeRoom?.roomId != roomId) return@update cur
                     val merged = mergeRoomEvents(cur.activeRoomEvents, listOf(res.event))
                     cur.copy(
@@ -1819,7 +1877,7 @@ class AgentsStudioViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                working.update { cur ->
+                working.update(epoch) { cur ->
                     cur.copy(
                         isSendingRoomMessage = false,
                         roomDraftText = if (textOverride == null && cur.roomDraftText.isBlank()) text else cur.roomDraftText,
@@ -1839,8 +1897,9 @@ class AgentsStudioViewModel private constructor(
             return
         }
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
-            working.update { it.copy(isMutatingRoom = true) }
+            working.update(epoch) { it.copy(isMutatingRoom = true) }
             try {
                 val res = gatewaySessionEngine.sendRpc<GroupsMembersUpdateParams, GroupsCreateResult>(
                     machineId = machine.machineId,
@@ -1853,7 +1912,7 @@ class AgentsStudioViewModel private constructor(
                         profile = activeProfileSlug(machine),
                     ),
                 )
-                working.update { cur ->
+                working.update(epoch) { cur ->
                     cur.copy(
                         isMutatingRoom = false,
                         activeRoom = res.room,
@@ -1865,7 +1924,7 @@ class AgentsStudioViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         isMutatingRoom = false,
                         statusNotice = err.message ?: "Failed to update room members",
@@ -1884,8 +1943,9 @@ class AgentsStudioViewModel private constructor(
     ) {
         val room = working.value.activeRoom ?: return
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
-            working.update { it.copy(isMutatingRoom = true) }
+            working.update(epoch) { it.copy(isMutatingRoom = true) }
             try {
                 val res = gatewaySessionEngine.sendRpc<GroupsContextParams, GroupsContextResult>(
                     machineId = machine.machineId,
@@ -1900,7 +1960,7 @@ class AgentsStudioViewModel private constructor(
                         profile = activeProfileSlug(machine),
                     ),
                 )
-                working.update { cur ->
+                working.update(epoch) { cur ->
                     cur.copy(
                         isMutatingRoom = false,
                         activeRoomContext = res.context,
@@ -1911,7 +1971,7 @@ class AgentsStudioViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         isMutatingRoom = false,
                         statusNotice = err.message ?: "Failed to update room context",
@@ -1925,6 +1985,7 @@ class AgentsStudioViewModel private constructor(
     fun stopActiveRoom() {
         val room = working.value.activeRoom ?: return
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
             runCatching {
                 gatewaySessionEngine.sendRpc<GroupsStopParams, GroupsStopResult>(
@@ -1938,7 +1999,7 @@ class AgentsStudioViewModel private constructor(
                 )
                 refreshActiveRoomIncremental()
             }.onFailure { err ->
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         statusNotice = err.message ?: "Failed to stop room",
                         isErrorNotice = true,
@@ -1952,6 +2013,7 @@ class AgentsStudioViewModel private constructor(
         val room = working.value.activeRoom ?: return
         if (discussionEventId.isBlank()) return
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
             runCatching {
                 gatewaySessionEngine.sendRpc<GroupsContinueParams, JsonElement>(
@@ -1965,7 +2027,7 @@ class AgentsStudioViewModel private constructor(
                 )
                 refreshActiveRoomIncremental()
             }.onFailure { err ->
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         statusNotice = err.message ?: "Failed to continue discussion",
                         isErrorNotice = true,
@@ -1982,6 +2044,7 @@ class AgentsStudioViewModel private constructor(
         val room = working.value.activeRoom ?: return
         val reqId = action.requestId?.takeIf { it.isNotBlank() } ?: return
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
             try {
                 gatewaySessionEngine.sendRpc<GroupsApproveParams, GroupsApproveResult>(
@@ -2001,7 +2064,7 @@ class AgentsStudioViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         statusNotice = err.message ?: "Failed to respond to room approval",
                         isErrorNotice = true,
@@ -2014,6 +2077,7 @@ class AgentsStudioViewModel private constructor(
     fun retryRoomAction(action: RoomPendingAction) {
         val room = working.value.activeRoom ?: return
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
             runCatching {
                 gatewaySessionEngine.sendRpc<GroupsRetryParams, JsonElement>(
@@ -2029,7 +2093,7 @@ class AgentsStudioViewModel private constructor(
                 )
                 refreshActiveRoomIncremental()
             }.onFailure { err ->
-                working.update {
+                working.update(epoch) {
                     it.copy(statusNotice = err.message ?: "Retry failed", isErrorNotice = true)
                 }
             }
@@ -2039,6 +2103,7 @@ class AgentsStudioViewModel private constructor(
     fun discardRoomAction(action: RoomPendingAction) {
         val room = working.value.activeRoom ?: return
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
             runCatching {
                 gatewaySessionEngine.sendRpc<GroupsDiscardParams, JsonElement>(
@@ -2054,7 +2119,7 @@ class AgentsStudioViewModel private constructor(
                 )
                 refreshActiveRoomIncremental()
             }.onFailure { err ->
-                working.update {
+                working.update(epoch) {
                     it.copy(statusNotice = err.message ?: "Discard failed", isErrorNotice = true)
                 }
             }
@@ -2063,8 +2128,9 @@ class AgentsStudioViewModel private constructor(
 
     fun disbandRoom(roomId: String) {
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
-            working.update { it.copy(isMutatingRoom = true) }
+            working.update(epoch) { it.copy(isMutatingRoom = true) }
             try {
                 gatewaySessionEngine.sendRpc<GroupsDisbandParams, JsonElement>(
                     machineId = machine.machineId,
@@ -2075,7 +2141,7 @@ class AgentsStudioViewModel private constructor(
                         profile = activeProfileSlug(machine),
                     ),
                 )
-                working.update { cur ->
+                working.update(epoch) { cur ->
                     cur.copy(
                         isMutatingRoom = false,
                         rooms = cur.rooms.filterNot { it.roomId == roomId },
@@ -2087,7 +2153,7 @@ class AgentsStudioViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         isMutatingRoom = false,
                         statusNotice = err.message ?: "Failed to disband room",
@@ -2103,9 +2169,10 @@ class AgentsStudioViewModel private constructor(
     fun refreshModelRouting(forceModelRefresh: Boolean = false) {
         modelsRefreshJob?.cancel()
         modelsRefreshJob = viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
             val profile = activeProfileSlug(machine)
-            working.update { it.copy(isLoadingModels = true) }
+            working.update(epoch) { it.copy(isLoadingModels = true) }
             try {
                 coroutineScope {
                     val optionsDeferred = async {
@@ -2191,7 +2258,7 @@ class AgentsStudioViewModel private constructor(
                         configRes.exceptionOrNull(),
                     ).firstOrNull()
 
-                    working.update { state ->
+                    working.update(epoch) { state ->
                         if (!matchesActiveCoordinates(machine.machineId, profile)) return@update state
                         val nextProviders = sortedProviders ?: state.modelProviders
                         val nextUsageBars = usageBars ?: state.usageBars
@@ -2237,7 +2304,7 @@ class AgentsStudioViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                working.update {
+                working.update(epoch) {
                     if (!matchesActiveCoordinates(machine.machineId, profile)) return@update it
                     it.copy(
                         isLoadingModels = false,
@@ -2253,9 +2320,10 @@ class AgentsStudioViewModel private constructor(
         if (working.value.nousGatewayAccount.isStartingLogin) return
         nousGatewayLoginJob?.cancel()
         nousGatewayLoginJob = viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
             val profile = activeProfileSlug(machine)
-            working.update { work ->
+            working.update(epoch) { work ->
                 work.copy(
                     nousGatewayAccount = work.nousGatewayAccount.copy(
                         isStartingLogin = true,
@@ -2276,7 +2344,7 @@ class AgentsStudioViewModel private constructor(
                     it.startsWith("https://", ignoreCase = true) ||
                         it.startsWith("http://", ignoreCase = true)
                 }
-                working.update { work ->
+                working.update(epoch) { work ->
                     if (!matchesActiveCoordinates(machine.machineId, profile)) return@update work
                     work.copy(
                         nousGatewayAccount = work.nousGatewayAccount.copy(
@@ -2293,7 +2361,7 @@ class AgentsStudioViewModel private constructor(
                     onLaunchAuthUrl(safeLaunchUrl)
                 }
                 if (start.sessionId.isBlank()) {
-                    working.update { work ->
+                    working.update(epoch) { work ->
                         work.copy(
                             nousGatewayAccount = work.nousGatewayAccount.copy(
                                 isStartingLogin = false,
@@ -2321,7 +2389,7 @@ class AgentsStudioViewModel private constructor(
                         val httpStatus = (err as? GatewayNetworkException)?.error as? GatewayNetworkError.HttpStatus
                         val isTerminalHttp = httpStatus != null && httpStatus.statusCode in setOf(400, 404, 410)
                         if (isTerminalHttp || ++consecutiveErrors >= 5) {
-                            working.update { work ->
+                            working.update(epoch) { work ->
                                 if (!matchesActiveCoordinates(machine.machineId, profile)) return@update work
                                 work.copy(
                                     nousGatewayAccount = work.nousGatewayAccount.copy(
@@ -2342,7 +2410,7 @@ class AgentsStudioViewModel private constructor(
                     val normalizedStatus = poll.status.trim().lowercase()
                     when {
                         normalizedStatus in setOf("completed", "complete", "approved", "authorized", "success") -> {
-                            working.update { work ->
+                            working.update(epoch) { work ->
                                 if (!matchesActiveCoordinates(machine.machineId, profile)) return@update work
                                 work.copy(
                                     nousGatewayAccount = work.nousGatewayAccount.copy(
@@ -2366,7 +2434,7 @@ class AgentsStudioViewModel private constructor(
                         }
 
                         normalizedStatus in setOf("failed", "error", "expired", "cancelled", "denied") -> {
-                            working.update { work ->
+                            working.update(epoch) { work ->
                                 if (!matchesActiveCoordinates(machine.machineId, profile)) return@update work
                                 work.copy(
                                     nousGatewayAccount = work.nousGatewayAccount.copy(
@@ -2392,7 +2460,7 @@ class AgentsStudioViewModel private constructor(
                     }
                 }
 
-                working.update { work ->
+                working.update(epoch) { work ->
                     if (!matchesActiveCoordinates(machine.machineId, profile)) return@update work
                     work.copy(
                         nousGatewayAccount = work.nousGatewayAccount.copy(
@@ -2407,7 +2475,7 @@ class AgentsStudioViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                working.update { work ->
+                working.update(epoch) { work ->
                     if (!matchesActiveCoordinates(machine.machineId, profile)) return@update work
                     work.copy(
                         nousGatewayAccount = work.nousGatewayAccount.copy(
@@ -2450,9 +2518,10 @@ class AgentsStudioViewModel private constructor(
 
     fun disconnectGatewayNousAccount() {
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
             val profile = activeProfileSlug(machine)
-            working.update { work ->
+            working.update(epoch) { work ->
                 work.copy(
                     nousGatewayAccount = work.nousGatewayAccount.copy(
                         isDisconnecting = true,
@@ -2466,7 +2535,7 @@ class AgentsStudioViewModel private constructor(
                     providerId = "nous",
                     profile = profile,
                 )
-                working.update { work ->
+                working.update(epoch) { work ->
                     if (!matchesActiveCoordinates(machine.machineId, profile)) return@update work
                     work.copy(
                         nousGatewayAccount = work.nousGatewayAccount.copy(
@@ -2486,7 +2555,7 @@ class AgentsStudioViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                working.update { work ->
+                working.update(epoch) { work ->
                     if (!matchesActiveCoordinates(machine.machineId, profile)) return@update work
                     work.copy(
                         nousGatewayAccount = work.nousGatewayAccount.copy(
@@ -2510,9 +2579,10 @@ class AgentsStudioViewModel private constructor(
         val cleanModel = model.trim()
         if (cleanProvider.isEmpty() || cleanModel.isEmpty()) return
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
             val profile = activeProfileSlug(machine)
-            working.update { it.copy(isSavingModels = true, pendingModelConfirm = null) }
+            working.update(epoch) { it.copy(isSavingModels = true, pendingModelConfirm = null) }
             try {
                 val res = restClient.setModelAssignment(
                     machine = machine,
@@ -2527,7 +2597,7 @@ class AgentsStudioViewModel private constructor(
                     ),
                 )
                 if (res.confirmRequired == true) {
-                    working.update {
+                    working.update(epoch) {
                         it.copy(
                             isSavingModels = false,
                             pendingModelConfirm = PendingRoutingModelConfirm(
@@ -2547,7 +2617,7 @@ class AgentsStudioViewModel private constructor(
                 if (scope == "main") {
                     refreshProfiles()
                 }
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         isSavingModels = false,
                         statusNotice = if (scope == "main") {
@@ -2561,7 +2631,7 @@ class AgentsStudioViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         isSavingModels = false,
                         statusNotice = err.message ?: "Failed to assign model",
@@ -2617,10 +2687,11 @@ class AgentsStudioViewModel private constructor(
             return
         }
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
             val profile = activeProfileSlug(machine)
             val current = working.value.moaConfig
-            working.update { it.copy(isSavingModels = true) }
+            working.update(epoch) { it.copy(isSavingModels = true) }
             try {
                 val updated = restClient.updateMoaConfig(
                     machine = machine,
@@ -2635,7 +2706,7 @@ class AgentsStudioViewModel private constructor(
                         profile = profile,
                     ),
                 )
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         isSavingModels = false,
                         moaConfig = updated,
@@ -2646,7 +2717,7 @@ class AgentsStudioViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         isSavingModels = false,
                         statusNotice = err.message ?: "Failed to save MoA configuration",
@@ -2668,9 +2739,10 @@ class AgentsStudioViewModel private constructor(
             return
         }
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
             val profile = activeProfileSlug(machine)
-            working.update { it.copy(isSavingModels = true) }
+            working.update(epoch) { it.copy(isSavingModels = true) }
             try {
                 val serialized = JsonArray(
                     entries.map { entry ->
@@ -2687,7 +2759,7 @@ class AgentsStudioViewModel private constructor(
                     profile = profile,
                     partialConfig = JsonObject(mapOf("fallback_providers" to serialized)),
                 )
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         isSavingModels = false,
                         fallbackProviders = entries,
@@ -2698,7 +2770,7 @@ class AgentsStudioViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         isSavingModels = false,
                         statusNotice = err.message ?: "Failed to update fallback providers",
@@ -2718,9 +2790,10 @@ class AgentsStudioViewModel private constructor(
         val cleanKey = apiKey.trim()
         if (cleanProvider.isEmpty() || cleanKey.isEmpty()) return
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
             val profile = activeProfileSlug(machine)
-            working.update { it.copy(isSavingModels = true) }
+            working.update(epoch) { it.copy(isSavingModels = true) }
             try {
                 restClient.addCredentialPoolEntry(
                     machine = machine,
@@ -2732,7 +2805,7 @@ class AgentsStudioViewModel private constructor(
                     ),
                 )
                 val refreshed = restClient.getCredentialPool(machine, profile)
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         isSavingModels = false,
                         credentialPool = refreshed.providers,
@@ -2743,7 +2816,7 @@ class AgentsStudioViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         isSavingModels = false,
                         statusNotice = err.message ?: "Failed to add credential",
@@ -2759,13 +2832,14 @@ class AgentsStudioViewModel private constructor(
         index: Int,
     ) {
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
             val profile = activeProfileSlug(machine)
-            working.update { it.copy(isSavingModels = true) }
+            working.update(epoch) { it.copy(isSavingModels = true) }
             try {
                 restClient.deleteCredentialPoolEntry(machine, profile, provider, index)
                 val refreshed = restClient.getCredentialPool(machine, profile)
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         isSavingModels = false,
                         credentialPool = refreshed.providers,
@@ -2776,7 +2850,7 @@ class AgentsStudioViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         isSavingModels = false,
                         statusNotice = err.message ?: "Failed to remove credential",
@@ -2801,9 +2875,10 @@ class AgentsStudioViewModel private constructor(
     fun refreshSkills() {
         skillsRefreshJob?.cancel()
         skillsRefreshJob = viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
             val profile = activeProfileSlug(machine)
-            working.update { it.copy(isLoadingSkills = true) }
+            working.update(epoch) { it.copy(isLoadingSkills = true) }
             try {
                 coroutineScope {
                     val installedDef = async {
@@ -2822,7 +2897,7 @@ class AgentsStudioViewModel private constructor(
                     val err = installedRes.exceptionOrNull()
                         ?: officialRes.exceptionOrNull()
                         ?: updatesRes.exceptionOrNull()
-                    working.update { state ->
+                    working.update(epoch) { state ->
                         if (!matchesActiveCoordinates(machine.machineId, profile)) return@update state
                         state.copy(
                             isLoadingSkills = false,
@@ -2837,7 +2912,7 @@ class AgentsStudioViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                working.update {
+                working.update(epoch) {
                     if (!matchesActiveCoordinates(machine.machineId, profile)) return@update it
                     it.copy(
                         isLoadingSkills = false,
@@ -2866,12 +2941,13 @@ class AgentsStudioViewModel private constructor(
         }
         skillSearchJob?.cancel()
         skillSearchJob = viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
             val profile = activeProfileSlug(machine)
-            working.update { it.copy(isSearchingSkillHub = true) }
+            working.update(epoch) { it.copy(isSearchingSkillHub = true) }
             try {
                 val res = restClient.searchSkillHub(machine, profile, query = query, limit = 25)
-                working.update { state ->
+                working.update(epoch) { state ->
                     if (!matchesActiveCoordinates(machine.machineId, profile) ||
                         state.skillHubSearchQuery.trim() != query
                     ) {
@@ -2885,7 +2961,7 @@ class AgentsStudioViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                working.update { state ->
+                working.update(epoch) { state ->
                     if (!matchesActiveCoordinates(machine.machineId, profile) ||
                         state.skillHubSearchQuery.trim() != query
                     ) {
@@ -2903,9 +2979,10 @@ class AgentsStudioViewModel private constructor(
 
     fun toggleSkill(skillName: String, enabled: Boolean) {
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
             val profile = activeProfileSlug(machine)
-            working.update { state ->
+            working.update(epoch) { state ->
                 state.copy(
                     installedSkills = state.installedSkills.map {
                         if (it.name == skillName) it.copy(enabled = enabled) else it
@@ -2916,7 +2993,7 @@ class AgentsStudioViewModel private constructor(
                 restClient.toggleSkill(machine, profile, skillName, enabled)
             }.onFailure { err ->
                 refreshSkills()
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         statusNotice = err.message ?: "Failed to toggle skill",
                         isErrorNotice = true,
@@ -2928,11 +3005,12 @@ class AgentsStudioViewModel private constructor(
 
     fun lockSkill(skillName: String, locked: Boolean) {
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
             val profile = activeProfileSlug(machine)
             runCatching {
                 restClient.lockSkill(machine, profile, skillName, locked)
-                working.update { state ->
+                working.update(epoch) { state ->
                     state.copy(
                         installedSkills = state.installedSkills.map {
                             if (it.name == skillName) it.copy(locked = locked) else it
@@ -2940,7 +3018,7 @@ class AgentsStudioViewModel private constructor(
                     )
                 }
             }.onFailure { err ->
-                working.update {
+                working.update(epoch) {
                     it.copy(statusNotice = err.message ?: "Failed to lock skill", isErrorNotice = true)
                 }
             }
@@ -2949,9 +3027,10 @@ class AgentsStudioViewModel private constructor(
 
     fun openSkillEditor(skillName: String) {
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
             val profile = activeProfileSlug(machine)
-            working.update {
+            working.update(epoch) {
                 it.copy(
                     skillEditor = SkillEditorState(
                         skillName = skillName,
@@ -2964,7 +3043,7 @@ class AgentsStudioViewModel private constructor(
             }
             try {
                 val res = restClient.getSkillContent(machine, profile, skillName)
-                working.update { state ->
+                working.update(epoch) { state ->
                     if (state.skillEditor?.skillName != skillName ||
                         (state.skillEditor.machineId.isNotBlank() &&
                             !matchesActiveCoordinates(state.skillEditor.machineId, state.skillEditor.profileName))
@@ -2981,7 +3060,7 @@ class AgentsStudioViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         skillEditor = null,
                         statusNotice = err.message ?: "Unable to read SKILL.md",
@@ -3030,12 +3109,13 @@ class AgentsStudioViewModel private constructor(
         val cleanName = editor.skillName.trim()
         if (cleanName.isEmpty()) return
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
             val profile = activeProfileSlug(machine)
             if ((editor.machineId.isNotBlank() && machine.machineId != editor.machineId) ||
                 (editor.profileName.isNotBlank() && profile != editor.profileName)
             ) {
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         statusNotice = "Switched host or profile since opening SKILL.md; aborting save",
                         isErrorNotice = true,
@@ -3043,7 +3123,7 @@ class AgentsStudioViewModel private constructor(
                 }
                 return@launch
             }
-            working.update { it.copy(skillEditor = editor.copy(isSaving = true)) }
+            working.update(epoch) { it.copy(skillEditor = editor.copy(isSaving = true)) }
             try {
                 if (editor.isNew) {
                     restClient.createSkill(
@@ -3062,7 +3142,7 @@ class AgentsStudioViewModel private constructor(
                     )
                 }
                 refreshSkills()
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         skillEditor = null,
                         statusNotice = "Saved SKILL.md for $cleanName",
@@ -3072,7 +3152,7 @@ class AgentsStudioViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         skillEditor = editor.copy(isSaving = false),
                         statusNotice = err.message ?: "Failed to save skill",
@@ -3090,17 +3170,18 @@ class AgentsStudioViewModel private constructor(
     fun installHubSkill(identifier: String) {
         if (identifier.isBlank()) return
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
             val profile = activeProfileSlug(machine)
             try {
                 val started = restClient.installHubSkill(machine, profile, identifier)
-                pollBackgroundAction(machine, started.name, "Installing $identifier") {
+                pollBackgroundAction(machine, started.name, "Installing $identifier", epoch) {
                     refreshSkills()
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                working.update {
+                working.update(epoch) {
                     it.copy(statusNotice = err.message ?: "Skill install failed", isErrorNotice = true)
                 }
             }
@@ -3110,17 +3191,18 @@ class AgentsStudioViewModel private constructor(
     fun uninstallSkill(skillName: String) {
         if (skillName.isBlank()) return
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
             val profile = activeProfileSlug(machine)
             try {
                 val started = restClient.uninstallHubSkill(machine, profile, skillName)
-                pollBackgroundAction(machine, started.name, "Removing $skillName") {
+                pollBackgroundAction(machine, started.name, "Removing $skillName", epoch) {
                     refreshSkills()
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                working.update {
+                working.update(epoch) {
                     it.copy(statusNotice = err.message ?: "Skill uninstall failed", isErrorNotice = true)
                 }
             }
@@ -3129,17 +3211,18 @@ class AgentsStudioViewModel private constructor(
 
     fun updateAllHubSkills() {
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
             val profile = activeProfileSlug(machine)
             try {
                 val started = restClient.updateHubSkills(machine, profile)
-                pollBackgroundAction(machine, started.name.ifBlank { "skills-update" }, "Updating skills") {
+                pollBackgroundAction(machine, started.name.ifBlank { "skills-update" }, "Updating skills", epoch) {
                     refreshSkills()
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                working.update {
+                working.update(epoch) {
                     it.copy(statusNotice = err.message ?: "Skill update failed", isErrorNotice = true)
                 }
             }
@@ -3150,11 +3233,12 @@ class AgentsStudioViewModel private constructor(
         machine: MachineEntity,
         actionName: String,
         label: String,
+        epoch: Long,
         onComplete: () -> Unit,
     ) {
         bgActionPollJob?.cancel()
         bgActionPollJob = viewModelScope.launch {
-            working.update { it.copy(activeBackgroundActionLabel = label) }
+            working.update(epoch) { it.copy(activeBackgroundActionLabel = label) }
             try {
                 repeat(20) {
                     val status = runCatching {
@@ -3163,7 +3247,7 @@ class AgentsStudioViewModel private constructor(
                     if (status == null || !status.running) {
                         val exitCode = status?.exitCode
                         val failed = exitCode != null && exitCode != 0
-                        working.update {
+                        working.update(epoch) {
                             it.copy(
                                 activeBackgroundActionLabel = null,
                                 statusNotice = if (failed) {
@@ -3174,13 +3258,13 @@ class AgentsStudioViewModel private constructor(
                                 isErrorNotice = failed,
                             )
                         }
-                        onComplete()
+                        if (isEpochCurrent(epoch)) onComplete()
                         return@launch
                     }
                     delay(1_000L)
                 }
-                working.update { it.copy(activeBackgroundActionLabel = null) }
-                onComplete()
+                working.update(epoch) { it.copy(activeBackgroundActionLabel = null) }
+                if (isEpochCurrent(epoch)) onComplete()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             }
@@ -3190,12 +3274,13 @@ class AgentsStudioViewModel private constructor(
     fun refreshToolsets() {
         toolsetsRefreshJob?.cancel()
         toolsetsRefreshJob = viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
             val profile = activeProfileSlug(machine)
-            working.update { it.copy(isLoadingToolsets = true) }
+            working.update(epoch) { it.copy(isLoadingToolsets = true) }
             try {
                 val items = restClient.listToolsets(machine, profile)
-                working.update {
+                working.update(epoch) {
                     if (!matchesActiveCoordinates(machine.machineId, profile)) return@update it
                     it.copy(
                         isLoadingToolsets = false,
@@ -3205,7 +3290,7 @@ class AgentsStudioViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                working.update {
+                working.update(epoch) {
                     if (!matchesActiveCoordinates(machine.machineId, profile)) return@update it
                     it.copy(
                         isLoadingToolsets = false,
@@ -3219,9 +3304,10 @@ class AgentsStudioViewModel private constructor(
 
     fun toggleToolset(toolsetName: String, enabled: Boolean) {
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
             val profile = activeProfileSlug(machine)
-            working.update { state ->
+            working.update(epoch) { state ->
                 state.copy(
                     toolsets = state.toolsets.map {
                         if (it.name == toolsetName) it.copy(enabled = enabled) else it
@@ -3232,7 +3318,7 @@ class AgentsStudioViewModel private constructor(
                 restClient.toggleToolset(machine, profile, toolsetName, enabled)
             }.onFailure { err ->
                 refreshToolsets()
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         statusNotice = err.message ?: "Failed to toggle toolset",
                         isErrorNotice = true,
@@ -3245,9 +3331,10 @@ class AgentsStudioViewModel private constructor(
     fun refreshPlugins() {
         pluginsRefreshJob?.cancel()
         pluginsRefreshJob = viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
             val profile = activeProfileSlug(machine)
-            working.update { it.copy(isLoadingPlugins = true) }
+            working.update(epoch) { it.copy(isLoadingPlugins = true) }
             try {
                 val plugins = runCatchingNonCancellation {
                     gatewaySessionEngine.sendRpc<PluginsManageParams, PluginsManageResult>(
@@ -3258,7 +3345,7 @@ class AgentsStudioViewModel private constructor(
                 }.getOrElse {
                     restClient.getPluginsHub(machine, profile).plugins
                 }
-                working.update {
+                working.update(epoch) {
                     if (!matchesActiveCoordinates(machine.machineId, profile)) return@update it
                     it.copy(
                         isLoadingPlugins = false,
@@ -3268,7 +3355,7 @@ class AgentsStudioViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                working.update {
+                working.update(epoch) {
                     if (!matchesActiveCoordinates(machine.machineId, profile)) return@update it
                     it.copy(
                         isLoadingPlugins = false,
@@ -3282,9 +3369,10 @@ class AgentsStudioViewModel private constructor(
 
     fun togglePlugin(plugin: AgentPluginHubItem, enabled: Boolean) {
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
             val profile = activeProfileSlug(machine)
-            working.update { state ->
+            working.update(epoch) { state ->
                 state.copy(
                     plugins = state.plugins.map {
                         if (it.name == plugin.name) {
@@ -3314,7 +3402,7 @@ class AgentsStudioViewModel private constructor(
                 }.getOrElse {
                     restClient.setAgentPluginEnabledRest(machine, plugin.name, enabled)
                 }
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         statusNotice = "${if (enabled) "Enabled" else "Disabled"} plugin ${plugin.name}",
                         isErrorNotice = false,
@@ -3324,7 +3412,7 @@ class AgentsStudioViewModel private constructor(
                 throw cancelled
             } catch (err: Throwable) {
                 refreshPlugins()
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         statusNotice = err.message ?: "Failed to update plugin",
                         isErrorNotice = true,
@@ -3337,9 +3425,10 @@ class AgentsStudioViewModel private constructor(
     fun refreshMcpServers() {
         mcpRefreshJob?.cancel()
         mcpRefreshJob = viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
             val profile = activeProfileSlug(machine)
-            working.update { it.copy(isLoadingMcp = true) }
+            working.update(epoch) { it.copy(isLoadingMcp = true) }
             try {
                 coroutineScope {
                     val configsDef = async {
@@ -3366,7 +3455,7 @@ class AgentsStudioViewModel private constructor(
                             lastTestError = prev?.lastTestError,
                         )
                     }
-                    working.update {
+                    working.update(epoch) {
                         if (!matchesActiveCoordinates(machine.machineId, profile)) return@update it
                         it.copy(
                             isLoadingMcp = false,
@@ -3377,7 +3466,7 @@ class AgentsStudioViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                working.update {
+                working.update(epoch) {
                     if (!matchesActiveCoordinates(machine.machineId, profile)) return@update it
                     it.copy(
                         isLoadingMcp = false,
@@ -3406,6 +3495,7 @@ class AgentsStudioViewModel private constructor(
             ?.filter { it.isNotBlank() }
 
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
             val profile = activeProfileSlug(machine)
             try {
@@ -3427,7 +3517,7 @@ class AgentsStudioViewModel private constructor(
                     ),
                 )
                 refreshMcpServers()
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         statusNotice = "Added MCP server '$cleanName'",
                         isErrorNotice = false,
@@ -3436,7 +3526,7 @@ class AgentsStudioViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         statusNotice = err.message ?: "Failed to add MCP server",
                         isErrorNotice = true,
@@ -3448,9 +3538,10 @@ class AgentsStudioViewModel private constructor(
 
     fun toggleMcpServer(serverName: String, enabled: Boolean) {
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
             val profile = activeProfileSlug(machine)
-            working.update { state ->
+            working.update(epoch) { state ->
                 state.copy(
                     mcpServers = state.mcpServers.map { entry ->
                         if (entry.name == serverName) {
@@ -3465,7 +3556,7 @@ class AgentsStudioViewModel private constructor(
                 restClient.toggleMcpServer(machine, profile, serverName, enabled)
             }.onFailure { err ->
                 refreshMcpServers()
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         statusNotice = err.message ?: "Failed to toggle MCP server",
                         isErrorNotice = true,
@@ -3477,11 +3568,12 @@ class AgentsStudioViewModel private constructor(
 
     fun deleteMcpServer(serverName: String) {
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
             val profile = activeProfileSlug(machine)
             try {
                 restClient.deleteMcpServer(machine, profile, serverName)
-                working.update { state ->
+                working.update(epoch) { state ->
                     state.copy(
                         mcpServers = state.mcpServers.filterNot { it.name == serverName },
                         statusNotice = "Removed MCP server '$serverName'",
@@ -3491,7 +3583,7 @@ class AgentsStudioViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         statusNotice = err.message ?: "Failed to delete MCP server",
                         isErrorNotice = true,
@@ -3503,9 +3595,10 @@ class AgentsStudioViewModel private constructor(
 
     fun testMcpServer(serverName: String) {
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
             val profile = activeProfileSlug(machine)
-            working.update { state ->
+            working.update(epoch) { state ->
                 state.copy(
                     mcpServers = state.mcpServers.map {
                         if (it.name == serverName) it.copy(isTesting = true, lastTestError = null) else it
@@ -3514,7 +3607,7 @@ class AgentsStudioViewModel private constructor(
             }
             try {
                 val res = restClient.testMcpServer(machine, profile, serverName, refresh = true)
-                working.update { state ->
+                working.update(epoch) { state ->
                     state.copy(
                         mcpServers = state.mcpServers.map {
                             if (it.name == serverName) {
@@ -3538,7 +3631,7 @@ class AgentsStudioViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                working.update { state ->
+                working.update(epoch) { state ->
                     state.copy(
                         mcpServers = state.mcpServers.map {
                             if (it.name == serverName) {
@@ -3557,8 +3650,9 @@ class AgentsStudioViewModel private constructor(
 
     fun reloadMcpServers() {
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
-            working.update { it.copy(isReloadingMcp = true) }
+            working.update(epoch) { it.copy(isReloadingMcp = true) }
             try {
                 val res = gatewaySessionEngine.sendRpc<ReloadMcpParams, ReloadMcpResult>(
                     machineId = machine.machineId,
@@ -3566,7 +3660,7 @@ class AgentsStudioViewModel private constructor(
                     params = ReloadMcpParams(confirm = true),
                 )
                 refreshMcpServers()
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         isReloadingMcp = false,
                         statusNotice = res.message?.takeIf { m -> m.isNotBlank() } ?: "MCP servers reloaded",
@@ -3576,7 +3670,7 @@ class AgentsStudioViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         isReloadingMcp = false,
                         statusNotice = err.message ?: "Failed to reload MCP",
@@ -3592,22 +3686,23 @@ class AgentsStudioViewModel private constructor(
         onLaunchAuthUrl: (String) -> Unit,
     ) {
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
             val profile = activeProfileSlug(machine)
             try {
                 val snapshot = restClient.startMcpOAuthFlow(machine, profile, serverName)
-                working.update { it.copy(activeMcpOAuthFlow = snapshot) }
+                working.update(epoch) { it.copy(activeMcpOAuthFlow = snapshot) }
                 val authUrl = snapshot.authorizationUrl?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
-                if (authUrl != null) {
+                if (authUrl != null && isEpochCurrent(epoch)) {
                     onLaunchAuthUrl(authUrl)
                 }
                 if (snapshot.flowId.isNotBlank()) {
-                    startMcpOAuthPolling(machine, profile, snapshot.flowId)
+                    startMcpOAuthPolling(machine, profile, snapshot.flowId, epoch)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                working.update {
+                working.update(epoch) {
                     it.copy(
                         statusNotice = err.message ?: "Unable to start MCP OAuth",
                         isErrorNotice = true,
@@ -3621,6 +3716,7 @@ class AgentsStudioViewModel private constructor(
         machine: MachineEntity,
         profile: String?,
         flowId: String,
+        epoch: Long,
     ) {
         mcpOAuthPollJob?.cancel()
         mcpOAuthPollJob = viewModelScope.launch {
@@ -3629,21 +3725,21 @@ class AgentsStudioViewModel private constructor(
                 val poll = runCatching {
                     restClient.pollMcpOAuthFlow(machine, profile, flowId)
                 }.getOrNull() ?: return@repeat
-                working.update { it.copy(activeMcpOAuthFlow = poll) }
+                working.update(epoch) { it.copy(activeMcpOAuthFlow = poll) }
                 val normalizedStatus = poll.status.lowercase()
                 if (normalizedStatus in setOf("complete", "completed", "approved", "authorized", "success")) {
-                    working.update {
+                    working.update(epoch) {
                         it.copy(
                             activeMcpOAuthFlow = null,
                             statusNotice = "Authorized MCP server '${poll.serverName}'",
                             isErrorNotice = false,
                         )
                     }
-                    refreshMcpServers()
+                    if (isEpochCurrent(epoch)) refreshMcpServers()
                     return@launch
                 }
                 if (normalizedStatus in setOf("error", "failed", "expired", "cancelled")) {
-                    working.update {
+                    working.update(epoch) {
                         it.copy(
                             activeMcpOAuthFlow = null,
                             statusNotice = poll.error ?: "MCP OAuth ${poll.status}",
@@ -3699,6 +3795,7 @@ class AgentsStudioViewModel private constructor(
         machine.activeProfileName.ifBlank { MachineEntity.DEFAULT_PROFILE_NAME }
 
     companion object {
+        const val MAX_ACTIVE_ROOM_EVENTS: Int = 300
         const val MIN_ROOM_MEMBERS: Int = 2
         const val MAX_ROOM_MEMBERS: Int = 6
         private const val APPROVAL_RULES_UNAVAILABLE_COPY: String =
@@ -3728,7 +3825,7 @@ class AgentsStudioViewModel private constructor(
             existing: List<RoomEvent>,
             incoming: List<RoomEvent>,
         ): List<RoomEvent> {
-            if (incoming.isEmpty()) return existing
+            if (incoming.isEmpty()) return existing.takeLast(MAX_ACTIVE_ROOM_EVENTS)
             val byKey = LinkedHashMap<String, RoomEvent>(existing.size + incoming.size)
             for (evt in existing) {
                 val key = if (evt.seq > 0L) "seq_${evt.seq}" else "id_${evt.eventId}"
@@ -3738,7 +3835,7 @@ class AgentsStudioViewModel private constructor(
                 val key = if (evt.seq > 0L) "seq_${evt.seq}" else "id_${evt.eventId}"
                 byKey[key] = evt
             }
-            return byKey.values.sortedBy { it.seq }
+            return byKey.values.sortedBy { it.seq }.takeLast(MAX_ACTIVE_ROOM_EVENTS)
         }
 
         fun parseFallbackProviders(config: JsonObject?): List<FallbackProviderEntry> {

@@ -36,6 +36,8 @@ Hylo connects only to endpoints you configure or opt into:
    - Contacted only if you explicitly choose **"Sign in with Nous Portal"** during onboarding or host management to authenticate via OAuth and discover your Hermes Cloud agents.
 3. **Link Previews (Optional):**
    - When **"Link previews in chat"** is enabled in settings, Hylo fetches public HTTPS page metadata (title/description/Open Graph tags) directly for HTTPS URLs shared in chat. You can disable this toggle at any time.
+4. **GenUI & Chat Inline Images (Public HTTPS):**
+   - Living Boards (GenUI blocks) and Markdown replies may reference public HTTPS image URLs. When rendered, Hylo fetches those images directly from their public HTTPS hosts through the hardened Coil/OkHttp pipeline. A public-address guard blocks loopback, private, link-local, and Tailscale targets, and size/time caps apply. These requests go straight to the image host selected by your agent or message and are never routed through the Hylo developer.
 
 ---
 
@@ -46,9 +48,14 @@ Hylo connects only to endpoints you configure or opt into:
 | `INTERNET` | Connects to your configured Hermes Gateway, optional Nous Portal authentication, and optional HTTPS link previews. |
 | `POST_NOTIFICATIONS` *(Runtime, Android 13+)* | Displays streaming reply updates, tool/action approval alerts, and routine delivery notifications according to your notification settings. |
 | `POST_PROMOTED_NOTIFICATIONS` *(Android 16+)* | Supports Android 16 promoted Live Updates progress notifications during active agent turns when permitted by the system. |
-| `FOREGROUND_SERVICE` & `FOREGROUND_SERVICE_REMOTE_MESSAGING` | Powers the strictly **opt-in** *"Keep teammate alerts live"* toggle so Hylo can maintain a persistent WebSocket to your Hermes Gateway for timely approvals and alerts. Disabled by default. |
+| `FOREGROUND_SERVICE` & `FOREGROUND_SERVICE_REMOTE_MESSAGING` *(**`foss`** flavor only)* | Powers the strictly **opt-in** *"Keep teammate alerts live"* toggle so Hylo can maintain a persistent WebSocket to your Hermes Gateway for timely approvals and alerts. Disabled by default. The **`play`** flavor does **not** declare or request `FOREGROUND_SERVICE_REMOTE_MESSAGING` and omits the indefinite keep-alive toggle; Play builds rely on WorkManager periodic sync and the WebSocket while Hylo is in the foreground. |
 
-Hylo does **not** request location, contacts, calendar, call logs, SMS, camera, or microphone permissions in `v1.8.0`.
+Hylo does **not** request location, contacts, calendar, call logs, SMS, camera, or microphone permissions in `v1.8.2` (both `play` and `foss` flavors).
+
+### Build Flavor Behavior (`play` vs `foss`)
+
+- **`play` flavor (Google Play submission):** `ENABLE_KEEP_ALIVE_FGS=false`, no `FOREGROUND_SERVICE_REMOTE_MESSAGING` permission or remote-messaging foreground service in the merged manifest; notifications and routine refreshes use WorkManager periodic sync and foreground WebSocket connections.
+- **`foss` flavor (direct open-source distribution):** retains the opt-in *"Keep teammate alerts live"* foreground service (`FOREGROUND_SERVICE_REMOTE_MESSAGING`) and its persistent WebSocket behavior, disabled by default and stoppable from the ongoing notification or settings toggle.
 
 ---
 

@@ -96,6 +96,7 @@ import app.pixelmark.hylo.core.protocol.InboxReadResult
 import app.pixelmark.hylo.core.protocol.KanbanCreateBoardRequest
 import app.pixelmark.hylo.core.protocol.KanbanCreateTaskRequest
 import app.pixelmark.hylo.core.protocol.KanbanUpdateTaskRequest
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 
 private class RoutinesBrowserFactoryHolder(
@@ -183,6 +184,22 @@ class RoutinesViewModel private constructor(
 
     private var currentMachine: MachineEntity? = null
     private var tabRefreshJob: Job? = null
+    private val coordinateEpoch = AtomicLong(0L)
+
+    private fun nextCoordinateEpoch(): Long = coordinateEpoch.incrementAndGet()
+
+    private fun isEpochCurrent(epoch: Long): Boolean = coordinateEpoch.get() == epoch
+
+    /**
+     * Epoch-gated state update (APP-02): drops writes from async loaders/mutations that started
+     * before a machine/profile/tab change. Overloads the flow `update` name so existing
+     * `return@update` labels inside transforms stay valid.
+     */
+    private inline fun <T> MutableStateFlow<T>.update(epoch: Long, crossinline transform: (T) -> T) {
+        update { current ->
+            if (!isEpochCurrent(epoch)) current else transform(current)
+        }
+    }
 
     init {
         viewModelScope.launch {
@@ -198,6 +215,7 @@ class RoutinesViewModel private constructor(
                     if (previousMachineId != null &&
                         (previousMachineId != nextMachineId || previousProfile != nextProfile)
                     ) {
+                        nextCoordinateEpoch()
                         tabRefreshJob?.cancel()
                         _state.update { prev ->
                             RoutinesUiState(
@@ -250,6 +268,7 @@ class RoutinesViewModel private constructor(
     fun selectTab(tab: RoutinesHubTab) {
         _state.update { it.copy(selectedTab = tab, errorMessage = null) }
         val machine = currentMachine ?: return
+        nextCoordinateEpoch()
         tabRefreshJob?.cancel()
         tabRefreshJob = viewModelScope.launch {
             when (tab) {
@@ -263,6 +282,7 @@ class RoutinesViewModel private constructor(
 
     fun refreshCurrentTab() {
         val machine = currentMachine ?: return
+        nextCoordinateEpoch()
         tabRefreshJob?.cancel()
         tabRefreshJob = viewModelScope.launch { refreshActiveTab(machine) }
     }
@@ -339,8 +359,9 @@ class RoutinesViewModel private constructor(
         machine: MachineEntity,
         silent: Boolean = false,
     ) {
+        val epoch = coordinateEpoch.get()
         if (!silent) {
-            _state.update { it.copy(isLoading = true, errorMessage = null) }
+            _state.update(epoch) { it.copy(isLoading = true, errorMessage = null) }
         }
         try {
             val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
@@ -353,7 +374,7 @@ class RoutinesViewModel private constructor(
                 val jobs = jobsDeferred.await()
                 val targets = targetsDeferred.await()?.targets.orEmpty()
                 val (triggersResult, triggersUnavailable) = triggersDeferred.await()
-                _state.update { current ->
+                _state.update(epoch) { current ->
                     current.copy(
                         isLoading = false,
                         cronJobs = jobs,
@@ -370,7 +391,7 @@ class RoutinesViewModel private constructor(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (err: Throwable) {
-            _state.update {
+            _state.update(epoch) {
                 it.copy(
                     isLoading = false,
                     errorMessage = if (silent) it.errorMessage else (err.message ?: "Failed to load cron jobs."),
@@ -429,6 +450,7 @@ class RoutinesViewModel private constructor(
             )
         }
         val machine = currentMachine ?: return
+        nextCoordinateEpoch()
         viewModelScope.launch { refreshCronJobs(machine, silent = true) }
     }
 
@@ -451,7 +473,8 @@ class RoutinesViewModel private constructor(
             return
         }
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
             try {
                 val created = restClient.createEventTrigger(
                     machine = machine,
@@ -468,19 +491,21 @@ class RoutinesViewModel private constructor(
                     ),
                 )
                 val secret = created.signingSecret?.trim()?.takeIf { it.isNotEmpty() }
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         bannerMessage = "Created trigger '${created.displayTitle}'.",
                         revealedTriggerSecret = secret?.let { s -> s to created.webhookUrl },
                     )
                 }
-                refreshCronJobs(machine, silent = true)
-                onComplete()
+                if (isEpochCurrent(epoch)) {
+                    refreshCronJobs(machine, silent = true)
+                    onComplete()
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Could not create trigger.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Could not create trigger.") }
             }
         }
     }
@@ -499,7 +524,8 @@ class RoutinesViewModel private constructor(
     ) {
         val machine = currentMachine ?: return
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
             try {
                 val updated = restClient.updateEventTrigger(
                     machine = machine,
@@ -517,18 +543,20 @@ class RoutinesViewModel private constructor(
                         maxRunsPerDay = maxRunsPerDay.coerceIn(1, 500),
                     ),
                 )
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         bannerMessage = "Updated trigger '${updated.displayTitle}'.",
                     )
                 }
-                refreshCronJobs(machine, silent = true)
-                onComplete()
+                if (isEpochCurrent(epoch)) {
+                    refreshCronJobs(machine, silent = true)
+                    onComplete()
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Could not update trigger.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Could not update trigger.") }
             }
         }
     }
@@ -537,14 +565,15 @@ class RoutinesViewModel private constructor(
         val machine = currentMachine ?: return
         val shouldResume = !trigger.enabled
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
             try {
                 val updated = if (shouldResume) {
                     restClient.resumeEventTrigger(machine, trigger.id)
                 } else {
                     restClient.pauseEventTrigger(machine, trigger.id)
                 }
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         bannerMessage = if (shouldResume) {
@@ -554,11 +583,11 @@ class RoutinesViewModel private constructor(
                         },
                     )
                 }
-                refreshCronJobs(machine, silent = true)
+                if (isEpochCurrent(epoch)) refreshCronJobs(machine, silent = true)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Trigger update failed.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Trigger update failed.") }
             }
         }
     }
@@ -566,20 +595,21 @@ class RoutinesViewModel private constructor(
     fun deleteEventTrigger(trigger: EventTriggerItem) {
         val machine = currentMachine ?: return
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
             try {
                 restClient.deleteEventTrigger(machine, trigger.id)
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         bannerMessage = "Deleted trigger '${trigger.displayTitle}'.",
                     )
                 }
-                refreshCronJobs(machine, silent = true)
+                if (isEpochCurrent(epoch)) refreshCronJobs(machine, silent = true)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Could not delete trigger.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Could not delete trigger.") }
             }
         }
     }
@@ -610,14 +640,15 @@ class RoutinesViewModel private constructor(
             return
         }
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null) }
             try {
                 val result = restClient.testEventTrigger(
                     machine = machine,
                     triggerId = trigger.id,
                     request = EventTriggerTestRequest(samplePayload = parsedObj),
                 )
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         lastTriggerTestResult = result,
@@ -626,7 +657,7 @@ class RoutinesViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Dry-run test failed.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Dry-run test failed.") }
             }
         }
     }
@@ -651,9 +682,11 @@ class RoutinesViewModel private constructor(
             )
         }
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             try {
                 val response = restClient.listEventTriggerDeliveries(machine, trigger.id, limit = 25)
-                _state.update {
+                _state.update(epoch) {
+                    if (it.selectedTriggerForDeliveries?.id != trigger.id) return@update it
                     it.copy(
                         isLoadingTriggerDeliveries = false,
                         selectedTriggerDeliveries = response.deliveries,
@@ -662,7 +695,8 @@ class RoutinesViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update {
+                _state.update(epoch) {
+                    if (it.selectedTriggerForDeliveries?.id != trigger.id) return@update it
                     it.copy(
                         isLoadingTriggerDeliveries = false,
                         errorMessage = err.message ?: "Failed to load trigger deliveries.",
@@ -685,11 +719,12 @@ class RoutinesViewModel private constructor(
     fun rotateTriggerSecret(trigger: EventTriggerItem) {
         val machine = currentMachine ?: return
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
             try {
                 val rotated = restClient.rotateEventTriggerSecret(machine, trigger.id)
                 val secret = rotated.signingSecret.trim()
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         revealedTriggerSecret = if (secret.isNotEmpty()) {
@@ -700,11 +735,11 @@ class RoutinesViewModel private constructor(
                         bannerMessage = "Rotated signing secret for '${trigger.displayTitle}'.",
                     )
                 }
-                refreshCronJobs(machine, silent = true)
+                if (isEpochCurrent(epoch)) refreshCronJobs(machine, silent = true)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Could not rotate secret.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Could not rotate secret.") }
             }
         }
     }
@@ -729,7 +764,8 @@ class RoutinesViewModel private constructor(
             return
         }
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
             try {
                 val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
                 val created = restClient.createCronJob(
@@ -744,18 +780,20 @@ class RoutinesViewModel private constructor(
                         workdir = workdir?.trim()?.takeIf { it.isNotBlank() },
                     ),
                 )
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         bannerMessage = "Created routine '${created.displayTitle}'.",
                     )
                 }
-                refreshCronJobs(machine, silent = true)
-                onComplete()
+                if (isEpochCurrent(epoch)) {
+                    refreshCronJobs(machine, silent = true)
+                    onComplete()
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Could not create routine.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Could not create routine.") }
             }
         }
     }
@@ -770,7 +808,8 @@ class RoutinesViewModel private constructor(
     ) {
         val machine = currentMachine ?: return
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
             try {
                 val updates = buildJsonObject {
                     put("name", JsonPrimitive(name.trim()))
@@ -784,18 +823,20 @@ class RoutinesViewModel private constructor(
                     profile = job.effectiveProfile,
                     updates = updates,
                 )
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         bannerMessage = "Updated '${updated.displayTitle}'.",
                     )
                 }
-                refreshCronJobs(machine, silent = true)
-                onComplete()
+                if (isEpochCurrent(epoch)) {
+                    refreshCronJobs(machine, silent = true)
+                    onComplete()
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Could not update routine.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Could not update routine.") }
             }
         }
     }
@@ -804,14 +845,15 @@ class RoutinesViewModel private constructor(
         val machine = currentMachine ?: return
         val shouldResume = !job.enabled || job.state.equals("paused", ignoreCase = true)
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
             try {
                 val updated = if (shouldResume) {
                     restClient.resumeCronJob(machine, job.id, job.effectiveProfile)
                 } else {
                     restClient.pauseCronJob(machine, job.id, job.effectiveProfile)
                 }
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         bannerMessage = if (shouldResume) {
@@ -821,11 +863,11 @@ class RoutinesViewModel private constructor(
                         },
                     )
                 }
-                refreshCronJobs(machine, silent = true)
+                if (isEpochCurrent(epoch)) refreshCronJobs(machine, silent = true)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Routine state update failed.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Routine state update failed.") }
             }
         }
     }
@@ -833,21 +875,24 @@ class RoutinesViewModel private constructor(
     fun triggerCronRoutine(job: CronJobItem) {
         val machine = currentMachine ?: return
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
             try {
                 val updated = restClient.triggerCronJob(machine, job.id, job.effectiveProfile)
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         bannerMessage = "Triggered '${updated.displayTitle}'.",
                     )
                 }
-                refreshCronJobs(machine, silent = true)
-                refreshInbox(silent = true)
+                if (isEpochCurrent(epoch)) {
+                    refreshCronJobs(machine, silent = true)
+                    refreshInbox(silent = true)
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Could not trigger routine.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Could not trigger routine.") }
             }
         }
     }
@@ -855,10 +900,11 @@ class RoutinesViewModel private constructor(
     fun cancelCronRoutine(job: CronJobItem) {
         val machine = currentMachine ?: return
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
             try {
                 val result = restClient.cancelCronJob(machine, job.id, job.effectiveProfile)
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         bannerMessage = result.detail.ifBlank {
@@ -866,11 +912,11 @@ class RoutinesViewModel private constructor(
                         },
                     )
                 }
-                refreshCronJobs(machine, silent = true)
+                if (isEpochCurrent(epoch)) refreshCronJobs(machine, silent = true)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Cancel request failed.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Cancel request failed.") }
             }
         }
     }
@@ -878,20 +924,21 @@ class RoutinesViewModel private constructor(
     fun deleteCronRoutine(job: CronJobItem) {
         val machine = currentMachine ?: return
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
             try {
                 restClient.deleteCronJob(machine, job.id, job.effectiveProfile)
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         bannerMessage = "Deleted '${job.displayTitle}'.",
                     )
                 }
-                refreshCronJobs(machine, silent = true)
+                if (isEpochCurrent(epoch)) refreshCronJobs(machine, silent = true)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Could not delete routine.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Could not delete routine.") }
             }
         }
     }
@@ -907,6 +954,7 @@ class RoutinesViewModel private constructor(
             )
         }
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             try {
                 val response = restClient.getCronJobRuns(
                     machine = machine,
@@ -914,7 +962,14 @@ class RoutinesViewModel private constructor(
                     profile = job.effectiveProfile,
                     limit = 25,
                 )
-                _state.update {
+                _state.update(epoch) {
+                    val selected = it.selectedJobForRuns
+                    if (selected == null ||
+                        selected.id != job.id ||
+                        selected.effectiveProfile != job.effectiveProfile
+                    ) {
+                        return@update it
+                    }
                     it.copy(
                         selectedJobRuns = response.runs,
                         isLoadingRuns = false,
@@ -923,7 +978,14 @@ class RoutinesViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update {
+                _state.update(epoch) {
+                    val selected = it.selectedJobForRuns
+                    if (selected == null ||
+                        selected.id != job.id ||
+                        selected.effectiveProfile != job.effectiveProfile
+                    ) {
+                        return@update it
+                    }
                     it.copy(
                         isLoadingRuns = false,
                         errorMessage = err.message ?: "Failed to load run history.",
@@ -940,11 +1002,12 @@ class RoutinesViewModel private constructor(
     // ── Pillar 1B: Automation Blueprints ─────────────────────────────────────────────────────────
 
     private suspend fun refreshBlueprints(machine: MachineEntity) {
-        _state.update { it.copy(isLoading = true, errorMessage = null) }
+        val epoch = coordinateEpoch.get()
+        _state.update(epoch) { it.copy(isLoading = true, errorMessage = null) }
         try {
             val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
             val response = restClient.listCronBlueprints(machine, profile = profile)
-            _state.update {
+            _state.update(epoch) {
                 it.copy(
                     isLoading = false,
                     blueprints = response.blueprints,
@@ -953,7 +1016,7 @@ class RoutinesViewModel private constructor(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (err: Throwable) {
-            _state.update {
+            _state.update(epoch) {
                 it.copy(
                     isLoading = false,
                     errorMessage = err.message ?: "Failed to load automation blueprints.",
@@ -973,7 +1036,8 @@ class RoutinesViewModel private constructor(
     ) {
         val machine = currentMachine ?: return
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
             try {
                 val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
                 val jsonValues = JsonObject(
@@ -987,19 +1051,21 @@ class RoutinesViewModel private constructor(
                     blueprintKey = blueprintKey,
                     values = jsonValues,
                 )
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         bannerMessage = "Scheduled blueprint '${created.displayTitle}'.",
                         selectedTab = RoutinesHubTab.CRON,
                     )
                 }
-                refreshCronJobs(machine, silent = true)
-                onComplete()
+                if (isEpochCurrent(epoch)) {
+                    refreshCronJobs(machine, silent = true)
+                    onComplete()
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         errorMessage = err.message ?: "Could not instantiate blueprint.",
@@ -1012,9 +1078,10 @@ class RoutinesViewModel private constructor(
     // ── Pillar 1C: Execution Inbox (WS `inbox.list` / `inbox.read`) ──────────────────────────────
 
     private suspend fun refreshInbox(silent: Boolean = false) {
+        val epoch = coordinateEpoch.get()
         val machine = currentMachine ?: return
         if (!silent) {
-            _state.update { it.copy(isLoading = true, errorMessage = null) }
+            _state.update(epoch) { it.copy(isLoading = true, errorMessage = null) }
         }
         try {
             val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
@@ -1023,7 +1090,7 @@ class RoutinesViewModel private constructor(
                 method = GatewayMethods.INBOX_LIST,
                 params = InboxListParams(profile = profile, limit = 50),
             )
-            _state.update {
+            _state.update(epoch) {
                 it.copy(
                     isLoading = false,
                     inboxItems = result.items,
@@ -1033,7 +1100,7 @@ class RoutinesViewModel private constructor(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (err: Throwable) {
-            _state.update {
+            _state.update(epoch) {
                 it.copy(
                     isLoading = false,
                     errorMessage = if (silent) it.errorMessage else (err.message ?: "Failed to load inbox."),
@@ -1045,6 +1112,7 @@ class RoutinesViewModel private constructor(
     fun markInboxItemRead(sessionId: String, read: Boolean = true) {
         val machine = currentMachine ?: return
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             try {
                 val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
                 val result = gatewaySessionEngine.sendRpc<InboxReadParams, InboxReadResult>(
@@ -1052,7 +1120,7 @@ class RoutinesViewModel private constructor(
                     method = GatewayMethods.INBOX_READ,
                     params = InboxReadParams(profile = profile, sessionId = sessionId, read = read),
                 )
-                _state.update { current ->
+                _state.update(epoch) { current ->
                     val updatedItems = current.inboxItems.map { item ->
                         if (item.sessionId == result.sessionId) item.copy(unread = result.unread) else item
                     }
@@ -1064,7 +1132,7 @@ class RoutinesViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(errorMessage = err.message ?: "Could not update inbox state.") }
+                _state.update(epoch) { it.copy(errorMessage = err.message ?: "Could not update inbox state.") }
             }
         }
     }
@@ -1076,8 +1144,9 @@ class RoutinesViewModel private constructor(
         boardOverride: String? = null,
         silent: Boolean = false,
     ) {
+        val epoch = coordinateEpoch.get()
         if (!silent) {
-            _state.update { it.copy(isLoading = true, errorMessage = null, kanbanUnavailableReason = null) }
+            _state.update(epoch) { it.copy(isLoading = true, errorMessage = null, kanbanUnavailableReason = null) }
         }
         try {
             val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
@@ -1097,7 +1166,7 @@ class RoutinesViewModel private constructor(
                 }
                 val workflow = workflowDeferred.await()
                 val snapshot = snapshotDeferred.await()
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isLoading = false,
                         kanbanBoards = boardsResp.boards,
@@ -1114,14 +1183,14 @@ class RoutinesViewModel private constructor(
         } catch (netEx: GatewayNetworkException) {
             val http = netEx.error as? GatewayNetworkError.HttpStatus
             if (http != null && (http.statusCode == 404 || http.statusCode == 503)) {
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isLoading = false,
                         kanbanUnavailableReason = "Kanban plugin is not enabled on this Hermes host.",
                     )
                 }
             } else {
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isLoading = false,
                         errorMessage = netEx.message ?: "Failed to load Kanban board.",
@@ -1129,7 +1198,7 @@ class RoutinesViewModel private constructor(
                 }
             }
         } catch (err: Throwable) {
-            _state.update {
+            _state.update(epoch) {
                 it.copy(
                     isLoading = false,
                     errorMessage = err.message ?: "Failed to load Kanban board.",
@@ -1141,7 +1210,8 @@ class RoutinesViewModel private constructor(
     fun selectKanbanBoard(slug: String) {
         val machine = currentMachine ?: return
         viewModelScope.launch {
-            _state.update { current ->
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { current ->
                 val boardChanged = current.activeBoardSlug != slug
                 current.copy(
                     isBusy = true,
@@ -1157,12 +1227,12 @@ class RoutinesViewModel private constructor(
             try {
                 val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
                 restClient.switchKanbanBoard(machine, slug = slug, profile = profile)
-                _state.update { it.copy(isBusy = false, activeBoardSlug = slug) }
-                refreshKanban(machine, boardOverride = slug)
+                _state.update(epoch) { it.copy(isBusy = false, activeBoardSlug = slug) }
+                if (isEpochCurrent(epoch)) refreshKanban(machine, boardOverride = slug)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         isLoading = false,
@@ -1186,7 +1256,8 @@ class RoutinesViewModel private constructor(
             return
         }
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
             try {
                 val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
                 val created = restClient.createKanbanBoard(
@@ -1200,19 +1271,21 @@ class RoutinesViewModel private constructor(
                     ),
                 )
                 val nextBoard = created.current.ifBlank { normalizedSlug }
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         activeBoardSlug = nextBoard,
                         bannerMessage = "Created board '$nextBoard'.",
                     )
                 }
-                refreshKanban(machine, boardOverride = nextBoard, silent = true)
-                onComplete()
+                if (isEpochCurrent(epoch)) {
+                    refreshKanban(machine, boardOverride = nextBoard, silent = true)
+                    onComplete()
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Could not create board.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Could not create board.") }
             }
         }
     }
@@ -1231,7 +1304,8 @@ class RoutinesViewModel private constructor(
             return
         }
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
             try {
                 val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
                 val board = _state.value.activeBoardSlug
@@ -1246,19 +1320,21 @@ class RoutinesViewModel private constructor(
                         priority = priority,
                     ),
                 )
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         bannerMessage = created.warning?.takeIf { w -> w.isNotBlank() }
                             ?: "Added task '${created.task?.title ?: trimmedTitle}'.",
                     )
                 }
-                refreshKanban(machine, boardOverride = board, silent = true)
-                onComplete()
+                if (isEpochCurrent(epoch)) {
+                    refreshKanban(machine, boardOverride = board, silent = true)
+                    onComplete()
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Could not create task.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Could not create task.") }
             }
         }
     }
@@ -1266,7 +1342,8 @@ class RoutinesViewModel private constructor(
     fun moveKanbanTask(taskId: String, targetStatus: String) {
         val machine = currentMachine ?: return
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
             try {
                 val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
                 val board = _state.value.activeBoardSlug
@@ -1277,7 +1354,7 @@ class RoutinesViewModel private constructor(
                     profile = profile,
                     request = KanbanUpdateTaskRequest(status = targetStatus),
                 )
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         bannerMessage = "Moved task to '$targetStatus'.",
@@ -1290,11 +1367,11 @@ class RoutinesViewModel private constructor(
                         },
                     )
                 }
-                refreshKanban(machine, boardOverride = board, silent = true)
+                if (isEpochCurrent(epoch)) refreshKanban(machine, boardOverride = board, silent = true)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Could not move task.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Could not move task.") }
             }
         }
     }
@@ -1308,7 +1385,8 @@ class RoutinesViewModel private constructor(
     ) {
         val machine = currentMachine ?: return
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
             try {
                 val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
                 val board = _state.value.activeBoardSlug
@@ -1324,13 +1402,15 @@ class RoutinesViewModel private constructor(
                         priority = priority,
                     ),
                 )
-                _state.update { it.copy(isBusy = false, bannerMessage = "Saved task changes.") }
-                openKanbanTaskDetail(taskId)
-                refreshKanban(machine, boardOverride = board, silent = true)
+                _state.update(epoch) { it.copy(isBusy = false, bannerMessage = "Saved task changes.") }
+                if (isEpochCurrent(epoch)) {
+                    openKanbanTaskDetail(taskId)
+                    refreshKanban(machine, boardOverride = board, silent = true)
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Could not update task.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Could not update task.") }
             }
         }
     }
@@ -1338,12 +1418,13 @@ class RoutinesViewModel private constructor(
     fun deleteKanbanTask(taskId: String) {
         val machine = currentMachine ?: return
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
             try {
                 val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
                 val board = _state.value.activeBoardSlug
                 restClient.deleteKanbanTask(machine, taskId = taskId, board = board, profile = profile)
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         selectedTaskDetail = null,
@@ -1351,11 +1432,11 @@ class RoutinesViewModel private constructor(
                         bannerMessage = "Deleted task.",
                     )
                 }
-                refreshKanban(machine, boardOverride = board, silent = true)
+                if (isEpochCurrent(epoch)) refreshKanban(machine, boardOverride = board, silent = true)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Could not delete task.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Could not delete task.") }
             }
         }
     }
@@ -1364,6 +1445,7 @@ class RoutinesViewModel private constructor(
         val machine = currentMachine ?: return
         _state.update { it.copy(isLoadingTaskDetail = true, selectedTaskLog = null, errorMessage = null) }
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             try {
                 val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
                 val board = _state.value.activeBoardSlug
@@ -1373,7 +1455,8 @@ class RoutinesViewModel private constructor(
                     board = board,
                     profile = profile,
                 )
-                _state.update {
+                _state.update(epoch) {
+                    if (!it.isLoadingTaskDetail) return@update it
                     it.copy(
                         selectedTaskDetail = detail,
                         isLoadingTaskDetail = false,
@@ -1382,7 +1465,8 @@ class RoutinesViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update {
+                _state.update(epoch) {
+                    if (!it.isLoadingTaskDetail) return@update it
                     it.copy(
                         isLoadingTaskDetail = false,
                         errorMessage = err.message ?: "Failed to load task details.",
@@ -1403,12 +1487,13 @@ class RoutinesViewModel private constructor(
         }
     }
 
-    fun addKanbanComment(taskId: String, commentBody: String) {
+    fun addKanbanComment(taskId: String, commentBody: String, onSuccess: () -> Unit = {}) {
         val machine = currentMachine ?: return
         val trimmed = commentBody.trim()
         if (trimmed.isBlank()) return
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null) }
             try {
                 val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
                 val board = _state.value.activeBoardSlug
@@ -1419,13 +1504,16 @@ class RoutinesViewModel private constructor(
                     profile = profile,
                     body = trimmed,
                 )
-                _state.update { it.copy(isBusy = false, bannerMessage = "Comment added.") }
-                openKanbanTaskDetail(taskId)
-                refreshKanban(machine, boardOverride = board, silent = true)
+                _state.update(epoch) { it.copy(isBusy = false, bannerMessage = "Comment added.") }
+                if (isEpochCurrent(epoch)) {
+                    onSuccess()
+                    openKanbanTaskDetail(taskId)
+                    refreshKanban(machine, boardOverride = board, silent = true)
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Failed to post comment.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Failed to post comment.") }
             }
         }
     }
@@ -1434,6 +1522,7 @@ class RoutinesViewModel private constructor(
         val machine = currentMachine ?: return
         _state.update { it.copy(isLoadingTaskLog = true, errorMessage = null) }
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             try {
                 val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
                 val board = _state.value.activeBoardSlug
@@ -1443,11 +1532,11 @@ class RoutinesViewModel private constructor(
                     board = board,
                     profile = profile,
                 )
-                _state.update { it.copy(selectedTaskLog = log, isLoadingTaskLog = false) }
+                _state.update(epoch) { it.copy(selectedTaskLog = log, isLoadingTaskLog = false) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isLoadingTaskLog = false,
                         errorMessage = err.message ?: "Failed to load task worker log.",
@@ -1460,12 +1549,13 @@ class RoutinesViewModel private constructor(
     fun dispatchKanbanBoard() {
         val machine = currentMachine ?: return
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
             try {
                 val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
                 val board = _state.value.activeBoardSlug
                 val result = restClient.dispatchKanbanBoard(machine, board = board, profile = profile)
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         bannerMessage = if (result.spawnedCount > 0) {
@@ -1475,11 +1565,11 @@ class RoutinesViewModel private constructor(
                         },
                     )
                 }
-                refreshKanban(machine, boardOverride = board, silent = true)
+                if (isEpochCurrent(epoch)) refreshKanban(machine, boardOverride = board, silent = true)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Dispatch failed.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Dispatch failed.") }
             }
         }
     }
@@ -1495,9 +1585,10 @@ class RoutinesViewModel private constructor(
             )
         }
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             try {
                 val resp = restClient.listBrowserSessions(machine = machine, profile = "all")
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isLoadingTeachSessions = false,
                         teachBrowserSessions = resp.sessions,
@@ -1509,7 +1600,7 @@ class RoutinesViewModel private constructor(
             } catch (netEx: GatewayNetworkException) {
                 val httpErr = netEx.error as? GatewayNetworkError.HttpStatus
                 if (httpErr != null && httpErr.statusCode in setOf(404, 405, 501)) {
-                    _state.update {
+                    _state.update(epoch) {
                         it.copy(
                             isLoadingTeachSessions = false,
                             teachBrowserSessions = emptyList(),
@@ -1517,7 +1608,7 @@ class RoutinesViewModel private constructor(
                         )
                     }
                 } else {
-                    _state.update {
+                    _state.update(epoch) {
                         it.copy(
                             isLoadingTeachSessions = false,
                             teachRoutineUnavailableReason = netEx.message ?: "Unable to inspect remote browser sessions.",
@@ -1525,7 +1616,7 @@ class RoutinesViewModel private constructor(
                     }
                 }
             } catch (err: Throwable) {
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isLoadingTeachSessions = false,
                         teachRoutineUnavailableReason = err.message ?: "Unable to inspect remote browser sessions.",
@@ -1548,7 +1639,8 @@ class RoutinesViewModel private constructor(
         val cleanUrl = startUrl.trim()
         val cleanGoal = goalHint.trim()
         viewModelScope.launch {
-            _state.update {
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) {
                 it.copy(
                     isBusy = true,
                     errorMessage = null,
@@ -1562,7 +1654,7 @@ class RoutinesViewModel private constructor(
                     url = cleanUrl.takeIf { it.isNotEmpty() },
                     goal = cleanGoal.takeIf { it.isNotEmpty() },
                 )
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         activeTeachBrowserSession = created,
@@ -1572,7 +1664,7 @@ class RoutinesViewModel private constructor(
                             .distinctBy { s -> s.sessionId },
                     )
                 }
-                onLaunched()
+                if (isEpochCurrent(epoch)) onLaunched()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (netEx: GatewayNetworkException) {
@@ -1582,14 +1674,14 @@ class RoutinesViewModel private constructor(
                 } else {
                     netEx.message ?: "Unable to start remote browser session."
                 }
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         teachRoutineUnavailableReason = reason,
                     )
                 }
             } catch (err: Throwable) {
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         teachRoutineUnavailableReason = err.message ?: "Unable to start remote browser session.",
@@ -1646,6 +1738,7 @@ class RoutinesViewModel private constructor(
         }
 
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             val resolved = try {
                 val remote = restClient.synthesizeBrowserRecording(
                     machine = machine,
@@ -1691,7 +1784,7 @@ class RoutinesViewModel private constructor(
                         goalHint = cleanGoal.takeIf { it.isNotEmpty() },
                     )
                 } else {
-                    _state.update {
+                    _state.update(epoch) {
                         it.copy(
                             isSynthesizingDraftSkill = false,
                             errorMessage = netEx.message ?: "Could not synthesize workflow draft.",
@@ -1700,7 +1793,7 @@ class RoutinesViewModel private constructor(
                     return@launch
                 }
             } catch (err: Throwable) {
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isSynthesizingDraftSkill = false,
                         errorMessage = err.message ?: "Could not synthesize workflow draft.",
@@ -1709,7 +1802,7 @@ class RoutinesViewModel private constructor(
                 return@launch
             }
 
-            _state.update {
+            _state.update(epoch) {
                 it.copy(
                     isSynthesizingDraftSkill = false,
                     activeDraftSkill = DraftSkillReviewState(
@@ -1769,7 +1862,8 @@ class RoutinesViewModel private constructor(
         }
 
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
             try {
                 restClient.createSkill(
                     machine = machine,
@@ -1793,16 +1887,16 @@ class RoutinesViewModel private constructor(
                             skills = listOf(cleanSkillName),
                         ),
                     )
-                    _state.update {
+                    _state.update(epoch) {
                         it.copy(
                             isBusy = false,
                             activeDraftSkill = null,
                             bannerMessage = "Saved skill '$cleanSkillName' and scheduled '${createdJob.displayTitle}'.",
                         )
                     }
-                    refreshCronJobs(machine, silent = true)
+                    if (isEpochCurrent(epoch)) refreshCronJobs(machine, silent = true)
                 } else {
-                    _state.update {
+                    _state.update(epoch) {
                         it.copy(
                             isBusy = false,
                             activeDraftSkill = null,
@@ -1813,7 +1907,7 @@ class RoutinesViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         errorMessage = err.message ?: "Failed to save drafted skill.",

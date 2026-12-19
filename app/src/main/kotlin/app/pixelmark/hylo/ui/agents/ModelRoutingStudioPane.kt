@@ -66,6 +66,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
@@ -90,16 +92,42 @@ fun ModelRoutingStudioPane(
     modifier: Modifier = Modifier,
     onLaunchExternalUrl: (String) -> Unit = {},
 ) {
-    var pickerTargetScope by remember { mutableStateOf<Pair<String, String>?>(null) } // (scope, task)
-    var showAddCredentialDialog by remember { mutableStateOf(false) }
-    var pendingDeleteCredential by remember { mutableStateOf<Pair<String, Int>?>(null) }
-    var showAddFallbackDialog by remember { mutableStateOf(false) }
+    var pickerTargetScopeName by rememberSaveable { mutableStateOf<String?>(null) }
+    var pickerTargetTask by rememberSaveable { mutableStateOf("") }
+    val pickerTargetScope: Pair<String, String>? = pickerTargetScopeName?.let { it to pickerTargetTask }
+    var showAddCredentialDialog by rememberSaveable { mutableStateOf(false) }
+    var pendingDeleteCredentialProvider by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingDeleteCredentialIndex by rememberSaveable { mutableStateOf(-1) }
+    val pendingDeleteCredential: Pair<String, Int>? = pendingDeleteCredentialProvider?.let {
+        it to pendingDeleteCredentialIndex
+    }
+    var showAddFallbackDialog by rememberSaveable { mutableStateOf(false) }
 
     val moa = uiState.moaConfig
-    var moaEnabled by remember(moa) { mutableStateOf(moa?.enabled ?: false) }
-    var moaAggProvider by remember(moa) { mutableStateOf(moa?.aggregator?.provider.orEmpty()) }
-    var moaAggModel by remember(moa) { mutableStateOf(moa?.aggregator?.model.orEmpty()) }
-    var moaDegradedPolicy by remember(moa) { mutableStateOf(moa?.degradedReferencePolicy ?: "loud") }
+    var moaEnabled by rememberSaveable(
+        moa?.enabled,
+        moa?.aggregator?.provider,
+        moa?.aggregator?.model,
+        moa?.degradedReferencePolicy,
+    ) { mutableStateOf(moa?.enabled ?: false) }
+    var moaAggProvider by rememberSaveable(
+        moa?.enabled,
+        moa?.aggregator?.provider,
+        moa?.aggregator?.model,
+        moa?.degradedReferencePolicy,
+    ) { mutableStateOf(moa?.aggregator?.provider.orEmpty()) }
+    var moaAggModel by rememberSaveable(
+        moa?.enabled,
+        moa?.aggregator?.provider,
+        moa?.aggregator?.model,
+        moa?.degradedReferencePolicy,
+    ) { mutableStateOf(moa?.aggregator?.model.orEmpty()) }
+    var moaDegradedPolicy by rememberSaveable(
+        moa?.enabled,
+        moa?.aggregator?.provider,
+        moa?.aggregator?.model,
+        moa?.degradedReferencePolicy,
+    ) { mutableStateOf(moa?.degradedReferencePolicy ?: "loud") }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -280,7 +308,10 @@ fun ModelRoutingStudioPane(
                             )
                         }
                         FilledTonalButton(
-                            onClick = { pickerTargetScope = "main" to "" },
+                            onClick = {
+                                pickerTargetScopeName = "main"
+                                pickerTargetTask = ""
+                            },
                             shape = HyloShapeTokens.Full,
                             modifier = Modifier
                                 .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
@@ -411,7 +442,10 @@ fun ModelRoutingStudioPane(
                                     )
                                 }
                                 TextButton(
-                                    onClick = { pickerTargetScope = "auxiliary" to slot.task },
+                                    onClick = {
+                                        pickerTargetScopeName = "auxiliary"
+                                        pickerTargetTask = slot.task
+                                    },
                                     modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                                 ) {
                                     Text("Set")
@@ -452,7 +486,11 @@ fun ModelRoutingStudioPane(
                         Switch(
                             checked = moaEnabled,
                             onCheckedChange = { moaEnabled = it },
-                            modifier = Modifier.testTag(AgentsStudioTestTags.MODELS_MOA_TOGGLE),
+                            modifier = Modifier
+                                .semantics {
+                                    contentDescription = "Enable or disable Mixture of Agents (MoA)"
+                                }
+                                .testTag(AgentsStudioTestTags.MODELS_MOA_TOGGLE),
                         )
                     }
 
@@ -591,7 +629,7 @@ fun ModelRoutingStudioPane(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     } else {
-                        var fallbackPendingRemoval by remember { mutableStateOf<Pair<Int, String>?>(null) }
+                        var fallbackPendingRemovalIndex by rememberSaveable { mutableStateOf(-1) }
                         uiState.fallbackProviders.forEachIndexed { idx, entry ->
                             if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
                             Row(
@@ -626,9 +664,7 @@ fun ModelRoutingStudioPane(
                                     )
                                 }
                                 IconButton(
-                                    onClick = {
-                                        fallbackPendingRemoval = idx to "${entry.provider} / ${entry.model}"
-                                    },
+                                    onClick = { fallbackPendingRemovalIndex = idx },
                                     modifier = Modifier.defaultMinSize(
                                         minWidth = HyloMotion.MinimumTouchTarget,
                                         minHeight = HyloMotion.MinimumTouchTarget,
@@ -638,15 +674,18 @@ fun ModelRoutingStudioPane(
                                 }
                             }
                         }
-                        fallbackPendingRemoval?.let { (removeIdx, label) ->
+                        val removeIdx = fallbackPendingRemovalIndex
+                        val removeEntry = uiState.fallbackProviders.getOrNull(removeIdx)
+                        if (removeEntry != null) {
+                            val label = "${removeEntry.provider} / ${removeEntry.model}"
                             AlertDialog(
-                                onDismissRequest = { fallbackPendingRemoval = null },
+                                onDismissRequest = { fallbackPendingRemovalIndex = -1 },
                                 title = { Text("Remove fallback provider?") },
                                 text = { Text("Remove $label from the fallback routing chain?") },
                                 confirmButton = {
                                     TextButton(
                                         onClick = {
-                                            fallbackPendingRemoval = null
+                                            fallbackPendingRemovalIndex = -1
                                             val next = uiState.fallbackProviders.filterIndexed { i, _ -> i != removeIdx }
                                             viewModel.saveFallbackProviders(next)
                                         },
@@ -658,7 +697,7 @@ fun ModelRoutingStudioPane(
                                     }
                                 },
                                 dismissButton = {
-                                    TextButton(onClick = { fallbackPendingRemoval = null }) {
+                                    TextButton(onClick = { fallbackPendingRemovalIndex = -1 }) {
                                         Text("Cancel")
                                     }
                                 },
@@ -764,7 +803,10 @@ fun ModelRoutingStudioPane(
                                         }
                                     }
                                     IconButton(
-                                        onClick = { pendingDeleteCredential = poolProvider.provider to entry.index },
+                                        onClick = {
+                                            pendingDeleteCredentialProvider = poolProvider.provider
+                                            pendingDeleteCredentialIndex = entry.index
+                                        },
                                         modifier = Modifier.defaultMinSize(
                                             minWidth = HyloMotion.MinimumTouchTarget,
                                             minHeight = HyloMotion.MinimumTouchTarget,
@@ -787,7 +829,8 @@ fun ModelRoutingStudioPane(
             title = if (target.first == "main") "Profile Default Model" else "Auxiliary: ${target.second}",
             providers = uiState.modelProviders,
             onSelect = { provider, model ->
-                pickerTargetScope = null
+                pickerTargetScopeName = null
+                pickerTargetTask = ""
                 viewModel.assignModel(
                     scope = target.first,
                     provider = provider,
@@ -795,7 +838,10 @@ fun ModelRoutingStudioPane(
                     task = target.second,
                 )
             },
-            onDismiss = { pickerTargetScope = null },
+            onDismiss = {
+                pickerTargetScopeName = null
+                pickerTargetTask = ""
+            },
         )
     }
 
@@ -824,7 +870,10 @@ fun ModelRoutingStudioPane(
     val credToDelete = pendingDeleteCredential
     if (credToDelete != null) {
         AlertDialog(
-            onDismissRequest = { pendingDeleteCredential = null },
+            onDismissRequest = {
+                pendingDeleteCredentialProvider = null
+                pendingDeleteCredentialIndex = -1
+            },
             title = { Text("Remove pooled API key?", style = MaterialTheme.typography.titleLargeEmphasized) },
             text = {
                 Text(
@@ -835,7 +884,8 @@ fun ModelRoutingStudioPane(
             confirmButton = {
                 Button(
                     onClick = {
-                        pendingDeleteCredential = null
+                        pendingDeleteCredentialProvider = null
+                        pendingDeleteCredentialIndex = -1
                         viewModel.deleteCredentialPoolKey(credToDelete.first, credToDelete.second)
                     },
                     colors = ButtonDefaults.buttonColors(
@@ -849,7 +899,10 @@ fun ModelRoutingStudioPane(
             },
             dismissButton = {
                 TextButton(
-                    onClick = { pendingDeleteCredential = null },
+                    onClick = {
+                        pendingDeleteCredentialProvider = null
+                        pendingDeleteCredentialIndex = -1
+                    },
                     modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                 ) {
                     Text("Cancel")
@@ -968,7 +1021,7 @@ private fun RoutingModelPickerSheet(
     onSelect: (provider: String, model: String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var query by remember { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
     val haptics = rememberHyloHaptics()
     HyloBottomSheet(
         onDismissRequest = onDismiss,
@@ -1056,9 +1109,9 @@ private fun AddCredentialPoolDialog(
     onConfirm: (provider: String, apiKey: String, label: String?) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var provider by remember { mutableStateOf("openrouter") }
+    var provider by rememberSaveable { mutableStateOf("openrouter") }
     var apiKey by remember { mutableStateOf("") }
-    var label by remember { mutableStateOf("") }
+    var label by rememberSaveable { mutableStateOf("") }
     val haptics = rememberHyloHaptics()
 
     HyloBottomSheet(
@@ -1140,8 +1193,8 @@ private fun AddFallbackDialog(
     onConfirm: (provider: String, model: String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var provider by remember { mutableStateOf("") }
-    var model by remember { mutableStateOf("") }
+    var provider by rememberSaveable { mutableStateOf("") }
+    var model by rememberSaveable { mutableStateOf("") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1189,8 +1242,8 @@ internal fun NousGatewayAccountCard(
     machineDisplayName: String = "this gateway",
 ) {
     val context = LocalContext.current
-    var copiedCode by remember(account.userCode) { mutableStateOf(false) }
-    var showDisconnectConfirm by remember { mutableStateOf(false) }
+    var copiedCode by rememberSaveable(account.userCode) { mutableStateOf(false) }
+    var showDisconnectConfirm by rememberSaveable { mutableStateOf(false) }
     val cleanHostName = machineDisplayName.trim().ifBlank { "this gateway" }
 
     Surface(

@@ -1,8 +1,12 @@
-# Hylo Play Store Submission Guide (`v1.8.1` / `versionCode 13`)
+# Hylo Play Store Submission Guide (`v1.8.2` / `versionCode 14`)
 
 *Package ID:* `app.pixelmark.hylo`  
-*Target SDK:* Android 16 (API 36), Min SDK: Android 10 (API 29)  
-*Artifacts:* `app/build/outputs/bundle/release/app-release.aab` (upload to Play Console)  
+*Target SDK:* Android 16 (API 36), Min SDK: Android 10 (API 29), Compile SDK: Android 17 (API 37)<br>
+*Build flavors:* `play` (Google Play submission) and `foss` (direct open-source distribution)<br>
+*Artifacts:*
+- `app/build/outputs/apk/play/release/app-play-release.apk` — build with `./gradlew :app:assemblePlayRelease` and upload to Play Console (Internal testing -> Production)
+- `app/build/outputs/apk/foss/release/app-foss-release.apk` — build with `./gradlew :app:assembleFossRelease` for FOSS direct distribution (not the Play submission artifact)
+
 *Assets in this folder:*
 - [`icon-512x512.png`](icon-512x512.png) — 512×512 full-bleed PNG app icon
 - [`feature-graphic-1024x500.png`](feature-graphic-1024x500.png) — 1024×500 PNG feature graphic
@@ -14,11 +18,12 @@
 1. **Push repository to GitHub before submitting:**
    - Ensure [`PRIVACY.md`](../../PRIVACY.md) is live on `main` so `https://github.com/jcrabapple/hylo/blob/main/PRIVACY.md` returns HTTP 200.
 2. **Test the signed R8 build on device:**
-   - Smoke-test `app/build/outputs/apk/release/app-release.apk` (or use `bundletool` / Play Internal Testing) to verify onboarding, Nous Portal / gateway pairing, Bot Mode, streaming Markdown + code/table actions, Chat Settings live preview, and **Host > Config > App Settings > About Hylo**.
+   - Smoke-test the `play` flavor APK (`app/build/outputs/apk/play/release/app-play-release.apk`) via Play Internal Testing or `adb install` to verify onboarding, Nous Portal / gateway pairing, Bot Mode, streaming Markdown + code/table actions, Chat Settings live preview, and **Host > Config > App Settings > About Hylo**.
+   - Confirm the `play` flavor shows no indefinite keep-alive foreground service controls and its merged manifest contains **zero** `FOREGROUND_SERVICE_REMOTE_MESSAGING` references.
 3. **16 KB Page Size Alignment (Android 15+ Play requirement):**
-   - Verified `0x4000` (16 KB) `PT_LOAD` ELF alignment across all 64-bit native `.so` libraries bundled (`libandroidx.graphics.path.so`, `libdatastore_shared_counter.so`, `libsqliteJni.so` for `arm64-v8a` and `x86_64`).
+   - Verify with `zipalign -c -P 16 -v 4` on **both** `app/build/outputs/apk/play/release/app-play-release.apk` and `app/build/outputs/apk/foss/release/app-foss-release.apk`; all 64-bit native `.so` libraries bundled (`libandroidx.graphics.path.so`, `libdatastore_shared_counter.so`, `libsqliteJni.so` for `arm64-v8a` and `x86_64`) must report `0x4000` (16 KB) `PT_LOAD` ELF alignment.
 4. **Update Screenshots (`docs/screenshots/`):**
-   - Capture fresh `>= 1080px` portrait phone screenshots (2+ required, 4–8 recommended) showing the `v1.8.0` Minimalist Editorial chat screen, Bot Mode / Chats Hub, Reading & Typography settings, Agents Studio, and Routines/Kanban before uploading.
+   - Capture fresh `>= 1080px` portrait phone screenshots (2+ required, 4–8 recommended) showing the `v1.8.2` Minimalist Editorial chat screen, Bot Mode / Chats Hub, Reading & Typography settings, Agents Studio, and Routines/Kanban before uploading.
 
 ---
 
@@ -46,7 +51,7 @@
   Privacy & Security First
   Hylo includes zero third-party analytics, ads, or trackers. Tokens are encrypted at rest in the Android Keystore, cloud backups of local data are disabled, and HTTPS/WSS is enforced by default (with explicit opt-in required for private LAN or Tailscale hosts).
   ```
-- **What's New (`v1.8.1` Release Notes):**
+- **What's New (`v1.8.2` Release Notes):**
   ```text
   • Redesigned active chat around a minimalist bot-first header, hairline composer context meter, and wider editorial reading column.
   • Upgraded Markdown typography with proportional heading scales, calmer code/link highlights, per-card line-wrap toggle, and TSV table copy.
@@ -97,9 +102,18 @@ Play reviewers **must** be able to get past the onboarding / host-connection scr
 
 ---
 
-## 6. Foreground Service Declaration (`FOREGROUND_SERVICE_REMOTE_MESSAGING`)
+## 6. Foreground Service Policy Compliance (`play` vs `foss` flavors)
 
-In Play Console -> **App content -> Foreground service permissions**, select **`remoteMessaging`** and use this explanation + record a ~20-second screen capture:
+### `play` flavor (Google Play submission)
+
+- `ENABLE_KEEP_ALIVE_FGS=false` in `app/build.gradle.kts`.
+- The `play` source set manifest (`app/src/play/AndroidManifest.xml`) does **not** declare `FOREGROUND_SERVICE_REMOTE_MESSAGING`, and the merged `playRelease` manifest must contain **zero** occurrences of `FOREGROUND_SERVICE_REMOTE_MESSAGING`.
+- The indefinite *"Keep teammate alerts live"* foreground service (`HyloTeammateKeepAliveService`) is excluded from `play` builds. Notifications and routine refreshes use WorkManager periodic sync plus the WebSocket while the app is in the foreground.
+- **Play Console -> App content -> Foreground service permissions:** select **"No, my app does not use foreground services"** for the Play artifact (no `remoteMessaging` FGS declaration or demo video is required). If a reviewer questionnaire asks about remote messaging, explain that the Play flavor intentionally omits the keep-alive FGS to comply with the `remoteMessaging` policy.
+
+### `foss` flavor (direct open-source distribution)
+
+The `foss` flavor retains the strictly opt-in keep-alive foreground service (`app/src/foss/AndroidManifest.xml` declares `FOREGROUND_SERVICE_REMOTE_MESSAGING` and `HyloTeammateKeepAliveService` with `foregroundServiceType="remoteMessaging"`). If distributing `foss` through a store that requires an FGS declaration, use:
 
 - **Use-case explanation:**
   > Hylo includes an opt-in "Keep teammate alerts live" setting (disabled by default in Host > Config > Settings > Android 16 System) that lets users maintain a persistent WebSocket to their self-hosted or cloud Hermes AI agent gateway so real-time interactive tool approval prompts, browser takeover requests, and scheduled routine notifications arrive promptly while the app is backgrounded. Users control it with a dedicated switch and can stop the service directly from the ongoing notification's "Turn off" action.

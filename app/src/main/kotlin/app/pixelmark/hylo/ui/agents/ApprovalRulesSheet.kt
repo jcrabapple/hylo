@@ -30,7 +30,9 @@ import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -96,6 +98,10 @@ internal fun ApprovalRulesSheet(
     var simContext by rememberSaveable(state.profileName) { mutableStateOf(ApprovalRuleItem.CONTEXT_INTERACTIVE) }
     var simAccess by rememberSaveable(state.profileName) { mutableStateOf("read") }
     var simTarget by rememberSaveable(state.profileName) { mutableStateOf("") }
+    var pendingDenyDeleteId by rememberSaveable(state.profileName) { mutableStateOf<String?>(null) }
+    val pendingDenyDeleteRule = pendingDenyDeleteId?.let { id ->
+        state.rules.firstOrNull { it.id == id }
+    }
 
     HyloBottomSheet(
         onDismissRequest = onDismiss,
@@ -251,7 +257,11 @@ internal fun ApprovalRulesSheet(
                                 },
                                 onDeleteRule = { rule ->
                                     haptics(HyloHapticEvent.REJECT)
-                                    onDeleteRule(rule)
+                                    if (rule.normalizedEffect == ApprovalRuleItem.EFFECT_DENY) {
+                                        pendingDenyDeleteId = rule.id
+                                    } else {
+                                        onDeleteRule(rule)
+                                    }
                                 },
                             )
                         }
@@ -316,6 +326,50 @@ internal fun ApprovalRulesSheet(
                 }
             }
         }
+    }
+
+    val denyRule = pendingDenyDeleteRule
+    if (denyRule != null) {
+        val denyTitle = denyRule.label.trim().ifBlank { denyRule.scopeSummary() }
+        AlertDialog(
+            onDismissRequest = { pendingDenyDeleteId = null },
+            title = {
+                Text(
+                    text = "Delete Deny guardrail?",
+                    style = MaterialTheme.typography.titleLargeEmphasized,
+                )
+            },
+            text = {
+                Text(
+                    text = "Permanently delete \"$denyTitle\"? Deny rules block actions before they run, so removing one weakens protection for @${state.profileName}.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        haptics(HyloHapticEvent.REJECT)
+                        pendingDenyDeleteId = null
+                        onDeleteRule(denyRule)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                    modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+                ) {
+                    Text("Delete rule")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingDenyDeleteId = null },
+                    modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+                ) {
+                    Text("Cancel")
+                }
+            },
+        )
     }
 }
 

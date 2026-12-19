@@ -98,8 +98,8 @@ internal fun KanbanBoardPane(
     onOpenSession: (String, String, String, String, String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var showCreateTaskSheet by remember { mutableStateOf(false) }
-    var showCreateBoardSheet by remember { mutableStateOf(false) }
+    var showCreateTaskSheet by rememberSaveable { mutableStateOf(false) }
+    var showCreateBoardSheet by rememberSaveable { mutableStateOf(false) }
 
     if (!uiState.kanbanUnavailableReason.isNullOrBlank()) {
         Box(
@@ -340,9 +340,9 @@ internal fun KanbanBoardPane(
                 val taskId = detail.task?.id ?: return@KanbanTaskDetailSheet
                 viewModel.updateKanbanTaskDetails(taskId, title, body, assignee, priority)
             },
-            onAddComment = { comment ->
+            onAddComment = { comment, onSuccess ->
                 val taskId = detail.task?.id ?: return@KanbanTaskDetailSheet
-                viewModel.addKanbanComment(taskId, comment)
+                viewModel.addKanbanComment(taskId, comment, onSuccess)
             },
             onLoadLog = {
                 val taskId = detail.task?.id ?: return@KanbanTaskDetailSheet
@@ -462,7 +462,7 @@ private fun KanbanTaskCardItem(
     onClick: () -> Unit,
     onMove: (String) -> Unit,
 ) {
-    var moveMenuExpanded by remember { mutableStateOf(false) }
+    var moveMenuExpanded by rememberSaveable(task.id) { mutableStateOf(false) }
 
     Surface(
         onClick = onClick,
@@ -748,7 +748,7 @@ private fun KanbanTaskDetailSheet(
     onDismiss: () -> Unit,
     onMoveStatus: (String) -> Unit,
     onSaveEdits: (title: String, body: String, assignee: String?, priority: Int) -> Unit,
-    onAddComment: (String) -> Unit,
+    onAddComment: (String, () -> Unit) -> Unit,
     onLoadLog: () -> Unit,
     onDelete: () -> Unit,
     onOpenSession: (sessionId: String, title: String) -> Unit,
@@ -760,7 +760,7 @@ private fun KanbanTaskDetailSheet(
     var assignee by rememberSaveable(task.id, task.assignee) { mutableStateOf(task.assignee.orEmpty()) }
     var priorityDraft by rememberSaveable(task.id, task.priority) { mutableIntStateOf(task.priority) }
     var commentDraft by rememberSaveable(task.id) { mutableStateOf("") }
-    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showDeleteConfirm by rememberSaveable(task.id) { mutableStateOf(false) }
     val allAssignees = remember(assigneeOptions, task.assignee) {
         (assigneeOptions + listOfNotNull(task.assignee?.trim()?.takeIf { it.isNotEmpty() })).distinct()
     }
@@ -1125,8 +1125,7 @@ private fun KanbanTaskDetailSheet(
                     onClick = {
                         val text = commentDraft.trim()
                         if (text.isNotBlank()) {
-                            onAddComment(text)
-                            commentDraft = ""
+                            onAddComment(text) { commentDraft = "" }
                         }
                     },
                     enabled = !isBusy && commentDraft.isNotBlank(),
