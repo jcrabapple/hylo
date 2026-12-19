@@ -1,4 +1,4 @@
-# Hylo Play Store Submission Guide (`v1.8.3` / `versionCode 15`)
+# Hylo Play Store Submission Guide (`v1.9.0` / `versionCode 16`)
 
 *Package ID:* `app.pixelmark.hylo`  
 *Target SDK:* Android 16 (API 36), Min SDK: Android 10 (API 29), Compile SDK: Android 17 (API 37)<br>
@@ -51,13 +51,14 @@
   Privacy & Security First
   Hylo includes zero third-party analytics, ads, or trackers. Tokens are encrypted at rest in the Android Keystore, cloud backups of local data are disabled, and HTTPS/WSS is enforced by default (with explicit opt-in required for private LAN or Tailscale hosts).
   ```
-- **What's New (`v1.8.3` Release Notes):**
+- **What's New (`v1.9.0` Release Notes):**
   ```text
-  • Split Play and FOSS build flavors so Play builds omit remoteMessaging foreground service permissions completely.
-  • Upgraded toolchain to AGP 9.1 / compileSdk 37 and tightened R8 shrinking rules.
-  • Hardened lockscreen notification actions, media/SSRF guards, FLAG_SECURE sheets, credential vault updates, and network/GenUI/LaTeX bounds.
-  • Fixed cross-session state races, cold-start notification/sync flows, timeline key deduplication, Git/Kanban draft clearing, and streaming file uploads.
-  • Improved accessibility semantics, widget labels, session picker scrolling, and full open-source license notices.
+  • Added a compact vertical tool timeline with relative timestamps, live step peeking, and a dedicated Tool Details sheet for full input, diff, and output inspection.
+  • Replaced the model sheet with a two-step Model & Thinking Effort picker featuring an inline effort slider, Favorites starring, and collapsible provider accordions.
+  • Made reasoning text selectable and routed long thought/routine sections to a clean full-height reader sheet.
+  • Added swipeable centered image galleries with thumbnail strips, MediaStore save-to-device, and clean below-preview Save & Share actions.
+  • Added inline delegate_task subagent timelines with live status, Stop controls, and an in-place live transcript inspector.
+  • Replaced the top-bar rename pencil with the active model provider icon, fixed soft-keyboard Enter quirks, and improved reduced-motion jump-to-latest with a New reply indicator.
   ```
 
 ---

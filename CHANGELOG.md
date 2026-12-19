@@ -2,6 +2,34 @@
 
 All notable changes to Hylo are documented in this file.
 
+## [1.9.0] - 2026-12-19
+
+Minimalist chat UX upgrade bringing compact tool and subagent timelines, a two-step model and thinking effort picker with favorites, adaptive selectable reasoning, swipeable inline galleries with save-to-device, and smoother Android input and scroll behavior.
+
+### Added
+- **Compact Tool Timeline & Tool Details Sheet**:
+  - Replaced stacked divider tool blocks with a quiet vertical connector rail (`CompactToolTimeline`) featuring tool-category icons, relative `+0.0s` / `+1.5s` timeline offsets, concise 1-line arg summaries, and tabular durations.
+  - Eliminated double-disclosure on finished turns: tapping `FoldedTurnActivityRow` (`OverlappingToolKindIcons` + summary) expands straight into the reasoning block and tool timeline.
+  - Added `ToolDetailsSheet` so tapping any tool call opens selectable, copyable full **Input**, **Diff**, and **Output** panels without bloating the chat transcript.
+- **Two-Step Model & Thinking Effort Sheet**:
+  - Replaced the monolithic model sheet and nested reasoning dialog with `TwoStepModelEffortSheet`: Step 1 opens directly to session context, an inline discrete **Thinking level** slider + direct-tap stop pills, and a single `"Switch model ›"` row; Step 2 slides in-place to a searchable list with DataStore-persisted **Favorites** (`starredModels`) and collapsible provider accordions.
+- **Adaptive Selectable Reasoning & Long-Section Reader**:
+  - Wrapped reasoning in `SelectionContainer` (`AdaptiveReasoningBody`) without nested scroll traps; long reasoning blocks and routine deliveries route to `LongSectionDetailsSheet` with Markdown rendering and one-tap copy.
+- **Swipeable Centered Media Galleries & Save to Device**:
+  - Grouped consecutive Markdown images into centered, viewport-fitted swipeable galleries (`InlineMediaGalleryCard`) with a compact thumbnail strip and hairline-separated **Save** (MediaStore `Pictures/Hylo`) and **Share** actions below both inline previews and the swipeable `ChatMediaGalleryLightboxDialog`.
+- **In-Place `delegate_task` Subagent Timeline & Live Inspector**:
+  - Rendered delegated subagents inline (`InlineSubagentTimeline`) with nested indentation, live `GatewayEvent.SubagentActivity` status, an inline **Stop** (`subagent.interrupt`) button, and `SubagentInspectorSheet` polling `subagent.tail` in place.
+
+### Changed
+- **Cleaner Active Chat Top Bar**:
+  - Removed the redundant top-bar rename pencil icon (rename remains in the session/model sheet and overflow menu) and replaced it with a circular tonal button displaying the current model provider glyph (`ProviderLogoGlyph`) that opens the Model & Thinking sheet directly.
+
+### Fixed
+- **Android Soft Keyboard, Reduced-Motion Jump & Scroll Stability**:
+  - Added `Modifier.commitComposingOnEnter` on the composer's `BasicTextField` for reliable Enter key behavior on Samsung Keyboard and SwiftKey.
+  - Updated Jump-to-Latest to skip animations when system animations are disabled (`MotionDurationScale == 0f`) or `LocalHyloCalmerMotion` is enabled, and morphs into a tinted `↓ New reply` pill when new output arrives while scrolled up.
+  - Added smooth height stabilization (`heightIn` + `animateContentSize`) on `LinkPreviewCard`, `InlineMediaGalleryCard`, and `FoldedTurnActivityRow`.
+
 ## [1.8.3] - 2026-12-19
 
 Full hardening and remediation release covering all Critical, High, and Medium findings from the 2026-12-18 code review plus open accessibility and UX items.
