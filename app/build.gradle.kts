@@ -15,7 +15,6 @@ fun releaseSigningProp(key: String): String? =
 
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
@@ -24,7 +23,7 @@ plugins {
 
 android {
     namespace = "app.pixelmark.hylo"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "app.pixelmark.hylo"
@@ -34,6 +33,18 @@ android {
         versionName = "1.8.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("foss") {
+            dimension = "distribution"
+            buildConfigField("boolean", "ENABLE_KEEP_ALIVE_FGS", "true")
+        }
+        create("play") {
+            dimension = "distribution"
+            buildConfigField("boolean", "ENABLE_KEEP_ALIVE_FGS", "false")
+        }
     }
 
     val keystorePath = releaseSigningProp("HYLO_KEYSTORE_PATH")

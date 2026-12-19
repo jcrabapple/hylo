@@ -5,7 +5,6 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
 
     <queries>
         <intent>
@@ -121,11 +120,6 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_hylo_living_brief_info" />
         </receiver>
-
-        <service
-            android:name=".system.sync.HyloTeammateKeepAliveService"
-            android:exported="false"
-            android:foregroundServiceType="remoteMessaging" />
 
         <receiver
             android:name=".system.sync.HyloKeepAliveActionReceiver"

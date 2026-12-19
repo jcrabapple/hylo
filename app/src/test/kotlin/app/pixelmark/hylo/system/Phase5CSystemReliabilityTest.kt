@@ -23,6 +23,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -31,6 +32,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import app.pixelmark.hylo.BuildConfig
 import app.pixelmark.hylo.core.database.HyloDatabase
 import app.pixelmark.hylo.core.database.dao.AgentProfileDao
 import app.pixelmark.hylo.core.database.dao.MachineDao
@@ -387,15 +389,20 @@ class Phase5CSystemReliabilityTest {
         assertEquals(HyloSystemIntents.ACTION_STOP_KEEP_ALIVE, stopIntent.action)
 
         val app = context as Application
-        assertTrue(HyloTeammateKeepAliveService.start(context))
-        val started = Shadows.shadowOf(app).nextStartedService
-        assertNotNull(started)
-        assertTrue(started.component!!.className.endsWith("HyloTeammateKeepAliveService"))
+        if (BuildConfig.ENABLE_KEEP_ALIVE_FGS) {
+            assertTrue(HyloTeammateKeepAliveService.start(context))
+            val started = Shadows.shadowOf(app).nextStartedService
+            assertNotNull(started)
+            assertTrue(started.component!!.className.endsWith("HyloTeammateKeepAliveService"))
 
-        assertTrue(HyloTeammateKeepAliveService.stop(context))
-        val stopped = Shadows.shadowOf(app).nextStoppedService
-        assertNotNull(stopped)
-        assertTrue(stopped.component!!.className.endsWith("HyloTeammateKeepAliveService"))
+            assertTrue(HyloTeammateKeepAliveService.stop(context))
+            val stopped = Shadows.shadowOf(app).nextStoppedService
+            assertNotNull(stopped)
+            assertTrue(stopped.component!!.className.endsWith("HyloTeammateKeepAliveService"))
+        } else {
+            assertFalse(HyloTeammateKeepAliveService.start(context))
+            assertNull(Shadows.shadowOf(app).nextStartedService)
+        }
     }
 
     @Test

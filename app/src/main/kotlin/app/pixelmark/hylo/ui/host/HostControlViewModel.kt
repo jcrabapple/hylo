@@ -32,6 +32,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import app.pixelmark.hylo.BuildConfig
 import app.pixelmark.hylo.core.protocol.HyloJson
 import app.pixelmark.hylo.core.database.dao.MachineDao
 import app.pixelmark.hylo.core.database.entity.MachineEntity
@@ -1607,6 +1608,20 @@ class HostControlViewModel private constructor(
         viewModelScope.launch {
             when (action) {
                 is SystemReliabilityAction.SetKeepTeammateAlertsLive -> {
+                    if (!BuildConfig.ENABLE_KEEP_ALIVE_FGS) {
+                        runCatching { preferencesRepository?.setKeepTeammateAlertsLiveEnabled(false) }
+                        appContext?.let { HyloTeammateKeepAliveService.stop(it) }
+                        _state.update {
+                            it.copy(
+                                errorMessage = if (action.enabled) {
+                                    "Persistent keep-alive service is not available in the Google Play build. Periodic background sync remains active."
+                                } else {
+                                    null
+                                },
+                            )
+                        }
+                        return@launch
+                    }
                     runCatching { preferencesRepository?.setKeepTeammateAlertsLiveEnabled(action.enabled) }
                     val ctx = appContext ?: return@launch
                     if (action.enabled) {

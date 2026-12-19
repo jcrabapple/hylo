@@ -39,6 +39,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import app.pixelmark.hylo.BuildConfig
 import app.pixelmark.hylo.core.database.HyloDatabase
 import app.pixelmark.hylo.core.database.prefs.HyloPreferencesRepository
 import app.pixelmark.hylo.core.database.prefs.UserPreferences
@@ -142,35 +143,43 @@ class Phase5CSystemSettingsUiTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag(HostControlTestTags.ANDROID16_SYSTEM_SCREEN).assertIsDisplayed()
 
-        // 1. Keep teammate alerts live: ON persists and starts foreground keep-alive service immediately.
-        composeTestRule.onNodeWithTag(HostControlTestTags.ANDROID16_SYSTEM_SCREEN)
-            .performScrollToNode(hasTestTag(HostControlTestTags.APP_KEEP_ALERTS_LIVE_SWITCH))
-        composeTestRule.onNodeWithTag(HostControlTestTags.APP_KEEP_ALERTS_LIVE_SWITCH).performClick()
-        waitUntil {
-            runBlocking { preferencesRepository.preferences.first().keepTeammateAlertsLiveEnabled }
-        }
-        val app = context as Application
-        var started: android.content.Intent? = null
-        waitUntil {
-            val intent = Shadows.shadowOf(app).nextStartedService
-            if (intent != null) {
-                started = intent
-                true
-            } else {
-                false
+        // 1. Keep teammate alerts live: ON persists and starts foreground keep-alive service on FOSS,
+        //    while Play flavor hides the toggle and explains periodic sync continues.
+        if (BuildConfig.ENABLE_KEEP_ALIVE_FGS) {
+            composeTestRule.onNodeWithTag(HostControlTestTags.ANDROID16_SYSTEM_SCREEN)
+                .performScrollToNode(hasTestTag(HostControlTestTags.APP_KEEP_ALERTS_LIVE_SWITCH))
+            composeTestRule.onNodeWithTag(HostControlTestTags.APP_KEEP_ALERTS_LIVE_SWITCH).performClick()
+            waitUntil {
+                runBlocking { preferencesRepository.preferences.first().keepTeammateAlertsLiveEnabled }
             }
-        }
-        assertNotNull("Expected keep-alive foreground service start intent", started)
-        assertTrue(started!!.component!!.className.endsWith("HyloTeammateKeepAliveService"))
+            val app = context as Application
+            var started: android.content.Intent? = null
+            waitUntil {
+                val intent = Shadows.shadowOf(app).nextStartedService
+                if (intent != null) {
+                    started = intent
+                    true
+                } else {
+                    false
+                }
+            }
+            assertNotNull("Expected keep-alive foreground service start intent", started)
+            assertTrue(started!!.component!!.className.endsWith("HyloTeammateKeepAliveService"))
 
-        // Toggle OFF persists and stops the service immediately.
-        composeTestRule.onNodeWithTag(HostControlTestTags.APP_KEEP_ALERTS_LIVE_SWITCH).performClick()
-        waitUntil {
-            runBlocking { !preferencesRepository.preferences.first().keepTeammateAlertsLiveEnabled }
+            // Toggle OFF persists and stops the service immediately.
+            composeTestRule.onNodeWithTag(HostControlTestTags.APP_KEEP_ALERTS_LIVE_SWITCH).performClick()
+            waitUntil {
+                runBlocking { !preferencesRepository.preferences.first().keepTeammateAlertsLiveEnabled }
+            }
+            val stopped = Shadows.shadowOf(app).nextStoppedService
+            assertNotNull("Expected keep-alive service stop intent", stopped)
+            assertTrue(stopped.component!!.className.endsWith("HyloTeammateKeepAliveService"))
+        } else {
+            composeTestRule.onNodeWithTag(HostControlTestTags.ANDROID16_SYSTEM_SCREEN)
+                .performScrollToNode(hasTestTag(HostControlTestTags.APP_KEEP_ALERTS_LIVE_UNAVAILABLE_ROW))
+            composeTestRule.onNodeWithTag(HostControlTestTags.APP_KEEP_ALERTS_LIVE_UNAVAILABLE_ROW).assertIsDisplayed()
+            composeTestRule.onNodeWithTag(HostControlTestTags.APP_KEEP_ALERTS_LIVE_SWITCH).assertDoesNotExist()
         }
-        val stopped = Shadows.shadowOf(app).nextStoppedService
-        assertNotNull("Expected keep-alive service stop intent", stopped)
-        assertTrue(stopped.component!!.className.endsWith("HyloTeammateKeepAliveService"))
         // 2. Background widget & inbox sync: OFF cancels WorkManager periodic sync immediately.
         composeTestRule.onNodeWithTag(HostControlTestTags.ANDROID16_SYSTEM_SCREEN)
             .performScrollToNode(hasTestTag(HostControlTestTags.APP_BACKGROUND_SYNC_SWITCH))
@@ -251,13 +260,17 @@ class Phase5CSystemSettingsUiTest {
 
     @Test
     fun android16System_keepAliveStartFailureRevertsPreferenceAndSurfacesNotice() {
+        var startInvoked = false
         val viewModel = HostControlViewModel(
             machineDao = database.machineDao(),
             restClient = restClient,
             gatewaySessionEngine = sessionEngine,
             appContext = context,
             preferencesRepository = preferencesRepository,
-            startKeepAliveService = { false },
+            startKeepAliveService = {
+                startInvoked = true
+                false
+            },
         ).also { mountedViewModels += it }
 
         composeTestRule.setContent {
@@ -283,20 +296,31 @@ class Phase5CSystemSettingsUiTest {
         composeTestRule.onNodeWithTag(HostControlTestTags.APP_ANDROID16_ROW).performClick()
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNodeWithTag(HostControlTestTags.ANDROID16_SYSTEM_SCREEN)
-            .performScrollToNode(hasTestTag(HostControlTestTags.APP_KEEP_ALERTS_LIVE_SWITCH))
-        composeTestRule.onNodeWithTag(HostControlTestTags.APP_KEEP_ALERTS_LIVE_SWITCH).performClick()
+        if (BuildConfig.ENABLE_KEEP_ALIVE_FGS) {
+            composeTestRule.onNodeWithTag(HostControlTestTags.ANDROID16_SYSTEM_SCREEN)
+                .performScrollToNode(hasTestTag(HostControlTestTags.APP_KEEP_ALERTS_LIVE_SWITCH))
+            composeTestRule.onNodeWithTag(HostControlTestTags.APP_KEEP_ALERTS_LIVE_SWITCH).performClick()
 
-        waitUntil {
-            val error = viewModel.uiState.value.errorMessage.orEmpty()
-            val pref = runBlocking { preferencesRepository.preferences.first().keepTeammateAlertsLiveEnabled }
-            error.contains("Could not start keep-alive service") && !pref
+            waitUntil {
+                val error = viewModel.uiState.value.errorMessage.orEmpty()
+                val pref = runBlocking { preferencesRepository.preferences.first().keepTeammateAlertsLiveEnabled }
+                error.contains("Could not start keep-alive service") && !pref
+            }
+            composeTestRule.waitForIdle()
+            assertTrue(startInvoked)
+            composeTestRule.onNodeWithTag(HostControlTestTags.APP_KEEP_ALERTS_LIVE_SWITCH).assertIsOff()
+            composeTestRule.onNodeWithText(
+                "Could not start keep-alive service. Check Android background or notification restrictions.",
+            ).assertIsDisplayed()
+        } else {
+            viewModel.applySystemReliabilityAction(SystemReliabilityAction.SetKeepTeammateAlertsLive(true))
+            waitUntil {
+                val error = viewModel.uiState.value.errorMessage.orEmpty()
+                val pref = runBlocking { preferencesRepository.preferences.first().keepTeammateAlertsLiveEnabled }
+                error.contains("not available in the Google Play") && !pref
+            }
+            assertFalse("Play build must never invoke keep-alive service start", startInvoked)
         }
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag(HostControlTestTags.APP_KEEP_ALERTS_LIVE_SWITCH).assertIsOff()
-        composeTestRule.onNodeWithText(
-            "Could not start keep-alive service. Check Android background or notification restrictions.",
-        ).assertIsDisplayed()
     }
 
     private fun waitUntil(timeoutMs: Long = 5_000L, condition: () -> Boolean) {

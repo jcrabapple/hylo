@@ -16,6 +16,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import app.pixelmark.hylo.BuildConfig
 import app.pixelmark.hylo.R
 import app.pixelmark.hylo.core.database.dao.MachineDao
 import app.pixelmark.hylo.core.network.ConnectionStatus
@@ -47,11 +48,19 @@ class HyloTeammateKeepAliveService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        if (!BuildConfig.ENABLE_KEEP_ALIVE_FGS) {
+            stopSelf()
+            return
+        }
         createKeepAliveChannel(this)
         startForegroundCompat()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!BuildConfig.ENABLE_KEEP_ALIVE_FGS) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         startForegroundCompat()
         ensureConnectionAndObserve()
         return START_STICKY
@@ -169,8 +178,9 @@ class HyloTeammateKeepAliveService : Service() {
                 .build()
         }
 
-        /** Starts the foreground keep-alive service; never throws when background starts are blocked. */
+        /** Starts the foreground keep-alive service; never throws when background starts are blocked or flavor disables it. */
         fun start(context: Context): Boolean {
+            if (!BuildConfig.ENABLE_KEEP_ALIVE_FGS) return false
             val appContext = context.applicationContext
             return try {
                 ContextCompat.startForegroundService(
@@ -199,6 +209,7 @@ class HyloTeammateKeepAliveService : Service() {
         }
 
         fun reconcile(context: Context, enabled: Boolean) {
+            if (!BuildConfig.ENABLE_KEEP_ALIVE_FGS) return
             if (enabled) start(context) else stop(context)
         }
     }

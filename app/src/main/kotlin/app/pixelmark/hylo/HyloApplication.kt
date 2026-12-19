@@ -83,10 +83,12 @@ class HyloApplication : Application(), SingletonImageLoader.Factory {
                         this@HyloApplication,
                         prefs.backgroundPeriodicSyncEnabled,
                     )
-                    HyloTeammateKeepAliveService.reconcile(
-                        this@HyloApplication,
-                        prefs.keepTeammateAlertsLiveEnabled,
-                    )
+                    if (BuildConfig.ENABLE_KEEP_ALIVE_FGS) {
+                        HyloTeammateKeepAliveService.reconcile(
+                            this@HyloApplication,
+                            prefs.keepTeammateAlertsLiveEnabled,
+                        )
+                    }
                 } catch (_: SecurityException) {
                     // Foreground-service or WorkManager permission blocked; app boot must never crash.
                 } catch (_: Throwable) {

@@ -1463,20 +1463,34 @@ private fun Android16SystemSubScreen(
                                     modifier = Modifier.testTag(HostControlTestTags.APP_SYSTEM_BATTERY_OPTIMIZATION_ROW),
                                 )
                             }
-                            HyloSegmentedCardItem {
-                                AppSettingsSwitchRow(
-                                    categoryKey = "updates",
-                                    icon = Icons.Rounded.NotificationsActive,
-                                    title = "Keep teammate alerts live",
-                                    subtitle = keepLiveSubtitle,
-                                    checked = userPreferences.keepTeammateAlertsLiveEnabled,
-                                    onCheckedChange = { next ->
-                                        viewModel.applySystemReliabilityAction(
-                                            SystemReliabilityAction.SetKeepTeammateAlertsLive(next),
-                                        )
-                                    },
-                                    testTag = HostControlTestTags.APP_KEEP_ALERTS_LIVE_SWITCH,
-                                )
+                            if (BuildConfig.ENABLE_KEEP_ALIVE_FGS) {
+                                HyloSegmentedCardItem {
+                                    AppSettingsSwitchRow(
+                                        categoryKey = "updates",
+                                        icon = Icons.Rounded.NotificationsActive,
+                                        title = "Keep teammate alerts live",
+                                        subtitle = keepLiveSubtitle,
+                                        checked = userPreferences.keepTeammateAlertsLiveEnabled,
+                                        onCheckedChange = { next ->
+                                            viewModel.applySystemReliabilityAction(
+                                                SystemReliabilityAction.SetKeepTeammateAlertsLive(next),
+                                            )
+                                        },
+                                        testTag = HostControlTestTags.APP_KEEP_ALERTS_LIVE_SWITCH,
+                                    )
+                                }
+                            } else {
+                                HyloSegmentedCardItem {
+                                    AppSettingsNavigationRow(
+                                        categoryKey = "updates",
+                                        icon = Icons.Rounded.NotificationsActive,
+                                        title = "Keep teammate alerts live",
+                                        subtitle = "Unavailable in Google Play builds. Background widget & inbox sync below keeps alerts updated periodically.",
+                                        onClick = null,
+                                        trailingIcon = null,
+                                        modifier = Modifier.testTag(HostControlTestTags.APP_KEEP_ALERTS_LIVE_UNAVAILABLE_ROW),
+                                    )
+                                }
                             }
                             HyloSegmentedCardItem {
                                 AppSettingsSwitchRow(
