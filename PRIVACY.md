@@ -1,6 +1,6 @@
 # Privacy Policy for Hylo
 
-*Effective Date: 2026-12-18*  
+*Effective Date: 2026-12-19*  
 *Application ID: `app.pixelmark.hylo`*
 
 Hylo is an open-source native Android client for self-hosted and cloud **Hermes Agent** gateways. Your conversations, credentials, and host configurations belong strictly to you.
@@ -50,7 +50,7 @@ Hylo connects only to endpoints you configure or opt into:
 | `POST_PROMOTED_NOTIFICATIONS` *(Android 16+)* | Supports Android 16 promoted Live Updates progress notifications during active agent turns when permitted by the system. |
 | `FOREGROUND_SERVICE` & `FOREGROUND_SERVICE_REMOTE_MESSAGING` *(**`foss`** flavor only)* | Powers the strictly **opt-in** *"Keep teammate alerts live"* toggle so Hylo can maintain a persistent WebSocket to your Hermes Gateway for timely approvals and alerts. Disabled by default. The **`play`** flavor does **not** declare or request `FOREGROUND_SERVICE_REMOTE_MESSAGING` and omits the indefinite keep-alive toggle; Play builds rely on WorkManager periodic sync and the WebSocket while Hylo is in the foreground. |
 
-Hylo does **not** request location, contacts, calendar, call logs, SMS, camera, or microphone permissions in `v1.8.2` (both `play` and `foss` flavors).
+Hylo does **not** request location, contacts, calendar, call logs, SMS, camera, or microphone permissions in `v1.8.3` (both `play` and `foss` flavors).
 
 ### Build Flavor Behavior (`play` vs `foss`)
 

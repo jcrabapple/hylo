@@ -1,4 +1,4 @@
-# Hylo Play Store Submission Guide (`v1.8.2` / `versionCode 14`)
+# Hylo Play Store Submission Guide (`v1.8.3` / `versionCode 15`)
 
 *Package ID:* `app.pixelmark.hylo`  
 *Target SDK:* Android 16 (API 36), Min SDK: Android 10 (API 29), Compile SDK: Android 17 (API 37)<br>
@@ -51,12 +51,13 @@
   Privacy & Security First
   Hylo includes zero third-party analytics, ads, or trackers. Tokens are encrypted at rest in the Android Keystore, cloud backups of local data are disabled, and HTTPS/WSS is enforced by default (with explicit opt-in required for private LAN or Tailscale hosts).
   ```
-- **What's New (`v1.8.2` Release Notes):**
+- **What's New (`v1.8.3` Release Notes):**
   ```text
-  • Redesigned active chat around a minimalist bot-first header, hairline composer context meter, and wider editorial reading column.
-  • Upgraded Markdown typography with proportional heading scales, calmer code/link highlights, per-card line-wrap toggle, and TSV table copy.
-  • Added Reading & Typography preferences with live preview in Chat Settings.
-  • Added About Hylo, Privacy Policy, and in-app Open-Source Licenses & Font Notices.
+  • Split Play and FOSS build flavors so Play builds omit remoteMessaging foreground service permissions completely.
+  • Upgraded toolchain to AGP 9.1 / compileSdk 37 and tightened R8 shrinking rules.
+  • Hardened lockscreen notification actions, media/SSRF guards, FLAG_SECURE sheets, credential vault updates, and network/GenUI/LaTeX bounds.
+  • Fixed cross-session state races, cold-start notification/sync flows, timeline key deduplication, Git/Kanban draft clearing, and streaming file uploads.
+  • Improved accessibility semantics, widget labels, session picker scrolling, and full open-source license notices.
   ```
 
 ---

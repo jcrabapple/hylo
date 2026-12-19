@@ -2,6 +2,50 @@
 
 All notable changes to Hylo are documented in this file.
 
+## [1.8.3] - 2026-12-19
+
+Full hardening and remediation release covering all Critical, High, and Medium findings from the 2026-12-18 code review plus open accessibility and UX items.
+
+### Added
+- **`play` / `foss` Distribution Flavors (`SYS-01`)**:
+  - Split builds into `play` (Google Play submission, `ENABLE_KEEP_ALIVE_FGS=false`, zero `FOREGROUND_SERVICE` / `FOREGROUND_SERVICE_REMOTE_MESSAGING` permissions or keep-alive service/receiver surface) and `foss` (direct open-source distribution retaining the opt-in keep-alive foreground service).
+- **Toolchain Upgrade (`SYS-04`)**:
+  - Upgraded to AGP `9.1.0`, `compileSdk = 37`, and Hilt `2.59.2` (keeping `targetSdk = 36` and `minSdk = 29`) with AAR metadata checks enabled.
+
+### Security
+- **Lockscreen Notification Security (`SEC-01`)**:
+  - Required authentication (`setAuthenticationRequired(true)`) on all inline notification actions (`Approve once`, `Deny`, `Clarify Reply`, `Quick Reply`).
+  - Set `VISIBILITY_PRIVATE` with sanitized `setPublicVersion(...)` content across all notification builders.
+- **Media, SSRF & `FLAG_SECURE` Hardening (`SEC-02`, `SEC-03`, `SEC-04`, `MED-03`, `MED-04`)**:
+  - Enforced paired-origin checks and public-address validation across `/api/media/proxy` and external HTTPS branches; respected the chat link-previews preference before auto-proxying remote Markdown images.
+  - Switched IPv6 preview validation to a strict Global Unicast (`2000::/3`) allowlist and rejected additional reserved IPv4/IPv6 ranges.
+  - Hardened `DraftSkillReviewSheet` with `FLAG_SECURE`, recursive `ContextWrapper` / `DialogWindowProvider` window unwrapping, and in-memory state instead of `rememberSaveable`.
+  - Added 15s call timeouts and 15 MiB streaming byte caps to preview/Coil clients, prefix-based data URL parsing, and a shared `isSafeExternalContentUri` helper.
+- **Redaction & Credential Vault (`MED-01`, `MED-02`)**:
+  - Hardened `BrowserRecordRedactor` (`autocomplete` whitespace tokenization, broader secret patterns, URL query redaction, placeholder validation).
+  - Added atomic `updateCredentials` mutations inside `KeystoreCredentialVault.mutateLocked`.
+
+### Changed
+- **Network, Protocol & Event Isolation (`NET-01..04`, `MED-05..07`, `Hylo-A1`)**:
+  - Preserved all multi-question `ClarifyResult.answers` pairs in `respondCanonicalControlPrompt`.
+  - Decoupled high-rate streaming delta events from control/ephemeral events (`controlEvents`), migrated control-only ViewModels (`ChatsHubViewModel`, `RoutinesViewModel`, `AgentsStudioViewModel`) to `controlEvents`, and coalesced `SessionReloadSignal`s.
+  - Atomically fenced `GatewaySessionEngine` sockets and `BrowserStreamClient` listeners with monotonic epochs, immediate in-flight RPC failure on disconnect, and an 8 MiB binary frame cap.
+- **Design System & GenUI Hardening (`GEN-01..04`, `MED-08..10`)**:
+  - Enforced expanded block budgets, parser caps, and finite slider bounds in GenUI; added trailing-flush pacing in `HyloFrostedGlass` and `Path`/projection reuse plus overflow guards in `GenUiChartCanvas`.
+  - Replaced nested intrinsic measurements in `HyloLatexMath` with single-pass custom `Layout`s and bounded input/AST/matrix sizes.
+- **R8, Open-Source Notices & Docs (`MED-18`)**:
+  - Narrowed `app/proguard-rules.pro` with `-keepattributes Signature` and `@Serializable`-scoped rules; added full BSD-2-Clause, MIT, and Apache-2.0 texts to `THIRD_PARTY_NOTICES.md` and `AboutHyloSubScreen`; synced `PRIVACY.md`, `README.md`, `docs/ROADMAP.md`, and `docs/play-store/PLAY_STORE_SUBMISSION.md`.
+- **Accessibility & UX Refinements (`A1`, `A4`, `A5`, `A6`, `C1`, `C2`, `C3`, `E1`, `E4`)**:
+  - Added Bot Mode `CustomAccessibilityAction`s, `contentDescription`s across all 4 Home Widgets, 48dp breadcrumb and GenUI link targets, `liveRegion` on status banners, `Role.Tab` selection semantics, un-nested Group Rooms `@handle` field, unified avatar colors, flat `EnvSecretsSubPane`/skill-hub lists, separated session Rename action, unified `SessionModelPickerSheet` scrolling, and `rememberSaveable` sheet/dialog state.
+
+### Fixed
+- **State Machine, Cold-Start, Workspace & Live Browser Fixes (`APP-01..06`, `HOST-01`, `SYS-02..03`, `MED-11..17`)**:
+  - Fixed `pruneEmptySessions` targeting, cross-session/host coroutine cancellation and `coordinateEpoch` gating across all 4 main ViewModels, Onboarding back-dismissal cleanup, rowId-range deduplication, and `uniqueItemKey` routing including synthesized `MessageStart` keys (`APP-04`).
+  - Fixed remote unpin handling, machine-removal DataStore/widget cleanup, `onSuccess`-only Git commit and Kanban draft clearing, streaming 64 KB workspace uploads, and the 256 KB read-only cap in `FileEditorSheet`.
+  - Fixed cold-start notification action `session.resume` hydration, `HyloBackgroundSyncWorker` lifecycle cleanup, `PhaseFiveActionRouter` cold-start queuing, keep-alive stop race guarding, widget heights, streaming Markdown memoization, `LiveBrowserSheet` back/retry/viewport/scroll handling, temp file cleanup, bitmap recycling, and `RAW_YAML` reload/dirty-state guards.
+- **Test Stability**:
+  - Stabilized `Wave4HostControlPlaneTest` async completion checks to wait on ViewModel state signals instead of MockWebServer receipt flags alone.
+
 ## [1.8.2] - 2026-12-18
 
 ### Fixed
