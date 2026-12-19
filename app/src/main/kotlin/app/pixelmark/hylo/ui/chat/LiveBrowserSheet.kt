@@ -191,6 +191,7 @@ fun LiveBrowserSheet(
     DisposableEffect(streamClient, browserSessionId) {
         onDispose {
             currentBitmap = null
+            streamClient?.setRecording(enabled = false, paused = false)
             streamClient?.close()
         }
     }
@@ -245,6 +246,15 @@ fun LiveBrowserSheet(
     var mobileViewport by rememberSaveable(browserSessionId) { mutableStateOf(false) }
     var keyboardVisible by rememberSaveable(browserSessionId) { mutableStateOf(false) }
     var showHandBackConfirm by rememberSaveable(browserSessionId) { mutableStateOf(false) }
+    LaunchedEffect(streamState.connectionState, browserSessionId, mobileViewport) {
+        if (streamState.connectionState is BrowserStreamConnectionState.Connected) {
+            if (mobileViewport) {
+                streamClient?.sendViewport(width = 412, height = 780, mobile = true)
+            } else {
+                streamClient?.sendViewport(width = 1280, height = 800, mobile = false)
+            }
+        }
+    }
     var plainTextInput by remember(browserSessionId) { mutableStateOf("") }
     val passwordFieldState = remember(browserSessionId) { TextFieldState(initialText = "") }
 
@@ -284,13 +294,16 @@ fun LiveBrowserSheet(
 
     Dialog(
         onDismissRequest = {
-            if (onHandBackToBot == null) {
+            if (onHandBackToBot != null) {
+                showHandBackConfirm = true
+            } else {
+                streamClient?.setRecording(enabled = false, paused = false)
                 onDismiss()
             }
         },
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
-            dismissOnBackPress = onHandBackToBot == null,
+            dismissOnBackPress = true,
             dismissOnClickOutside = false,
         ),
     ) {
@@ -834,6 +847,8 @@ fun LiveBrowserSheet(
                                             machine = machine,
                                             browserSessionId = browserSessionId,
                                             interactive = streamState.interactive,
+                                            startRecording = initialRecording || streamState.isRecording,
+                                            profile = profileName,
                                         )
                                     }
                                 },
@@ -856,14 +871,30 @@ fun LiveBrowserSheet(
                         .background(Color.Black)
                         .onSizeChanged { containerSize = it }
                         .pointerInput(streamState.interactive) {
-                            detectTransformGestures { _, pan, gestureZoom, _ ->
+                            detectTransformGestures { centroid, pan, gestureZoom, _ ->
                                 val nextZoom = (zoom * gestureZoom).coerceIn(1f, 4f)
                                 if (nextZoom <= 1.01f && gestureZoom == 1f && streamState.interactive) {
-                                    // 1x drag relays page scroll to remote browser
+                                    // 1x drag relays page scroll to remote browser using the gesture centroid
                                     if (pan.x != 0f || pan.y != 0f) {
+                                        val bmp = latestBitmap
+                                        val activeContainer = latestContainerSize
+                                        val activeMeta = latestMeta
+                                        val imgW = bmp?.width ?: (activeMeta?.viewportWidth ?: 1280)
+                                        val imgH = bmp?.height ?: (activeMeta?.viewportHeight ?: 800)
+                                        val norm = BrowserCoordinateMapper.mapTouchToNormalized(
+                                            tapX = centroid.x,
+                                            tapY = centroid.y,
+                                            containerWidth = activeContainer.width.toFloat(),
+                                            containerHeight = activeContainer.height.toFloat(),
+                                            imageWidth = imgW,
+                                            imageHeight = imgH,
+                                            zoom = zoom,
+                                            panX = panOffset.x,
+                                            panY = panOffset.y,
+                                        )
                                         streamClient?.sendScroll(
-                                            xNorm = 0.5,
-                                            yNorm = 0.5,
+                                            xNorm = norm?.x ?: 0.5,
+                                            yNorm = norm?.y ?: 0.5,
                                             deltaX = (-pan.x).toDouble(),
                                             deltaY = (-pan.y).toDouble(),
                                         )

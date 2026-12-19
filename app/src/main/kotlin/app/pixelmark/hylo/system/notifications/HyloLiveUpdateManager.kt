@@ -1765,6 +1765,23 @@ class HyloLiveUpdateManager private constructor(
         }
     }
 
+    fun clearMachineState(machineId: String) {
+        if (machineId.isBlank()) return
+        synchronized(routineLock) {
+            cronWatermarksByMachine.remove(machineId)
+            triggerWatermarksByMachine.remove(machineId)
+        }
+        val removedIds: List<Int> = synchronized(runLock) {
+            val ids = activeRuns.entries
+                .filter { it.value.snapshot.machineId == machineId }
+                .map { it.value.notificationId }
+            activeRuns.entries.removeAll { it.value.snapshot.machineId == machineId }
+            refreshPrimaryActiveTurnLocked()
+            ids
+        }
+        removedIds.forEach { notificationManager.cancel(it) }
+    }
+
     fun clearLiveUpdate() {
         val idsToCancel: List<Int> = synchronized(runLock) {
             val ids = activeRuns.values.map { it.notificationId }

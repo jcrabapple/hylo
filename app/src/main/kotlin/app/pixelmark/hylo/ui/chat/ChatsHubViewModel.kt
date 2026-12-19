@@ -506,6 +506,28 @@ class ChatsHubViewModel private constructor(
     )
 
     init {
+        // Reset transient roster state whenever the active primary machine changes (APP-05).
+        viewModelScope.launch {
+            primaryMachineFlow
+                .map { it?.machineId }
+                .distinctUntilChanged()
+                .collect {
+                    transientState.update { state ->
+                        state.copy(
+                            selectedSessionKeys = emptySet(),
+                            isSelectionMode = false,
+                            focusedBotProfile = null,
+                            nextCursor = null,
+                            isLoadingOlder = false,
+                            emptySessionsCount = 0,
+                            remoteSearchResults = emptyList(),
+                            remoteSearchSnippets = emptyMap(),
+                            unreadInboxCountByProfile = emptyMap(),
+                        )
+                    }
+                }
+        }
+
         // Refresh live + stored sessions whenever machine, mode, query, or Connected status settles.
         viewModelScope.launch {
             val fetchTargetFlow = combine(
@@ -1337,10 +1359,11 @@ class ChatsHubViewModel private constructor(
         val client = restClient ?: return
         if (current.isBulkOperating) return
 
+        val targetProfile = current.focusedBotProfile ?: current.activeProfileName
         viewModelScope.launch {
             transientState.update { it.copy(isBulkOperating = true, statusNotice = null) }
             try {
-                val res = client.deleteEmptySessions(machine, profile = current.activeProfileName)
+                val res = client.deleteEmptySessions(machine, profile = targetProfile)
                 transientState.update {
                     it.copy(
                         isBulkOperating = false,
@@ -1847,12 +1870,16 @@ class ChatsHubViewModel private constructor(
      */
     fun createNewChat(
         profileOverride: String? = null,
+        onError: () -> Unit = {},
         onCreated: (machineId: String, profileName: String, snapshot: CanonicalSnapshot) -> Unit,
     ) {
         val current = uiState.value
         val fallbackMachine = primaryMachineFlow.value
         val machineId = current.machineId.ifBlank { fallbackMachine?.machineId.orEmpty() }
-        if (machineId.isBlank() || current.isCreatingSession) return
+        if (machineId.isBlank() || current.isCreatingSession) {
+            onError()
+            return
+        }
         val baseProfile = current.activeProfileName.takeIf { current.machineId.isNotBlank() }
             ?: fallbackMachine?.activeProfileName
             ?: MachineEntity.DEFAULT_PROFILE_NAME
@@ -1907,6 +1934,7 @@ class ChatsHubViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
+                onError()
                 transientState.update {
                     it.copy(
                         isCreatingSession = false,
@@ -2176,9 +2204,7 @@ class ChatsHubViewModel private constructor(
             existing?.messageCount ?: 0,
         )
         val resolvedRunning = (liveRow?.running == true) || (storedRow?.running == true)
-        val resolvedPinned = (liveRow?.pinned == true) ||
-            (storedRow?.pinned == true) ||
-            (existing?.isPinned == true)
+        val resolvedPinned = liveRow?.pinned ?: storedRow?.pinned ?: existing?.isPinned ?: false
         val resolvedArchived = existing?.isArchived == true
 
         val activeSeconds = listOfNotNull(

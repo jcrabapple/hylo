@@ -1,9 +1,11 @@
 package app.pixelmark.hylo.ui.shell
 
+import android.content.Context
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -30,6 +32,9 @@ import app.pixelmark.hylo.core.network.ConnectionStatus
 import app.pixelmark.hylo.core.network.GatewaySessionEngine
 import app.pixelmark.hylo.core.security.CredentialVault
 import app.pixelmark.hylo.system.intent.HyloSystemAction
+import app.pixelmark.hylo.system.notifications.HyloLiveUpdateManager
+import app.pixelmark.hylo.system.widget.HyloWidgetUpdater
+import app.pixelmark.hylo.system.widget.WidgetInboxCache
 import app.pixelmark.hylo.ui.host.ChatSettingsAction
 import app.pixelmark.hylo.ui.host.NotificationSettingsAction
 import app.pixelmark.hylo.ui.navigation.TopLevelDestination
@@ -61,15 +66,19 @@ class StudioDeckViewModel internal constructor(
     private val disconnectAction: () -> Unit = {},
     private val onClearMachineCredentials: suspend (String) -> Unit = {},
     private val savedStateHandle: SavedStateHandle = SavedStateHandle(),
+    private val appContext: Context? = null,
+    private val onPurgeMachineRuntimeState: (String) -> Unit = {},
 ) : ViewModel() {
 
     @Inject
     constructor(
+        @ApplicationContext context: Context,
         machineDao: MachineDao,
         agentProfileDao: AgentProfileDao,
         preferencesRepository: HyloPreferencesRepository,
         gatewaySessionEngine: GatewaySessionEngine,
         credentialVault: CredentialVault,
+        liveUpdateManager: HyloLiveUpdateManager,
         savedStateHandle: SavedStateHandle,
     ) : this(
         machineDao = machineDao,
@@ -81,6 +90,33 @@ class StudioDeckViewModel internal constructor(
         disconnectAction = { gatewaySessionEngine.disconnect() },
         onClearMachineCredentials = { machineId -> credentialVault.deleteCredentials(machineId) },
         savedStateHandle = savedStateHandle,
+        appContext = context,
+        onPurgeMachineRuntimeState = { machineId ->
+            gatewaySessionEngine.clearMachineWatermarks(machineId)
+            liveUpdateManager.clearMachineState(machineId)
+        },
+    )
+
+    internal constructor(
+        machineDao: MachineDao,
+        agentProfileDao: AgentProfileDao,
+        preferencesRepository: HyloPreferencesRepository,
+        gatewaySessionEngine: GatewaySessionEngine,
+        credentialVault: CredentialVault,
+        savedStateHandle: SavedStateHandle = SavedStateHandle(),
+    ) : this(
+        machineDao = machineDao,
+        agentProfileDao = agentProfileDao,
+        preferencesRepository = preferencesRepository,
+        connectionStateFlow = gatewaySessionEngine.connectionState,
+        connectAction = { machineId -> gatewaySessionEngine.connect(machineId = machineId, force = false) },
+        reconnectAction = { gatewaySessionEngine.reconnect() },
+        disconnectAction = { gatewaySessionEngine.disconnect() },
+        onClearMachineCredentials = { machineId -> credentialVault.deleteCredentials(machineId) },
+        savedStateHandle = savedStateHandle,
+        onPurgeMachineRuntimeState = { machineId ->
+            gatewaySessionEngine.clearMachineWatermarks(machineId)
+        },
     )
 
     private val initialDestination = savedStateHandle.get<String>(KEY_DESTINATION)
@@ -244,6 +280,15 @@ class StudioDeckViewModel internal constructor(
             }
             onClearMachineCredentials(machineId)
             machineDao.deleteAndPromoteNextPrimary(machineId)
+            preferencesRepository.clearPinnedTodayBoard()
+            preferencesRepository.clearCachedLivingBriefJson()
+            preferencesRepository.clearAllChatDisplayOverrides()
+            preferencesRepository.clearAllRoutineAlertOverrides()
+            onPurgeMachineRuntimeState(machineId)
+            appContext?.let { ctx ->
+                WidgetInboxCache.clearMachine(ctx, machineId)
+                HyloWidgetUpdater.refreshAllWidgetsAsync(ctx)
+            }
         }
     }
 

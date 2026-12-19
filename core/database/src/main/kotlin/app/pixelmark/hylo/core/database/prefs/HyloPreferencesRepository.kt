@@ -462,6 +462,12 @@ class HyloPreferencesRepository @Inject constructor(
         }
     }
 
+    suspend fun clearAllChatDisplayOverrides() {
+        dataStore.edit { prefs ->
+            prefs.remove(KEY_CHAT_DISPLAY_OVERRIDES_JSON)
+        }
+    }
+
     suspend fun setAppMode(mode: AppExperienceMode) {
         dataStore.edit { prefs ->
             prefs[KEY_APP_MODE] = mode.name

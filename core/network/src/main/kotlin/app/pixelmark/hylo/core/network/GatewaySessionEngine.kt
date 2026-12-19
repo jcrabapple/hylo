@@ -361,6 +361,12 @@ class GatewaySessionEngine(
         deltaDeduplicator.resetSession(machineId, sessionId)
     }
 
+    fun clearMachineWatermarks(machineId: String) {
+        if (machineId.isBlank()) return
+        perMachineWatermarks.remove(machineId)
+        deltaDeduplicator.clearMachine(machineId)
+    }
+
     /**
      * Sends a typed JSON-RPC 2.0 request over the active multiplexed WebSocket for [machineId] (`W2-D4`).
      * Automatically hydrates `open_requests` and session watermarks before returning the decoded result.

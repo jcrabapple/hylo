@@ -79,7 +79,9 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.commonmark.ext.gfm.strikethrough.Strikethrough
@@ -231,11 +233,54 @@ fun MarkdownContent(
     val (sealedPrefix, activeTail) = remember(markdown) {
         splitMarkdownForIncrementalParse(markdown)
     }
-    val sealedBlocks = remember(sealedPrefix) {
-        if (sealedPrefix.isBlank()) emptyList() else parseMarkdownBlocks(sealedPrefix)
+    val shortSealedBlocks = remember(sealedPrefix) {
+        when {
+            sealedPrefix.isBlank() -> emptyList()
+            sealedPrefix.length <= 2_048 -> parseMarkdownBlocks(sealedPrefix)
+            else -> null
+        }
     }
-    val tailBlocks = remember(activeTail) {
-        if (activeTail.isBlank()) emptyList() else parseMarkdownBlocks(activeTail)
+    val parsedSealedState = remember { mutableStateOf<List<MdBlockNode>?>(null) }
+    LaunchedEffect(sealedPrefix) {
+        when {
+            sealedPrefix.isBlank() -> parsedSealedState.value = emptyList()
+            sealedPrefix.length > 2_048 -> {
+                parsedSealedState.value = withContext(Dispatchers.Default) {
+                    parseMarkdownBlocks(sealedPrefix)
+                }
+            }
+            else -> parsedSealedState.value = shortSealedBlocks.orEmpty()
+        }
+    }
+    val sealedBlocks = when {
+        sealedPrefix.isBlank() -> emptyList()
+        sealedPrefix.length <= 2_048 -> shortSealedBlocks.orEmpty()
+        else -> parsedSealedState.value.orEmpty()
+    }
+
+    val shortTailBlocks = remember(activeTail) {
+        when {
+            activeTail.isBlank() -> emptyList()
+            activeTail.length <= 256 -> parseMarkdownBlocks(activeTail)
+            else -> null
+        }
+    }
+    val parsedTailState = remember(sealedPrefix) { mutableStateOf<List<MdBlockNode>?>(null) }
+    LaunchedEffect(sealedPrefix, activeTail) {
+        when {
+            activeTail.isBlank() -> parsedTailState.value = emptyList()
+            activeTail.length > 256 -> {
+                parsedTailState.value = withContext(Dispatchers.Default) {
+                    parseMarkdownBlocks(activeTail)
+                }
+            }
+            else -> parsedTailState.value = shortTailBlocks.orEmpty()
+        }
+    }
+    val tailBlocks = when {
+        activeTail.isBlank() -> emptyList()
+        activeTail.length <= 256 -> shortTailBlocks.orEmpty()
+        else -> parsedTailState.value.orEmpty()
     }
     val astBlocks = remember(sealedBlocks, tailBlocks) {
         when {
@@ -787,21 +832,19 @@ private fun MarkdownBlockView(
                     border = BorderStroke(1.dp, chipBorder),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    SelectionContainer {
-                        Text(
-                            text = standaloneLongCode.code,
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontFamily = HyloMonoFontFamily,
-                                fontSize = metrics.inlineCodeSizeSp.sp,
-                                lineHeight = metrics.codeBlockLineHeightSp.sp,
-                            ),
-                            color = colorScheme.onSurface,
-                            maxLines = 1,
-                            modifier = Modifier
-                                .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                        )
-                    }
+                    Text(
+                        text = standaloneLongCode.code,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontFamily = HyloMonoFontFamily,
+                            fontSize = metrics.inlineCodeSizeSp.sp,
+                            lineHeight = metrics.codeBlockLineHeightSp.sp,
+                        ),
+                        color = colorScheme.onSurface,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
                 }
             } else {
                 val annotated = remember(block.inlines, colorScheme, metrics, onOpenUrl) {
@@ -1152,9 +1195,23 @@ private fun MarkdownFencedCodeCard(
         }
     }
 
-    val highlighted = remember(code, language, colorScheme) {
-        syntaxHighlightCode(code = code, colorScheme = colorScheme)
+    val highlightedState = remember(code, colorScheme) {
+        mutableStateOf(
+            if (code.length <= 512) {
+                syntaxHighlightCode(code = code, colorScheme = colorScheme)
+            } else {
+                AnnotatedString(code)
+            },
+        )
     }
+    LaunchedEffect(code, colorScheme) {
+        if (code.length > 512) {
+            highlightedState.value = withContext(Dispatchers.Default) {
+                syntaxHighlightCode(code = code, colorScheme = colorScheme)
+            }
+        }
+    }
+    val highlighted = highlightedState.value
 
     Surface(
         modifier = Modifier.fillMaxWidth(),

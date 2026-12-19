@@ -75,6 +75,15 @@ internal object WidgetInboxCache {
             .filter { it.key.startsWith(prefix) && it.value is Int }
             .associate { it.key.removePrefix(prefix) to (it.value as Int) }
     }
+
+    fun clearMachine(context: Context, machineId: String) {
+        if (machineId.isBlank()) return
+        val prefs = prefs(context)
+        val prefix = "${KEY_PREFIX}${machineId}:"
+        val editor = prefs.edit()
+        prefs.all.keys.filter { it.startsWith(prefix) }.forEach { editor.remove(it) }
+        editor.apply()
+    }
 }
 
 data class WidgetSnapshot(

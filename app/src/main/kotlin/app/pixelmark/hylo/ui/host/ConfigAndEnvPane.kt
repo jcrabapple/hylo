@@ -20,6 +20,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -42,11 +43,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -117,6 +116,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -134,6 +134,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -299,9 +300,9 @@ private fun SchemaConfigSubPane(
     onNotificationSettingsAction: (NotificationSettingsAction) -> Unit,
 ) {
     var searchQuery by rememberSaveable { mutableStateOf("") }
-    var showIssuesSheet by remember { mutableStateOf(false) }
-    var showAppModeSheet by remember { mutableStateOf(false) }
-    var editingDotKey by remember { mutableStateOf<String?>(null) }
+    var showIssuesSheet by rememberSaveable { mutableStateOf(false) }
+    var showAppModeSheet by rememberSaveable { mutableStateOf(false) }
+    var editingDotKey by rememberSaveable { mutableStateOf<String?>(null) }
 
     val haptics = rememberHyloHaptics()
     val context = LocalContext.current
@@ -1936,13 +1937,17 @@ private fun EditSchemaSettingSheet(
         sheetState = sheetState,
         modifier = Modifier.testTag(HostControlTestTags.CONFIG_EDIT_SHEET),
     ) {
-        Column(
+        LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            item(key = "schema_edit_content") {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
             Text(
                 text = humanizeSettingTitle(dotKey, field.category),
                 style = MaterialTheme.typography.headlineSmallEmphasized,
@@ -2057,10 +2062,7 @@ private fun EditSchemaSettingSheet(
                         }
                     }
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 300.dp)
-                            .verticalScroll(rememberScrollState()),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
                         HyloSegmentedCardGroup {
                             filteredOptions.forEach { option ->
@@ -2274,6 +2276,8 @@ private fun EditSchemaSettingSheet(
             }
         }
     }
+}
+}
 }
 
 @Composable
@@ -2572,8 +2576,23 @@ private fun RawYamlConfigSubPane(
     uiState: HostControlUiState,
     viewModel: HostControlViewModel,
 ) {
-    var yamlDraft by rememberSaveable(uiState.rawConfigYaml) { mutableStateOf(uiState.rawConfigYaml) }
-    var showSaveRawConfirm by remember { mutableStateOf(false) }
+    var yamlDraft by rememberSaveable { mutableStateOf(uiState.rawConfigYaml) }
+    var baseYaml by rememberSaveable { mutableStateOf(uiState.rawConfigYaml) }
+    var showSaveRawConfirm by rememberSaveable { mutableStateOf(false) }
+    var showReloadRawConfirm by rememberSaveable { mutableStateOf(false) }
+    val isDirty = yamlDraft != baseYaml
+    val hasRemoteConflict = isDirty && uiState.rawConfigYaml != baseYaml
+
+    LaunchedEffect(uiState.rawConfigYaml) {
+        when {
+            uiState.rawConfigYaml == yamlDraft -> baseYaml = uiState.rawConfigYaml
+            yamlDraft == baseYaml || yamlDraft.isBlank() -> {
+                yamlDraft = uiState.rawConfigYaml
+                baseYaml = uiState.rawConfigYaml
+            }
+            else -> Unit // remote changed while editing: keep draft and surface conflict below
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -2588,22 +2607,48 @@ private fun RawYamlConfigSubPane(
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = uiState.rawConfigPath.ifBlank { "config.yaml" },
+                text = uiState.rawConfigPath.ifBlank { "config.yaml" } + if (isDirty) " (unsaved)" else "",
                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f),
             )
+            OutlinedButton(
+                onClick = {
+                    if (isDirty) {
+                        showReloadRawConfirm = true
+                    } else {
+                        viewModel.refreshCurrentSection()
+                    }
+                },
+                enabled = !uiState.isBusy,
+                modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+            ) { Text("Reload") }
             Button(
                 onClick = { showSaveRawConfirm = true },
-                enabled = !uiState.isBusy && yamlDraft.isNotBlank(),
+                enabled = !uiState.isBusy && yamlDraft.isNotBlank() && !hasRemoteConflict,
                 modifier = Modifier
                     .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                     .testTag(HostControlTestTags.CONFIG_RAW_SAVE),
             ) { Text("Save YAML") }
+        }
+
+        if (hasRemoteConflict) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.errorContainer,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = "config.yaml changed on the host since you loaded it. Reload before saving to avoid overwriting those changes.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.padding(12.dp),
+                )
+            }
         }
 
         OutlinedTextField(
@@ -2614,6 +2659,36 @@ private fun RawYamlConfigSubPane(
                 .weight(1f)
                 .fillMaxWidth()
                 .testTag(HostControlTestTags.CONFIG_RAW_INPUT),
+        )
+    }
+
+    if (showReloadRawConfirm) {
+        AlertDialog(
+            onDismissRequest = { showReloadRawConfirm = false },
+            title = { Text("Discard unsaved YAML?", style = MaterialTheme.typography.titleLargeEmphasized) },
+            text = {
+                Text(
+                    text = "Reload config.yaml from the host and discard your unsaved edits?",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showReloadRawConfirm = false
+                        yamlDraft = uiState.rawConfigYaml
+                        baseYaml = uiState.rawConfigYaml
+                        viewModel.refreshCurrentSection()
+                    },
+                    modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+                ) { Text("Reload") }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showReloadRawConfirm = false },
+                    modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+                ) { Text("Cancel") }
+            },
         )
     }
 
@@ -2655,9 +2730,9 @@ private fun EnvSecretsSubPane(
     val activityWindow = LocalContext.current.findActivity()?.window
     EnforceWindowFlagSecure(activityWindow)
 
-    var editingKey by remember { mutableStateOf<String?>(null) }
-    var showAddEnvSheet by remember { mutableStateOf(false) }
-    var pendingDeleteEnvKey by remember { mutableStateOf<String?>(null) }
+    var editingKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var showAddEnvSheet by rememberSaveable { mutableStateOf(false) }
+    var pendingDeleteEnvKey by rememberSaveable { mutableStateOf<String?>(null) }
 
     val query = uiState.envSearchQuery.trim()
     val sortedEntries = remember(uiState.envVars, query) {
@@ -2679,7 +2754,7 @@ private fun EnvSecretsSubPane(
             end = 16.dp,
             bottom = 8.dp + LocalHyloFloatingBarInset.current,
         ),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.Top,
     ) {
         item(key = "env_security_header") {
             Surface(
@@ -2687,7 +2762,9 @@ private fun EnvSecretsSubPane(
                 color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 10.dp),
             ) {
                 Row(
                     modifier = Modifier
@@ -2751,7 +2828,9 @@ private fun EnvSecretsSubPane(
                 },
                 singleLine = true,
                 shape = HyloShapeTokens.Full,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 10.dp),
             )
         }
 
@@ -2760,107 +2839,113 @@ private fun EnvSecretsSubPane(
             key = { _, entry -> entry.key },
         ) { idx, (key, entry) ->
             val revealed = uiState.revealedEnvValues[key]
-            HyloGroupedRowContainer(
-                index = idx,
-                count = sortedEntries.size,
-                outerRadius = 20.dp,
-                innerRadius = 6.dp,
-                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                modifier = Modifier.testTag("${HostControlTestTags.ENV_ROW_PREFIX}$key"),
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("${HostControlTestTags.ENV_ROW_PREFIX}$key"),
             ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(
-                            text = key,
-                            style = MaterialTheme.typography.titleSmall.copy(fontFamily = HyloMonoFontFamily),
-                            modifier = Modifier.weight(1f),
-                        )
-                        Surface(
-                            shape = CircleShape,
-                            color = if (entry.isSet) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerHighest
-                            },
-                            contentColor = if (entry.isSet) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = if (entry.isSet) "set" else "unset",
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                text = key,
+                                style = MaterialTheme.typography.titleSmall.copy(fontFamily = HyloMonoFontFamily),
+                                modifier = Modifier.weight(1f),
+                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = if (entry.isSet) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHighest
+                                },
+                                contentColor = if (entry.isSet) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            ) {
+                                Text(
+                                    text = if (entry.isSet) "set" else "unset",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+
+                        if (entry.description.isNotBlank()) {
+                            Text(
+                                text = entry.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                    }
-
-                    if (entry.description.isNotBlank()) {
-                        Text(
-                            text = entry.description,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-
-                    if (entry.isSet) {
-                        Text(
-                            text = revealed ?: entry.redactedValue ?: "••••••••",
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = HyloMonoFontFamily),
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilledTonalButton(
-                            onClick = { editingKey = key },
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        ) { Text(if (entry.isSet) "Update" else "Set") }
 
                         if (entry.isSet) {
-                            OutlinedButton(
-                                onClick = {
-                                    if (revealed != null) {
-                                        viewModel.hideRevealedEnvSecret(key)
-                                    } else {
-                                        viewModel.revealEnvSecret(key)
-                                    }
-                                },
-                                enabled = !uiState.isBusy,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            ) {
-                                Icon(
-                                    if (revealed != null) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(if (revealed != null) "Hide" else "Reveal")
-                            }
+                            Text(
+                                text = revealed ?: entry.redactedValue ?: "••••••••",
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = HyloMonoFontFamily),
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
 
-                            OutlinedButton(
-                                onClick = { pendingDeleteEnvKey = key },
-                                enabled = !uiState.isBusy,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
-                            ) {
-                                Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Remove")
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilledTonalButton(
+                                onClick = { editingKey = key },
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            ) { Text(if (entry.isSet) "Update" else "Set") }
+
+                            if (entry.isSet) {
+                                OutlinedButton(
+                                    onClick = {
+                                        if (revealed != null) {
+                                            viewModel.hideRevealedEnvSecret(key)
+                                        } else {
+                                            viewModel.revealEnvSecret(key)
+                                        }
+                                    },
+                                    enabled = !uiState.isBusy,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                ) {
+                                    Icon(
+                                        if (revealed != null) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(if (revealed != null) "Hide" else "Reveal")
+                                }
+
+                                OutlinedButton(
+                                    onClick = { pendingDeleteEnvKey = key },
+                                    enabled = !uiState.isBusy,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+                                ) {
+                                    Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Remove")
+                                }
                             }
                         }
+                    }
+                    if (idx < sortedEntries.lastIndex) {
+                        HorizontalDivider(
+                            thickness = 0.5.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                        )
                     }
                 }
             }

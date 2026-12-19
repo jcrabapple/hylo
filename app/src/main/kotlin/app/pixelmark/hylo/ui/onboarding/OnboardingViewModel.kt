@@ -111,6 +111,8 @@ class OnboardingViewModel private constructor(
     private var activeNousLoginJob: Job? = null
     private var activeCloudDiscoveryJob: Job? = null
     private var activeCloudConnectJob: Job? = null
+    private var activeProbeJob: Job? = null
+    private var activeSessionTokenJob: Job? = null
     private var reauthExistingMachine: MachineEntity? = null
     private var appliedOverlayRequestId: Long? = null
 
@@ -551,7 +553,8 @@ class OnboardingViewModel private constructor(
             )
         }
 
-        viewModelScope.launch {
+        activeProbeJob?.cancel()
+        activeProbeJob = viewModelScope.launch {
             try {
                 val validation = withContext(Dispatchers.IO) {
                     endpointSecurityValidator.validate(snapshot.urlInput, snapshot.allowPrivateCleartext)
@@ -748,6 +751,31 @@ class OnboardingViewModel private constructor(
         cancelActivePkceInternal(showNotice = true)
     }
 
+    /**
+     * Cancels every in-flight onboarding flow when the Onboarding overlay is dismissed (APP-03):
+     * active loopback PKCE listener, device-code polling / cloud discovery / cloud-agent wake,
+     * host probe, and session-token verification.
+     */
+    fun abortOverlayFlows() {
+        cancelActivePkceInternal(showNotice = false)
+        cancelNousPortalJobsInternal()
+        activeProbeJob?.cancel()
+        activeProbeJob = null
+        activeSessionTokenJob?.cancel()
+        activeSessionTokenJob = null
+        _uiState.update { current ->
+            current.copy(
+                isProbing = false,
+                isAuthenticating = false,
+                activeAuthProvider = null,
+                isSessionTokenSheetOpen = false,
+                sessionTokenInput = "",
+                sessionTokenVisible = false,
+                sessionTokenError = null,
+            )
+        }
+    }
+
     fun retryLastAuthAttempt() {
         val lastProvider = _uiState.value.lastAttemptedProvider
         if (lastProvider != null) {
@@ -815,7 +843,8 @@ class OnboardingViewModel private constructor(
             )
         }
 
-        viewModelScope.launch {
+        activeSessionTokenJob?.cancel()
+        activeSessionTokenJob = viewModelScope.launch {
             try {
                 restClient.verifySessionToken(
                     machineId = candidateMachineId,
@@ -915,6 +944,8 @@ class OnboardingViewModel private constructor(
         activePkceSession?.close()
         activePkceSession = null
         activePkceJob?.cancel()
+        activeProbeJob?.cancel()
+        activeSessionTokenJob?.cancel()
         cancelNousPortalJobsInternal()
         super.onCleared()
     }

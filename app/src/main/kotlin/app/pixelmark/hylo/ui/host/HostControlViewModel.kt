@@ -27,6 +27,7 @@ import kotlinx.coroutines.withContext
 import kotlin.jvm.Volatile
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -196,6 +197,22 @@ class HostControlViewModel private constructor(
     private var processRefreshJob: Job? = null
     private var logRefreshJob: Job? = null
     private var sectionRefreshJob: Job? = null
+    private val coordinateEpoch = AtomicLong(0L)
+
+    private fun nextCoordinateEpoch(): Long = coordinateEpoch.incrementAndGet()
+
+    private fun isEpochCurrent(epoch: Long): Boolean = coordinateEpoch.get() == epoch
+
+    /**
+     * Epoch-gated state update (APP-02): drops writes from async host RPCs that started before a
+     * machine/profile/tab/sub-mode change. Overloads the flow `update` name so existing
+     * `return@update` labels inside transforms stay valid.
+     */
+    private inline fun <T> MutableStateFlow<T>.update(epoch: Long, crossinline transform: (T) -> T) {
+        update { current ->
+            if (!isEpochCurrent(epoch)) current else transform(current)
+        }
+    }
 
     init {
         viewModelScope.launch {
@@ -209,6 +226,7 @@ class HostControlViewModel private constructor(
                     val nextMachineId = machine?.machineId
                     val nextProfile = machine?.activeProfileName?.takeIf { it.isNotBlank() } ?: "default"
                     if (previousMachineId != null && previousMachineId != nextMachineId) {
+                        nextCoordinateEpoch()
                         actionPollJob?.cancel()
                         subagentRefreshJob?.cancel()
                         processRefreshJob?.cancel()
@@ -224,6 +242,8 @@ class HostControlViewModel private constructor(
                             )
                         }
                     } else if (previousProfile != null && previousProfile != nextProfile) {
+                        nextCoordinateEpoch()
+                        actionPollJob?.cancel()
                         subagentRefreshJob?.cancel()
                         processRefreshJob?.cancel()
                         logRefreshJob?.cancel()
@@ -242,6 +262,23 @@ class HostControlViewModel private constructor(
                                 selectedSubagentSessionId = null,
                                 backgroundProcesses = emptyList(),
                                 processOwnerSessions = emptyMap(),
+                                liveProcessOutputs = emptyMap(),
+                                gitStatus = null,
+                                gitReviewFiles = emptyList(),
+                                gitBranches = emptyList(),
+                                gitWorktrees = emptyList(),
+                                gitShipInfo = null,
+                                gitPrs = emptyList(),
+                                activeDiffFile = null,
+                                activeDiffText = null,
+                                browserSessions = emptyList(),
+                                browsersUnavailableReason = null,
+                                notificationCronJobs = emptyList(),
+                                notificationEventTriggers = emptyList(),
+                                activeOpsAction = null,
+                                usageAnalytics = null,
+                                logLines = emptyList(),
+                                updateCheck = null,
                                 memoryStatus = null,
                                 learningGraph = null,
                                 curatorStatus = null,
@@ -252,10 +289,10 @@ class HostControlViewModel private constructor(
                                 rawConfigPath = "",
                                 envVars = emptyMap(),
                                 revealedEnvValues = emptyMap(),
-                                usageAnalytics = null,
-                                logLines = emptyList(),
                                 errorMessage = null,
                                 bannerMessage = null,
+                                isBusy = false,
+                                isLoading = false,
                             )
                         }
                     }
@@ -296,6 +333,12 @@ class HostControlViewModel private constructor(
                         }
                     }
                     is GatewayEvent.TerminalClose -> {
+                        val pid = ev.payload.processId
+                        if (pid.isNotBlank()) {
+                            _state.update { current ->
+                                current.copy(liveProcessOutputs = current.liveProcessOutputs - pid)
+                            }
+                        }
                         val machine = currentMachine ?: return@collect
                         if (_state.value.selectedTab == HostControlTab.RUNTIME) {
                             processRefreshJob?.cancel()
@@ -322,6 +365,7 @@ class HostControlViewModel private constructor(
     }
 
     fun selectTab(tab: HostControlTab) {
+        nextCoordinateEpoch()
         // Clear any revealed secret values whenever navigating away from Config/.env.
         _state.update {
             it.copy(
@@ -340,6 +384,7 @@ class HostControlViewModel private constructor(
     }
 
     fun selectWorkspaceSubMode(mode: WorkspaceSubMode) {
+        nextCoordinateEpoch()
         _state.update { it.copy(workspaceSubMode = mode, errorMessage = null) }
         val machine = currentMachine ?: return
         sectionRefreshJob?.cancel()
@@ -352,6 +397,7 @@ class HostControlViewModel private constructor(
     }
 
     fun selectRuntimeSubMode(mode: RuntimeSubMode) {
+        nextCoordinateEpoch()
         _state.update { it.copy(runtimeSubMode = mode, errorMessage = null) }
         val machine = currentMachine ?: return
         sectionRefreshJob?.cancel()
@@ -359,6 +405,7 @@ class HostControlViewModel private constructor(
     }
 
     fun selectConfigSubMode(mode: ConfigSubMode) {
+        nextCoordinateEpoch()
         _state.update {
             it.copy(
                 configSubMode = mode,
@@ -372,6 +419,7 @@ class HostControlViewModel private constructor(
     }
 
     fun selectOpsSubMode(mode: OpsSubMode) {
+        nextCoordinateEpoch()
         _state.update { it.copy(opsSubMode = mode, errorMessage = null) }
         val machine = currentMachine ?: return
         sectionRefreshJob?.cancel()
@@ -379,6 +427,7 @@ class HostControlViewModel private constructor(
     }
 
     fun refreshCurrentSection() {
+        nextCoordinateEpoch()
         val machine = currentMachine ?: return
         sectionRefreshJob?.cancel()
         sectionRefreshJob = viewModelScope.launch { refreshActiveSection(machine) }
@@ -403,12 +452,13 @@ class HostControlViewModel private constructor(
     // ── Pillar 3A: Workspace Files ───────────────────────────────────────────────────────────────
 
     private suspend fun ensureWorkspacePath(machine: MachineEntity): String {
+        val epoch = coordinateEpoch.get()
         val existing = _state.value.currentPath
         if (existing.isNotBlank()) return existing
         val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
         val cwdResp = restClient.getFsDefaultCwd(machine, profile = profile)
         val resolved = cwdResp.cwd.ifBlank { "/" }
-        _state.update { it.copy(currentPath = resolved, defaultCwd = resolved) }
+        _state.update(epoch) { it.copy(currentPath = resolved, defaultCwd = resolved) }
         return resolved
     }
 
@@ -416,7 +466,8 @@ class HostControlViewModel private constructor(
         machine: MachineEntity,
         pathOverride: String? = null,
     ) {
-        _state.update { it.copy(isLoading = true, errorMessage = null, directoryError = null) }
+        val epoch = coordinateEpoch.get()
+        _state.update(epoch) { it.copy(isLoading = true, errorMessage = null, directoryError = null) }
         try {
             val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
             val targetPath = pathOverride?.takeIf { it.isNotBlank() } ?: ensureWorkspacePath(machine)
@@ -425,7 +476,7 @@ class HostControlViewModel private constructor(
                 compareByDescending<app.pixelmark.hylo.core.protocol.FsListEntry> { it.isDirectory }
                     .thenBy { it.name.lowercase() },
             )
-            _state.update {
+            _state.update(epoch) {
                 it.copy(
                     isLoading = false,
                     currentPath = targetPath,
@@ -436,7 +487,7 @@ class HostControlViewModel private constructor(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (err: Throwable) {
-            _state.update {
+            _state.update(epoch) {
                 it.copy(
                     isLoading = false,
                     errorMessage = err.message ?: "Failed to list workspace directory.",
@@ -469,15 +520,16 @@ class HostControlViewModel private constructor(
     fun openTextFile(path: String) {
         val machine = currentMachine ?: return
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null) }
             try {
                 val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
                 val fileResp = restClient.readFsTextFile(machine, path = path, profile = profile)
-                _state.update { it.copy(isBusy = false, openFile = fileResp) }
+                _state.update(epoch) { it.copy(isBusy = false, openFile = fileResp) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Could not open file.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Could not open file.") }
             }
         }
     }
@@ -489,11 +541,12 @@ class HostControlViewModel private constructor(
     fun saveTextFile(path: String, content: String) {
         val machine = currentMachine ?: return
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
             try {
                 val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
                 val written = restClient.writeFsTextFile(machine, path = path, content = content, profile = profile)
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         openFile = it.openFile?.copy(text = content, byteSize = written.byteSize),
@@ -504,7 +557,7 @@ class HostControlViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Could not save file.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Could not save file.") }
             }
         }
     }
@@ -542,15 +595,16 @@ class HostControlViewModel private constructor(
         val base = rawCurrent.trimEnd('/')
         val fullPath = "$base/$sanitized"
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
             try {
                 restClient.createManagedDirectory(machine, path = fullPath)
-                _state.update { it.copy(isBusy = false, bannerMessage = "Created folder '$sanitized'.") }
+                _state.update(epoch) { it.copy(isBusy = false, bannerMessage = "Created folder '$sanitized'.") }
                 refreshWorkspaceFiles(machine, pathOverride = _state.value.currentPath)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Could not create folder.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Could not create folder.") }
             }
         }
     }
@@ -558,15 +612,16 @@ class HostControlViewModel private constructor(
     fun deleteWorkspacePath(path: String, recursive: Boolean = false) {
         val machine = currentMachine ?: return
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
             try {
                 restClient.deleteManagedPath(machine, path = path, recursive = recursive)
-                _state.update { it.copy(isBusy = false, bannerMessage = "Deleted ${path.substringAfterLast('/')}.") }
+                _state.update(epoch) { it.copy(isBusy = false, bannerMessage = "Deleted ${path.substringAfterLast('/')}.") }
                 refreshWorkspaceFiles(machine, pathOverride = _state.value.currentPath)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Delete failed.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Delete failed.") }
             }
         }
     }
@@ -579,11 +634,13 @@ class HostControlViewModel private constructor(
             return
         }
         val base = rawCurrent.trimEnd('/')
+        val appContext = context.applicationContext
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
             try {
-                val (safeName, mimeType, bytes) = withContext(Dispatchers.IO) {
-                    val resolver = context.contentResolver
+                val (safeName, mimeType, declaredLength) = withContext(Dispatchers.IO) {
+                    val resolver = appContext.contentResolver
                     val rawFileName = resolver.query(uri, null, null, null, null)?.use { cursor ->
                         val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                         if (nameIndex >= 0 && cursor.moveToFirst()) cursor.getString(nameIndex) else null
@@ -595,43 +652,52 @@ class HostControlViewModel private constructor(
                         sanitizeWorkspaceEntryName(rawFileName) ?: throw IOException("Invalid upload filename.")
                     }
                     val resolvedMime = resolver.getType(uri) ?: "application/octet-stream"
+                    val sizeFromQuery = resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                        val idx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                        if (idx >= 0 && cursor.moveToFirst() && !cursor.isNull(idx)) cursor.getLong(idx) else -1L
+                    } ?: -1L
+                    val sizeFromFd = runCatching {
+                        resolver.openAssetFileDescriptor(uri, "r")?.use { it.length }
+                    }.getOrNull() ?: -1L
+                    val length = when {
+                        sizeFromQuery >= 0L -> sizeFromQuery
+                        sizeFromFd >= 0L -> sizeFromFd
+                        else -> -1L
+                    }
                     val maxBytes = 25L * 1024L * 1024L
-                    val readBytes = resolver.openInputStream(uri)?.use { input ->
-                        val out = ByteArrayOutputStream()
-                        val buf = ByteArray(64 * 1024)
-                        var total = 0L
-                        while (true) {
-                            val read = input.read(buf)
-                            if (read <= 0) break
-                            total += read
-                            if (total > maxBytes) {
-                                throw IOException("Selected file exceeds 25 MB upload limit.")
-                            }
-                            out.write(buf, 0, read)
-                        }
-                        out.toByteArray()
-                    } ?: throw IOException("Unable to open selected file.")
-                    Triple(fileName, resolvedMime, readBytes)
+                    if (length > maxBytes) {
+                        throw IOException("Selected file exceeds 25 MB upload limit.")
+                    }
+                    Triple(fileName, resolvedMime, length)
                 }
                 val remotePath = "$base/$safeName"
                 restClient.uploadManagedFileStream(
                     machine = machine,
                     remotePath = remotePath,
                     fileName = safeName,
-                    bytes = bytes,
+                    contentLengthBytes = declaredLength,
                     mimeType = mimeType,
+                    maxBytes = 25L * 1024L * 1024L,
+                    streamProvider = {
+                        appContext.contentResolver.openInputStream(uri)
+                            ?: throw IOException("Unable to open selected file.")
+                    },
                 )
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
-                        bannerMessage = "Uploaded '$safeName' (${bytes.size} bytes).",
+                        bannerMessage = if (declaredLength >= 0L) {
+                            "Uploaded '$safeName' ($declaredLength bytes)."
+                        } else {
+                            "Uploaded '$safeName'."
+                        },
                     )
                 }
                 refreshWorkspaceFiles(machine, pathOverride = _state.value.currentPath)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "File upload failed.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "File upload failed.") }
             }
         }
     }
@@ -652,7 +718,8 @@ class HostControlViewModel private constructor(
         val base = rawCurrent.trimEnd('/')
         val remotePath = "$base/$safeName"
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
             try {
                 restClient.uploadManagedFileStream(
                     machine = machine,
@@ -661,7 +728,7 @@ class HostControlViewModel private constructor(
                     bytes = bytes,
                     mimeType = mimeType,
                 )
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         bannerMessage = "Uploaded '$safeName' (${bytes.size} bytes).",
@@ -671,7 +738,7 @@ class HostControlViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "File upload failed.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "File upload failed.") }
             }
         }
     }
@@ -679,14 +746,15 @@ class HostControlViewModel private constructor(
     // ── Pillar 3B: Git Review, Diff, Commit, Push, PR & Worktrees ────────────────────────────────
 
     private suspend fun refreshGitState(machine: MachineEntity, silent: Boolean = false) {
+        val epoch = coordinateEpoch.get()
         if (!silent) {
-            _state.update { it.copy(isLoading = true, errorMessage = null) }
+            _state.update(epoch) { it.copy(isLoading = true, errorMessage = null) }
         }
         try {
             val targetPath = ensureWorkspacePath(machine)
             val status = restClient.getGitStatus(machine, path = targetPath)
             if (status == null) {
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isLoading = false,
                         gitStatus = null,
@@ -715,22 +783,27 @@ class HostControlViewModel private constructor(
                 val prsDeferred = async {
                     runCatching { restClient.listGitPrs(machine, path = targetPath) }.getOrNull()
                 }
-                _state.update {
+                val review = reviewDeferred.await()
+                val branches = branchesDeferred.await()
+                val worktrees = worktreesDeferred.await()
+                val ship = shipDeferred.await()
+                val prs = prsDeferred.await()
+                _state.update(epoch) {
                     it.copy(
                         isLoading = false,
                         gitStatus = status,
-                        gitReviewFiles = reviewDeferred.await()?.files.orEmpty(),
-                        gitBranches = branchesDeferred.await()?.branches.orEmpty(),
-                        gitWorktrees = worktreesDeferred.await()?.worktrees.orEmpty(),
-                        gitShipInfo = shipDeferred.await(),
-                        gitPrs = prsDeferred.await()?.prs.orEmpty(),
+                        gitReviewFiles = review?.files.orEmpty(),
+                        gitBranches = branches?.branches.orEmpty(),
+                        gitWorktrees = worktrees?.worktrees.orEmpty(),
+                        gitShipInfo = ship,
+                        gitPrs = prs?.prs.orEmpty(),
                     )
                 }
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (err: Throwable) {
-            _state.update {
+            _state.update(epoch) {
                 it.copy(
                     isLoading = false,
                     errorMessage = err.message ?: "Failed to load git status.",
@@ -743,7 +816,8 @@ class HostControlViewModel private constructor(
         val machine = currentMachine ?: return
         val repoPath = _state.value.currentPath
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null) }
             try {
                 val diffResp = restClient.getGitReviewDiff(
                     machine = machine,
@@ -751,7 +825,7 @@ class HostControlViewModel private constructor(
                     file = filePath,
                     staged = staged,
                 )
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         activeDiffFile = filePath,
@@ -761,7 +835,7 @@ class HostControlViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Could not load diff.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Could not load diff.") }
             }
         }
     }
@@ -774,10 +848,11 @@ class HostControlViewModel private constructor(
         val machine = currentMachine ?: return
         val repoPath = _state.value.currentPath
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null) }
             try {
                 restClient.stageGitFile(machine, path = repoPath, file = file)
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         bannerMessage = if (file == null) "Staged all changes." else "Staged $file.",
@@ -787,7 +862,7 @@ class HostControlViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Stage failed.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Stage failed.") }
             }
         }
     }
@@ -796,10 +871,11 @@ class HostControlViewModel private constructor(
         val machine = currentMachine ?: return
         val repoPath = _state.value.currentPath
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null) }
             try {
                 restClient.unstageGitFile(machine, path = repoPath, file = file)
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         bannerMessage = if (file == null) "Unstaged all changes." else "Unstaged $file.",
@@ -809,7 +885,7 @@ class HostControlViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Unstage failed.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Unstage failed.") }
             }
         }
     }
@@ -818,20 +894,25 @@ class HostControlViewModel private constructor(
         val machine = currentMachine ?: return
         val repoPath = _state.value.currentPath
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null) }
             try {
                 restClient.revertGitFile(machine, path = repoPath, file = file)
-                _state.update { it.copy(isBusy = false, bannerMessage = "Reverted $file.") }
+                _state.update(epoch) { it.copy(isBusy = false, bannerMessage = "Reverted $file.") }
                 refreshGitState(machine, silent = true)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Revert failed.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Revert failed.") }
             }
         }
     }
 
-    fun commitGit(message: String, push: Boolean = false) {
+    fun commitGit(
+        message: String,
+        push: Boolean = false,
+        onSuccess: () -> Unit = {},
+    ) {
         val machine = currentMachine ?: return
         val trimmed = message.trim()
         if (trimmed.isBlank()) {
@@ -840,20 +921,22 @@ class HostControlViewModel private constructor(
         }
         val repoPath = _state.value.currentPath
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
             try {
                 restClient.commitGitChanges(machine, path = repoPath, message = trimmed, push = push)
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         bannerMessage = if (push) "Committed & pushed changes." else "Committed staged changes.",
                     )
                 }
+                onSuccess()
                 refreshGitState(machine, silent = true)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Commit failed.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Commit failed.") }
             }
         }
     }
@@ -862,15 +945,16 @@ class HostControlViewModel private constructor(
         val machine = currentMachine ?: return
         val repoPath = _state.value.currentPath
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
             try {
                 restClient.pushGitBranch(machine, path = repoPath)
-                _state.update { it.copy(isBusy = false, bannerMessage = "Pushed current branch.") }
+                _state.update(epoch) { it.copy(isBusy = false, bannerMessage = "Pushed current branch.") }
                 refreshGitState(machine, silent = true)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Push failed.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Push failed.") }
             }
         }
     }
@@ -879,15 +963,16 @@ class HostControlViewModel private constructor(
         val machine = currentMachine ?: return
         val repoPath = _state.value.currentPath
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
             try {
                 val created = restClient.createGitPr(machine, path = repoPath)
-                _state.update { it.copy(isBusy = false, bannerMessage = "Created PR: ${created.url}") }
+                _state.update(epoch) { it.copy(isBusy = false, bannerMessage = "Created PR: ${created.url}") }
                 refreshGitState(machine, silent = true)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "PR creation failed.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "PR creation failed.") }
             }
         }
     }
@@ -896,15 +981,16 @@ class HostControlViewModel private constructor(
         val machine = currentMachine ?: return
         val repoPath = _state.value.currentPath
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
             try {
                 val resp = restClient.switchGitBranch(machine, path = repoPath, branch = branch)
-                _state.update { it.copy(isBusy = false, bannerMessage = "Switched to '${resp.branch}'.") }
+                _state.update(epoch) { it.copy(isBusy = false, bannerMessage = "Switched to '${resp.branch}'.") }
                 refreshGitState(machine, silent = true)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Branch switch failed.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Branch switch failed.") }
             }
         }
     }
@@ -913,7 +999,8 @@ class HostControlViewModel private constructor(
         val machine = currentMachine ?: return
         val repoPath = _state.value.currentPath
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
             try {
                 val created = restClient.addGitWorktree(
                     machine = machine,
@@ -923,7 +1010,7 @@ class HostControlViewModel private constructor(
                         branch = branch.trim().takeIf { it.isNotBlank() },
                     ),
                 )
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         bannerMessage = "Added worktree '${created.branch}' at ${created.path}.",
@@ -933,7 +1020,7 @@ class HostControlViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Worktree creation failed.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Worktree creation failed.") }
             }
         }
     }
@@ -942,15 +1029,16 @@ class HostControlViewModel private constructor(
         val machine = currentMachine ?: return
         val repoPath = _state.value.currentPath
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
             try {
                 restClient.removeGitWorktree(machine, path = repoPath, worktreePath = worktreePath)
-                _state.update { it.copy(isBusy = false, bannerMessage = "Removed worktree.") }
+                _state.update(epoch) { it.copy(isBusy = false, bannerMessage = "Removed worktree.") }
                 refreshGitState(machine, silent = true)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Worktree removal failed.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Worktree removal failed.") }
             }
         }
     }
@@ -967,12 +1055,13 @@ class HostControlViewModel private constructor(
     }
 
     private suspend fun refreshBrowserSessions(machine: MachineEntity, silent: Boolean = false) {
+        val epoch = coordinateEpoch.get()
         if (!silent) {
-            _state.update { it.copy(isLoading = true, errorMessage = null, browsersUnavailableReason = null) }
+            _state.update(epoch) { it.copy(isLoading = true, errorMessage = null, browsersUnavailableReason = null) }
         }
         try {
             val resp = restClient.listBrowserSessions(machine, profile = "all")
-            _state.update {
+            _state.update(epoch) {
                 it.copy(
                     isLoading = false,
                     browserSessions = resp.sessions,
@@ -984,7 +1073,7 @@ class HostControlViewModel private constructor(
         } catch (err: Throwable) {
             val httpStatus = (err as? GatewayNetworkException)?.error as? GatewayNetworkError.HttpStatus
             if (httpStatus != null && (httpStatus.statusCode == 404 || httpStatus.statusCode == 501)) {
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isLoading = false,
                         browserSessions = emptyList(),
@@ -993,7 +1082,7 @@ class HostControlViewModel private constructor(
                     )
                 }
             } else {
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isLoading = false,
                         errorMessage = if (silent) it.errorMessage else (err.message ?: "Failed to load browser sessions."),
@@ -1007,10 +1096,11 @@ class HostControlViewModel private constructor(
         val machine = currentMachine ?: return
         if (sessionId.isBlank()) return
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null) }
             try {
                 restClient.closeBrowserSession(machine = machine, sessionId = sessionId)
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         browserSessions = it.browserSessions.filterNot { s -> s.sessionId == sessionId },
@@ -1021,7 +1111,7 @@ class HostControlViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         errorMessage = err.message ?: "Could not close browser session.",
@@ -1032,7 +1122,8 @@ class HostControlViewModel private constructor(
     }
 
     private suspend fun refreshSubagents(machine: MachineEntity, silent: Boolean = false) {
-        if (!silent) _state.update { it.copy(isLoading = true, errorMessage = null) }
+        val epoch = coordinateEpoch.get()
+        if (!silent) _state.update(epoch) { it.copy(isLoading = true, errorMessage = null) }
         try {
             val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
             coroutineScope {
@@ -1093,7 +1184,7 @@ class HostControlViewModel private constructor(
                     }
                 }
 
-                _state.update {
+                _state.update(epoch) {
                     if (currentMachine?.machineId != machine.machineId) return@update it
                     it.copy(
                         isLoading = false,
@@ -1106,7 +1197,7 @@ class HostControlViewModel private constructor(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (err: Throwable) {
-            _state.update {
+            _state.update(epoch) {
                 it.copy(
                     isLoading = false,
                     errorMessage = if (silent) it.errorMessage else (err.message ?: "Failed to load subagents."),
@@ -1118,7 +1209,8 @@ class HostControlViewModel private constructor(
     fun tailSubagent(sessionId: String, subagentId: String) {
         val machine = currentMachine ?: return
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null) }
             try {
                 val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
                 val tail = gatewaySessionEngine.sendRpc<SubagentIdParams, SubagentTailResult>(
@@ -1126,7 +1218,7 @@ class HostControlViewModel private constructor(
                     method = GatewayMethods.SUBAGENT_TAIL,
                     params = SubagentIdParams(sessionId = sessionId, subagentId = subagentId, profile = profile),
                 )
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         selectedSubagentTail = tail,
@@ -1136,7 +1228,7 @@ class HostControlViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Could not tail subagent.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Could not tail subagent.") }
             }
         }
     }
@@ -1150,7 +1242,8 @@ class HostControlViewModel private constructor(
         val trimmed = text.trim()
         if (trimmed.isBlank()) return
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null) }
             try {
                 val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
                 val result = gatewaySessionEngine.sendRpc<SubagentSteerParams, SubagentSteerResult>(
@@ -1163,7 +1256,7 @@ class HostControlViewModel private constructor(
                         profile = profile,
                     ),
                 )
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         bannerMessage = "Steer ${result.status} for ${result.subagentId}.",
@@ -1172,7 +1265,7 @@ class HostControlViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Could not steer subagent.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Could not steer subagent.") }
             }
         }
     }
@@ -1180,7 +1273,8 @@ class HostControlViewModel private constructor(
     fun interruptSubagent(sessionId: String, subagentId: String) {
         val machine = currentMachine ?: return
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null) }
             try {
                 val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
                 val res = gatewaySessionEngine.sendRpc<SubagentIdParams, SubagentInterruptResult>(
@@ -1188,7 +1282,7 @@ class HostControlViewModel private constructor(
                     method = GatewayMethods.SUBAGENT_INTERRUPT,
                     params = SubagentIdParams(sessionId = sessionId, subagentId = subagentId, profile = profile),
                 )
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         bannerMessage = if (res.found) "Interrupted $subagentId." else "Subagent already finished.",
@@ -1198,7 +1292,7 @@ class HostControlViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Interrupt failed.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Interrupt failed.") }
             }
         }
     }
@@ -1207,7 +1301,8 @@ class HostControlViewModel private constructor(
         val machine = currentMachine ?: return
         val nextPaused = !(_state.value.delegationStatus?.paused ?: false)
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null) }
             try {
                 val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
                 val res = gatewaySessionEngine.sendRpc<DelegationPauseParams, DelegationPauseResult>(
@@ -1215,7 +1310,7 @@ class HostControlViewModel private constructor(
                     method = GatewayMethods.DELEGATION_PAUSE,
                     params = DelegationPauseParams(paused = nextPaused, profile = profile),
                 )
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         delegationStatus = it.delegationStatus?.copy(paused = res.paused),
@@ -1225,13 +1320,14 @@ class HostControlViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Could not toggle delegation.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Could not toggle delegation.") }
             }
         }
     }
 
     private suspend fun refreshProcesses(machine: MachineEntity, silent: Boolean = false) {
-        if (!silent) _state.update { it.copy(isLoading = true, errorMessage = null) }
+        val epoch = coordinateEpoch.get()
+        if (!silent) _state.update(epoch) { it.copy(isLoading = true, errorMessage = null) }
         try {
             val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
             val agentsRes = try {
@@ -1277,18 +1373,26 @@ class HostControlViewModel private constructor(
                 throw agentsRes.exceptionOrNull()!!
             }
 
-            _state.update {
+            val activeProcessKeys = buildSet {
+                processes.forEach { proc ->
+                    proc.pid?.let { add(it.toString()) }
+                    proc.sessionId.takeIf { it.isNotBlank() }?.let { add(it) }
+                    proc.ownerTaskId?.takeIf { it.isNotBlank() }?.let { add(it) }
+                }
+            }
+            _state.update(epoch) {
                 if (currentMachine?.machineId != machine.machineId) return@update it
                 it.copy(
                     isLoading = false,
                     backgroundProcesses = processes,
                     processOwnerSessions = ownerSessions,
+                    liveProcessOutputs = it.liveProcessOutputs.filterKeys { key -> key in activeProcessKeys },
                 )
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (err: Throwable) {
-            _state.update {
+            _state.update(epoch) {
                 it.copy(
                     isLoading = false,
                     errorMessage = if (silent) it.errorMessage else (err.message ?: "Failed to load processes."),
@@ -1300,7 +1404,8 @@ class HostControlViewModel private constructor(
     fun killBackgroundProcess(sessionId: String, processId: String) {
         val machine = currentMachine ?: return
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null) }
             try {
                 val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
                 val res = gatewaySessionEngine.sendRpc<ProcessKillParams, ProcessKillResult>(
@@ -1312,7 +1417,7 @@ class HostControlViewModel private constructor(
                         profile = profile,
                     ),
                 )
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         bannerMessage = "Process $processId: ${res.status}.",
@@ -1322,13 +1427,14 @@ class HostControlViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Kill process failed.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Kill process failed.") }
             }
         }
     }
 
     private suspend fun refreshMemory(machine: MachineEntity, silent: Boolean = false) {
-        if (!silent) _state.update { it.copy(isLoading = true, errorMessage = null) }
+        val epoch = coordinateEpoch.get()
+        if (!silent) _state.update(epoch) { it.copy(isLoading = true, errorMessage = null) }
         try {
             val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
             coroutineScope {
@@ -1365,7 +1471,7 @@ class HostControlViewModel private constructor(
                 if (memRes.isFailure && graphRes.isFailure && curatorRes.isFailure) {
                     throw (memRes.exceptionOrNull() ?: graphRes.exceptionOrNull() ?: curatorRes.exceptionOrNull()!!)
                 }
-                _state.update {
+                _state.update(epoch) {
                     if (currentMachine?.machineId != machine.machineId) return@update it
                     it.copy(
                         isLoading = false,
@@ -1378,7 +1484,7 @@ class HostControlViewModel private constructor(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (err: Throwable) {
-            _state.update {
+            _state.update(epoch) {
                 it.copy(
                     isLoading = false,
                     errorMessage = err.message ?: "Failed to load memory & learning graph.",
@@ -1394,16 +1500,17 @@ class HostControlViewModel private constructor(
     fun selectMemoryProvider(provider: String) {
         val machine = currentMachine ?: return
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null) }
             try {
                 val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
                 val resp = restClient.selectMemoryProvider(machine, profile, provider)
-                _state.update { it.copy(isBusy = false, bannerMessage = "Memory provider set to '${resp.active}'.") }
+                _state.update(epoch) { it.copy(isBusy = false, bannerMessage = "Memory provider set to '${resp.active}'.") }
                 refreshMemory(machine, silent = true)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Provider switch failed.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Provider switch failed.") }
             }
         }
     }
@@ -1411,15 +1518,16 @@ class HostControlViewModel private constructor(
     fun openLearningNode(nodeId: String) {
         val machine = currentMachine ?: return
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null) }
             try {
                 val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
                 val node = restClient.readLearningNode(machine, nodeId = nodeId, profile = profile)
-                _state.update { it.copy(isBusy = false, openedLearningNode = node) }
+                _state.update(epoch) { it.copy(isBusy = false, openedLearningNode = node) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Could not load node.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Could not load node.") }
             }
         }
     }
@@ -1431,11 +1539,12 @@ class HostControlViewModel private constructor(
     fun saveLearningNode(nodeId: String, content: String) {
         val machine = currentMachine ?: return
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null) }
             try {
                 val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
                 restClient.updateLearningNode(machine, nodeId = nodeId, content = content, profile = profile)
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         openedLearningNode = it.openedLearningNode?.copy(content = content),
@@ -1446,7 +1555,7 @@ class HostControlViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Save failed.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Save failed.") }
             }
         }
     }
@@ -1454,11 +1563,12 @@ class HostControlViewModel private constructor(
     fun deleteLearningNode(nodeId: String) {
         val machine = currentMachine ?: return
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null) }
             try {
                 val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
                 restClient.deleteLearningNode(machine, nodeId = nodeId, profile = profile)
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         openedLearningNode = null,
@@ -1469,7 +1579,7 @@ class HostControlViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Delete failed.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Delete failed.") }
             }
         }
     }
@@ -1478,11 +1588,12 @@ class HostControlViewModel private constructor(
         val machine = currentMachine ?: return
         val nextPaused = !(_state.value.curatorStatus?.paused ?: false)
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null) }
             try {
                 val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
                 val res = restClient.setCuratorPaused(machine, profile, nextPaused)
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         curatorStatus = it.curatorStatus?.copy(paused = res.paused),
@@ -1492,7 +1603,7 @@ class HostControlViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Curator update failed.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Curator update failed.") }
             }
         }
     }
@@ -1500,16 +1611,17 @@ class HostControlViewModel private constructor(
     fun runCuratorNow() {
         val machine = currentMachine ?: return
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null) }
             try {
                 val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
                 val started = restClient.runCuratorNow(machine, profile)
-                _state.update { it.copy(isBusy = false, bannerMessage = "Started memory curator.") }
+                _state.update(epoch) { it.copy(isBusy = false, bannerMessage = "Started memory curator.") }
                 startPollingAction(machine, started.name.ifBlank { "curator-run" })
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Curator run failed.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Curator run failed.") }
             }
         }
     }
@@ -1517,11 +1629,12 @@ class HostControlViewModel private constructor(
     fun resetMemoryStore(target: String) {
         val machine = currentMachine ?: return
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null) }
             try {
                 val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
                 val res = restClient.resetMemoryStore(machine, profile, target)
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         bannerMessage = "Reset memory: ${res.deleted.joinToString().ifBlank { target }}.",
@@ -1531,7 +1644,7 @@ class HostControlViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Memory reset failed.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Memory reset failed.") }
             }
         }
     }
@@ -1539,8 +1652,9 @@ class HostControlViewModel private constructor(
     // ── Pillar 4C: Schema-Driven Config, Raw YAML & `.env` Secrets ───────────────────────────────
 
     private suspend fun refreshConfigSubmode(machine: MachineEntity) {
+        val epoch = coordinateEpoch.get()
         val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
-        _state.update { it.copy(isLoading = true, errorMessage = null) }
+        _state.update(epoch) { it.copy(isLoading = true, errorMessage = null) }
         try {
             when (_state.value.configSubMode) {
                 ConfigSubMode.SCHEMA -> coroutineScope {
@@ -1553,7 +1667,7 @@ class HostControlViewModel private constructor(
                     val categories = schema.categoryOrder.ifEmpty {
                         schema.fields.values.map { it.category }.distinct().sorted()
                     }
-                    _state.update {
+                    _state.update(epoch) {
                         it.copy(
                             isLoading = false,
                             configSchemaFields = schema.fields,
@@ -1572,7 +1686,7 @@ class HostControlViewModel private constructor(
                 }
                 ConfigSubMode.RAW_YAML -> {
                     val raw = restClient.getRawConfigYaml(machine, profile)
-                    _state.update {
+                    _state.update(epoch) {
                         it.copy(
                             isLoading = false,
                             rawConfigYaml = raw.yaml,
@@ -1582,13 +1696,13 @@ class HostControlViewModel private constructor(
                 }
                 ConfigSubMode.ENV -> {
                     val envMap = restClient.listEnvVars(machine, profile)
-                    _state.update { it.copy(isLoading = false, envVars = envMap) }
+                    _state.update(epoch) { it.copy(isLoading = false, envVars = envMap) }
                 }
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (err: Throwable) {
-            _state.update {
+            _state.update(epoch) {
                 it.copy(
                     isLoading = false,
                     errorMessage = err.message ?: "Failed to load host configuration.",
@@ -1606,12 +1720,13 @@ class HostControlViewModel private constructor(
 
     fun applySystemReliabilityAction(action: SystemReliabilityAction) {
         viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             when (action) {
                 is SystemReliabilityAction.SetKeepTeammateAlertsLive -> {
                     if (!BuildConfig.ENABLE_KEEP_ALIVE_FGS) {
                         runCatching { preferencesRepository?.setKeepTeammateAlertsLiveEnabled(false) }
                         appContext?.let { HyloTeammateKeepAliveService.stop(it) }
-                        _state.update {
+                        _state.update(epoch) {
                             it.copy(
                                 errorMessage = if (action.enabled) {
                                     "Persistent keep-alive service is not available in the Google Play build. Periodic background sync remains active."
@@ -1627,10 +1742,10 @@ class HostControlViewModel private constructor(
                     if (action.enabled) {
                         val started = startKeepAliveService(ctx)
                         if (started) {
-                            _state.update { it.copy(errorMessage = null) }
+                            _state.update(epoch) { it.copy(errorMessage = null) }
                         } else {
                             runCatching { preferencesRepository?.setKeepTeammateAlertsLiveEnabled(false) }
-                            _state.update {
+                            _state.update(epoch) {
                                 it.copy(
                                     errorMessage = "Could not start keep-alive service. Check Android background or notification restrictions.",
                                 )
@@ -1638,7 +1753,7 @@ class HostControlViewModel private constructor(
                         }
                     } else {
                         HyloTeammateKeepAliveService.stop(ctx)
-                        _state.update { it.copy(errorMessage = null) }
+                        _state.update(epoch) { it.copy(errorMessage = null) }
                     }
                 }
 
@@ -1654,7 +1769,8 @@ class HostControlViewModel private constructor(
     fun refreshNotificationRoutines() {
         val machine = currentMachine ?: return
         viewModelScope.launch {
-            _state.update { it.copy(isLoadingNotificationRoutines = true) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isLoadingNotificationRoutines = true) }
             try {
                 coroutineScope {
                     val jobsDeferred = async {
@@ -1665,7 +1781,7 @@ class HostControlViewModel private constructor(
                     }
                     val jobs = jobsDeferred.await()
                     val triggers = triggersDeferred.await()
-                    _state.update { current ->
+                    _state.update(epoch) { current ->
                         current.copy(
                             isLoadingNotificationRoutines = false,
                             notificationCronJobs = jobs ?: current.notificationCronJobs,
@@ -1676,7 +1792,7 @@ class HostControlViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Throwable) {
-                _state.update { it.copy(isLoadingNotificationRoutines = false) }
+                _state.update(epoch) { it.copy(isLoadingNotificationRoutines = false) }
             }
         }
     }
@@ -1684,17 +1800,18 @@ class HostControlViewModel private constructor(
     fun updateSchemaConfigField(dotKey: String, value: JsonElement) {
         val machine = currentMachine ?: return
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
             try {
                 val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
                 val nestedPatch = buildNestedJsonObject(dotKey.split('.'), value)
                 restClient.updateGatewayConfig(machine, profile = profile, partialConfig = nestedPatch)
-                _state.update { it.copy(isBusy = false, bannerMessage = "Saved '$dotKey'.") }
+                _state.update(epoch) { it.copy(isBusy = false, bannerMessage = "Saved '$dotKey'.") }
                 refreshConfigSubmode(machine)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Could not update config.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Could not update config.") }
             }
         }
     }
@@ -1702,11 +1819,12 @@ class HostControlViewModel private constructor(
     fun saveRawConfigYaml(yamlText: String) {
         val machine = currentMachine ?: return
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
             try {
                 val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
                 restClient.updateRawConfigYaml(machine, profile = profile, yamlText = yamlText)
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         rawConfigYaml = yamlText,
@@ -1716,7 +1834,7 @@ class HostControlViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Invalid YAML or write failed.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Invalid YAML or write failed.") }
             }
         }
     }
@@ -1733,11 +1851,12 @@ class HostControlViewModel private constructor(
             return
         }
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
             try {
                 val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
                 restClient.setEnvVar(machine, profile = profile, key = trimmedKey, value = value)
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         revealedEnvValues = it.revealedEnvValues - trimmedKey,
@@ -1749,7 +1868,7 @@ class HostControlViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Could not save secret.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Could not save secret.") }
             }
         }
     }
@@ -1757,11 +1876,12 @@ class HostControlViewModel private constructor(
     fun deleteEnvSecret(key: String) {
         val machine = currentMachine ?: return
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
             try {
                 val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
                 restClient.deleteEnvVar(machine, profile = profile, key = key)
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         revealedEnvValues = it.revealedEnvValues - key,
@@ -1772,7 +1892,7 @@ class HostControlViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Could not remove secret.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Could not remove secret.") }
             }
         }
     }
@@ -1780,11 +1900,12 @@ class HostControlViewModel private constructor(
     fun revealEnvSecret(key: String) {
         val machine = currentMachine ?: return
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null) }
             try {
                 val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
                 val revealed = restClient.revealEnvVar(machine, profile = profile, key = key)
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         revealedEnvValues = it.revealedEnvValues + (key to revealed.value),
@@ -1793,7 +1914,7 @@ class HostControlViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Reveal failed.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Reveal failed.") }
             }
         }
     }
@@ -1809,13 +1930,14 @@ class HostControlViewModel private constructor(
     // ── Pillar 4D: Analytics, Live Logs, Doctor, Security Audit & Update ─────────────────────────
 
     private suspend fun refreshOpsSubmode(machine: MachineEntity) {
+        val epoch = coordinateEpoch.get()
         val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
-        _state.update { it.copy(isLoading = true, errorMessage = null) }
+        _state.update(epoch) { it.copy(isLoading = true, errorMessage = null) }
         try {
             when (_state.value.opsSubMode) {
                 OpsSubMode.ANALYTICS -> {
                     val usage = restClient.getUsageAnalytics(machine, profile = profile, days = _state.value.analyticsDays)
-                    _state.update { it.copy(isLoading = false, usageAnalytics = usage) }
+                    _state.update(epoch) { it.copy(isLoading = false, usageAnalytics = usage) }
                 }
                 OpsSubMode.LOGS -> {
                     val logs = restClient.getHostLogs(
@@ -1826,11 +1948,11 @@ class HostControlViewModel private constructor(
                         level = _state.value.selectedLogLevel,
                         search = _state.value.logSearchQuery,
                     )
-                    _state.update { it.copy(isLoading = false, logLines = logs.lines) }
+                    _state.update(epoch) { it.copy(isLoading = false, logLines = logs.lines) }
                 }
                 OpsSubMode.MAINTENANCE -> {
                     val update = restClient.checkHermesUpdate(machine, profile = profile, force = false)
-                    _state.update {
+                    _state.update(epoch) {
                         if (currentMachine?.machineId != machine.machineId) return@update it
                         it.copy(isLoading = false, updateCheck = update)
                     }
@@ -1839,7 +1961,7 @@ class HostControlViewModel private constructor(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (err: Throwable) {
-            _state.update {
+            _state.update(epoch) {
                 it.copy(
                     isLoading = false,
                     errorMessage = err.message ?: "Failed to load ops data.",
@@ -1849,12 +1971,15 @@ class HostControlViewModel private constructor(
     }
 
     fun setAnalyticsDays(days: Int) {
+        nextCoordinateEpoch()
         _state.update { it.copy(analyticsDays = days) }
         val machine = currentMachine ?: return
-        viewModelScope.launch { refreshOpsSubmode(machine) }
+        logRefreshJob?.cancel()
+        logRefreshJob = viewModelScope.launch { refreshOpsSubmode(machine) }
     }
 
     fun setLogFilter(file: String? = null, level: String? = null, search: String? = null) {
+        nextCoordinateEpoch()
         _state.update {
             it.copy(
                 selectedLogFile = file ?: it.selectedLogFile,
@@ -1877,16 +2002,17 @@ class HostControlViewModel private constructor(
     fun runDoctor() {
         val machine = currentMachine ?: return
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
             try {
                 val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
                 val started = restClient.runHostDoctor(machine, profile = profile)
-                _state.update { it.copy(isBusy = false, bannerMessage = "Running Hermes Doctor…") }
+                _state.update(epoch) { it.copy(isBusy = false, bannerMessage = "Running Hermes Doctor…") }
                 startPollingAction(machine, started.name.ifBlank { "doctor" })
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Doctor launch failed.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Doctor launch failed.") }
             }
         }
     }
@@ -1894,16 +2020,17 @@ class HostControlViewModel private constructor(
     fun runSecurityAudit() {
         val machine = currentMachine ?: return
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
             try {
                 val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
                 val started = restClient.runHostSecurityAudit(machine, profile = profile)
-                _state.update { it.copy(isBusy = false, bannerMessage = "Running Security Audit…") }
+                _state.update(epoch) { it.copy(isBusy = false, bannerMessage = "Running Security Audit…") }
                 startPollingAction(machine, started.name.ifBlank { "security-audit" })
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Security audit launch failed.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Security audit launch failed.") }
             }
         }
     }
@@ -1911,11 +2038,12 @@ class HostControlViewModel private constructor(
     fun forceCheckHermesUpdate() {
         val machine = currentMachine ?: return
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
             try {
                 val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
                 val check = restClient.checkHermesUpdate(machine, profile = profile, force = true)
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         updateCheck = check,
@@ -1929,7 +2057,7 @@ class HostControlViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Update check failed.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Update check failed.") }
             }
         }
     }
@@ -1937,11 +2065,12 @@ class HostControlViewModel private constructor(
     fun applyHermesUpdate() {
         val machine = currentMachine ?: return
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
             try {
                 val started = restClient.startHermesUpdate(machine)
                 if (!started.ok) {
-                    _state.update {
+                    _state.update(epoch) {
                         it.copy(
                             isBusy = false,
                             errorMessage = started.message ?: started.error ?: "Update could not start.",
@@ -1949,12 +2078,12 @@ class HostControlViewModel private constructor(
                     }
                     return@launch
                 }
-                _state.update { it.copy(isBusy = false, bannerMessage = "Hermes update started.") }
+                _state.update(epoch) { it.copy(isBusy = false, bannerMessage = "Hermes update started.") }
                 startPollingAction(machine, started.name.ifBlank { "hermes-update" })
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Update failed to start.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Update failed to start.") }
             }
         }
     }
@@ -1962,14 +2091,15 @@ class HostControlViewModel private constructor(
     fun cancelHermesUpdate() {
         val machine = currentMachine ?: return
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null) }
             try {
                 restClient.cancelHermesUpdate(machine)
-                _state.update { it.copy(isBusy = false, bannerMessage = "Cancelled update.") }
+                _state.update(epoch) { it.copy(isBusy = false, bannerMessage = "Cancelled update.") }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Could not cancel update.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Could not cancel update.") }
             }
         }
     }
@@ -1977,11 +2107,12 @@ class HostControlViewModel private constructor(
     fun selectUpdateChannel(channel: String) {
         val machine = currentMachine ?: return
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true, errorMessage = null) }
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, errorMessage = null) }
             try {
                 val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
                 val check = restClient.selectHermesUpdateChannel(machine, profile = profile, channel = channel)
-                _state.update {
+                _state.update(epoch) {
                     it.copy(
                         isBusy = false,
                         updateCheck = check,
@@ -1991,7 +2122,7 @@ class HostControlViewModel private constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
-                _state.update { it.copy(isBusy = false, errorMessage = err.message ?: "Channel switch failed.") }
+                _state.update(epoch) { it.copy(isBusy = false, errorMessage = err.message ?: "Channel switch failed.") }
             }
         }
     }
@@ -1999,6 +2130,7 @@ class HostControlViewModel private constructor(
     private fun startPollingAction(machine: MachineEntity, actionName: String) {
         actionPollJob?.cancel()
         actionPollJob = viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
             var consecutiveFailures = 0
             var lastError: Throwable? = null
             repeat(60) {
@@ -2011,7 +2143,7 @@ class HostControlViewModel private constructor(
                     consecutiveFailures++
                     if (consecutiveFailures >= 10) {
                         if (currentMachine?.machineId == machine.machineId) {
-                            _state.update { current ->
+                            _state.update(epoch) { current ->
                                 current.copy(
                                     activeOpsAction = current.activeOpsAction?.copy(running = false),
                                     errorMessage = lastError.message ?: "Lost connection while polling $actionName.",
@@ -2027,7 +2159,7 @@ class HostControlViewModel private constructor(
                 if (currentMachine?.machineId != machine.machineId) {
                     return@launch
                 }
-                _state.update { it.copy(activeOpsAction = status) }
+                _state.update(epoch) { it.copy(activeOpsAction = status) }
                 if (!status.running) {
                     if (actionName.contains("curator", ignoreCase = true)) {
                         refreshMemory(machine, silent = true)
@@ -2035,6 +2167,15 @@ class HostControlViewModel private constructor(
                     return@launch
                 }
                 delay(1_200L)
+            }
+            // Poll budget exhausted without a terminal status: never leave `running` stuck true.
+            _state.update(epoch) { current ->
+                if (currentMachine?.machineId != machine.machineId) return@update current
+                current.copy(
+                    activeOpsAction = current.activeOpsAction?.copy(running = false),
+                    bannerMessage = current.bannerMessage
+                        ?: "Background action '$actionName' is still running. Check logs for status.",
+                )
             }
         }
     }

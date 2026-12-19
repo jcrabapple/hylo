@@ -18,7 +18,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -343,6 +342,7 @@ fun ChatsHubScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 4.dp)
+                            .semantics { liveRegion = LiveRegionMode.Polite }
                             .testTag(ChatTestTags.CHATS_STATUS_BANNER),
                     ) {
                         Row(
@@ -469,10 +469,12 @@ fun ChatsHubScreen(
                                         items(
                                             items = uiState.pinnedSessions,
                                             key = { "pin_${it.profileName}_${it.sessionId}" },
+                                            contentType = { "pinned_chip" },
                                         ) { pinned ->
                                             PinnedSessionChip(
                                                 session = pinned,
                                                 shapeId = resolveProfileShape(pinned.profileName, uiState.profiles),
+                                                seedColorArgb = resolveProfileSeedColor(pinned.profileName, uiState.profiles),
                                                 onClick = { onOpenSession(pinned) },
                                             )
                                         }
@@ -484,6 +486,7 @@ fun ChatsHubScreen(
                         items(
                             items = uiState.sessions,
                             key = { "row_${it.profileName}_${it.sessionId}" },
+                            contentType = { "session_row" },
                         ) { session ->
                             val compositeKey = chatsSessionCompositeKey(session.profileName, session.sessionId)
                             val isSelected = isTwoPaneBench && session.sessionId == selectedSessionId
@@ -492,6 +495,7 @@ fun ChatsHubScreen(
                             SwipeableUnsegmentedSessionRow(
                                 session = session,
                                 shapeId = resolveProfileShape(session.profileName, uiState.profiles),
+                                seedColorArgb = resolveProfileSeedColor(session.profileName, uiState.profiles),
                                 isSelected = isSelected,
                                 isSelectionMode = uiState.isSelectionMode,
                                 isBatchChecked = isBatchChecked,
@@ -1306,6 +1310,7 @@ private fun TeammatesQuickStrip(
             items(
                 items = teammates,
                 key = { "teammate_${it.profile.profileName}" },
+                contentType = { "teammate_chip" },
             ) { teammate ->
                 TeammateQuickChip(
                     teammate = teammate,
@@ -1326,15 +1331,8 @@ private fun TeammateQuickChip(
     onLongClick: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val isDark = colorScheme.surface.luminance() < 0.5f || isSystemInDarkTheme()
     val profile = teammate.profile
-    val agentScheme = remember(profile.seedColorArgb, isDark) {
-        HyloPaletteEngine.buildColorScheme(
-            seed = Color(profile.seedColorArgb),
-            darkTheme = isDark,
-            amoledBlack = false,
-        )
-    }
+    val (avatarContainer, avatarContent) = rememberAgentAvatarColors(seedColorArgb = profile.seedColorArgb)
     val haptics = rememberHyloHaptics()
     val containerColor = if (teammate.isActiveProfile) {
         colorScheme.primaryContainer
@@ -1409,8 +1407,8 @@ private fun TeammateQuickChip(
                 monogram = profileDisplayName.take(1).uppercase(),
                 active = teammate.isRunning,
                 visualSize = 28.dp,
-                containerColor = agentScheme.primary,
-                contentColor = agentScheme.onPrimary,
+                containerColor = avatarContainer,
+                contentColor = avatarContent,
                 modifier = Modifier.size(30.dp),
             )
             Text(
@@ -1470,9 +1468,11 @@ private fun TeammateQuickChip(
 private fun PinnedSessionChip(
     session: SessionSummaryEntity,
     shapeId: AgentShapeId,
+    seedColorArgb: Int?,
     onClick: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val (avatarContainer, avatarContent) = rememberAgentAvatarColors(seedColorArgb = seedColorArgb)
     val titleText = session.title.ifBlank { "New chat" }
     val metaText = session.gitBranch?.takeIf { it.isNotBlank() }
         ?: formatRelativeTime(session.lastActiveAtEpochMs)
@@ -1497,6 +1497,8 @@ private fun PinnedSessionChip(
                 monogram = session.profileName.take(1).uppercase(),
                 active = session.isRunning,
                 visualSize = 24.dp,
+                containerColor = avatarContainer,
+                contentColor = avatarContent,
                 modifier = Modifier.size(28.dp),
             )
             Column(modifier = Modifier.weight(1f)) {
@@ -1531,6 +1533,7 @@ private fun PinnedSessionChip(
 private fun SwipeableUnsegmentedSessionRow(
     session: SessionSummaryEntity,
     shapeId: AgentShapeId,
+    seedColorArgb: Int?,
     isSelected: Boolean,
     isSelectionMode: Boolean,
     isBatchChecked: Boolean,
@@ -1654,6 +1657,7 @@ private fun SwipeableUnsegmentedSessionRow(
             UnsegmentedSessionRowContent(
                 session = session,
                 shapeId = shapeId,
+                seedColorArgb = seedColorArgb,
                 isSelected = isSelected,
                 isSelectionMode = isSelectionMode,
                 isBatchChecked = isBatchChecked,
@@ -1739,6 +1743,7 @@ private fun SwipeableUnsegmentedSessionRow(
 private fun UnsegmentedSessionRowContent(
     session: SessionSummaryEntity,
     shapeId: AgentShapeId,
+    seedColorArgb: Int?,
     isSelected: Boolean,
     isSelectionMode: Boolean,
     isBatchChecked: Boolean,
@@ -1752,6 +1757,7 @@ private fun UnsegmentedSessionRowContent(
     onRequestDelete: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val (rowAvatarContainer, rowAvatarContent) = rememberAgentAvatarColors(seedColorArgb = seedColorArgb)
     val rowBackground = when {
         isSelectionMode && isBatchChecked -> colorScheme.secondaryContainer.copy(alpha = 0.45f)
         isSelected -> colorScheme.primaryContainer.copy(alpha = 0.28f)
@@ -1842,6 +1848,8 @@ private fun UnsegmentedSessionRowContent(
                         active = session.isRunning,
                         morphOnActive = true,
                         visualSize = 36.dp,
+                        containerColor = rowAvatarContainer,
+                        contentColor = rowAvatarContent,
                         modifier = Modifier.size(40.dp),
                     )
                     if (session.isRunning) {
@@ -1994,6 +2002,9 @@ private fun ChatsEmptyRosterStage(
         modifier = modifier,
         contentAlignment = Alignment.Center,
     ) {
+        val (emptyAvatarContainer, emptyAvatarContent) = rememberAgentAvatarColors(
+            seedColorArgb = resolveProfileSeedColor(uiState.activeProfileName, uiState.profiles),
+        )
         Column(
             modifier = Modifier
                 .widthIn(max = 460.dp)
@@ -2010,8 +2021,8 @@ private fun ChatsEmptyRosterStage(
                 active = false,
                 morphOnActive = false,
                 monogram = uiState.activeAgentDisplayName.take(1).uppercase(),
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                containerColor = emptyAvatarContainer,
+                contentColor = emptyAvatarContent,
             )
 
             if (uiState.searchQuery.isNotBlank()) {
@@ -2184,6 +2195,35 @@ private fun resolveProfileShape(
     return AgentShapeId.fromIdOrDefault(
         found?.shapeId ?: AgentIdentityDefaults.defaultShapeIdForProfile(profileName),
     )
+}
+
+private fun resolveProfileSeedColor(
+    profileName: String,
+    profiles: List<AgentProfileEntity>,
+): Int? = profiles.firstOrNull { it.profileName == profileName }?.seedColorArgb
+
+/**
+ * Unified agent avatar color strategy (C3): every avatar surface (shell top bar, agent switcher,
+ * active chat top bar, chats hub) derives `primary`/`onPrimary` from the profile seed through
+ * `HyloPaletteEngine`, falling back to the Material primary container pair.
+ */
+@Composable
+internal fun rememberAgentAvatarColors(
+    seedColorArgb: Int?,
+    fallbackContainer: Color = MaterialTheme.colorScheme.primaryContainer,
+    fallbackContent: Color = MaterialTheme.colorScheme.onPrimaryContainer,
+): Pair<Color, Color> {
+    if (seedColorArgb == null) return fallbackContainer to fallbackContent
+    val colorScheme = MaterialTheme.colorScheme
+    val isDark = colorScheme.surface.luminance() < 0.5f
+    val scheme = remember(seedColorArgb, isDark) {
+        HyloPaletteEngine.buildColorScheme(
+            seed = Color(seedColorArgb),
+            darkTheme = isDark,
+            amoledBlack = false,
+        )
+    }
+    return scheme.primary to scheme.onPrimary
 }
 
 internal fun formatRelativeTime(

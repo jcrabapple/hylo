@@ -215,8 +215,12 @@ fun HyloAppRoot(
                     }
                 }
 
+                val dismissOnboarding = {
+                    onboardingViewModel.abortOverlayFlows()
+                    studioDeckViewModel.dismissOnboardingOverlay()
+                }
                 if (canReturnToDeck) {
-                    BackHandler(onBack = studioDeckViewModel::dismissOnboardingOverlay)
+                    BackHandler(onBack = dismissOnboarding)
                 }
 
                 OnboardingScreen(
@@ -225,7 +229,7 @@ fun HyloAppRoot(
                         studioDeckViewModel.dismissOnboardingOverlay()
                     },
                     onNavigateBack = if (canReturnToDeck) {
-                        studioDeckViewModel::dismissOnboardingOverlay
+                        dismissOnboarding
                     } else {
                         null
                     },
@@ -287,7 +291,13 @@ fun HyloAppRoot(
                                 return@LaunchedEffect
                             }
                             studioDeckViewModel.selectDestination(TopLevelDestination.CHATS)
-                            chatsHubViewModel.createNewChat(profileOverride = action.profileOverride) { machineId, profileName, snapshot ->
+                            val appContext = context.applicationContext
+                            chatsHubViewModel.createNewChat(
+                                profileOverride = action.profileOverride,
+                                onError = {
+                                    cleanupCachedShareImages(appContext, action.cachedImagePaths)
+                                },
+                            ) { machineId, profileName, snapshot ->
                                 chatThreadViewModel.openCreatedSession(
                                     machineId = machineId,
                                     profileName = profileName,
@@ -453,6 +463,14 @@ fun HyloAppRoot(
 }
 
 private const val MAX_SHARED_IMAGE_CACHE_BYTES: Long = 25L * 1024L * 1024L
+
+internal fun cleanupCachedShareImages(context: Context, paths: List<String>) {
+    if (paths.isEmpty()) return
+    val appContext = context.applicationContext
+    paths.forEach { path ->
+        CameraCaptureStorage.deleteIfInsideCameraCaptureDir(appContext, path)
+    }
+}
 
 private suspend fun copySharedImageUrisToCache(
     context: Context,

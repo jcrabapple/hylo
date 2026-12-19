@@ -2,7 +2,6 @@
 
 package app.pixelmark.hylo.ui.shell
 
-import androidx.activity.BackEventCompat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -81,7 +80,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -154,6 +152,7 @@ import app.pixelmark.hylo.ui.chat.PinnedBoardHostDeps
 import app.pixelmark.hylo.ui.chat.PinnedBoardsChatBindings
 import app.pixelmark.hylo.ui.chat.TwoPaneEmptyChatStage
 import app.pixelmark.hylo.ui.chat.openSafeHyloUrl
+import app.pixelmark.hylo.ui.chat.rememberAgentAvatarColors
 import app.pixelmark.hylo.ui.host.ChatSettingsAction
 import app.pixelmark.hylo.ui.host.HostControlScreen
 import app.pixelmark.hylo.ui.host.HostControlUiState
@@ -254,8 +253,6 @@ fun StudioDeckShell(
     val spotlightMenuState = remember { HyloSpotlightMenuState() }
 
     val activeThreadVm = chatThreadViewModel
-    var chatBackSwipeProgress by remember { mutableFloatStateOf(0f) }
-    var chatBackSwipeEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
     val compactHasActiveSession = if (
         !useWideRail &&
         uiState.currentDestination == TopLevelDestination.CHATS &&
@@ -274,18 +271,12 @@ fun StudioDeckShell(
     if (compactThreadBackEnabled && activeThreadVm != null) {
         PredictiveBackHandler(enabled = true) { progressFlow ->
             try {
-                progressFlow.collect { backEvent ->
-                    chatBackSwipeEdge = backEvent.swipeEdge
-                    chatBackSwipeProgress = backEvent.progress.coerceIn(0f, 1f)
-                }
-                chatBackSwipeProgress = 0f
+                progressFlow.collect { /* consume predictive back progress */ }
                 activeThreadVm.closeActiveSession()
             } catch (_: CancellationException) {
-                chatBackSwipeProgress = 0f
+                // Back gesture cancelled; keep the active session open.
             }
         }
-    } else if (chatBackSwipeProgress != 0f) {
-        chatBackSwipeProgress = 0f
     }
 
     val isInActiveAgentRoom = if (
@@ -826,6 +817,9 @@ private fun StudioMainWorkspace(
                 hubTitle = uiState.currentDestination.label,
                 activeAgentDisplayName = topBarSubtitle,
                 activeAgentShapeId = uiState.activeAgentShapeId,
+                activeAgentSeedColorArgb = uiState.profiles
+                    .firstOrNull { it.profileName == uiState.activeProfileName }
+                    ?.seedColorArgb,
                 centerTitleSymmetrically = centerHubTitleSymmetrically,
                 isBotModeChats = isBotModeChats,
                 showModeGuideButton = showModeGuideButton,
@@ -1424,6 +1418,7 @@ private fun DetachedStudioTopBar(
     hubTitle: String,
     activeAgentDisplayName: String,
     activeAgentShapeId: app.pixelmark.hylo.core.designsystem.component.AgentShapeId,
+    activeAgentSeedColorArgb: Int?,
     centerTitleSymmetrically: Boolean,
     isBotModeChats: Boolean,
     showModeGuideButton: Boolean,
@@ -1596,6 +1591,9 @@ private fun DetachedStudioTopBar(
                     }
                 }
             } else {
+                val (topBarAvatarContainer, topBarAvatarContent) = rememberAgentAvatarColors(
+                    seedColorArgb = activeAgentSeedColorArgb,
+                )
                 AgentPolygonAvatar(
                     shapeId = activeAgentShapeId,
                     contentDescription = "Active agent: $activeAgentDisplayName. Switch agent",
@@ -1603,8 +1601,8 @@ private fun DetachedStudioTopBar(
                     monogram = activeAgentDisplayName.take(1).uppercase(),
                     active = false,
                     visualSize = 40.dp,
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    containerColor = topBarAvatarContainer,
+                    contentColor = topBarAvatarContent,
                     onClick = onAgentAvatarClick,
                 )
             }
@@ -1831,6 +1829,10 @@ private fun StudioHubEmptyStage(
         modifier = modifier,
         contentAlignment = Alignment.Center,
     ) {
+        val activeSeed = uiState.profiles
+            .firstOrNull { it.profileName == uiState.activeProfileName }
+            ?.seedColorArgb
+        val (hubAvatarContainer, hubAvatarContent) = rememberAgentAvatarColors(seedColorArgb = activeSeed)
         Column(
             modifier = Modifier
                 .widthIn(max = 560.dp)
@@ -1847,8 +1849,8 @@ private fun StudioHubEmptyStage(
             active = false,
             morphOnActive = false,
             monogram = destination.label.take(1),
-            containerColor = MaterialTheme.colorScheme.primaryContainer,
-            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            containerColor = hubAvatarContainer,
+            contentColor = hubAvatarContent,
         )
 
         when (destination) {
@@ -1884,6 +1886,8 @@ private fun StudioHubEmptyStage(
                             monogram = uiState.activeAgentDisplayName.take(1).uppercase(),
                             active = false,
                             visualSize = 44.dp,
+                            containerColor = hubAvatarContainer,
+                            contentColor = hubAvatarContent,
                         )
                     },
                     supportingContent = {

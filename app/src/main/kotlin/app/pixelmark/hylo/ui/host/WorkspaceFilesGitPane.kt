@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -93,6 +94,48 @@ import app.pixelmark.hylo.core.designsystem.type.HyloMonoFontFamily
 import app.pixelmark.hylo.core.protocol.FsListEntry
 import app.pixelmark.hylo.core.protocol.FsReadTextResponse
 
+private const val MAX_INLINE_EDIT_BYTES: Long = 256L * 1024L
+
+/**
+ * Line-chunked `LazyColumn` preview used for oversized inline files, diffs and subagent tails so
+ * large payloads are never laid out as a single giant `Text` (HOST-01).
+ */
+@Composable
+internal fun LineChunkedTextPreview(
+    text: String,
+    modifier: Modifier = Modifier,
+    chunkLineCount: Int = 80,
+    horizontalScroll: Boolean = true,
+) {
+    val chunks = remember(text, chunkLineCount) {
+        if (text.isEmpty()) {
+            emptyList()
+        } else {
+            text.split('\n').chunked(chunkLineCount).map { lines -> lines.joinToString("\n") }
+        }
+    }
+    val sharedScrollState = rememberScrollState()
+    LazyColumn(modifier = modifier) {
+        itemsIndexed(items = chunks, key = { idx, _ -> idx }) { _, chunk ->
+            Text(
+                text = chunk,
+                style = MaterialTheme.typography.bodySmall.copy(fontFamily = HyloMonoFontFamily),
+                softWrap = !horizontalScroll,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (horizontalScroll) {
+                            Modifier.horizontalScroll(sharedScrollState)
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .padding(12.dp),
+            )
+        }
+    }
+}
+
 @Composable
 internal fun WorkspaceFilesGitPane(
     uiState: HostControlUiState,
@@ -141,10 +184,10 @@ private fun FilesBrowserSubPane(
     viewModel: HostControlViewModel,
 ) {
     val context = LocalContext.current
-    var showCreateFileSheet by remember { mutableStateOf(false) }
-    var showCreateFolderSheet by remember { mutableStateOf(false) }
-    var pendingDeleteEntry by remember { mutableStateOf<FsListEntry?>(null) }
-    var pathDraft by remember(uiState.currentPath) { mutableStateOf(uiState.currentPath) }
+    var showCreateFileSheet by rememberSaveable { mutableStateOf(false) }
+    var showCreateFolderSheet by rememberSaveable { mutableStateOf(false) }
+    var pendingDeletePath by rememberSaveable { mutableStateOf<String?>(null) }
+    var pathDraft by rememberSaveable(uiState.currentPath) { mutableStateOf(uiState.currentPath) }
     var showHiddenFiles by rememberSaveable { mutableStateOf(false) }
 
     val hiddenCount = remember(uiState.directoryEntries) {
@@ -473,7 +516,7 @@ private fun FilesBrowserSubPane(
                                         },
                                         onClick = {
                                             menuExpanded = false
-                                            pendingDeleteEntry = entry
+                                            pendingDeletePath = entry.path
                                         },
                                     )
                                 }
@@ -489,10 +532,12 @@ private fun FilesBrowserSubPane(
         }
     }
 
-    val entryToDelete = pendingDeleteEntry
+    val entryToDelete = pendingDeletePath?.let { path ->
+        uiState.directoryEntries.firstOrNull { it.path == path }
+    }
     if (entryToDelete != null) {
         AlertDialog(
-            onDismissRequest = { pendingDeleteEntry = null },
+            onDismissRequest = { pendingDeletePath = null },
             title = {
                 Text(
                     text = if (entryToDelete.isDirectory) "Delete folder?" else "Delete file?",
@@ -508,7 +553,7 @@ private fun FilesBrowserSubPane(
             confirmButton = {
                 Button(
                     onClick = {
-                        pendingDeleteEntry = null
+                        pendingDeletePath = null
                         viewModel.deleteWorkspacePath(entryToDelete.path, recursive = entryToDelete.isDirectory)
                     },
                     colors = ButtonDefaults.buttonColors(
@@ -520,7 +565,7 @@ private fun FilesBrowserSubPane(
             },
             dismissButton = {
                 TextButton(
-                    onClick = { pendingDeleteEntry = null },
+                    onClick = { pendingDeletePath = null },
                     modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                 ) { Text("Cancel") }
             },
@@ -622,19 +667,31 @@ private fun WorkspacePathBreadcrumbs(
                     .clip(HyloShapeTokens.Full)
                     .clickable(enabled = !isLast, role = Role.Button) {
                         onNavigate(targetPath)
-                    },
+                    }
+                    .defaultMinSize(
+                        minWidth = HyloMotion.MinimumTouchTarget,
+                        minHeight = HyloMotion.MinimumTouchTarget,
+                    ),
             ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
-                    color = if (isLast) {
-                        MaterialTheme.colorScheme.onSecondaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    maxLines = 1,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                )
+                Box(
+                    modifier = Modifier.defaultMinSize(
+                        minWidth = HyloMotion.MinimumTouchTarget,
+                        minHeight = HyloMotion.MinimumTouchTarget,
+                    ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
+                        color = if (isLast) {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                    )
+                }
             }
         }
     }
@@ -647,68 +704,126 @@ private fun FileEditorSheet(
     onDismiss: () -> Unit,
     onSave: (String) -> Unit,
 ) {
-    var content by remember(file.path, file.text) { mutableStateOf(file.text) }
+    var content by rememberSaveable(file.path, file.text) { mutableStateOf(file.text) }
+    val isOversized = file.byteSize > MAX_INLINE_EDIT_BYTES || file.text.length > MAX_INLINE_EDIT_BYTES
+    val isReadOnlyPreview = !file.binary && (file.truncated || isOversized)
+    val previewChunks = remember(file.text, isReadOnlyPreview) {
+        if (isReadOnlyPreview) {
+            file.text.split('\n').chunked(80).map { lines -> lines.joinToString("\n") }
+        } else {
+            emptyList()
+        }
+    }
     val sheetState = rememberBottomSheetState(
         initialValue = SheetValue.Hidden,
         enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
     )
 
     HyloBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
-        Column(
+        LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(
-                text = file.path.substringAfterLast('/'),
-                style = MaterialTheme.typography.titleLargeEmphasized,
-            )
-            Text(
-                text = "${file.path} · ${formatHostByteSize(file.byteSize)}${if (file.truncated) " (truncated)" else ""}",
-                style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            if (file.binary) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
+            item(key = "file_editor_header") {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = "Binary file (${file.mimeType}). Inline text editing is disabled.",
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(14.dp),
+                        text = file.path.substringAfterLast('/'),
+                        style = MaterialTheme.typography.titleLargeEmphasized,
+                    )
+                    Text(
+                        text = "${file.path} · ${formatHostByteSize(file.byteSize)}" +
+                            if (file.truncated) " (truncated)" else if (isOversized) " (read-only preview)" else "",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-            } else {
-                OutlinedTextField(
-                    value = content,
-                    onValueChange = { content = it },
-                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = HyloMonoFontFamily),
-                    minLines = 10,
-                    maxLines = 22,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag(HostControlTestTags.FILE_EDITOR_INPUT),
-                )
             }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
-            ) {
-                OutlinedButton(onClick = onDismiss) { Text("Close") }
-                if (!file.binary && !file.truncated) {
-                    Button(
-                        onClick = { onSave(content) },
-                        enabled = !isBusy,
-                        modifier = Modifier.testTag(HostControlTestTags.FILE_EDITOR_SAVE),
-                    ) { Text("Save") }
+            if (file.binary) {
+                item(key = "file_editor_binary") {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "Binary file (${file.mimeType}). Inline text editing is disabled.",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(14.dp),
+                        )
+                    }
+                }
+            } else if (isReadOnlyPreview) {
+                item(key = "file_editor_readonly_banner") {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = if (isOversized) {
+                                "File is larger than ${formatHostByteSize(MAX_INLINE_EDIT_BYTES)}; inline editing is disabled. Showing a read-only preview."
+                            } else {
+                                "File was truncated by the host; showing a read-only preview."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.padding(14.dp),
+                        )
+                    }
+                }
+                itemsIndexed(
+                    items = previewChunks,
+                    key = { idx, _ -> "file_preview_$idx" },
+                ) { _, chunk ->
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = chunk,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = HyloMonoFontFamily),
+                            softWrap = false,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(12.dp),
+                        )
+                    }
+                }
+            } else {
+                item(key = "file_editor_input") {
+                    OutlinedTextField(
+                        value = content,
+                        onValueChange = { content = it },
+                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = HyloMonoFontFamily),
+                        minLines = 10,
+                        maxLines = 22,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag(HostControlTestTags.FILE_EDITOR_INPUT),
+                    )
+                }
+            }
+
+            item(key = "file_editor_actions") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                ) {
+                    OutlinedButton(onClick = onDismiss) { Text("Close") }
+                    if (!file.binary && !isReadOnlyPreview) {
+                        Button(
+                            onClick = { onSave(content) },
+                            enabled = !isBusy,
+                            modifier = Modifier.testTag(HostControlTestTags.FILE_EDITOR_SAVE),
+                        ) { Text("Save") }
+                    }
                 }
             }
         }
@@ -723,10 +838,11 @@ private fun GitManagerSubPane(
 ) {
     val status = uiState.gitStatus
     var commitMessage by rememberSaveable { mutableStateOf("") }
-    var showAddWorktreeSheet by remember { mutableStateOf(false) }
-    var pendingRevertFilePath by remember { mutableStateOf<String?>(null) }
-    var pendingCheckoutBranch by remember { mutableStateOf<String?>(null) }
-    var pendingRemoveWorktreePath by remember { mutableStateOf<String?>(null) }
+    var showAddWorktreeSheet by rememberSaveable { mutableStateOf(false) }
+    var pendingRevertFilePath by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingCheckoutBranch by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingRemoveWorktreePath by rememberSaveable { mutableStateOf<String?>(null) }
+    var showCreatePrConfirm by rememberSaveable { mutableStateOf(false) }
 
     if (status == null) {
         Surface(
@@ -838,7 +954,7 @@ private fun GitManagerSubPane(
                                 }
                             } else {
                                 OutlinedButton(
-                                    onClick = viewModel::createGitPr,
+                                    onClick = { showCreatePrConfirm = true },
                                     enabled = !uiState.isBusy,
                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                 ) { Text("Create PR") }
@@ -861,18 +977,20 @@ private fun GitManagerSubPane(
                     ) {
                         Button(
                             onClick = {
-                                viewModel.commitGit(commitMessage, push = false)
-                                commitMessage = ""
+                                viewModel.commitGit(commitMessage, push = false) {
+                                    commitMessage = ""
+                                }
                             },
-                            enabled = !uiState.isBusy && commitMessage.isNotBlank(),
+                            enabled = !uiState.isBusy && status.staged > 0 && commitMessage.isNotBlank(),
                             modifier = Modifier.testTag(HostControlTestTags.GIT_COMMIT_BUTTON),
                         ) { Text("Commit") }
                         FilledTonalButton(
                             onClick = {
-                                viewModel.commitGit(commitMessage, push = true)
-                                commitMessage = ""
+                                viewModel.commitGit(commitMessage, push = true) {
+                                    commitMessage = ""
+                                }
                             },
-                            enabled = !uiState.isBusy && commitMessage.isNotBlank(),
+                            enabled = !uiState.isBusy && status.staged > 0 && commitMessage.isNotBlank(),
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         ) { Text("Commit & Push") }
                     }
@@ -986,7 +1104,7 @@ private fun GitManagerSubPane(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        uiState.gitBranches.filterNot { it.isRemote }.take(12).forEach { branch ->
+                        uiState.gitBranches.filterNot { it.isRemote }.forEach { branch ->
                             HostOptionPill(
                                 label = branch.name,
                                 selected = branch.checkedOut,
@@ -1121,7 +1239,6 @@ private fun GitManagerSubPane(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -1135,12 +1252,11 @@ private fun GitManagerSubPane(
                     color = MaterialTheme.colorScheme.surfaceContainerHighest,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(
+                    LineChunkedTextPreview(
                         text = uiState.activeDiffText,
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = HyloMonoFontFamily),
                         modifier = Modifier
-                            .horizontalScroll(rememberScrollState())
-                            .padding(12.dp),
+                            .fillMaxWidth()
+                            .heightIn(max = 420.dp),
                     )
                 }
                 Spacer(modifier = Modifier.height(12.dp))
@@ -1155,6 +1271,34 @@ private fun GitManagerSubPane(
             onAdd = { name, branch ->
                 viewModel.addWorktree(name, branch)
                 showAddWorktreeSheet = false
+            },
+        )
+    }
+
+    if (showCreatePrConfirm) {
+        AlertDialog(
+            onDismissRequest = { showCreatePrConfirm = false },
+            title = { Text("Create pull request?", style = MaterialTheme.typography.titleLargeEmphasized) },
+            text = {
+                Text(
+                    text = "Create a pull request for the current branch using the configured GitHub CLI?",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showCreatePrConfirm = false
+                        viewModel.createGitPr()
+                    },
+                    modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+                ) { Text("Create PR") }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showCreatePrConfirm = false },
+                    modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+                ) { Text("Cancel") }
             },
         )
     }

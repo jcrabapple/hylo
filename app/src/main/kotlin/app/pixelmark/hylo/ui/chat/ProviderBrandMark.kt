@@ -127,12 +127,11 @@ internal fun BotAvatarWithProviderBadge(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val isDark = colorScheme.surface.luminance() < 0.5f
-    val containerColor = seedColorArgb?.let(::Color) ?: colorScheme.primaryContainer
-    val contentColor = if (seedColorArgb != null) {
-        if (containerColor.luminance() > 0.35f) Color.Black else Color.White
-    } else {
-        colorScheme.onPrimaryContainer
-    }
+    val (containerColor, contentColor) = rememberAgentAvatarColors(
+        seedColorArgb = seedColorArgb,
+        fallbackContainer = colorScheme.primaryContainer,
+        fallbackContent = colorScheme.onPrimaryContainer,
+    )
     val monogram = displayName.trim().take(1).uppercase(Locale.ROOT).ifEmpty { "H" }
 
     Box(

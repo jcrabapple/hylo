@@ -85,7 +85,12 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -251,6 +256,7 @@ internal fun BotModeChatsContent(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite }
                         .testTag(ChatTestTags.CHATS_STATUS_BANNER),
                 ) {
                     Row(
@@ -338,6 +344,8 @@ internal fun BotModeChatsContent(
                                         haptics(HyloHapticEvent.TICK)
                                         onToggleBotCollapsed(profile.profileName)
                                     },
+                                    onTogglePin = { onToggleBotPinned(profile.profileName) },
+                                    onToggleHide = { onToggleBotHidden(profile.profileName) },
                                 )
                             }
 
@@ -346,6 +354,7 @@ internal fun BotModeChatsContent(
                                 itemsIndexed(
                                     items = group.recentSessions,
                                     key = { _, sess -> "bot_sess_${profile.profileName}_${sess.sessionId}" },
+                                    contentType = { _, _ -> "bot_session_row" },
                                 ) { idx, session ->
                                     val continueTrunkBelow = showMoreRow || idx < group.recentSessions.lastIndex
                                     BotTreeSessionRow(
@@ -356,6 +365,16 @@ internal fun BotModeChatsContent(
                                             haptics(HyloHapticEvent.LONG_PRESS)
                                             sessionMenuTarget = session
                                         },
+                                        onTogglePin = { onTogglePinSession(session) },
+                                        onRequestRename = { onRequestRenameSession(session) },
+                                        onArchiveOrRestore = {
+                                            if (session.isArchived) {
+                                                onUnarchiveSession(session)
+                                            } else {
+                                                onArchiveSession(session)
+                                            }
+                                        },
+                                        onRequestDelete = { onRequestDeleteSession(session) },
                                     )
                                 }
                                 if (showMoreRow) {
@@ -630,6 +649,8 @@ private fun BotTreeHeaderRow(
     onOpenBotThread: () -> Unit,
     onLongClick: () -> Unit,
     onToggleCollapse: () -> Unit,
+    onTogglePin: () -> Unit,
+    onToggleHide: () -> Unit,
 ) {
     val profile = group.profile
     val colorScheme = MaterialTheme.colorScheme
@@ -660,6 +681,18 @@ private fun BotTreeHeaderRow(
                     onClick = onOpenBotThread,
                     onLongClick = onLongClick,
                 )
+                .semantics {
+                    customActions = listOf(
+                        CustomAccessibilityAction(if (profile.isPinned) "Unpin bot" else "Pin bot") {
+                            onTogglePin()
+                            true
+                        },
+                        CustomAccessibilityAction(if (profile.isHidden) "Show bot" else "Hide bot") {
+                            onToggleHide()
+                            true
+                        },
+                    )
+                }
                 .padding(horizontal = 6.dp, vertical = 8.dp)
                 .testTag("${ChatTestTags.BOT_MODE_ROW_PREFIX}${profile.profileName}"),
             verticalAlignment = Alignment.CenterVertically,
@@ -756,6 +789,10 @@ private fun BotTreeSessionRow(
     continueTrunkBelow: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    onTogglePin: () -> Unit,
+    onRequestRename: () -> Unit,
+    onArchiveOrRestore: () -> Unit,
+    onRequestDelete: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val trunkColor = colorScheme.outlineVariant.copy(alpha = 0.72f)
@@ -771,6 +808,26 @@ private fun BotTreeSessionRow(
                 onClick = onClick,
                 onLongClick = onLongClick,
             )
+            .semantics {
+                customActions = listOf(
+                    CustomAccessibilityAction(if (session.isPinned) "Unpin" else "Pin") {
+                        onTogglePin()
+                        true
+                    },
+                    CustomAccessibilityAction("Rename") {
+                        onRequestRename()
+                        true
+                    },
+                    CustomAccessibilityAction(if (session.isArchived) "Unarchive" else "Archive") {
+                        onArchiveOrRestore()
+                        true
+                    },
+                    CustomAccessibilityAction("Delete") {
+                        onRequestDelete()
+                        true
+                    },
+                )
+            }
             .padding(start = 16.dp, end = 16.dp)
             .testTag("${ChatTestTags.BOT_MODE_SESSION_PREFIX}${session.sessionId}"),
         verticalAlignment = Alignment.CenterVertically,
@@ -1246,7 +1303,11 @@ private fun NewChatBotPickerSheet(
                     .height((sortedProfiles.size.coerceAtMost(6) * 58).dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                items(sortedProfiles, key = { it.profileName }) { profile ->
+                items(
+                    items = sortedProfiles,
+                    key = { it.profileName },
+                    contentType = { "bot_new_chat_profile" },
+                ) { profile ->
                     val agentScheme = remember(profile.seedColorArgb, isDark) {
                         HyloPaletteEngine.buildColorScheme(
                             seed = Color(profile.seedColorArgb),

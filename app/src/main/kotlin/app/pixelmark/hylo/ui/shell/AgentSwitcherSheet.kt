@@ -47,7 +47,7 @@ import app.pixelmark.hylo.core.database.entity.MachineEntity
 import app.pixelmark.hylo.core.database.prefs.PaletteSourceMode
 import app.pixelmark.hylo.core.database.prefs.ThemeMode
 import app.pixelmark.hylo.core.database.prefs.UserPreferences
-import app.pixelmark.hylo.core.designsystem.color.HyloPaletteEngine
+import app.pixelmark.hylo.ui.chat.rememberAgentAvatarColors
 import app.pixelmark.hylo.core.designsystem.component.AgentPolygonAvatar
 import app.pixelmark.hylo.core.designsystem.component.AgentShapeId
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
@@ -136,13 +136,9 @@ fun AgentSwitcherSheet(
             ) {
                 effectiveProfiles.forEachIndexed { index, profile ->
                     val isActive = profile.profileName == activeProfileName
-                    val agentScheme = remember(profile.seedColorArgb, effectiveDark) {
-                        HyloPaletteEngine.buildColorScheme(
-                            seed = Color(profile.seedColorArgb),
-                            darkTheme = effectiveDark,
-                            amoledBlack = false,
-                        )
-                    }
+                    val (avatarContainer, avatarContent) = rememberAgentAvatarColors(
+                        seedColorArgb = profile.seedColorArgb,
+                    )
                     val cleanModel = profile.modelName.trim()
                     val cleanProvider = profile.providerName.trim()
                     val modelSegment = when {
@@ -187,8 +183,8 @@ fun AgentSwitcherSheet(
                                 monogram = profile.displayName.take(1).uppercase(),
                                 active = isActive,
                                 visualSize = 44.dp,
-                                containerColor = agentScheme.primary,
-                                contentColor = agentScheme.onPrimary,
+                                containerColor = avatarContainer,
+                                contentColor = avatarContent,
                             )
                         },
                         supportingContent = {

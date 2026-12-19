@@ -54,6 +54,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
@@ -735,6 +736,13 @@ fun ChatThreadScreen(
                             items(
                                 items = uiState.timeline,
                                 key = { it.itemKey },
+                                contentType = { item ->
+                                    when (item) {
+                                        is TimelineItem.CompactionDivider -> "timeline_compaction"
+                                        is TimelineItem.UserMessage -> "timeline_user_message"
+                                        is TimelineItem.AssistantTurn -> "timeline_assistant_turn"
+                                    }
+                                },
                             ) { item ->
                                 Box(
                                     modifier = Modifier
@@ -807,6 +815,7 @@ fun ChatThreadScreen(
                             items(
                                 items = uiState.pendingOutbox,
                                 key = { "pending_outbox_${it.submissionId}" },
+                                contentType = { "pending_outbox" },
                             ) { pending ->
                                 Box(
                                     modifier = Modifier
@@ -1426,6 +1435,7 @@ fun ChatThreadScreen(
                 showModelPickerSheet = false
                 onOpenAgentSwitcher()
             },
+            onOpenRename = { showRenameDialog = true },
             onDismiss = { showModelPickerSheet = false },
         )
     }
@@ -1705,21 +1715,7 @@ private fun ActiveChatTopBar(
                                     color = metaInk,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier
-                                        .clip(HyloShapeTokens.ExtraSmall)
-                                        .clickable(
-                                            role = Role.Button,
-                                            onClickLabel = "Rename thread",
-                                            onClick = onOpenRename,
-                                        )
-                                        .padding(horizontal = 2.dp, vertical = 1.dp)
-                                        .then(
-                                            if (titleText == displayedTitle) {
-                                                Modifier.testTag(ChatTestTags.CHAT_TITLE_BUTTON)
-                                            } else {
-                                                Modifier
-                                            },
-                                        ),
+                                    modifier = Modifier.padding(horizontal = 2.dp, vertical = 1.dp),
                                 )
                             }
                             if (!locationSubtitle.isNullOrBlank()) {
@@ -1857,6 +1853,27 @@ private fun ActiveChatTopBar(
             }
         }
 
+        Box(
+            modifier = Modifier
+                .size(HyloMotion.MinimumTouchTarget)
+                .clip(HyloShapeTokens.Medium)
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = "Rename thread",
+                    onClick = onOpenRename,
+                )
+                .semantics { contentDescription = "Rename session" }
+                .testTag(ChatTestTags.CHAT_TITLE_BUTTON),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Edit,
+                contentDescription = null,
+                tint = metaInk,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+
         Box {
             IconButton(
                 onClick = { actionsMenuOpen = true },
@@ -1936,7 +1953,7 @@ private fun ActiveChatTopBar(
                     },
                 )
                 HyloSegmentedMenuItem(
-                    text = "Rename thread",
+                    text = "Rename session",
                     icon = Icons.Rounded.Edit,
                     onClick = {
                         actionsMenuOpen = false
@@ -2694,24 +2711,19 @@ internal fun AssistantTurnBlock(
                                                 .widthIn(max = if (isExpandedWidth) 620.dp else 332.dp)
                                                 .testTag("${ChatTestTags.CHAT_ASSISTANT_BUBBLE_PREFIX}${part.partId}_$segIdx"),
                                         ) {
-                                            SelectionContainer(
-                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                            ) {
-                                                MarkdownContent(
-                                                    markdown = segment.text,
-                                                    keyPrefix = "${part.partId}_md_$segIdx",
-                                                    linkPreviewsEnabled = displaySettings.showLinkPreviews,
-                                                )
-                                            }
-                                        }
-                                    } else {
-                                        SelectionContainer {
                                             MarkdownContent(
                                                 markdown = segment.text,
                                                 keyPrefix = "${part.partId}_md_$segIdx",
                                                 linkPreviewsEnabled = displaySettings.showLinkPreviews,
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                                             )
                                         }
+                                    } else {
+                                        MarkdownContent(
+                                            markdown = segment.text,
+                                            keyPrefix = "${part.partId}_md_$segIdx",
+                                            linkPreviewsEnabled = displaySettings.showLinkPreviews,
+                                        )
                                     }
                                 }
                             }
@@ -5125,6 +5137,7 @@ private fun SessionModelPickerSheet(
     onSelectReasoningEffort: (String?) -> Unit,
     onOpenUsageDetails: (() -> Unit)? = null,
     onSwitchAgent: (() -> Unit)? = null,
+    onOpenRename: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberBottomSheetState(
@@ -5166,16 +5179,32 @@ private fun SessionModelPickerSheet(
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = Modifier.testTag(ChatTestTags.CHAT_MODEL_PICKER_SHEET),
     ) {
-        Column(
+        val sheetBrand = remember(currentModel, activeProviderSlug) {
+            resolveModelProviderBrand(currentModel, activeProviderSlug)
+        }
+        val isAdjustable = availableReasoningEfforts != null && currentModelCapabilities?.reasoning != false
+        val normalizedCurrent = ReasoningEffortLadder.normalizeForDisplay(currentReasoningEffort)
+        val wireLabel = ReasoningEffortLadder.normalizeForDisplay(currentReasoningWire)
+        val isPinned = isAdjustable && normalizedCurrent.isNotEmpty()
+        val isWireClamped = isAdjustable &&
+            normalizedCurrent.isNotEmpty() &&
+            wireLabel.isNotEmpty() &&
+            normalizedCurrent != wireLabel
+        val reasoningChevronRotation by animateFloatAsState(
+            targetValue = if (reasoningMenuExpanded && isAdjustable) 180f else 0f,
+            animationSpec = HyloMotion.spatialDefault(),
+            label = "reasoning_picker_chevron",
+        )
+        LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
+                .imePadding()
+                .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
         ) {
-            val sheetBrand = remember(currentModel, activeProviderSlug) {
-                resolveModelProviderBrand(currentModel, activeProviderSlug)
-            }
             if (profileName.isNotBlank() || !workspaceLocation.isNullOrBlank() || onSwitchAgent != null) {
+                item(key = "model_picker_header") {
                 Surface(
                     shape = HyloShapeTokens.Medium,
                     color = MaterialTheme.colorScheme.surfaceContainer,
@@ -5244,9 +5273,11 @@ private fun SessionModelPickerSheet(
                         }
                     }
                 }
+                }
             }
 
             if (usageSummary.badgeLabel != null || onOpenUsageDetails != null) {
+                item(key = "model_picker_context") {
                 val contextPct = usageSummary.resolvedPercent ?: 0
                 val contextText = usageSummary.badgeLabel ?: "0%"
                 val colorScheme = MaterialTheme.colorScheme
@@ -5332,8 +5363,10 @@ private fun SessionModelPickerSheet(
                         }
                     }
                 }
+                }
             }
 
+            item(key = "model_picker_title") {
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -5352,21 +5385,32 @@ private fun SessionModelPickerSheet(
                     textAlign = TextAlign.Center,
                 )
             }
+            }
 
-            val isAdjustable = availableReasoningEfforts != null && currentModelCapabilities?.reasoning != false
-            val normalizedCurrent = ReasoningEffortLadder.normalizeForDisplay(currentReasoningEffort)
-            val wireLabel = ReasoningEffortLadder.normalizeForDisplay(currentReasoningWire)
-            val isPinned = isAdjustable && normalizedCurrent.isNotEmpty()
-            val isWireClamped = isAdjustable &&
-                normalizedCurrent.isNotEmpty() &&
-                wireLabel.isNotEmpty() &&
-                normalizedCurrent != wireLabel
-            val reasoningChevronRotation by animateFloatAsState(
-                targetValue = if (reasoningMenuExpanded && isAdjustable) 180f else 0f,
-                animationSpec = HyloMotion.spatialDefault(),
-                label = "reasoning_picker_chevron",
-            )
+            if (onOpenRename != null) {
+                item(key = "model_picker_rename") {
+                    OutlinedButton(
+                        onClick = {
+                            onDismiss()
+                            onOpenRename()
+                        },
+                        shape = HyloShapeTokens.Full,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Rename session", style = MaterialTheme.typography.labelLargeEmphasized)
+                    }
+                }
+            }
 
+            item(key = "model_picker_reasoning") {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -5597,7 +5641,9 @@ private fun SessionModelPickerSheet(
                     }
                 }
             }
+            }
 
+            item(key = "model_picker_search") {
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
@@ -5630,8 +5676,10 @@ private fun SessionModelPickerSheet(
                     .fillMaxWidth()
                     .testTag(ChatTestTags.CHAT_MODEL_PICKER_SEARCH),
             )
+            }
 
             if (isLoading && filteredProviders.isEmpty()) {
+                item(key = "model_picker_loading") {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -5643,7 +5691,9 @@ private fun SessionModelPickerSheet(
                         contentDescription = "Loading available models",
                     )
                 }
+                }
             } else if (filteredProviders.isEmpty()) {
+                item(key = "model_picker_empty") {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -5669,14 +5719,8 @@ private fun SessionModelPickerSheet(
                         Text("Refresh models")
                     }
                 }
+                }
             } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 420.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    contentPadding = PaddingValues(bottom = 16.dp),
-                ) {
                     for ((provider, models) in filteredProviders) {
                         item(key = "provider_hdr_${provider.slug}") {
                             val headerBrand = remember(provider.slug) {
@@ -5788,7 +5832,6 @@ private fun SessionModelPickerSheet(
                             }
                         }
                     }
-                }
             }
         }
     }
