@@ -30,6 +30,7 @@ import app.pixelmark.hylo.core.database.dao.AgentProfileDao
 import app.pixelmark.hylo.core.database.dao.MachineDao
 import app.pixelmark.hylo.core.database.entity.MachineEntity
 import app.pixelmark.hylo.core.protocol.AuthKind
+import app.pixelmark.hylo.core.protocol.GatewayEvent
 import app.pixelmark.hylo.core.protocol.HERMES_GATEWAY_SUBPROTOCOL
 import app.pixelmark.hylo.core.security.EndpointSecurityValidator
 import app.pixelmark.hylo.core.security.InMemoryCredentialVault
@@ -178,6 +179,107 @@ class GatewaySessionEngineEventOverflowTest {
         assertEquals("machine-ovf", signal.machineId)
         assertEquals("sess-ovf", signal.sessionId)
         assertEquals(GatewaySessionEngine.RELOAD_REASON_EVENT_BUFFER_OVERFLOW, signal.reason)
+        engine.disconnect()
+    }
+
+    @Test
+    fun deltaBurstOverflow_neverDropsControlOrEphemeralEventsAcross6Collectors_andCoalescesReloads() = runTest {
+        machineDao.upsert(
+            MachineEntity(
+                machineId = "machine-ovf-2",
+                displayName = "Aurora Studio",
+                baseUrl = "http://127.0.0.1:${server.port}",
+                authKind = AuthKind.NATIVE_PKCE,
+                authProviderName = "nous",
+                allowPrivateCleartext = true,
+                activeProfileName = "coder",
+                isPrimary = true,
+                createdAtEpochMs = 1_000L,
+            ),
+        )
+        credentialVault.saveNativeTokens(
+            machineId = "machine-ovf-2",
+            accessToken = "at_ovf2",
+            refreshToken = "rt_ovf2",
+            provider = "nous",
+            userId = "jason",
+        )
+
+        engine = buildEngine(backgroundScope)
+
+        val reloads = CopyOnWriteArrayList<SessionReloadSignal>()
+        backgroundScope.launch(Dispatchers.Default) {
+            engine.snapshotReloadRequired.collect {
+                reloads.add(it)
+                delay(150L)
+            }
+        }
+
+        // 1 stalled collector (like a slow UI subscriber) + 5 fast collectors (6 collectors total)
+        backgroundScope.launch(Dispatchers.Default) { engine.events.collect { delay(60_000L) } }
+        val fastCollectorEvents = List(5) { Channel<GatewayEvent>(Channel.UNLIMITED) }
+        fastCollectorEvents.forEach { ch ->
+            backgroundScope.launch(Dispatchers.Default) {
+                engine.events.collect { env ->
+                    if (!GatewaySessionEngine.isHighRateDeltaEvent(env.event)) {
+                        ch.send(env.event)
+                    }
+                }
+            }
+        }
+        withContext(Dispatchers.Default) { delay(50L) }
+
+        engine.connect("machine-ovf-2")
+        withContext(Dispatchers.Default) {
+            withTimeout(5_000L) { while (trackedServerSockets.isEmpty()) delay(10L) }
+        }
+        val serverSocket = trackedServerSockets.last()
+
+        // Burst 50 message.delta frames to overflow the 1-slot delta buffer
+        repeat(50) { seq ->
+            serverSocket.send(
+                """{"jsonrpc":"2.0","method":"event","params":{"type":"message.delta","session_id":"sess-burst","seq":${seq + 1},"payload":{"turn_id":"t1","text":"chunk$seq"}}}""",
+            )
+        }
+
+        // Follow with critical control & ephemeral events
+        serverSocket.send("""{"jsonrpc":"2.0","method":"event","params":{"type":"message.complete","session_id":"sess-burst","seq":51,"payload":{"text":"done","status":"complete"}}}""")
+        serverSocket.send("""{"jsonrpc":"2.0","method":"event","params":{"type":"session.title","session_id":"sess-burst","seq":52,"payload":{"session_id":"sess-burst","title":"Final Title"}}}""")
+        serverSocket.send("""{"jsonrpc":"2.0","method":"event","params":{"type":"btw.complete","session_id":"sess-burst","seq":53,"payload":{"task_id":"b1","text":"aside"}}}""")
+        serverSocket.send("""{"jsonrpc":"2.0","method":"event","params":{"type":"error","session_id":"sess-burst","seq":54,"payload":{"message":"quota notice"}}}""")
+        serverSocket.send("""{"jsonrpc":"2.0","method":"event","params":{"type":"notice","session_id":"sess-burst","seq":55,"payload":{"message":"heads up"}}}""")
+        serverSocket.send("""{"jsonrpc":"2.0","method":"event","params":{"type":"terminal.close","session_id":"sess-burst","seq":56,"payload":{"process_id":"p1"}}}""")
+
+        withContext(Dispatchers.Default) {
+            withTimeout(5_000L) {
+                for (ch in fastCollectorEvents) {
+                    val received = mutableListOf<String>()
+                    repeat(6) {
+                        received += ch.receive().eventName
+                    }
+                    assertEquals(
+                        listOf(
+                            GatewayEvent.EVENT_MESSAGE_COMPLETE,
+                            GatewayEvent.EVENT_SESSION_TITLE,
+                            GatewayEvent.EVENT_BTW_COMPLETE,
+                            GatewayEvent.EVENT_ERROR,
+                            GatewayEvent.EVENT_NOTICE,
+                            GatewayEvent.EVENT_TERMINAL_CLOSE,
+                        ),
+                        received,
+                    )
+                }
+            }
+            // Wait briefly for any extra reload signals to flush and verify coalescing
+            delay(100L)
+        }
+
+        val burstReloads = reloads.filter { it.sessionId == "sess-burst" }
+        assertEquals(
+            "Expected coalesced reload signal instead of unbounded duplicates, got $burstReloads",
+            1,
+            burstReloads.size,
+        )
         engine.disconnect()
     }
 }

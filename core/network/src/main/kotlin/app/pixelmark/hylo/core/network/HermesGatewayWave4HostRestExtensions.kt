@@ -72,6 +72,7 @@ import app.pixelmark.hylo.core.protocol.MemoryResetResponse
 import app.pixelmark.hylo.core.protocol.MemoryStatusResponse
 import app.pixelmark.hylo.core.protocol.RawConfigResponse
 import app.pixelmark.hylo.core.protocol.RawConfigUpdateRequest
+import java.io.InputStream
 
 // ── Pillar 3A: Host Workspace Files (`/api/fs/*`, `/api/files/*`) ────────────────────────────────
 
@@ -210,6 +211,47 @@ suspend fun HermesGatewayRestClient.uploadManagedFileStream(
                 bytes = bytes,
                 mimeType = mimeType,
                 overwrite = overwrite,
+            )
+        },
+        serializer = ManagedFileMutationResponse.serializer(),
+        writeTimeoutSeconds = 120L,
+    )
+}
+
+suspend fun HermesGatewayRestClient.uploadManagedFileStream(
+    machine: MachineEntity,
+    remotePath: String,
+    fileName: String,
+    contentLengthBytes: Long = -1L,
+    mimeType: String = "application/octet-stream",
+    overwrite: Boolean = true,
+    maxBytes: Long = HermesGatewayRestClient.MAX_MANAGED_FILE_UPLOAD_BYTES,
+    streamProvider: () -> InputStream,
+): ManagedFileMutationResponse {
+    if (contentLengthBytes > maxBytes) {
+        val capMib = maxBytes / (1024L * 1024L)
+        throw GatewayNetworkException(
+            GatewayNetworkError.HttpStatus(
+                statusCode = 413,
+                detail = "File is too large; cap is $capMib MiB",
+            ),
+        )
+    }
+    return executeAuthenticatedJson(
+        machineId = machine.machineId,
+        baseUrl = machine.baseUrl,
+        allowPrivateCleartext = machine.allowPrivateCleartext,
+        path = buildApiPath(listOf("api", "files", "upload-stream")),
+        method = "POST",
+        bodyFactory = {
+            buildStreamingMultipartFileUploadBody(
+                remotePath = remotePath,
+                fileName = fileName,
+                mimeType = mimeType,
+                overwrite = overwrite,
+                contentLengthBytes = contentLengthBytes,
+                maxBytes = maxBytes,
+                streamProvider = streamProvider,
             )
         },
         serializer = ManagedFileMutationResponse.serializer(),

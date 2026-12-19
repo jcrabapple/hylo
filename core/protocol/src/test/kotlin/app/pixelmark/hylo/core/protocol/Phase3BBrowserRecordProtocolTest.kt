@@ -162,4 +162,81 @@ class Phase3BBrowserRecordProtocolTest {
         assertTrue(fallback.placeholders.contains("{{vault:billing.acme.com}}"))
         assertTrue(fallback.warnings.isNotEmpty())
     }
+
+    @Test
+    fun `scrubStep handles multi-token autocomplete, redacts url query text accessibleName, validates placeholder, and catches new secret formats`() {
+        val multiTokenPwd = BrowserRecordRedactor.scrubStep(
+            BrowserRecordedStep(
+                stepIndex = 1,
+                action = "fill",
+                urlPattern = "https://portal.acme.com/login",
+                accessibleName = "Account field",
+                autocomplete = "section-login current-password",
+                valuePreview = "plain-secret-pw",
+            ),
+        )
+        assertTrue(multiTokenPwd.redacted)
+        assertNull(multiTokenPwd.valuePreview)
+
+        val multiTokenCc = BrowserRecordRedactor.scrubStep(
+            BrowserRecordedStep(
+                stepIndex = 2,
+                action = "fill",
+                urlPattern = "https://checkout.acme.com/pay",
+                accessibleName = "Card",
+                autocomplete = "billing cc-number",
+                valuePreview = "not-a-luhn-value",
+            ),
+        )
+        assertTrue(multiTokenCc.redacted)
+        assertNull(multiTokenCc.valuePreview)
+
+        val badPlaceholder = BrowserRecordRedactor.scrubStep(
+            BrowserRecordedStep(
+                stepIndex = 3,
+                action = "fill",
+                urlPattern = "https://portal.acme.com/login",
+                inputType = "password",
+                redacted = true,
+                redactedPlaceholder = "sk_live_forgedPlaceholder1234",
+                valuePreview = "secret",
+            ),
+        )
+        assertEquals("{{vault:portal.acme.com}}", badPlaceholder.redactedPlaceholder)
+
+        val urlAndLabelStep = BrowserRecordRedactor.scrubStep(
+            BrowserRecordedStep(
+                stepIndex = 4,
+                action = "click",
+                urlPattern = "https://portal.acme.com/oauth/callback?token=tok_secret&code=918273&tab=billing#access_token=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig",
+                accessibleName = "Copy sk_live_1234567890abcdef",
+                visibleText = "Key AIzaSyDummyKey123456789012345 and SSN 123-45-6789",
+            ),
+        )
+        assertTrue(urlAndLabelStep.redacted)
+        assertFalse(urlAndLabelStep.urlPattern.contains("tok_secret"))
+        assertFalse(urlAndLabelStep.urlPattern.contains("918273"))
+        assertFalse(urlAndLabelStep.urlPattern.contains("eyJhbGciOi"))
+        assertTrue(urlAndLabelStep.urlPattern.contains("tab=billing"))
+        assertFalse(urlAndLabelStep.accessibleName.contains("sk_live_1234567890abcdef"))
+        assertFalse(urlAndLabelStep.visibleText.contains("AIzaSyDummyKey123456789012345"))
+        assertFalse(urlAndLabelStep.visibleText.contains("123-45-6789"))
+
+        val pemAndPackageTokens = """
+            slack=xoxb-1234567890-abcdef
+            gitlab=glpat-abcdefghijklmnopqrst
+            hf=hf_abcdefghijklmnopqrstuvwxyz
+            npm=npm_abcdefghijklmnopqrstuvwxyz
+            -----BEGIN RSA PRIVATE KEY-----
+            MIIEowIBAAKCAQEAtestkeymaterial
+            -----END RSA PRIVATE KEY-----
+        """.trimIndent()
+        val report = BrowserRecordRedactor.sanitizeDraftMarkdown(pemAndPackageTokens, "https://dev.acme.com")
+        assertFalse(report.sanitizedMarkdown.contains("xoxb-1234567890-abcdef"))
+        assertFalse(report.sanitizedMarkdown.contains("glpat-abcdefghijklmnopqrst"))
+        assertFalse(report.sanitizedMarkdown.contains("hf_abcdefghijklmnopqrstuvwxyz"))
+        assertFalse(report.sanitizedMarkdown.contains("npm_abcdefghijklmnopqrstuvwxyz"))
+        assertFalse(report.sanitizedMarkdown.contains("BEGIN RSA PRIVATE KEY"))
+        assertTrue(report.redactedRawSecretCount >= 5)
+    }
 }

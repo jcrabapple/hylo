@@ -45,6 +45,23 @@ interface CredentialVault {
 
     suspend fun saveCredentials(machineId: String, credentials: MachineCredentials)
 
+    /**
+     * Atomically reads, transforms, and persists credentials for [machineId] inside the vault's
+     * write lock. Returning `null` deletes the entry if present.
+     */
+    suspend fun updateCredentials(
+        machineId: String,
+        transform: (MachineCredentials?) -> MachineCredentials?,
+    ) {
+        val existing = getCredentials(machineId)
+        val updated = transform(existing)
+        if (updated == null) {
+            deleteCredentials(machineId)
+        } else {
+            saveCredentials(machineId, updated)
+        }
+    }
+
     suspend fun saveNativeTokens(
         machineId: String,
         accessToken: String,
@@ -86,10 +103,8 @@ interface CredentialVault {
         orgName: String?,
         scope: String?,
     ) {
-        val existing = getCredentials(NOUS_PORTAL_ACCOUNT_KEY)
-        saveCredentials(
-            machineId = NOUS_PORTAL_ACCOUNT_KEY,
-            credentials = MachineCredentials(
+        updateCredentials(NOUS_PORTAL_ACCOUNT_KEY) { existing ->
+            MachineCredentials(
                 accessToken = accessToken,
                 refreshToken = refreshToken?.takeIf { it.isNotEmpty() } ?: existing?.refreshToken,
                 sessionToken = null,
@@ -103,22 +118,20 @@ interface CredentialVault {
                 orgId = orgId?.takeIf { it.isNotBlank() } ?: existing?.orgId,
                 orgName = orgName?.takeIf { it.isNotBlank() } ?: existing?.orgName,
                 scope = scope?.takeIf { it.isNotBlank() } ?: existing?.scope,
-            ),
-        )
+            )
+        }
     }
 
     suspend fun updateNousPortalOrg(
         orgId: String?,
         orgName: String?,
     ) {
-        val existing = getCredentials(NOUS_PORTAL_ACCOUNT_KEY) ?: return
-        saveCredentials(
-            machineId = NOUS_PORTAL_ACCOUNT_KEY,
-            credentials = existing.copy(
+        updateCredentials(NOUS_PORTAL_ACCOUNT_KEY) { existing ->
+            existing?.copy(
                 orgId = orgId?.takeIf { it.isNotBlank() } ?: existing.orgId,
                 orgName = orgName?.takeIf { it.isNotBlank() } ?: existing.orgName,
-            ),
-        )
+            )
+        }
     }
 
     suspend fun clearNousPortalCredentials() {
@@ -133,10 +146,8 @@ interface CredentialVault {
         portalBaseUrl: String,
         userId: String?,
     ) {
-        val existing = getCredentials(machineId)
-        saveCredentials(
-            machineId = machineId,
-            credentials = MachineCredentials(
+        updateCredentials(machineId) { existing ->
+            MachineCredentials(
                 accessToken = accessToken,
                 refreshToken = null,
                 sessionToken = null,
@@ -146,8 +157,8 @@ interface CredentialVault {
                 customHeaders = existing?.customHeaders.orEmpty(),
                 cloudAgentId = cloudAgentId,
                 portalBaseUrl = portalBaseUrl,
-            ),
-        )
+            )
+        }
     }
 
     companion object {
@@ -173,6 +184,20 @@ class InMemoryCredentialVault : CredentialVault {
         }
     }
 
+    override suspend fun updateCredentials(
+        machineId: String,
+        transform: (MachineCredentials?) -> MachineCredentials?,
+    ) {
+        mutex.withLock {
+            val updated = transform(store[machineId])
+            if (updated == null) {
+                store.remove(machineId)
+            } else {
+                store[machineId] = updated
+            }
+        }
+    }
+
     override suspend fun saveNativeTokens(
         machineId: String,
         accessToken: String,
@@ -181,9 +206,8 @@ class InMemoryCredentialVault : CredentialVault {
         provider: String?,
         userId: String?,
     ) {
-        mutex.withLock {
-            val existing = store[machineId]
-            store[machineId] = MachineCredentials(
+        updateCredentials(machineId) { existing ->
+            MachineCredentials(
                 accessToken = accessToken,
                 refreshToken = refreshToken,
                 sessionToken = null,

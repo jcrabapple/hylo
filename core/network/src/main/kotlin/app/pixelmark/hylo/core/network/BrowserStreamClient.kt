@@ -41,6 +41,7 @@ import app.pixelmark.hylo.core.security.CredentialVault
 import app.pixelmark.hylo.core.security.EndpointSecurityValidator
 import java.net.URLEncoder
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 sealed interface BrowserStreamConnectionState {
@@ -104,7 +105,7 @@ class BrowserStreamClientFactory(
  * - Mints a single-use ticket via `POST /api/auth/ws-ticket` and sends it via `Sec-WebSocket-Protocol`
  *   (zero credentials in URLs).
  * - Relays backpressure `ack` frames immediately after accepting each binary `0x01 + frame_id` frame.
- * - Zeroes frame byte arrays and clears state immediately on [close].
+ * - Drops `latestFrame` and fences stale socket callbacks immediately on [close].
  */
 class BrowserStreamClient(
     okHttpClient: OkHttpClient,
@@ -123,7 +124,9 @@ class BrowserStreamClient(
     private val _state = MutableStateFlow(BrowserStreamState())
     val state: StateFlow<BrowserStreamState> = _state.asStateFlow()
 
+    private val socketLock = Any()
     private val socketRef = AtomicReference<WebSocket?>(null)
+    private val connectionEpoch = AtomicLong(0L)
     private val isClosed = AtomicBoolean(false)
     private val activeHandshake = AtomicReference<CompletableDeferred<HandshakeOutcome>?>(null)
 
@@ -164,6 +167,7 @@ class BrowserStreamClient(
         }
 
         isClosed.set(false)
+        connectionEpoch.incrementAndGet()
         activeHandshake.getAndSet(null)?.complete(HandshakeOutcome.FailedOrClosed)
         closeActiveSocketQuietly()
         val effectiveInteractive = interactive || startRecording
@@ -246,6 +250,7 @@ class BrowserStreamClient(
         val handshake = CompletableDeferred<HandshakeOutcome>()
         activeHandshake.getAndSet(handshake)?.complete(HandshakeOutcome.FailedOrClosed)
 
+        val dialEpoch = connectionEpoch.incrementAndGet()
         val request = Request.Builder()
             .url(wsUrl)
             .withCleartextPolicy(allowPrivateCleartext = machine.allowPrivateCleartext)
@@ -253,34 +258,53 @@ class BrowserStreamClient(
             .header("Sec-WebSocket-Protocol", buildSubprotocolHeaderValue(ticket.ticket))
             .build()
 
-        val socket = wsHttpClient.newWebSocket(
-            request,
-            createListener(
-                initialInteractive = effectiveInteractive,
-                startRecording = startRecording,
-                handshake = handshake,
-                allowPluginFallback = allowPluginFallback,
-            ),
-        )
-        if (isClosed.get()) {
-            socket.close(NORMAL_CLOSE_CODE, "closed")
+        var previousSocket: WebSocket? = null
+        val socket: WebSocket? = synchronized(socketLock) {
+            if (isClosed.get() || connectionEpoch.get() != dialEpoch) {
+                null
+            } else {
+                val created = wsHttpClient.newWebSocket(
+                    request,
+                    createListener(
+                        dialEpoch = dialEpoch,
+                        initialInteractive = effectiveInteractive,
+                        startRecording = startRecording,
+                        handshake = handshake,
+                        allowPluginFallback = allowPluginFallback,
+                    ),
+                )
+                previousSocket = socketRef.getAndSet(created)
+                created
+            }
+        }
+        previousSocket?.takeIf { it !== socket }?.let { prev ->
+            runCatching { prev.close(NORMAL_CLOSE_CODE, "superseded") }
+        }
+        if (socket == null) {
             activeHandshake.compareAndSet(handshake, null)
             handshake.complete(HandshakeOutcome.FailedOrClosed)
             return HandshakeOutcome.FailedOrClosed
         }
-        socketRef.getAndSet(socket)?.takeIf { it !== socket }?.close(NORMAL_CLOSE_CODE, "superseded")
 
         val outcome = try {
             handshake.await()
         } catch (cancelled: CancellationException) {
-            socketRef.compareAndSet(socket, null)
+            synchronized(socketLock) {
+                if (socketRef.get() === socket) {
+                    socketRef.set(null)
+                }
+            }
             runCatching { socket.close(NORMAL_CLOSE_CODE, "cancelled") }
             throw cancelled
         } finally {
             activeHandshake.compareAndSet(handshake, null)
         }
         if (outcome != HandshakeOutcome.Opened) {
-            socketRef.compareAndSet(socket, null)
+            synchronized(socketLock) {
+                if (socketRef.get() === socket) {
+                    socketRef.set(null)
+                }
+            }
             runCatching { socket.cancel() }
         }
         return outcome
@@ -383,10 +407,9 @@ class BrowserStreamClient(
 
     fun close() {
         isClosed.set(true)
+        connectionEpoch.incrementAndGet()
         activeHandshake.getAndSet(null)?.complete(HandshakeOutcome.FailedOrClosed)
         closeActiveSocketQuietly()
-        val prevFrame = _state.value.latestFrame
-        prevFrame?.imageBytes?.fill(0)
         _state.value = BrowserStreamState(
             connectionState = BrowserStreamConnectionState.Closed(NORMAL_CLOSE_CODE, "closed"),
             meta = null,
@@ -397,10 +420,22 @@ class BrowserStreamClient(
     }
 
     private fun closeActiveSocketQuietly() {
-        socketRef.getAndSet(null)?.let { ws ->
+        val existing = synchronized(socketLock) {
+            socketRef.getAndSet(null)
+        }
+        existing?.let { ws ->
             runCatching { ws.close(NORMAL_CLOSE_CODE, "client closed") }
         }
     }
+
+    private fun isActiveSocket(webSocket: WebSocket, dialEpoch: Long): Boolean =
+        !isClosed.get() &&
+            connectionEpoch.get() == dialEpoch &&
+            synchronized(socketLock) {
+                !isClosed.get() &&
+                    connectionEpoch.get() == dialEpoch &&
+                    socketRef.get() === webSocket
+            }
 
     private fun <T> sendPayload(
         serializer: KSerializer<T>,
@@ -412,15 +447,16 @@ class BrowserStreamClient(
     }
 
     private fun createListener(
+        dialEpoch: Long,
         initialInteractive: Boolean,
         startRecording: Boolean,
         handshake: CompletableDeferred<HandshakeOutcome>,
         allowPluginFallback: Boolean,
     ): WebSocketListener = object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
-            if (isClosed.get()) {
+            if (!isActiveSocket(webSocket, dialEpoch)) {
                 handshake.complete(HandshakeOutcome.FailedOrClosed)
-                webSocket.close(NORMAL_CLOSE_CODE, "closed")
+                runCatching { webSocket.close(NORMAL_CLOSE_CODE, "closed") }
                 return
             }
             handshake.complete(HandshakeOutcome.Opened)
@@ -445,15 +481,17 @@ class BrowserStreamClient(
         }
 
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-            if (isClosed.get()) return
-            if (bytes.size <= 5 || bytes[0] != FRAME_TYPE_IMAGE) return
+            if (!isActiveSocket(webSocket, dialEpoch)) return
+            if (bytes.size <= 5 || bytes.size > MAX_FRAME_BYTES || bytes[0] != FRAME_TYPE_IMAGE) return
             val frameId = ((bytes[1].toInt() and 0xFF) shl 24) or
                 ((bytes[2].toInt() and 0xFF) shl 16) or
                 ((bytes[3].toInt() and 0xFF) shl 8) or
                 (bytes[4].toInt() and 0xFF)
             val imageBytes = bytes.substring(5).toByteArray()
+            if (!isActiveSocket(webSocket, dialEpoch)) return
             val frame = BrowserStreamFrame(frameId = frameId, imageBytes = imageBytes)
             _state.update { current ->
+                if (!isActiveSocket(webSocket, dialEpoch)) return@update current
                 current.copy(
                     connectionState = BrowserStreamConnectionState.Connected,
                     latestFrame = frame,
@@ -467,7 +505,7 @@ class BrowserStreamClient(
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
-            if (isClosed.get()) return
+            if (!isActiveSocket(webSocket, dialEpoch)) return
             val obj = runCatching { json.parseToJsonElement(text) as? JsonObject }.getOrNull() ?: return
             val type = (obj["type"] as? JsonPrimitive)?.contentOrNull.orEmpty()
             when (type) {
@@ -476,6 +514,7 @@ class BrowserStreamClient(
                         json.decodeFromJsonElement(BrowserStreamMetaEvent.serializer(), obj)
                     }.getOrNull() ?: return
                     _state.update { current ->
+                        if (!isActiveSocket(webSocket, dialEpoch)) return@update current
                         val nextSupported = meta.recordSupported ?: current.recordingSupported
                         val nextRecording = if (!nextSupported) false else (meta.recordingActive || current.isRecording)
                         current.copy(
@@ -494,6 +533,7 @@ class BrowserStreamClient(
                         json.decodeFromJsonElement(BrowserStreamRecordStateEvent.serializer(), obj)
                     }.getOrNull() ?: return
                     _state.update { current ->
+                        if (!isActiveSocket(webSocket, dialEpoch)) return@update current
                         val nextStepsCount = maxOf(evt.stepCount, current.recordedSteps.size)
                         val nextRedacted = maxOf(evt.redactedCount, current.recordedSteps.count { it.redacted })
                         current.copy(
@@ -512,6 +552,7 @@ class BrowserStreamClient(
                         json.decodeFromJsonElement(BrowserStreamRecordStepEvent.serializer(), obj)
                     }.getOrNull() ?: return
                     _state.update { current ->
+                        if (!isActiveSocket(webSocket, dialEpoch)) return@update current
                         val scrubbed = BrowserRecordRedactor.scrubStep(
                             step = evt.step,
                             fallbackOrigin = current.meta?.url.orEmpty(),
@@ -541,7 +582,10 @@ class BrowserStreamClient(
                     val msg = (obj["message"] as? JsonPrimitive)?.contentOrNull
                         ?: (obj["error"] as? JsonPrimitive)?.contentOrNull
                         ?: "Browser stream error"
-                    _state.update { it.copy(errorMessage = msg) }
+                    _state.update { current ->
+                        if (!isActiveSocket(webSocket, dialEpoch)) return@update current
+                        current.copy(errorMessage = msg)
+                    }
                 }
             }
         }
@@ -551,9 +595,15 @@ class BrowserStreamClient(
         }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-            socketRef.compareAndSet(webSocket, null)
+            val wasActive = synchronized(socketLock) {
+                val matches = connectionEpoch.get() == dialEpoch && socketRef.get() === webSocket
+                if (matches) {
+                    socketRef.set(null)
+                }
+                matches
+            }
             handshake.complete(HandshakeOutcome.FailedOrClosed)
-            if (!isClosed.get()) {
+            if (wasActive && !isClosed.get()) {
                 _state.update {
                     it.copy(connectionState = BrowserStreamConnectionState.Closed(code, reason))
                 }
@@ -561,9 +611,16 @@ class BrowserStreamClient(
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-            socketRef.compareAndSet(webSocket, null)
+            val wasActive = synchronized(socketLock) {
+                val matches = connectionEpoch.get() == dialEpoch && socketRef.get() === webSocket
+                if (matches) {
+                    socketRef.set(null)
+                }
+                matches
+            }
             val statusCode = response?.code
-            if (!handshake.isCompleted &&
+            if (wasActive &&
+                !handshake.isCompleted &&
                 allowPluginFallback &&
                 !isClosed.get() &&
                 statusCode in PLUGIN_FALLBACK_STATUS_CODES
@@ -572,7 +629,7 @@ class BrowserStreamClient(
                 return
             }
             handshake.complete(HandshakeOutcome.FailedOrClosed)
-            if (!isClosed.get()) {
+            if (wasActive && !isClosed.get()) {
                 val msg = t.message ?: response?.message ?: "Browser stream disconnected"
                 _state.update {
                     it.copy(
@@ -585,6 +642,7 @@ class BrowserStreamClient(
     }
 
     companion object {
+        const val MAX_FRAME_BYTES: Int = 8 * 1024 * 1024
         private const val FRAME_TYPE_IMAGE: Byte = 0x01
         private const val NORMAL_CLOSE_CODE: Int = 1000
         private const val MAX_RECORDED_STEPS: Int = 200

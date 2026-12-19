@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -1241,6 +1242,398 @@ class GatewaySessionEngineWave2Test {
             params = CanonicalResumeParams(sessionId = "sess-canon", profile = "ops"),
         )
         assertTrue(engine.pendingServerRequests.value.isEmpty())
+
+        engine.disconnect()
+    }
+
+    @Test
+    fun canonicalClarify_multiQuestionPreservesAllAnswersInPromptOrder() = runTest {
+        val machine = seedMachine()
+        val clarifyCalls = Channel<JsonObject>(Channel.UNLIMITED)
+
+        val wsListener = object : ServerWsListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                super.onOpen(webSocket, response)
+                webSocket.send(
+                    """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"resumed_handshake":true}}}""",
+                )
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                val frame = parseJson(text)
+                val id = frame["id"]?.jsonPrimitive?.content ?: return
+                val method = frame["method"]?.jsonPrimitive?.content ?: return
+                when (method) {
+                    GatewayMethods.CLARIFY_RESPOND -> {
+                        clarifyCalls.trySend(frame)
+                        val promptId = frame["params"]?.jsonObject?.get("prompt_id")?.jsonPrimitive?.content.orEmpty()
+                        webSocket.send(
+                            """{"jsonrpc":"2.0","id":"$id","result":{"status":"resolved","prompt_id":"$promptId"}}""",
+                        )
+                    }
+                    else -> replyStandardHandshake(webSocket, frame)
+                }
+            }
+        }
+
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                "/api/auth/ws-ticket" -> MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Content-Type", "application/json")
+                    .setBody("""{"ticket":"wst_multi_cl","ttl_seconds":30}""")
+                "/api/ws" -> MockResponse()
+                    .setHeader("Sec-WebSocket-Protocol", HERMES_GATEWAY_SUBPROTOCOL)
+                    .withWebSocketUpgrade(wsListener)
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+
+        val engine = GatewaySessionEngine(
+            okHttpClient = okHttpClient,
+            restClient = restClient,
+            tokenRefreshCoordinator = refreshCoordinator,
+            endpointSecurityValidator = validator,
+            credentialVault = credentialVault,
+            machineDao = machineDao,
+            agentProfileDao = agentProfileDao,
+            scope = backgroundScope,
+            jitterFactorProvider = { 0.0 },
+        )
+
+        engine.connectionState.test {
+            assertEquals(ConnectionStatus.Disconnected, awaitItem())
+            engine.connect(machine.machineId)
+            assertTrue(awaitItem() is ConnectionStatus.Connecting)
+            assertTrue(awaitItem() is ConnectionStatus.Connected)
+            cancelAndIgnoreRemainingEvents()
+        }
+
+        val serverWs = trackedServerSockets.single()
+        serverWs.send(
+            """
+            {
+              "jsonrpc": "2.0",
+              "method": "event",
+              "params": {
+                "type": "clarify.request",
+                "session_id": "sess-multi",
+                "seq": 1,
+                "execution_generation": 3,
+                "payload": {
+                  "kind": "clarify",
+                  "prompt_id": "cl-multi-1",
+                  "execution_generation": 3,
+                  "questions": [
+                    {"qid": "q1", "question": "Environment?"},
+                    {"qid": "q2", "question": "Region?"},
+                    {"qid": "q3", "question": "Notes?"}
+                  ]
+                }
+              }
+            }
+            """.trimIndent(),
+        )
+
+        engine.pendingServerRequests.test(timeout = 3.seconds) {
+            var list = awaitItem()
+            while (list.none { it.id == "cl-multi-1" }) {
+                list = awaitItem()
+            }
+            cancelAndIgnoreRemainingEvents()
+        }
+
+        // Submit answers out-of-order with q1 blank; prompt order (q2 then q3) and labels must be preserved.
+        assertTrue(
+            engine.respondServerRequest(
+                id = "cl-multi-1",
+                result = ClarifyResult(
+                    answers = linkedMapOf(
+                        "q3" to "canary rollout",
+                        "q2" to "us-east-1",
+                        "q1" to null,
+                    ),
+                    outcome = "submitted",
+                ),
+                serializer = ClarifyResult.serializer(),
+            ),
+        )
+        val rpc = clarifyCalls.receiveRealTime()
+        val answerText = rpc["params"]?.jsonObject?.get("answer")?.jsonPrimitive?.content.orEmpty()
+        assertTrue("Expected q2 label and answer in '$answerText'", answerText.contains("[q2] Region?: us-east-1"))
+        assertTrue("Expected q3 label and answer in '$answerText'", answerText.contains("[q3] Notes?: canary rollout"))
+        assertTrue(
+            "Expected prompt order q2 before q3 in '$answerText'",
+            answerText.indexOf("[q2]") < answerText.indexOf("[q3]"),
+        )
+        assertFalse("Blank q1 must not be misattributed", answerText.contains("[q1]"))
+
+        engine.disconnect()
+    }
+
+    @Test
+    fun disconnect_failsInFlightRpcImmediately_andFencesStaleFramesAndCrossMachineRequests() = runTest {
+        val machineA = seedMachine(machineId = "machine-net03-a")
+        val machineB = seedMachine(machineId = "machine-net03-b")
+        val neverReplyRpc = Channel<String>(Channel.UNLIMITED)
+
+        val wsListener = object : ServerWsListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                super.onOpen(webSocket, response)
+                webSocket.send(
+                    """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"resumed_handshake":false}}}""",
+                )
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                val frame = parseJson(text)
+                val id = frame["id"]?.jsonPrimitive?.content ?: return
+                val method = frame["method"]?.jsonPrimitive?.content ?: return
+                if (method == GatewayMethods.SESSION_RESUME) {
+                    neverReplyRpc.trySend(id)
+                } else {
+                    replyStandardHandshake(webSocket, frame)
+                }
+            }
+
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                // Simulate a half-open/dead mobile socket that never ACKs CLOSE frames
+            }
+        }
+
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                "/api/auth/ws-ticket" -> MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Content-Type", "application/json")
+                    .setBody("""{"ticket":"wst_net03","ttl_seconds":30}""")
+                "/api/ws" -> MockResponse()
+                    .setHeader("Sec-WebSocket-Protocol", HERMES_GATEWAY_SUBPROTOCOL)
+                    .withWebSocketUpgrade(wsListener)
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+
+        // Long rpcTimeoutMs (15s) proves disconnect() fails in-flight RPC immediately via failAll, not timeout!
+        val engine = GatewaySessionEngine(
+            okHttpClient = okHttpClient,
+            restClient = restClient,
+            tokenRefreshCoordinator = refreshCoordinator,
+            endpointSecurityValidator = validator,
+            credentialVault = credentialVault,
+            machineDao = machineDao,
+            agentProfileDao = agentProfileDao,
+            scope = backgroundScope,
+            rpcTimeoutMs = 15_000L,
+            jitterFactorProvider = { 0.0 },
+        )
+
+        engine.connectionState.test {
+            assertEquals(ConnectionStatus.Disconnected, awaitItem())
+            engine.connect(machineA.machineId)
+            assertTrue(awaitItem() is ConnectionStatus.Connecting)
+            assertTrue(awaitItem() is ConnectionStatus.Connected)
+            cancelAndIgnoreRemainingEvents()
+        }
+
+        val socketA = trackedServerSockets.single()
+        val inFlightDeferred = async {
+            runCatching {
+                engine.sendRpc<CanonicalResumeParams, CanonicalSnapshot>(
+                    machineId = machineA.machineId,
+                    method = GatewayMethods.SESSION_RESUME,
+                    params = CanonicalResumeParams(sessionId = "sess-hang", profile = "default"),
+                )
+            }
+        }
+        neverReplyRpc.receiveRealTime()
+
+        val startMs = System.currentTimeMillis()
+        engine.disconnect()
+        val rpcResult = withContext(Dispatchers.Default) {
+            withTimeout(2_000L) { inFlightDeferred.await() }
+        }
+        val elapsedMs = System.currentTimeMillis() - startMs
+        assertTrue("Expected in-flight RPC to fail immediately on disconnect, got $rpcResult", rpcResult.isFailure)
+        assertTrue("Expected < 2000ms fail-fast, took ${elapsedMs}ms", elapsedMs < 2_000L)
+
+        // Ghost frames arriving on stale socketA after disconnect must be fenced
+        val ghostEvents = mutableListOf<GatewayEvent>()
+        val collectJob = backgroundScope.launch(Dispatchers.Default) {
+            engine.events.collect { ghostEvents.add(it.event) }
+        }
+        socketA.send(
+            """{"jsonrpc":"2.0","id":"srq-ghost","method":"sudo","params":{"session_id":"sess-ghost","command":"id"}}""",
+        )
+        socketA.send(
+            """{"jsonrpc":"2.0","method":"event","params":{"type":"notice","session_id":"sess-ghost","seq":1,"payload":{"message":"ghost"}}}""",
+        )
+        withContext(Dispatchers.Default) { kotlinx.coroutines.delay(100L) }
+        assertTrue("Stale socket server request must be fenced", engine.pendingServerRequests.value.isEmpty())
+        assertTrue("Stale socket event must be fenced", ghostEvents.isEmpty())
+        collectJob.cancel()
+
+        // Cross-machine srq ID isolation: request on machineA must not be answered over machineB
+        engine.connect(machineA.machineId)
+        withContext(Dispatchers.Default) {
+            withTimeout(3_000L) { while (engine.connectionState.value !is ConnectionStatus.Connected) kotlinx.coroutines.delay(10L) }
+        }
+        trackedServerSockets.last().send(
+            """{"jsonrpc":"2.0","id":"srq-shared","method":"sudo","params":{"session_id":"sess-a","command":"whoami"}}""",
+        )
+        engine.pendingServerRequests.test(timeout = 3.seconds) {
+            var list = awaitItem()
+            while (list.none { it.id == "srq-shared" }) {
+                list = awaitItem()
+            }
+            cancelAndIgnoreRemainingEvents()
+        }
+        engine.connect(machineB.machineId)
+        withContext(Dispatchers.Default) {
+            withTimeout(3_000L) {
+                while ((engine.connectionState.value as? ConnectionStatus.Connected)?.machineId != machineB.machineId) {
+                    kotlinx.coroutines.delay(10L)
+                }
+            }
+        }
+        assertTrue(engine.pendingServerRequests.value.none { it.machineId == machineA.machineId })
+        engine.disconnect()
+    }
+
+    @Test
+    fun legacyReconnectPrunesStaleSrqCards_andClientHelloNotFoundPrunesCanonicalControlCards() = runTest {
+        val machine = seedMachine()
+        var useLegacyMode = true
+        var helloAttempt = 0
+
+        val wsListener = object : ServerWsListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                super.onOpen(webSocket, response)
+                val resumedFlag = !useLegacyMode
+                webSocket.send(
+                    """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"resumed_handshake":$resumedFlag}}}""",
+                )
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                val frame = parseJson(text)
+                val id = frame["id"]?.jsonPrimitive?.content ?: return
+                val method = frame["method"]?.jsonPrimitive?.content ?: return
+                when (method) {
+                    GatewayMethods.CLIENT_HELLO -> {
+                        helloAttempt++
+                        if (helloAttempt == 1) {
+                            webSocket.send(
+                                """{"jsonrpc":"2.0","id":"$id","result":{"capabilities_result":{"server_requests":["approval"]},"per_session_replay":[],"open_requests":[]}}""",
+                            )
+                        } else {
+                            webSocket.send(
+                                """{"jsonrpc":"2.0","id":"$id","result":{"capabilities_result":{"server_requests":["approval"]},"per_session_replay":[{"session_id":"sess-gone","error":"not_found"}],"open_requests":[]}}""",
+                            )
+                        }
+                    }
+                    else -> replyStandardHandshake(webSocket, frame)
+                }
+            }
+        }
+
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                "/api/auth/ws-ticket" -> MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Content-Type", "application/json")
+                    .setBody("""{"ticket":"wst_med05","ttl_seconds":30}""")
+                "/api/ws" -> MockResponse()
+                    .setHeader("Sec-WebSocket-Protocol", HERMES_GATEWAY_SUBPROTOCOL)
+                    .withWebSocketUpgrade(wsListener)
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+
+        val engine = GatewaySessionEngine(
+            okHttpClient = okHttpClient,
+            restClient = restClient,
+            tokenRefreshCoordinator = refreshCoordinator,
+            endpointSecurityValidator = validator,
+            credentialVault = credentialVault,
+            machineDao = machineDao,
+            agentProfileDao = agentProfileDao,
+            scope = backgroundScope,
+            initialBackoffMs = 100L,
+            jitterFactorProvider = { 0.0 },
+        )
+
+        engine.connectionState.test {
+            assertEquals(ConnectionStatus.Disconnected, awaitItem())
+            engine.connect(machine.machineId)
+            assertTrue(awaitItem() is ConnectionStatus.Connecting)
+            assertTrue(awaitItem() is ConnectionStatus.Connected)
+            cancelAndIgnoreRemainingEvents()
+        }
+
+        // 1. Legacy mode receives srq-legacy-1, drops socket, reconnects in legacy mode -> srq-legacy-1 pruned!
+        trackedServerSockets[0].send(
+            """{"jsonrpc":"2.0","id":"srq-legacy-1","method":"sudo","params":{"session_id":"sess-leg","command":"ls"}}""",
+        )
+        engine.pendingServerRequests.test(timeout = 3.seconds) {
+            var list = awaitItem()
+            while (list.none { it.id == "srq-legacy-1" }) {
+                list = awaitItem()
+            }
+            cancelAndIgnoreRemainingEvents()
+        }
+        trackedServerSockets[0].close(1012, "restart")
+        advanceTimeBy(150L)
+        runCurrent()
+        withContext(Dispatchers.Default) {
+            withTimeout(3_000L) {
+                while (trackedServerSockets.size < 2 || engine.connectionState.value !is ConnectionStatus.Connected) {
+                    kotlinx.coroutines.delay(10L)
+                }
+            }
+        }
+        assertTrue(
+            "Legacy capability fallback reconnect must prune pre-disconnect srq-* cards",
+            engine.pendingServerRequests.value.none { it.id == "srq-legacy-1" },
+        )
+
+        // 2. Switch to resumedHandshake=true, receive CanonicalControl prompt on sess-gone, drop socket -> client.hello not_found prunes it!
+        useLegacyMode = false
+        engine.connect(machine.machineId, force = true)
+        withContext(Dispatchers.Default) {
+            withTimeout(3_000L) {
+                while (trackedServerSockets.size < 3 || engine.connectionState.value !is ConnectionStatus.Connected) {
+                    kotlinx.coroutines.delay(10L)
+                }
+            }
+        }
+        trackedServerSockets[2].send(
+            """{"jsonrpc":"2.0","method":"event","params":{"type":"approval.request","session_id":"sess-gone","seq":4,"execution_generation":2,"payload":{"kind":"approval","prompt_id":"ap-gone-1","execution_generation":2,"command":"echo hi","choices":["once","deny"]}}}""",
+        )
+        engine.pendingServerRequests.test(timeout = 3.seconds) {
+            var list = awaitItem()
+            while (list.none { it.id == "ap-gone-1" }) {
+                list = awaitItem()
+            }
+            cancelAndIgnoreRemainingEvents()
+        }
+        assertNotNull(engine.getSessionWatermark(machine.machineId, "sess-gone"))
+
+        trackedServerSockets[2].close(1012, "restart")
+        advanceTimeBy(150L)
+        runCurrent()
+        withContext(Dispatchers.Default) {
+            withTimeout(3_000L) {
+                while (trackedServerSockets.size < 4 || engine.connectionState.value !is ConnectionStatus.Connected) {
+                    kotlinx.coroutines.delay(10L)
+                }
+            }
+        }
+        assertNull(engine.getSessionWatermark(machine.machineId, "sess-gone"))
+        assertTrue(
+            "client.hello not_found must prune cached CanonicalControl cards for that session",
+            engine.pendingServerRequests.value.none { it.id == "ap-gone-1" },
+        )
 
         engine.disconnect()
     }

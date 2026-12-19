@@ -172,6 +172,14 @@ object BrowserRecordRedactor {
 
     private val SECRET_TOKEN_REGEXES = listOf(
         Regex("\\bsk-[A-Za-z0-9_-]{12,}\\b"),
+        Regex("\\bsk_live_[A-Za-z0-9_-]{12,}\\b"),
+        Regex("\\bAIza[0-9A-Za-z_-]{20,}\\b"),
+        Regex("\\bxox[baprs]-[A-Za-z0-9-]{10,}\\b"),
+        Regex("\\bglpat-[A-Za-z0-9_-]{12,}\\b"),
+        Regex("\\bhf_[A-Za-z0-9]{12,}\\b"),
+        Regex("\\bnpm_[A-Za-z0-9]{12,}\\b"),
+        Regex("-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----(?:[\\s\\S]*?-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY-----)?"),
+        Regex("\\b(?!000|666|9\\d{2})\\d{3}-(?!00)\\d{2}-(?!0000)\\d{4}\\b"),
         Regex("\\bgh[pousr]_[A-Za-z0-9_]{16,}\\b"),
         Regex("\\bgithub_pat_[A-Za-z0-9_]{16,}\\b"),
         Regex("\\b(?:AKIA|ASIA)[A-Z0-9]{16}\\b"),
@@ -179,15 +187,52 @@ object BrowserRecordRedactor {
         Regex("(?i)\\bBearer\\s+[A-Za-z0-9._\\-+/=]{16,}"),
     )
 
+    private val WHITESPACE_REGEX = Regex("\\s+")
+    private val SENSITIVE_QUERY_KEYS = setOf(
+        "token",
+        "access_token",
+        "id_token",
+        "refresh_token",
+        "auth",
+        "auth_token",
+        "code",
+        "secret",
+        "client_secret",
+        "password",
+        "passwd",
+        "pwd",
+        "passcode",
+        "pin",
+        "api_key",
+        "apikey",
+        "key",
+        "session",
+        "session_id",
+        "sid",
+        "sig",
+        "signature",
+        "credential",
+        "private_key",
+        "ssn",
+        "otp",
+        "totp",
+    )
+
     private val CARD_CANDIDATE_REGEX = Regex("(?<!\\d)(?:\\d[ -]?){13,19}(?!\\d)")
     private val PLACEHOLDER_REGEX = Regex("\\{\\{(?:vault|ask_user):[^}\\r\\n]+}}")
+    private val EXACT_PLACEHOLDER_REGEX = Regex("^\\{\\{(?:vault|ask_user):[^}\\r\\n]+}}$")
 
     fun scrubStep(
         step: BrowserRecordedStep,
         fallbackOrigin: String = "",
     ): BrowserRecordedStep {
         val inputTypeNorm = step.inputType?.trim()?.lowercase(Locale.US).orEmpty()
-        val autocompleteNorm = step.autocomplete?.trim()?.lowercase(Locale.US).orEmpty()
+        val autocompleteTokens = step.autocomplete
+            ?.trim()
+            ?.lowercase(Locale.US)
+            ?.split(WHITESPACE_REGEX)
+            ?.filter { it.isNotEmpty() }
+            .orEmpty()
         val targetCorpus = buildString {
             append(step.accessibleName).append(' ')
             append(step.visibleText).append(' ')
@@ -195,30 +240,48 @@ object BrowserRecordRedactor {
             append(step.testId)
         }.lowercase(Locale.US)
         val preview = step.valuePreview.orEmpty()
+        val vaultToken = "{{vault:${extractOriginHost(step.urlPattern, fallbackOrigin)}}}"
 
-        val isOtp = autocompleteNorm == "one-time-code" ||
+        val scrubbedAccessibleName = redactInlineSecrets(step.accessibleName, vaultToken)
+        val scrubbedVisibleText = redactInlineSecrets(step.visibleText, vaultToken)
+        val scrubbedUrlPattern = scrubUrlPattern(step.urlPattern, vaultToken)
+        val hadInlineRedaction = scrubbedAccessibleName != step.accessibleName ||
+            scrubbedVisibleText != step.visibleText ||
+            scrubbedUrlPattern != step.urlPattern
+
+        val isOtp = "one-time-code" in autocompleteTokens ||
             OTP_KEYWORDS.any { targetCorpus.contains(it) }
         val isCredentialField = inputTypeNorm == "password" ||
-            autocompleteNorm in SENSITIVE_AUTOCOMPLETE ||
+            autocompleteTokens.any { it in SENSITIVE_AUTOCOMPLETE } ||
             SECRET_KEYWORDS.any { targetCorpus.contains(it) }
         val hasHighEntropyValue = containsSecretPattern(preview)
 
-        if (!step.redacted && !isOtp && !isCredentialField && !hasHighEntropyValue) {
+        if (!step.redacted && !isOtp && !isCredentialField && !hasHighEntropyValue && !hadInlineRedaction) {
             return step
         }
 
-        val placeholder = step.redactedPlaceholder?.trim()?.takeIf { it.isNotEmpty() }
-            ?: if (isOtp) {
+        val validatedRemotePlaceholder = step.redactedPlaceholder
+            ?.trim()
+            ?.takeIf { EXACT_PLACEHOLDER_REGEX.matches(it) }
+        val needsValuePlaceholder = step.redacted || isOtp || isCredentialField || hasHighEntropyValue
+        val placeholder = validatedRemotePlaceholder ?: if (needsValuePlaceholder) {
+            if (isOtp) {
                 val fieldLabel = sanitizeFieldToken(
-                    step.accessibleName.ifBlank { step.visibleText.ifBlank { "verification_code" } },
+                    scrubbedAccessibleName.ifBlank { scrubbedVisibleText.ifBlank { "verification_code" } },
                 )
                 "{{ask_user:$fieldLabel}}"
             } else {
-                "{{vault:${extractOriginHost(step.urlPattern, fallbackOrigin)}}}"
+                vaultToken
             }
+        } else {
+            null
+        }
 
         return step.copy(
-            valuePreview = null,
+            urlPattern = scrubbedUrlPattern,
+            accessibleName = scrubbedAccessibleName,
+            visibleText = scrubbedVisibleText,
+            valuePreview = if (needsValuePlaceholder) null else step.valuePreview,
             redacted = true,
             redactedPlaceholder = placeholder,
         )
@@ -265,6 +328,7 @@ object BrowserRecordRedactor {
         goalHint: String?,
     ): BrowserRecordingSynthesizeResponse {
         val host = extractOriginHost(origin, origin)
+        val cleanOrigin = scrubUrlPattern(origin.trim(), "{{vault:$host}}")
         val cleanGoal = goalHint?.trim()?.takeIf { it.isNotEmpty() }
         val scrubbedSteps = steps.map { scrubStep(it, origin) }
         val skillSlug = buildSkillSlug(cleanGoal, host)
@@ -280,7 +344,7 @@ object BrowserRecordRedactor {
             appendLine("# $title")
             appendLine()
             appendLine("## Starting Point")
-            appendLine("- Open `${origin.trim().ifBlank { "https://$host" }}` via `browser_exec`.")
+            appendLine("- Open `${cleanOrigin.ifBlank { "https://$host" }}` via `browser_exec`.")
             appendLine()
             appendLine("## Captured Steps")
             if (scrubbedSteps.isEmpty()) {
@@ -376,6 +440,77 @@ object BrowserRecordRedactor {
             .ifBlank { "browser-routine" }
             .take(48)
     }
+
+    private fun redactInlineSecrets(text: String, replacement: String): String {
+        if (text.isBlank()) return text
+        var scrubbed = text
+        for (regex in SECRET_TOKEN_REGEXES) {
+            scrubbed = regex.replace(scrubbed) { replacement }
+        }
+        scrubbed = CARD_CANDIDATE_REGEX.replace(scrubbed) { match ->
+            val digits = match.value.filter { it.isDigit() }
+            if (digits.length in 13..19 && passesLuhnCheck(digits)) replacement else match.value
+        }
+        return scrubbed
+    }
+
+    private fun scrubUrlPattern(urlPattern: String, replacement: String): String {
+        if (urlPattern.isBlank()) return urlPattern
+        val hashIndex = urlPattern.indexOf('#')
+        val withoutFragment = if (hashIndex >= 0) urlPattern.substring(0, hashIndex) else urlPattern
+        val fragment = if (hashIndex >= 0) urlPattern.substring(hashIndex + 1) else null
+
+        val queryIndex = withoutFragment.indexOf('?')
+        val basePart = if (queryIndex >= 0) withoutFragment.substring(0, queryIndex) else withoutFragment
+        val queryPart = if (queryIndex >= 0) withoutFragment.substring(queryIndex + 1) else null
+
+        val scrubbedBase = redactInlineSecrets(basePart, "[REDACTED]")
+        val scrubbedQuery = queryPart?.let { scrubKeyValueSegment(it, replacement) }
+        val scrubbedFragment = fragment?.let { frag ->
+            if ('=' in frag) {
+                scrubKeyValueSegment(frag, replacement)
+            } else {
+                redactInlineSecrets(frag, "[REDACTED]")
+            }
+        }
+        return buildString {
+            append(scrubbedBase)
+            if (scrubbedQuery != null) {
+                append('?')
+                append(scrubbedQuery)
+            }
+            if (scrubbedFragment != null) {
+                append('#')
+                append(scrubbedFragment)
+            }
+        }
+    }
+
+    private fun scrubKeyValueSegment(segment: String, replacement: String): String =
+        segment.split('&').joinToString("&") { pair ->
+            val eqIdx = pair.indexOf('=')
+            if (eqIdx < 0) {
+                redactInlineSecrets(pair, "[REDACTED]")
+            } else {
+                val rawKey = pair.substring(0, eqIdx)
+                val rawValue = pair.substring(eqIdx + 1)
+                val decodedKey = runCatching {
+                    java.net.URLDecoder.decode(rawKey, Charsets.UTF_8.name())
+                }.getOrDefault(rawKey).trim().lowercase(Locale.US)
+                val decodedValue = runCatching {
+                    java.net.URLDecoder.decode(rawValue, Charsets.UTF_8.name())
+                }.getOrDefault(rawValue)
+                if (decodedKey in SENSITIVE_QUERY_KEYS ||
+                    containsSecretPattern(rawValue) ||
+                    containsSecretPattern(decodedValue)
+                ) {
+                    "$rawKey=[REDACTED]"
+                } else {
+                    val scrubbedVal = redactInlineSecrets(rawValue, replacement)
+                    "$rawKey=$scrubbedVal"
+                }
+            }
+        }
 
     private fun containsSecretPattern(value: String): Boolean {
         if (value.isBlank()) return false

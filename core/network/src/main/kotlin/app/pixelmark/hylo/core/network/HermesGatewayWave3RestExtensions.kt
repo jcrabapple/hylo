@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -1064,7 +1065,7 @@ suspend fun HermesGatewayRestClient.putProfilePinnedBoard(
             if (code == -32601) {
                 return Result.success(false)
             }
-            val msg = (rpcError["message"] as? JsonPrimitive)?.content ?: "Gateway RPC error"
+            val msg = (rpcError["message"] as? JsonPrimitive)?.contentOrNull ?: "Gateway RPC error"
             return Result.failure(
                 GatewayNetworkException(
                     GatewayNetworkError.HttpStatus(statusCode = 500, detail = msg),
@@ -1073,13 +1074,23 @@ suspend fun HermesGatewayRestClient.putProfilePinnedBoard(
         }
         val okFlag = (responseObj["ok"] as? JsonPrimitive)?.booleanOrNull
         if (okFlag == false) {
-            val detailText = (responseObj["detail"] as? JsonPrimitive)?.content
-                ?: (responseObj["message"] as? JsonPrimitive)?.content
+            val detailText = (responseObj["detail"] as? JsonPrimitive)?.contentOrNull
+                ?: (responseObj["message"] as? JsonPrimitive)?.contentOrNull
                 ?: ""
-            if (detailText.contains("-32601")) {
+            if (detailText.contains("-32601") ||
+                detailText.contains("unsupported", ignoreCase = true) ||
+                detailText.contains("not implemented", ignoreCase = true)
+            ) {
                 return Result.success(false)
             }
-            return Result.success(false)
+            return Result.failure(
+                GatewayNetworkException(
+                    GatewayNetworkError.HttpStatus(
+                        statusCode = 500,
+                        detail = detailText.ifBlank { "Pinned board update failed." },
+                    ),
+                ),
+            )
         }
         Result.success(true)
     } catch (cancelled: CancellationException) {

@@ -126,6 +126,23 @@ class KeystoreCredentialVault(
         }
     }
 
+    override suspend fun updateCredentials(
+        machineId: String,
+        transform: (MachineCredentials?) -> MachineCredentials?,
+    ) {
+        mutateLocked { map ->
+            val previous = map[machineId]
+            val updated = transform(previous)
+            if (updated == null) {
+                if (previous != null) {
+                    map.remove(machineId)
+                }
+            } else {
+                map[machineId] = updated
+            }
+        }
+    }
+
     override suspend fun saveNativeTokens(
         machineId: String,
         accessToken: String,
@@ -134,9 +151,8 @@ class KeystoreCredentialVault(
         provider: String?,
         userId: String?,
     ) {
-        mutateLocked { map ->
-            val existing = map[machineId]
-            map[machineId] = MachineCredentials(
+        updateCredentials(machineId) { existing ->
+            MachineCredentials(
                 accessToken = accessToken,
                 refreshToken = refreshToken,
                 sessionToken = null,

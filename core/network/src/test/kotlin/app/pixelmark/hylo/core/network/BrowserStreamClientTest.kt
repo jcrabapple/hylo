@@ -231,8 +231,101 @@ class BrowserStreamClientTest {
 
         val frameBytesRef = readyState.latestFrame!!.imageBytes
         client.close()
-        assertTrue("Frame bytes must be zeroed on close", frameBytesRef.all { it == 0.toByte() })
+        assertEquals(
+            "Published frame bytes must not be mutated in-place on close (BitmapFactory safety)",
+            fakePayload.toList(),
+            frameBytesRef.toList(),
+        )
         assertNull(client.state.value.latestFrame)
+    }
+
+    @Test
+    fun browserStreamClient_fencesStaleSocketCallbacksAcrossReconnect_andRejectsOversizedFrames() = runBlocking {
+        val sockets = CopyOnWriteArrayList<WebSocket>()
+        val receivedAcks = Channel<String>(Channel.UNLIMITED)
+
+        val listener = object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                sockets.add(webSocket)
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                receivedAcks.trySend(text)
+            }
+
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                webSocket.close(code, reason)
+            }
+        }
+
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when {
+                request.path == "/api/auth/ws-ticket" -> MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Content-Type", "application/json")
+                    .setBody("""{"ticket":"wst_epoch","ttl_seconds":30}""")
+                request.path?.startsWith("/api/browser/stream/") == true -> MockResponse()
+                    .setHeader("Sec-WebSocket-Protocol", HERMES_GATEWAY_SUBPROTOCOL)
+                    .withWebSocketUpgrade(listener)
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+
+        val machine = MachineEntity(
+            machineId = "machine-epoch-fence",
+            displayName = "Browser Host",
+            baseUrl = "http://127.0.0.1:${server.port}",
+            authKind = AuthKind.SESSION_TOKEN,
+            authProviderName = "token",
+            allowPrivateCleartext = true,
+            activeProfileName = "default",
+            isPrimary = true,
+            createdAtEpochMs = 1_000L,
+        )
+        vault.saveSessionToken(machine.machineId, "tok-epoch")
+
+        val client = BrowserStreamClient(
+            okHttpClient = okHttpClient,
+            restClient = restClient,
+            endpointSecurityValidator = validator,
+            credentialVault = vault,
+        )
+
+        client.connect(machine = machine, browserSessionId = "s-epoch", interactive = false)
+        withTimeout(5_000L) {
+            client.state.first { it.connectionState == BrowserStreamConnectionState.Connected }
+        }
+        val socketA = sockets[0]
+
+        // Reconnect before socketA closes on server side
+        client.connect(machine = machine, browserSessionId = "s-epoch", interactive = false)
+        withTimeout(5_000L) {
+            while (sockets.size < 2) kotlinx.coroutines.delay(10L)
+            client.state.first { it.connectionState == BrowserStreamConnectionState.Connected }
+        }
+        val socketB = sockets[1]
+
+        // Closing stale socketA must NOT clobber socketB's Connected state
+        socketA.close(1000, "stale A closed")
+        kotlinx.coroutines.delay(100L)
+        assertEquals(BrowserStreamConnectionState.Connected, client.state.value.connectionState)
+
+        // Oversized binary frame (> 8 MiB) on socketB must be rejected before allocation/ack
+        val oversized = ByteArray(BrowserStreamClient.MAX_FRAME_BYTES + 1)
+        oversized[0] = 0x01
+        oversized[4] = 99
+        socketB.send(oversized.toByteString())
+        kotlinx.coroutines.delay(100L)
+        assertNull(client.state.value.latestFrame)
+
+        // Normal-sized frame on socketB still succeeds right after
+        val normalFrame = byteArrayOf(0x01, 0x00, 0x00, 0x00, 0x07, 1, 2, 3)
+        socketB.send(normalFrame.toByteString())
+        val updated = withTimeout(5_000L) {
+            client.state.first { it.latestFrame?.frameId == 7 }
+        }
+        assertEquals(7, updated.latestFrame?.frameId)
+        client.close()
     }
 
     @Test

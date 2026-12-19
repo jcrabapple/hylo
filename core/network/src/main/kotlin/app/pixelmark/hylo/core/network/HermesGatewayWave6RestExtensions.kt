@@ -158,6 +158,7 @@ suspend fun HermesGatewayRestClient.getGatewayMediaDataUrl(
     method = "GET",
     bodyFactory = { null },
     serializer = GatewayMediaDataUrlResponse.serializer(),
+    maxResponseBytes = HermesGatewayRestClient.MAX_MEDIA_JSON_RESPONSE_BYTES,
 )
 
 suspend fun HermesGatewayRestClient.getGatewayMediaProxyDataUrl(
@@ -174,4 +175,5 @@ suspend fun HermesGatewayRestClient.getGatewayMediaProxyDataUrl(
     method = "GET",
     bodyFactory = { null },
     serializer = GatewayMediaDataUrlResponse.serializer(),
+    maxResponseBytes = HermesGatewayRestClient.MAX_MEDIA_JSON_RESPONSE_BYTES,
 )

@@ -10,6 +10,7 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
@@ -18,6 +19,7 @@ import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.ResponseBody
+import okio.BufferedSink
 import app.pixelmark.hylo.core.database.entity.MachineEntity
 import app.pixelmark.hylo.core.protocol.AuthMeResponse
 import app.pixelmark.hylo.core.protocol.AuthProviderDescriptor
@@ -40,6 +42,7 @@ import app.pixelmark.hylo.core.security.EndpointSecurityValidator
 import app.pixelmark.hylo.core.security.EndpointValidationResult
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.util.concurrent.TimeUnit
 
 sealed interface GatewayNetworkError {
@@ -312,6 +315,7 @@ class HermesGatewayRestClient(
         blockId: String,
         version: Int? = null,
         profile: String? = machine.activeProfileName.takeIf { it.isNotBlank() },
+        maxResponseBytes: Long = MAX_GENUI_JSON_RESPONSE_BYTES,
     ): GenUiBoardResponse = getGenUiBoard(
         machineId = machine.machineId,
         baseUrl = machine.baseUrl,
@@ -319,6 +323,7 @@ class HermesGatewayRestClient(
         blockId = blockId,
         version = version,
         profile = profile,
+        maxResponseBytes = maxResponseBytes,
     )
 
     suspend fun getGenUiBoard(
@@ -328,6 +333,7 @@ class HermesGatewayRestClient(
         blockId: String,
         version: Int? = null,
         profile: String? = null,
+        maxResponseBytes: Long = MAX_GENUI_JSON_RESPONSE_BYTES,
     ): GenUiBoardResponse = executeAuthenticatedJson(
         machineId = machineId,
         baseUrl = baseUrl,
@@ -340,18 +346,21 @@ class HermesGatewayRestClient(
         method = "GET",
         bodyFactory = { null },
         serializer = GenUiBoardResponse.serializer(),
+        maxResponseBytes = maxResponseBytes,
     )
 
     suspend fun getGenUiBoardState(
         machine: MachineEntity,
         blockId: String,
         profile: String? = machine.activeProfileName.takeIf { it.isNotBlank() },
+        maxResponseBytes: Long = MAX_GENUI_JSON_RESPONSE_BYTES,
     ): GenUiBoardStatePayload = getGenUiBoardState(
         machineId = machine.machineId,
         baseUrl = machine.baseUrl,
         allowPrivateCleartext = machine.allowPrivateCleartext,
         blockId = blockId,
         profile = profile,
+        maxResponseBytes = maxResponseBytes,
     )
 
     suspend fun getGenUiBoardState(
@@ -360,6 +369,7 @@ class HermesGatewayRestClient(
         allowPrivateCleartext: Boolean,
         blockId: String,
         profile: String? = null,
+        maxResponseBytes: Long = MAX_GENUI_JSON_RESPONSE_BYTES,
     ): GenUiBoardStatePayload = executeAuthenticatedJson(
         machineId = machineId,
         baseUrl = baseUrl,
@@ -372,6 +382,7 @@ class HermesGatewayRestClient(
         method = "GET",
         bodyFactory = { null },
         serializer = GenUiBoardStatePayload.serializer(),
+        maxResponseBytes = maxResponseBytes,
     )
 
     suspend fun putGenUiBoardState(
@@ -442,12 +453,14 @@ class HermesGatewayRestClient(
         machine: MachineEntity,
         blockId: String,
         profile: String? = machine.activeProfileName.takeIf { it.isNotBlank() },
+        maxResponseBytes: Long = MAX_GENUI_JSON_RESPONSE_BYTES,
     ): GenUiVersionsResponse = getGenUiBoardVersions(
         machineId = machine.machineId,
         baseUrl = machine.baseUrl,
         allowPrivateCleartext = machine.allowPrivateCleartext,
         blockId = blockId,
         profile = profile,
+        maxResponseBytes = maxResponseBytes,
     )
 
     suspend fun getGenUiBoardVersions(
@@ -456,6 +469,7 @@ class HermesGatewayRestClient(
         allowPrivateCleartext: Boolean,
         blockId: String,
         profile: String? = null,
+        maxResponseBytes: Long = MAX_GENUI_JSON_RESPONSE_BYTES,
     ): GenUiVersionsResponse = executeAuthenticatedJson(
         machineId = machineId,
         baseUrl = baseUrl,
@@ -468,6 +482,7 @@ class HermesGatewayRestClient(
         method = "GET",
         bodyFactory = { null },
         serializer = GenUiVersionsResponse.serializer(),
+        maxResponseBytes = maxResponseBytes,
     )
 
     suspend fun getGenUiBoardMarkdown(
@@ -475,6 +490,7 @@ class HermesGatewayRestClient(
         blockId: String,
         version: Int? = null,
         profile: String? = machine.activeProfileName.takeIf { it.isNotBlank() },
+        maxResponseBytes: Long = MAX_GENUI_JSON_RESPONSE_BYTES,
     ): GenUiMarkdownResponse = getGenUiBoardMarkdown(
         machineId = machine.machineId,
         baseUrl = machine.baseUrl,
@@ -482,6 +498,7 @@ class HermesGatewayRestClient(
         blockId = blockId,
         version = version,
         profile = profile,
+        maxResponseBytes = maxResponseBytes,
     )
 
     suspend fun getGenUiBoardMarkdown(
@@ -491,6 +508,7 @@ class HermesGatewayRestClient(
         blockId: String,
         version: Int? = null,
         profile: String? = null,
+        maxResponseBytes: Long = MAX_GENUI_JSON_RESPONSE_BYTES,
     ): GenUiMarkdownResponse = executeAuthenticatedJson(
         machineId = machineId,
         baseUrl = baseUrl,
@@ -504,6 +522,7 @@ class HermesGatewayRestClient(
         method = "GET",
         bodyFactory = { null },
         serializer = GenUiMarkdownResponse.serializer(),
+        maxResponseBytes = maxResponseBytes,
     )
 
     private fun buildGenUiBlockPath(
@@ -574,6 +593,7 @@ class HermesGatewayRestClient(
         body: RequestBody?,
         customHeaders: Map<String, String>,
         serializer: KSerializer<T>,
+        maxResponseBytes: Long = DEFAULT_JSON_RESPONSE_BYTES,
     ): T = withContext(ioDispatcher) {
         val valid = validatePreFlight(baseUrl, allowPrivateCleartext)
         executeRawJsonCall(
@@ -585,6 +605,7 @@ class HermesGatewayRestClient(
             bearerToken = null,
             customHeaders = customHeaders,
             serializer = serializer,
+            maxResponseBytes = maxResponseBytes,
         )
     }
 
@@ -594,6 +615,76 @@ class HermesGatewayRestClient(
     ): RequestBody = json.encodeToString(serializer, value).toRequestBody(JSON_MEDIA_TYPE)
 
     internal fun emptyRequestBody(): RequestBody = EMPTY_REQUEST_BODY
+
+    internal fun buildStreamingRequestBody(
+        contentType: MediaType?,
+        contentLengthBytes: Long = -1L,
+        maxBytes: Long = MAX_MANAGED_FILE_UPLOAD_BYTES,
+        streamProvider: () -> InputStream,
+    ): RequestBody {
+        if (contentLengthBytes > maxBytes) {
+            val capMib = maxBytes / (1024L * 1024L)
+            throw GatewayNetworkException(
+                GatewayNetworkError.HttpStatus(
+                    statusCode = 413,
+                    detail = "File is too large; cap is $capMib MiB",
+                ),
+            )
+        }
+        return object : RequestBody() {
+            override fun contentType(): MediaType? = contentType
+
+            override fun contentLength(): Long =
+                if (contentLengthBytes >= 0L) contentLengthBytes else -1L
+
+            override fun writeTo(sink: BufferedSink) {
+                val buffer = ByteArray(STREAM_UPLOAD_CHUNK_BYTES)
+                var totalWritten = 0L
+                streamProvider().use { input ->
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        if (read == 0) continue
+                        totalWritten += read
+                        if (totalWritten > maxBytes) {
+                            val capMib = maxBytes / (1024L * 1024L)
+                            throw GatewayNetworkException(
+                                GatewayNetworkError.HttpStatus(
+                                    statusCode = 413,
+                                    detail = "File is too large; cap is $capMib MiB",
+                                ),
+                            )
+                        }
+                        sink.write(buffer, 0, read)
+                    }
+                }
+            }
+        }
+    }
+
+    internal fun buildStreamingMultipartFileUploadBody(
+        remotePath: String,
+        fileName: String,
+        mimeType: String = "application/octet-stream",
+        overwrite: Boolean = true,
+        contentLengthBytes: Long = -1L,
+        maxBytes: Long = MAX_MANAGED_FILE_UPLOAD_BYTES,
+        streamProvider: () -> InputStream,
+    ): RequestBody = MultipartBody.Builder()
+        .setType(MultipartBody.FORM)
+        .addFormDataPart("path", remotePath)
+        .addFormDataPart("overwrite", if (overwrite) "true" else "false")
+        .addFormDataPart(
+            name = "file",
+            filename = fileName.ifBlank { "upload.bin" },
+            body = buildStreamingRequestBody(
+                contentType = mimeType.toMediaTypeOrNull(),
+                contentLengthBytes = contentLengthBytes,
+                maxBytes = maxBytes,
+                streamProvider = streamProvider,
+            ),
+        )
+        .build()
 
     internal fun buildMultipartFileUploadBody(
         remotePath: String,
@@ -632,16 +723,24 @@ class HermesGatewayRestClient(
     ): String {
         val builder = "https://placeholder.invalid".toHttpUrl().newBuilder()
         for (segment in pathSegments) {
-            require(isValidPathSegment(segment)) {
-                "Invalid API path segment: '$segment'"
+            if (!isValidPathSegment(segment)) {
+                throw GatewayNetworkException(
+                    GatewayNetworkError.HttpStatus(
+                        statusCode = 400,
+                        detail = "Invalid API path segment: '$segment'",
+                    ),
+                )
             }
             builder.addPathSegment(segment)
         }
         for ((key, value) in queryParams) {
-            if (key in requiredQueryKeys) {
-                require(!value.isNullOrBlank()) {
-                    "Required query parameter '$key' must not be blank."
-                }
+            if (key in requiredQueryKeys && value.isNullOrBlank()) {
+                throw GatewayNetworkException(
+                    GatewayNetworkError.HttpStatus(
+                        statusCode = 400,
+                        detail = "Required query parameter '$key' must not be blank.",
+                    ),
+                )
             }
             if (!value.isNullOrBlank()) {
                 builder.addQueryParameter(key, value)
@@ -665,6 +764,7 @@ class HermesGatewayRestClient(
         bodyFactory: () -> RequestBody?,
         serializer: KSerializer<T>,
         writeTimeoutSeconds: Long? = null,
+        maxResponseBytes: Long = DEFAULT_JSON_RESPONSE_BYTES,
     ): T = withContext(ioDispatcher) {
         val valid = validatePreFlight(baseUrl, allowPrivateCleartext)
         val initialCredentials = credentialVault.getCredentials(machineId)
@@ -683,6 +783,7 @@ class HermesGatewayRestClient(
                 customHeaders = initialHeaders,
                 serializer = serializer,
                 writeTimeoutSeconds = writeTimeoutSeconds,
+                maxResponseBytes = maxResponseBytes,
             )
         } catch (firstError: GatewayNetworkException) {
             val httpErr = firstError.error as? GatewayNetworkError.HttpStatus
@@ -711,6 +812,7 @@ class HermesGatewayRestClient(
                             customHeaders = refreshedHeaders,
                             serializer = serializer,
                             writeTimeoutSeconds = writeTimeoutSeconds,
+                            maxResponseBytes = maxResponseBytes,
                         )
                     } catch (replayError: GatewayNetworkException) {
                         val replayHttp = replayError.error as? GatewayNetworkError.HttpStatus
@@ -752,6 +854,7 @@ class HermesGatewayRestClient(
         customHeaders: Map<String, String>,
         serializer: KSerializer<T>,
         writeTimeoutSeconds: Long? = null,
+        maxResponseBytes: Long = DEFAULT_JSON_RESPONSE_BYTES,
     ): T {
         val requestBuilder = Request.Builder()
             .url("${endpoint.normalizedBaseUrl}$path")
@@ -775,6 +878,8 @@ class HermesGatewayRestClient(
             effectiveClient.newCall(requestBuilder.build()).awaitResponse()
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (netEx: GatewayNetworkException) {
+            throw netEx
         } catch (throwable: Throwable) {
             throw GatewayNetworkException(mapThrowableToNetworkError(throwable, endpoint.host), throwable)
         }
@@ -785,6 +890,7 @@ class HermesGatewayRestClient(
                     body = resp.body,
                     host = endpoint.host,
                     path = path,
+                    maxBytes = maxResponseBytes,
                 )
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -832,7 +938,11 @@ class HermesGatewayRestClient(
         const val MAX_GENUI_STATE_BYTES: Int = 20 * 1024
         const val MAX_CHAT_FILE_UPLOAD_BYTES: Long = 16L * 1024L * 1024L
         const val MAX_MANAGED_FILE_UPLOAD_BYTES: Long = 50L * 1024L * 1024L
-        const val MAX_JSON_RESPONSE_BYTES: Long = 40L * 1024L * 1024L
+        const val DEFAULT_JSON_RESPONSE_BYTES: Long = 4L * 1024L * 1024L
+        const val MAX_GENUI_JSON_RESPONSE_BYTES: Long = 1L * 1024L * 1024L
+        const val MAX_MEDIA_JSON_RESPONSE_BYTES: Long = 40L * 1024L * 1024L
+        const val MAX_JSON_RESPONSE_BYTES: Long = MAX_MEDIA_JSON_RESPONSE_BYTES
+        internal const val STREAM_UPLOAD_CHUNK_BYTES: Int = 64 * 1024
 
         internal fun isValidPathSegment(segment: String): Boolean {
             if (segment.isBlank() || segment == "." || segment == "..") return false
@@ -845,14 +955,15 @@ class HermesGatewayRestClient(
             body: ResponseBody?,
             host: String,
             path: String,
-            maxBytes: Long = MAX_JSON_RESPONSE_BYTES,
+            maxBytes: Long = DEFAULT_JSON_RESPONSE_BYTES,
         ): String {
             if (body == null) return ""
+            val capLabel = if (maxBytes >= 1024L * 1024L) "${maxBytes / (1024L * 1024L)} MiB" else "$maxBytes bytes"
             val declaredLength = body.contentLength()
             if (declaredLength > maxBytes) {
                 throw GatewayNetworkException(
                     GatewayNetworkError.MalformedResponse(
-                        message = "JSON response from '$host$path' exceeded ${maxBytes / (1024 * 1024)} MiB cap.",
+                        message = "JSON response from '$host$path' exceeded $capLabel cap.",
                     ),
                 )
             }
@@ -868,7 +979,7 @@ class HermesGatewayRestClient(
                     if (total > maxBytes) {
                         throw GatewayNetworkException(
                             GatewayNetworkError.MalformedResponse(
-                                message = "JSON response from '$host$path' exceeded ${maxBytes / (1024 * 1024)} MiB cap.",
+                                message = "JSON response from '$host$path' exceeded $capLabel cap.",
                             ),
                         )
                     }

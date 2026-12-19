@@ -183,4 +183,32 @@ class Phase5PinnedBoardRestTest {
         )
         assertEquals(countBefore, server.requestCount)
     }
+
+    @Test
+    fun `putProfilePinnedBoard fails on HTTP 200 ok false without -32601 and uses contentOrNull`() = runTest {
+        val responses = ArrayDeque(
+            listOf(
+                MockResponse().setResponseCode(200).setBody("""{"ok":false,"detail":null}"""),
+                MockResponse().setResponseCode(200).setBody("""{"ok":false,"detail":"invalid board id"}"""),
+                MockResponse().setResponseCode(200).setBody("""{"ok":false,"detail":"unsupported"}"""),
+            ),
+        )
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = responses.removeFirst()
+        }
+
+        val nullDetailResult = restClient.putProfilePinnedBoard(machine, "coder", "7f3a09bc")
+        assertTrue("Expected Result.failure on HTTP 200 ok=false with null detail", nullDetailResult.isFailure)
+        val nullDetailErr = (nullDetailResult.exceptionOrNull() as? GatewayNetworkException)?.error as? GatewayNetworkError.HttpStatus
+        assertTrue(nullDetailErr != null && !nullDetailErr.detail.equals("null", ignoreCase = true))
+
+        val errorDetailResult = restClient.putProfilePinnedBoard(machine, "coder", "7f3a09bc")
+        assertTrue("Expected Result.failure on HTTP 200 ok=false with error detail", errorDetailResult.isFailure)
+        val errorDetailErr = (errorDetailResult.exceptionOrNull() as? GatewayNetworkException)?.error as? GatewayNetworkError.HttpStatus
+        assertTrue(errorDetailErr?.detail?.contains("invalid board id") == true)
+
+        val unsupportedResult = restClient.putProfilePinnedBoard(machine, "coder", "7f3a09bc")
+        assertTrue(unsupportedResult.isSuccess)
+        assertEquals(false, unsupportedResult.getOrNull())
+    }
 }

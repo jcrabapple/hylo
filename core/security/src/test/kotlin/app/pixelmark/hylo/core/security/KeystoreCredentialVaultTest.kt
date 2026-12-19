@@ -1,5 +1,9 @@
 package app.pixelmark.hylo.core.security
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -143,5 +147,59 @@ class KeystoreCredentialVaultTest {
             assertEquals("at_rotated", cachedVault.getCredentials("machine-cache")?.accessToken)
         }
         assertEquals(2, keyLookups.get())
+    }
+
+    @Test
+    fun updateCredentials_isAtomicUnderConcurrentReadModifyWrite() = runBlocking {
+        val vaultFile = File(tempFolder.newFolder("vault_atomic"), "hylo_credentials_v1.enc")
+        val key = generateAesKey()
+        val vault = KeystoreCredentialVault(
+            storageFile = vaultFile,
+            secretKeyProvider = { key },
+        )
+
+        vault.saveNousPortalCredentials(
+            accessToken = "at_init",
+            refreshToken = "rt_init",
+            expiresAtEpochSeconds = 1_700_000_000L,
+            portalBaseUrl = "https://portal.example.com",
+            userId = "user-1",
+            accountLabel = "Jason",
+            orgId = "org-0",
+            orgName = "Org 0",
+            scope = "openid",
+        )
+
+        coroutineScope {
+            launch(Dispatchers.Default) {
+                repeat(15) { i ->
+                    vault.updateCredentials(CredentialVault.NOUS_PORTAL_ACCOUNT_KEY) { existing ->
+                        Thread.sleep(3)
+                        existing?.copy(
+                            accessToken = "at_$i",
+                            refreshToken = "rt_$i",
+                        )
+                    }
+                }
+            }
+            launch(Dispatchers.Default) {
+                repeat(15) { i ->
+                    Thread.sleep(2)
+                    vault.updateNousPortalOrg(
+                        orgId = "org-$i",
+                        orgName = "Org $i",
+                    )
+                }
+            }
+        }
+
+        val finalCreds = vault.getNousPortalCredentials()
+        assertEquals("at_14", finalCreds?.accessToken)
+        assertEquals("rt_14", finalCreds?.refreshToken)
+        assertEquals("org-14", finalCreds?.orgId)
+        assertEquals("Org 14", finalCreds?.orgName)
+
+        vault.updateCredentials(CredentialVault.NOUS_PORTAL_ACCOUNT_KEY) { null }
+        assertNull(vault.getNousPortalCredentials())
     }
 }

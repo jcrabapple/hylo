@@ -36,6 +36,7 @@ import app.pixelmark.hylo.core.security.EndpointRejectionReason
 import app.pixelmark.hylo.core.security.EndpointSecurityException
 import app.pixelmark.hylo.core.security.EndpointSecurityValidator
 import app.pixelmark.hylo.core.security.InMemoryCredentialVault
+import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.net.InetAddress
 import java.net.UnknownHostException
@@ -1007,13 +1008,15 @@ class HermesGatewayRestClientTest {
     }
 
     @Test
-    fun buildApiPath_rejectsTraversalSegmentsAndBlankRequiredParams_andBoundedBodyCapsSize() {
+    fun buildApiPath_rejectsTraversalSegmentsAndBlankRequiredParams_withHttp400_andBoundedBodyCapsSize() = runTest {
         for (bad in listOf("", " ", ".", "..", "a/b", "a\\b", "a\nb", "a\u0000b")) {
             try {
                 restClient.buildApiPath(listOf("api", bad))
-                fail("Expected IllegalArgumentException for segment '$bad'")
-            } catch (_: IllegalArgumentException) {
-                // Expected
+                fail("Expected GatewayNetworkException(400) for segment '$bad'")
+            } catch (expected: GatewayNetworkException) {
+                val httpErr = expected.error as? GatewayNetworkError.HttpStatus
+                assertNotNull("Expected HttpStatus error, got ${expected.error}", httpErr)
+                assertEquals(400, httpErr!!.statusCode)
             }
         }
         try {
@@ -1022,10 +1025,34 @@ class HermesGatewayRestClientTest {
                 queryParams = listOf("q" to "   "),
                 requiredQueryKeys = setOf("q"),
             )
-            fail("Expected IllegalArgumentException for blank required param 'q'")
-        } catch (_: IllegalArgumentException) {
-            // Expected
+            fail("Expected GatewayNetworkException(400) for blank required param 'q'")
+        } catch (expected: GatewayNetworkException) {
+            val httpErr = expected.error as? GatewayNetworkError.HttpStatus
+            assertNotNull("Expected HttpStatus error, got ${expected.error}", httpErr)
+            assertEquals(400, httpErr!!.statusCode)
         }
+
+        val machine = MachineEntity(
+            machineId = "machine-bad-seg",
+            displayName = "Host",
+            baseUrl = baseUrl(),
+            authKind = AuthKind.SESSION_TOKEN,
+            authProviderName = "token",
+            allowPrivateCleartext = true,
+            activeProfileName = "default",
+            isPrimary = true,
+            createdAtEpochMs = 1_000L,
+        )
+        credentialVault.saveSessionToken(machine.machineId, "tok-bad-seg")
+        try {
+            restClient.cancelGatewayOAuthSession(machine, "../etc")
+            fail("Expected GatewayNetworkException(400) from extension method with bad path segment")
+        } catch (expected: GatewayNetworkException) {
+            val httpErr = expected.error as? GatewayNetworkError.HttpStatus
+            assertNotNull(httpErr)
+            assertEquals(400, httpErr!!.statusCode)
+        }
+        assertEquals(0, server.requestCount)
 
         val smallOk = "{}".toResponseBody("application/json".toMediaType())
         assertEquals("{}", HermesGatewayRestClient.readBoundedBodyString(smallOk, "127.0.0.1", "/ok", maxBytes = 64L))
@@ -1036,6 +1063,113 @@ class HermesGatewayRestClientTest {
             fail("Expected GatewayNetworkException when response exceeds maxBytes")
         } catch (expected: GatewayNetworkException) {
             assertTrue(expected.error is GatewayNetworkError.MalformedResponse)
+        }
+    }
+
+    @Test
+    fun genUiMaxResponseBytesAndStreamingUpload_enforceCapsAndReplayOn401() = runTest {
+        val machine = MachineEntity(
+            machineId = "machine-plumbing",
+            displayName = "Plumbing Host",
+            baseUrl = baseUrl(),
+            authKind = AuthKind.NATIVE_PKCE,
+            authProviderName = "nous",
+            allowPrivateCleartext = true,
+            activeProfileName = "default",
+            isPrimary = true,
+            createdAtEpochMs = 1_000L,
+        )
+        credentialVault.saveNativeTokens(
+            machineId = machine.machineId,
+            accessToken = "at_expired_stream",
+            refreshToken = "rt_stream",
+            provider = "nous",
+        )
+
+        val oversizedPayload = """{"blocks":[{"type":"markdown","content":"${"a".repeat(1_100_000)}"}]}"""
+        val mediaPayload = """{"data_url":"data:image/png;base64,${"A".repeat(4_500_000)}","mime_type":"image/png"}"""
+        val uploadAttempts = AtomicInteger(0)
+        val observedUploadBody = CopyOnWriteArrayList<String>()
+
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val pathOnly = request.path?.substringBefore('?')
+                return when (pathOnly) {
+                    "/api/plugins/hermes-genui/blocks/deadbeef" -> MockResponse()
+                        .setResponseCode(200)
+                        .setHeader("Content-Type", "application/json")
+                        .setBody(oversizedPayload)
+                    "/api/media" -> MockResponse()
+                        .setResponseCode(200)
+                        .setHeader("Content-Type", "application/json")
+                        .setBody(mediaPayload)
+                    "/api/files/upload-stream" -> {
+                        val attempt = uploadAttempts.incrementAndGet()
+                        val body = request.body.readUtf8()
+                        observedUploadBody.add(body)
+                        if (attempt == 1) {
+                            MockResponse().setResponseCode(401).setBody("""{"detail":"expired"}""")
+                        } else {
+                            MockResponse()
+                                .setResponseCode(200)
+                                .setHeader("Content-Type", "application/json")
+                                .setBody("""{"ok":true,"path":"/tmp/big.bin","size":200000}""")
+                        }
+                    }
+                    "/auth/native/refresh" -> MockResponse()
+                        .setResponseCode(200)
+                        .setHeader("Content-Type", "application/json")
+                        .setBody("""{"access_token":"at_fresh_stream","refresh_token":"rt_fresh_stream","token_type":"Bearer","expires_at":1797500000.0}""")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        // GenUI enforces 1 MiB response cap
+        try {
+            restClient.getGenUiBoard(machine = machine, blockId = "deadbeef")
+            fail("Expected GenUI > 1 MiB response to be rejected")
+        } catch (expected: GatewayNetworkException) {
+            assertTrue(expected.error is GatewayNetworkError.MalformedResponse)
+        }
+
+        // Media data URL endpoint retains 40 MiB cap (> 4 MiB works)
+        val mediaResp = restClient.getGatewayMediaDataUrl(machine = machine, remotePath = "/tmp/img.png")
+        assertTrue(mediaResp.dataUrl.length > 4_500_000)
+
+        // Streaming upload (200 KB across multiple 64 KB chunks) replays on 401
+        val streamBytes = ByteArray(200_000) { ('A'.code + (it % 26)).toByte() }
+        val streamOpenCount = AtomicInteger(0)
+        val uploadResult = restClient.uploadManagedFileStream(
+            machine = machine,
+            remotePath = "/tmp/big.bin",
+            fileName = "big.bin",
+            contentLengthBytes = streamBytes.size.toLong(),
+            mimeType = "application/octet-stream",
+        ) {
+            streamOpenCount.incrementAndGet()
+            ByteArrayInputStream(streamBytes)
+        }
+        assertTrue(uploadResult.ok)
+        assertEquals(2, streamOpenCount.get())
+        assertEquals(2, uploadAttempts.get())
+        assertTrue(observedUploadBody.last().contains("big.bin"))
+
+        // Streaming upload fails fast with 413 when contentLengthBytes exceeds maxBytes
+        try {
+            restClient.uploadManagedFileStream(
+                machine = machine,
+                remotePath = "/tmp/too-big.bin",
+                fileName = "too-big.bin",
+                contentLengthBytes = 1024L,
+                maxBytes = 512L,
+            ) {
+                ByteArrayInputStream(ByteArray(1024))
+            }
+            fail("Expected 413 for oversized contentLengthBytes")
+        } catch (expected: GatewayNetworkException) {
+            val err = expected.error as? GatewayNetworkError.HttpStatus
+            assertEquals(413, err?.statusCode)
         }
     }
 }
