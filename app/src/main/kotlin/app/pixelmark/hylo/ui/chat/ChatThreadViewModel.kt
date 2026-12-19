@@ -2278,7 +2278,7 @@ class ChatThreadViewModel internal constructor(
                     insertOrMergeAdmittedUserMessage(
                         timeline = state.timeline,
                         candidate = TimelineItem.UserMessage(
-                            itemKey = "user_${entity.submissionId}",
+                            itemKey = state.timeline.uniqueItemKey("user_${entity.submissionId}"),
                             text = entity.text,
                             attachments = decodedAttachments,
                             rowId = result.userRowId,
@@ -2788,9 +2788,9 @@ class ChatThreadViewModel internal constructor(
                 ) {
                     val userCandidate = TimelineItem.UserMessage(
                         itemKey = if (matchingInFlight != null) {
-                            "user_${matchingInFlight.submissionId}"
+                            state.timeline.uniqueItemKey("user_${matchingInFlight.submissionId}")
                         } else {
-                            "user_start_${envelope.seq ?: syntheticIdCounter.incrementAndGet()}"
+                            state.timeline.uniqueItemKey("user_start_${envelope.seq ?: syntheticIdCounter.incrementAndGet()}")
                         },
                         text = startPromptText.orEmpty(),
                         attachments = startAttachments,
@@ -3407,12 +3407,13 @@ class ChatThreadViewModel internal constructor(
         }
     }
 
-    private fun List<TimelineItem>.uniqueItemKey(baseKey: String): String =
-        if (none { it.itemKey == baseKey }) {
-            baseKey
-        } else {
-            "${baseKey}_${syntheticIdCounter.incrementAndGet()}"
+    private fun List<TimelineItem>.uniqueItemKey(baseKey: String): String {
+        var candidate = baseKey
+        while (any { it.itemKey == candidate }) {
+            candidate = "${baseKey}_${syntheticIdCounter.incrementAndGet()}"
         }
+        return candidate
+    }
 
     private fun ActiveThreadWorkingState.updateActiveStreamingTurn(
         preferredTurnId: String? = null,
@@ -4626,6 +4627,15 @@ internal fun mapStoredRowsToTimelineWithRanges(
     var pendingTurnFirstRowId: Long? = null
     var pendingTurnLastRowId: Long? = null
     var counter = 0
+    val seenKeys = HashSet<String>()
+
+    fun nextUniqueKey(baseKey: String): String {
+        var candidate = baseKey
+        while (!seenKeys.add(candidate)) {
+            candidate = "${baseKey}_${counter++}"
+        }
+        return candidate
+    }
 
     fun flushAssistantTurn() {
         if (pendingAssistantParts.isEmpty() && pendingReasoning.isBlank()) {
@@ -4633,7 +4643,7 @@ internal fun mapStoredRowsToTimelineWithRanges(
             pendingTurnLastRowId = null
             return
         }
-        val turnKey = pendingTurnKey.ifBlank { "${keyPrefix}_ast_${counter++}" }
+        val turnKey = nextUniqueKey(pendingTurnKey.ifBlank { "${keyPrefix}_ast_${counter++}" })
         items += TimelineItem.AssistantTurn(
             itemKey = turnKey,
             turnId = pendingTurnKey.ifBlank { "hist_${counter}" },
@@ -4666,7 +4676,7 @@ internal fun mapStoredRowsToTimelineWithRanges(
         val stableId = row.rowId?.toString() ?: "${idx}_${counter++}"
         if (row.rowKind == "compaction" || row.displayKind == "compaction") {
             flushAssistantTurn()
-            val itemKey = "${keyPrefix}_compact_$stableId"
+            val itemKey = nextUniqueKey("${keyPrefix}_compact_$stableId")
             items += TimelineItem.CompactionDivider(
                 itemKey = itemKey,
                 compactedMessages = row.compactedMessages,
@@ -4680,7 +4690,7 @@ internal fun mapStoredRowsToTimelineWithRanges(
                 flushAssistantTurn()
                 val text = extractMessageText(row.text, row.content)
                 if (text.isNotBlank()) {
-                    val itemKey = "${keyPrefix}_usr_$stableId"
+                    val itemKey = nextUniqueKey("${keyPrefix}_usr_$stableId")
                     items += TimelineItem.UserMessage(
                         itemKey = itemKey,
                         text = text,

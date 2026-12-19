@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Looper
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import app.pixelmark.hylo.core.database.HyloDatabase
 import app.pixelmark.hylo.core.database.entity.AgentProfileEntity
@@ -12,6 +13,7 @@ import app.pixelmark.hylo.core.database.prefs.AppExperienceMode
 import app.pixelmark.hylo.core.database.prefs.ChatDisplayOverrides
 import app.pixelmark.hylo.core.database.prefs.HyloPreferencesRepository
 import app.pixelmark.hylo.core.database.prefs.RoutineAlertOverride
+import app.pixelmark.hylo.core.genui.state.GenUiBoardRepository
 import app.pixelmark.hylo.core.genui.state.GenUiLivingBoardRegistry
 import app.pixelmark.hylo.core.network.ConnectionStatus
 import app.pixelmark.hylo.core.network.GatewaySessionEngine
@@ -20,12 +22,18 @@ import app.pixelmark.hylo.core.network.TokenRefreshCoordinator
 import app.pixelmark.hylo.core.network.enforceCleartextEndpointSecurity
 import app.pixelmark.hylo.core.protocol.AuthKind
 import app.pixelmark.hylo.core.protocol.AuthProviderDescriptor
+import app.pixelmark.hylo.core.protocol.CanonicalSnapshot
+import app.pixelmark.hylo.core.protocol.CanonicalSnapshotInfo
+import app.pixelmark.hylo.core.protocol.GatewayMethods
+import app.pixelmark.hylo.core.protocol.HERMES_GATEWAY_SUBPROTOCOL
+import app.pixelmark.hylo.core.protocol.HyloJson
 import app.pixelmark.hylo.core.protocol.StoredTranscriptRow
 import app.pixelmark.hylo.core.protocol.TranscriptMessage
 import app.pixelmark.hylo.core.security.EndpointSecurityValidator
 import app.pixelmark.hylo.core.security.InMemoryCredentialVault
 import app.pixelmark.hylo.core.security.LoopbackPkceServer
 import app.pixelmark.hylo.system.widget.WidgetInboxCache
+import app.pixelmark.hylo.ui.chat.AndroidPhotoAttachmentEncoder
 import app.pixelmark.hylo.ui.chat.ChatThreadViewModel
 import app.pixelmark.hylo.ui.chat.ChatsHubViewModel
 import app.pixelmark.hylo.ui.chat.TimelineItem
@@ -43,9 +51,14 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -499,6 +512,108 @@ class R5HardeningTest {
         assertEquals(30L..31L, transcriptMapped.rowIdRangesByKey[transcriptAssistant.itemKey])
         val transcriptCompaction = transcriptMapped.items.filterIsInstance<TimelineItem.CompactionDivider>().first()
         assertEquals(32L..32L, transcriptMapped.rowIdRangesByKey[transcriptCompaction.itemKey])
+    }
+
+    @Test
+    fun app04_duplicateSeqMessageStartEnvelopesYieldUniqueTimelineItemKeys() {
+        seedMachine()
+        val sockets = CopyOnWriteArrayList<WebSocket>()
+        val wsListener = object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                sockets.add(webSocket)
+                webSocket.send(
+                    """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"resumed_handshake":false}}}""",
+                )
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                val frame = HyloJson.parseToJsonElement(text).jsonObject
+                val id = frame["id"]?.jsonPrimitive?.content ?: return
+                when (frame["method"]?.jsonPrimitive?.content) {
+                    GatewayMethods.CLIENT_CAPABILITIES -> webSocket.send(
+                        """{"jsonrpc":"2.0","id":"$id","result":{"server_requests":[]}}""",
+                    )
+                    GatewayMethods.RUNTIME_DESCRIBE -> webSocket.send(
+                        """{"jsonrpc":"2.0","id":"$id","result":{"instance_id":"inst-r5","profile_id":"default","authority_epoch":1,"capabilities":[],"session_create":{"sources":[],"parameters":[]}}}""",
+                    )
+                    GatewayMethods.PROFILES_LIST -> webSocket.send(
+                        """{"jsonrpc":"2.0","id":"$id","result":{"profiles":[{"name":"default","display_name":"Hermes","is_default":true}]}}""",
+                    )
+                }
+            }
+        }
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                "/api/auth/ws-ticket" -> jsonResponse("""{"ticket":"wst_r5","ttl_seconds":30}""")
+                "/api/ws" -> MockResponse()
+                    .setHeader("Sec-WebSocket-Protocol", HERMES_GATEWAY_SUBPROTOCOL)
+                    .withWebSocketUpgrade(wsListener)
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+
+        sessionEngine.connect("m-1", force = true)
+        awaitCondition("session engine connected") {
+            sessionEngine.connectionState.value is ConnectionStatus.Connected && sockets.isNotEmpty()
+        }
+
+        val vm = ChatThreadViewModel(
+            machineDao = database.machineDao(),
+            agentProfileDao = database.agentProfileDao(),
+            sessionSummaryDao = database.sessionSummaryDao(),
+            pendingSubmissionDao = database.pendingSubmissionDao(),
+            gatewaySessionEngine = sessionEngine,
+            genUiBoardRepository = GenUiBoardRepository(restClient = restClient, scope = engineScope),
+            genUiLivingBoardRegistry = GenUiLivingBoardRegistry(),
+            photoAttachmentEncoder = AndroidPhotoAttachmentEncoder(context),
+        )
+        try {
+            collectorScope.launch { vm.uiState.collect { } }
+            vm.openCreatedSession(
+                machineId = "m-1",
+                profileName = "default",
+                snapshot = CanonicalSnapshot(
+                    sessionId = "sess-app04-dupseq",
+                    storedSessionId = "sess-app04-dupseq",
+                    running = false,
+                    authorityEpoch = 1L,
+                    executionGeneration = 1L,
+                    info = CanonicalSnapshotInfo(title = "APP-04 Dup Seq"),
+                ),
+            )
+            awaitCondition("session opened") { vm.uiState.value.activeSessionId == "sess-app04-dupseq" }
+
+            val ws = sockets.last()
+            ws.send(
+                """{"jsonrpc":"2.0","method":"event","params":{"type":"message.start","seq":7,"is_replay":true,"session_id":"sess-app04-dupseq","payload":{"display_text":"First non-tail prompt","turn_id":"turn-a"}}}""",
+            )
+            awaitCondition("first turn started") {
+                vm.uiState.value.timeline.filterIsInstance<TimelineItem.UserMessage>().size == 1 &&
+                    vm.uiState.value.timeline.any { it is TimelineItem.AssistantTurn && it.turnId == "turn-a" }
+            }
+            ws.send(
+                """{"jsonrpc":"2.0","method":"event","params":{"type":"message.complete","seq":8,"is_replay":true,"session_id":"sess-app04-dupseq","payload":{"turn_id":"turn-a","text":"First reply"}}}""",
+            )
+            awaitCondition("first turn completed") {
+                !vm.uiState.value.isRunning &&
+                    vm.uiState.value.timeline.any { it is TimelineItem.AssistantTurn && it.turnId == "turn-a" && !it.isTurnStreaming }
+            }
+
+            // Second replayed MessageStart carrying the exact same seq=7 for a subsequent prompt.
+            ws.send(
+                """{"jsonrpc":"2.0","method":"event","params":{"type":"message.start","seq":7,"is_replay":true,"session_id":"sess-app04-dupseq","payload":{"display_text":"Second non-tail prompt","turn_id":"turn-b"}}}""",
+            )
+            awaitCondition("second user prompt appended") {
+                vm.uiState.value.timeline.filterIsInstance<TimelineItem.UserMessage>().size == 2 &&
+                    vm.uiState.value.timeline.any { it is TimelineItem.AssistantTurn && it.turnId == "turn-b" }
+            }
+
+            val keys = vm.uiState.value.timeline.map { it.itemKey }
+            assertEquals("Expected unique timeline itemKeys, got $keys", keys.size, keys.toSet().size)
+        } finally {
+            vm.viewModelScope.cancel()
+            sockets.forEach { runCatching { it.close(1000, "done") } }
+        }
     }
 
     // ── APP-05 ────────────────────────────────────────────────────────────────────────────────

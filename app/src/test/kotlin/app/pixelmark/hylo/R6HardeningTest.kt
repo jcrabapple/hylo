@@ -49,6 +49,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -467,7 +468,9 @@ class R6HardeningTest {
         waitUntil { !vm.uiState.value.isBusy && commentAttempts.get() == 1 }
         idle(200L)
         assertEquals(0, successCount.get())
-        assertTrue(vm.uiState.value.errorMessage?.contains("500") == true || vm.uiState.value.errorMessage != null)
+        val err = vm.uiState.value.errorMessage
+        assertNotNull(err)
+        assertTrue("Expected HTTP 500 in errorMessage, got: $err", err!!.contains("500"))
 
         vm.addKanbanComment("task-1", "Looks solid") { successCount.incrementAndGet() }
         waitUntil { successCount.get() == 1 }
