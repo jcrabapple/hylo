@@ -433,4 +433,10 @@ class StudioDeckViewModel internal constructor(
             preferencesRepository.clearChatDisplayOverrides(sessionKey)
         }
     }
+
+    fun toggleStarredModel(starKey: String) {
+        viewModelScope.launch {
+            preferencesRepository.toggleStarredModel(starKey)
+        }
+    }
 }

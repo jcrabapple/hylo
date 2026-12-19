@@ -199,6 +199,7 @@ fun StudioDeckShell(
     onNotificationSettingsAction: (NotificationSettingsAction) -> Unit = {},
     onUpdateChatDisplayOverrides: (String, ChatDisplayOverrides) -> Unit = { _, _ -> },
     onClearChatDisplayOverrides: (String) -> Unit = {},
+    onToggleStarModel: (String) -> Unit = {},
     chatsHubViewModel: ChatsHubViewModel? = null,
     chatThreadViewModel: ChatThreadViewModel? = null,
     agentsStudioViewModel: AgentsStudioViewModel? = null,
@@ -433,6 +434,7 @@ fun StudioDeckShell(
                     onNotificationSettingsAction = onNotificationSettingsAction,
                     onUpdateChatDisplayOverrides = onUpdateChatDisplayOverrides,
                     onClearChatDisplayOverrides = onClearChatDisplayOverrides,
+                    onToggleStarModel = onToggleStarModel,
                     onOpenBotRoutines = onOpenBotRoutines,
                     modifier = Modifier
                         .weight(1f)
@@ -543,6 +545,10 @@ fun StudioDeckShell(
                 onRefreshModelOptions = { compactThreadVm.loadAvailableModels(refresh = true) },
                 onSelectSessionModel = compactThreadVm::selectSessionModel,
                 onSelectReasoningEffort = compactThreadVm::selectReasoningEffort,
+                starredModels = compactPrefs.starredModels,
+                onToggleStarModel = onToggleStarModel,
+                onLoadSubagentTail = compactThreadVm::loadSubagentTail,
+                onStopSubagent = compactThreadVm::interruptSubagent,
                 onApplySlashSuggestion = compactThreadVm::applySlashSuggestion,
                 onRewindToUserMessage = { rowId, prefill ->
                     compactThreadVm.rewindToUserMessage(rowId = rowId, prefillText = prefill)
@@ -646,6 +652,7 @@ fun StudioDeckShell(
                     onNotificationSettingsAction = onNotificationSettingsAction,
                     onUpdateChatDisplayOverrides = onUpdateChatDisplayOverrides,
                     onClearChatDisplayOverrides = onClearChatDisplayOverrides,
+                    onToggleStarModel = onToggleStarModel,
                     onOpenBotRoutines = onOpenBotRoutines,
                     modifier = Modifier
                         .fillMaxSize()
@@ -795,6 +802,7 @@ private fun StudioMainWorkspace(
     onNotificationSettingsAction: (NotificationSettingsAction) -> Unit = {},
     onUpdateChatDisplayOverrides: (String, ChatDisplayOverrides) -> Unit = { _, _ -> },
     onClearChatDisplayOverrides: (String) -> Unit = {},
+    onToggleStarModel: (String) -> Unit = {},
     onOpenBotRoutines: (String) -> Unit = {},
 ) {
     Column(
@@ -898,6 +906,7 @@ private fun StudioMainWorkspace(
                 onSelectAppMode = onAppModeChange,
                 onUpdateChatDisplayOverrides = onUpdateChatDisplayOverrides,
                 onClearChatDisplayOverrides = onClearChatDisplayOverrides,
+                onToggleStarModel = onToggleStarModel,
                 onViewBotRoutines = onOpenBotRoutines,
                 modifier = Modifier
                     .weight(1f)
@@ -1025,6 +1034,7 @@ private fun StudioChatsHubWorkspace(
     onSelectAppMode: (AppExperienceMode) -> Unit = {},
     onUpdateChatDisplayOverrides: (String, ChatDisplayOverrides) -> Unit = { _, _ -> },
     onClearChatDisplayOverrides: (String) -> Unit = {},
+    onToggleStarModel: (String) -> Unit = {},
     onViewBotRoutines: (String) -> Unit = {},
 ) {
     val todayDeps = remember(chatThreadViewModel) {
@@ -1306,6 +1316,10 @@ private fun StudioChatsHubWorkspace(
                                 onRefreshModelOptions = { chatThreadViewModel.loadAvailableModels(refresh = true) },
                                 onSelectSessionModel = chatThreadViewModel::selectSessionModel,
                                 onSelectReasoningEffort = chatThreadViewModel::selectReasoningEffort,
+                                starredModels = preferences.starredModels,
+                                onToggleStarModel = onToggleStarModel,
+                                onLoadSubagentTail = chatThreadViewModel::loadSubagentTail,
+                                onStopSubagent = chatThreadViewModel::interruptSubagent,
                                 onApplySlashSuggestion = chatThreadViewModel::applySlashSuggestion,
                                 onRewindToUserMessage = { rowId, prefill ->
                                     chatThreadViewModel.rewindToUserMessage(rowId = rowId, prefillText = prefill)

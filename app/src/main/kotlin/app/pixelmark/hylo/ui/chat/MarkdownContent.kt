@@ -283,11 +283,12 @@ fun MarkdownContent(
         else -> parsedTailState.value.orEmpty()
     }
     val astBlocks = remember(sealedBlocks, tailBlocks) {
-        when {
+        val raw = when {
             sealedBlocks.isEmpty() -> tailBlocks
             tailBlocks.isEmpty() -> sealedBlocks
             else -> sealedBlocks + tailBlocks
         }
+        groupConsecutiveImageBlocks(raw)
     }
 
     SelectionContainer(modifier = modifier.fillMaxWidth()) {
@@ -359,7 +360,39 @@ internal sealed interface MdBlockNode {
         val alt: String = "",
     ) : MdBlockNode
 
+    @Immutable
+    data class ImageGalleryBlock(
+        val images: List<ImageBlock>,
+    ) : MdBlockNode
+
     data object DividerBlock : MdBlockNode
+}
+
+internal fun groupConsecutiveImageBlocks(blocks: List<MdBlockNode>): List<MdBlockNode> {
+    if (blocks.size < 2) return blocks
+    val out = ArrayList<MdBlockNode>(blocks.size)
+    var idx = 0
+    while (idx < blocks.size) {
+        val current = blocks[idx]
+        if (current is MdBlockNode.ImageBlock) {
+            val run = mutableListOf(current)
+            var nextIdx = idx + 1
+            while (nextIdx < blocks.size && blocks[nextIdx] is MdBlockNode.ImageBlock) {
+                run += blocks[nextIdx] as MdBlockNode.ImageBlock
+                nextIdx++
+            }
+            if (run.size >= 2) {
+                out += MdBlockNode.ImageGalleryBlock(images = run.distinctBy { it.source })
+            } else {
+                out += current
+            }
+            idx = nextIdx
+        } else {
+            out += current
+            idx++
+        }
+    }
+    return out
 }
 
 @Immutable
@@ -969,8 +1002,16 @@ private fun MarkdownBlockView(
         }
 
         is MdBlockNode.ImageBlock -> {
-            MarkdownRemoteMediaBlock(
-                block = block,
+            InlineMediaGalleryCard(
+                images = remember(block) { listOf(block) },
+                blockKey = blockKey,
+                linkPreviewsEnabled = linkPreviewsEnabled,
+            )
+        }
+
+        is MdBlockNode.ImageGalleryBlock -> {
+            InlineMediaGalleryCard(
+                images = block.images,
                 blockKey = blockKey,
                 linkPreviewsEnabled = linkPreviewsEnabled,
             )
@@ -1009,7 +1050,7 @@ internal fun isCrossOriginMarkdownMediaSource(
     return false
 }
 
-private fun externalImageSourceLabel(source: String): String {
+internal fun externalImageSourceLabel(source: String): String {
     val trimmed = source.trim()
     val candidate = if (trimmed.startsWith("/api/media/proxy", ignoreCase = true)) {
         runCatching { trimmed.toUri().getQueryParameter("url")?.trim() }.getOrNull().orEmpty()
@@ -1018,160 +1059,6 @@ private fun externalImageSourceLabel(source: String): String {
     }
     return candidate.toHttpUrlOrNull()?.host
         ?: trimmed.substringAfterLast('/').take(40).ifBlank { "External image" }
-}
-
-@Composable
-private fun MarkdownRemoteMediaBlock(
-    block: MdBlockNode.ImageBlock,
-    blockKey: String,
-    linkPreviewsEnabled: Boolean,
-) {
-    val mediaLoader = LocalGatewayMediaLoader.current
-    val pairedOriginUrl = LocalPairedGatewayOrigin.current
-    val colorScheme = MaterialTheme.colorScheme
-    val isCrossOrigin = remember(block.source, pairedOriginUrl) {
-        isCrossOriginMarkdownMediaSource(block.source, pairedOriginUrl)
-    }
-    var userRequestedLoad by remember(block.source) { mutableStateOf(false) }
-    val shouldLoad = !isCrossOrigin || linkPreviewsEnabled || userRequestedLoad
-
-    var loadedMedia by remember(block.source, mediaLoader) { mutableStateOf<DecodedGatewayMedia?>(null) }
-    var isLoading by remember(block.source, mediaLoader, shouldLoad) {
-        mutableStateOf(mediaLoader != null && shouldLoad)
-    }
-    var showLightbox by remember { mutableStateOf(false) }
-
-    LaunchedEffect(block.source, mediaLoader, shouldLoad) {
-        if (mediaLoader == null || !shouldLoad) {
-            isLoading = false
-            return@LaunchedEffect
-        }
-        isLoading = true
-        loadedMedia = try {
-            mediaLoader.loadMedia(block.source)
-        } finally {
-            isLoading = false
-        }
-    }
-
-    val media = loadedMedia
-    if (media != null) {
-        Surface(
-            shape = HyloShapeTokens.Large,
-            color = colorScheme.surfaceContainerLow,
-            border = BorderStroke(1.dp, colorScheme.outlineVariant),
-            modifier = Modifier
-                .widthIn(max = 360.dp)
-                .clip(HyloShapeTokens.Large)
-                .clickable(role = Role.Button) { showLightbox = true }
-                .testTag("${ChatTestTags.CHAT_MEDIA_IMAGE_PREFIX}$blockKey"),
-        ) {
-            Image(
-                bitmap = media.bitmap,
-                contentDescription = block.alt.ifBlank { "Image attachment" },
-                contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 320.dp),
-            )
-        }
-        if (showLightbox) {
-            ChatMediaLightboxDialog(
-                media = media,
-                title = block.alt.ifBlank { block.source.substringAfterLast('/') },
-                onDismiss = { showLightbox = false },
-            )
-        }
-    } else if (isLoading) {
-        Surface(
-            shape = HyloShapeTokens.Medium,
-            color = colorScheme.surfaceContainer,
-            border = BorderStroke(1.dp, colorScheme.outlineVariant),
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                HyloLoadingIndicator(
-                    modifier = Modifier.size(16.dp),
-                    color = colorScheme.primary,
-                    contentDescription = "Loading image",
-                )
-                Text(
-                    text = "Loading image…",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-    } else if (!shouldLoad && mediaLoader != null) {
-        val hostLabel = block.alt.ifBlank { externalImageSourceLabel(block.source) }
-        Surface(
-            shape = HyloShapeTokens.Medium,
-            color = colorScheme.surfaceContainerLow,
-            border = BorderStroke(1.dp, colorScheme.outlineVariant),
-            modifier = Modifier
-                .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
-                .clip(HyloShapeTokens.Medium)
-                .clickable(role = Role.Button) { userRequestedLoad = true }
-                .testTag("${ChatTestTags.CHAT_MEDIA_TAP_TO_LOAD_PREFIX}$blockKey"),
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Image,
-                    contentDescription = null,
-                    tint = colorScheme.primary,
-                    modifier = Modifier.size(18.dp),
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Text(
-                        text = "Tap to load external image",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colorScheme.onSurface,
-                    )
-                    Text(
-                        text = hostLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
-    } else {
-        val label = block.alt.ifBlank {
-            block.source.substringAfterLast('/').take(40).ifBlank { "Image" }
-        }
-        Surface(
-            shape = HyloShapeTokens.Medium,
-            color = colorScheme.surfaceContainerLow,
-            border = BorderStroke(1.dp, colorScheme.outlineVariant),
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Image,
-                    contentDescription = null,
-                    tint = colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp),
-                )
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-    }
 }
 
 @Composable

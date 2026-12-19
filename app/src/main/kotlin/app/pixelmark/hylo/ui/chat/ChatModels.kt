@@ -20,6 +20,7 @@ import app.pixelmark.hylo.core.protocol.RollbackListResult
 import app.pixelmark.hylo.core.protocol.SessionContextBreakdownResult
 import app.pixelmark.hylo.core.protocol.SessionExportResult
 import app.pixelmark.hylo.core.protocol.SlashCompletionItem
+import app.pixelmark.hylo.core.protocol.SubagentSnapshot
 
 object ChatTestTags {
     const val CHATS_ROSTER_PANE = "chats_roster_pane"
@@ -75,9 +76,16 @@ object ChatTestTags {
     const val CHAT_MODEL_PICKER_SHEET = "chat_model_picker_sheet"
     const val CHAT_MODEL_PICKER_SEARCH = "chat_model_picker_search"
     const val CHAT_MODEL_OPTION_PREFIX = "chat_model_option_"
+    const val CHAT_MODEL_STEP_OPEN_MODELS = "chat_model_step_open_models"
+    const val CHAT_MODEL_STEP_BACK = "chat_model_step_back"
+    const val CHAT_MODEL_EFFORT_SLIDER = "chat_model_effort_slider"
+    const val CHAT_MODEL_STAR_PREFIX = "chat_model_star_"
+    const val CHAT_MODEL_PROVIDER_TOGGLE_PREFIX = "chat_model_provider_toggle_"
     const val CHAT_REASONING_SECTION = "chat_reasoning_section"
     const val CHAT_REASONING_PICKER_BUTTON = "chat_reasoning_picker_button"
     const val CHAT_REASONING_CHIP_PREFIX = "chat_reasoning_chip_"
+    const val CHAT_REASONING_DETAILS_SHEET = "chat_reasoning_details_sheet"
+    const val CHAT_REASONING_OPEN_DETAILS_PREFIX = "chat_reasoning_open_details_"
     const val CHAT_CONTEXT_BREAKDOWN_SHEET = "chat_context_breakdown_sheet"
     const val CHAT_COMPACT_BUTTON = "chat_compact_button"
     const val CHAT_CHECKPOINTS_SHEET = "chat_checkpoints_sheet"
@@ -89,6 +97,7 @@ object ChatTestTags {
     const val CHAT_USAGE_CHIP = "chat_usage_chip"
     const val CHAT_CONTEXT_WARNING_CHIP = "chat_context_warning_chip"
     const val CHAT_PROVIDER_BADGE = "chat_provider_badge"
+    const val CHAT_TOPBAR_PROVIDER_BUTTON = "chat_topbar_provider_button"
     const val CHAT_AGENT_OVERFLOW_AVATAR = "chat_agent_overflow_avatar"
     const val CHAT_ROUTINE_DELIVERIES_STRIP = "chat_routine_deliveries_strip"
     const val CHAT_ROUTINE_DELIVERY_ITEM_PREFIX = "chat_routine_delivery_item_"
@@ -106,7 +115,14 @@ object ChatTestTags {
     const val CHAT_STREAMING_RAIL_PREFIX = "chat_streaming_rail_"
     const val CHAT_REASONING_TOGGLE_PREFIX = "chat_reasoning_toggle_"
     const val CHAT_TOOL_GROUP_PREFIX = "chat_tool_group_"
+    const val CHAT_TOOL_TIMELINE_ROW_PREFIX = "chat_tool_timeline_row_"
+    const val CHAT_TOOL_DETAILS_SHEET = "chat_tool_details_sheet"
     const val CHAT_TOOL_WAVY_BAR_PREFIX = "chat_tool_wavy_bar_"
+    const val CHAT_SUBAGENT_GROUP_PREFIX = "chat_subagent_group_"
+    const val CHAT_SUBAGENT_ROW_PREFIX = "chat_subagent_row_"
+    const val CHAT_SUBAGENT_STOP_PREFIX = "chat_subagent_stop_"
+    const val CHAT_SUBAGENT_INSPECTOR_SHEET = "chat_subagent_inspector_sheet"
+    const val CHAT_NEW_REPLY_PILL = "chat_new_reply_pill"
     const val CHAT_COMPACTION_DIVIDER_PREFIX = "chat_compaction_divider_"
     const val CHAT_CODE_COPY_PREFIX = "chat_code_copy_"
     const val CHAT_CODE_WRAP_PREFIX = "chat_code_wrap_"
@@ -124,8 +140,12 @@ object ChatTestTags {
     const val CHAT_ATTACHMENT_PILL_PREFIX = "chat_attachment_pill_"
     const val CHAT_ATTACHMENT_REMOVE_PREFIX = "chat_attachment_remove_"
     const val CHAT_MEDIA_IMAGE_PREFIX = "chat_media_image_"
+    const val CHAT_MEDIA_GALLERY_PREFIX = "chat_media_gallery_"
+    const val CHAT_MEDIA_SAVE_PREFIX = "chat_media_save_"
+    const val CHAT_MEDIA_SHARE_PREFIX = "chat_media_share_"
     const val CHAT_MEDIA_TAP_TO_LOAD_PREFIX = "chat_media_tap_to_load_"
     const val CHAT_MEDIA_LIGHTBOX = "chat_media_lightbox"
+    const val CHAT_MEDIA_LIGHTBOX_SAVE = "chat_media_lightbox_save"
     const val CHAT_MEDIA_LIGHTBOX_SHARE = "chat_media_lightbox_share"
     const val CHAT_MEDIA_LIGHTBOX_CLOSE = "chat_media_lightbox_close"
     const val CHAT_COMPOSER_INPUT = "chat_composer_input"
@@ -325,6 +345,30 @@ internal fun isAgentPingToolName(name: String): Boolean {
     return normalized == "agent.ping" || normalized == "agent_ping"
 }
 
+internal fun isDelegateTaskToolName(name: String): Boolean {
+    val normalized = name.trim().lowercase()
+    return normalized == "delegate_task" || normalized == "delegate.task"
+}
+
+@Immutable
+data class DelegateSubtaskItem(
+    val key: String,
+    val goal: String,
+    val subagentId: String? = null,
+    val childSessionId: String? = null,
+    val model: String? = null,
+    val status: ToolExecutionStatus = ToolExecutionStatus.RUNNING,
+    val summary: String? = null,
+    val durationSeconds: Double? = null,
+    val toolCount: Int? = null,
+    val depth: Int = 0,
+)
+
+@Immutable
+data class DelegateTaskMeta(
+    val tasks: List<DelegateSubtaskItem> = emptyList(),
+)
+
 @Immutable
 data class AgentPingToolMeta(
     val targetProfile: String,
@@ -345,12 +389,19 @@ data class ToolCallItem(
     val progressPercent: Int? = null,
     val outputPreview: String? = null,
     val pingMeta: AgentPingToolMeta? = null,
+    val startedAtMs: Long? = null,
+    val inputText: String? = null,
+    val inlineDiff: String? = null,
+    val delegateMeta: DelegateTaskMeta? = null,
 ) {
     val isRunning: Boolean
         get() = status == ToolExecutionStatus.GENERATING || status == ToolExecutionStatus.RUNNING
 
     val isAgentPing: Boolean
         get() = pingMeta != null || isAgentPingToolName(name)
+
+    val isDelegateTask: Boolean
+        get() = delegateMeta != null || isDelegateTaskToolName(name)
 }
 
 @Immutable
@@ -538,6 +589,7 @@ data class ChatThreadUiState(
     val sessionWorkspace: String? = null,
     val sessionProjectName: String? = null,
     val availableProfiles: List<AgentProfileEntity> = emptyList(),
+    val activeSubagents: List<SubagentSnapshot> = emptyList(),
 ) {
     val sessionSettingsKey: String?
         get() {

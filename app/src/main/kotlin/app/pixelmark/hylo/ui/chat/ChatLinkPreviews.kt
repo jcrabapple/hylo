@@ -3,6 +3,7 @@ package app.pixelmark.hylo.ui.chat
 import android.content.Context
 import android.content.Intent
 import androidx.core.net.toUri
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
@@ -594,7 +596,8 @@ private fun LinkPreviewCard(
         border = BorderStroke(1.dp, colorScheme.outlineVariant),
         modifier = modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+            .heightIn(min = 76.dp)
+            .animateContentSize(animationSpec = HyloMotion.spatialFast())
             .clip(HyloShapeTokens.Medium)
             .clickable(role = Role.Button, onClick = onClick),
     ) {

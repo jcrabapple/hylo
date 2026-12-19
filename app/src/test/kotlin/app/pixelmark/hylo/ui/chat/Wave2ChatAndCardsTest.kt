@@ -1525,6 +1525,16 @@ class Wave2ChatAndCardsTest {
         }
         composeTestRule.onNodeWithTag(ChatTestTags.CHAT_MODEL_PICKER_SHEET).assertIsDisplayed()
         composeTestRule
+            .onNodeWithTag(ChatTestTags.CHAT_MODEL_STEP_OPEN_MODELS)
+            .performScrollTo()
+            .performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule
+            .onNodeWithTag("${ChatTestTags.CHAT_MODEL_PROVIDER_TOGGLE_PREFIX}openrouter")
+            .performScrollTo()
+            .performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule
             .onNodeWithTag("${ChatTestTags.CHAT_MODEL_OPTION_PREFIX}openrouter_google/gemini-3-pro")
             .performScrollTo()
             .performClick()
@@ -2120,7 +2130,7 @@ class Wave2ChatAndCardsTest {
                 chatThreadVm.uiState.value.sessionTitle == "New chat"
         }
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_TITLE_BUTTON, useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_TOPBAR_PROVIDER_BUTTON, useUnmergedTree = true).assertIsDisplayed()
         composeTestRule.onNodeWithText("New chat").assertIsDisplayed()
 
         chatThreadVm.onDraftChanged("Explain quantum Fourier transform clearly")
@@ -2604,19 +2614,20 @@ class Wave2ChatAndCardsTest {
         awaitCondition("new chat open") {
             chatThreadVm.uiState.value.activeSessionId == "sess-new-gui-1"
         }
-        val titleNode = composeTestRule
-            .onNodeWithTag(ChatTestTags.CHAT_TITLE_BUTTON, useUnmergedTree = true)
+        val providerBtnNode = composeTestRule
+            .onNodeWithTag(ChatTestTags.CHAT_TOPBAR_PROVIDER_BUTTON, useUnmergedTree = true)
             .assertIsDisplayed()
             .fetchSemanticsNode()
         assertEquals(
-            "Rename thread",
-            titleNode.config[androidx.compose.ui.semantics.SemanticsActions.OnClick].label,
+            "Model and thinking",
+            providerBtnNode.config[androidx.compose.ui.semantics.SemanticsActions.OnClick].label,
         )
+        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_TITLE_BUTTON).assertDoesNotExist()
         composeTestRule
-            .onNodeWithTag(ChatTestTags.CHAT_MODEL_PICKER_BUTTON)
+            .onNodeWithTag(ChatTestTags.CHAT_TOPBAR_PROVIDER_BUTTON)
             .assertHeightIsAtLeast(48.dp)
             .performClick()
-        awaitCondition("model picker opened from subtitle pill") {
+        awaitCondition("model picker opened from provider button") {
             composeTestRule.onAllNodesWithText("Model for this chat").fetchSemanticsNodes().isNotEmpty()
         }
     }

@@ -69,6 +69,16 @@ class Phase5PreferencesTest {
             assertNull(afterClearToday.pinnedTodayBoardProfile)
             assertNull(afterClearToday.cachedLivingBriefJson)
 
+            repository.toggleStarredModel("anthropic::claude-opus-4-6")
+            assertEquals(listOf("anthropic::claude-opus-4-6"), awaitItem().starredModels)
+            repository.toggleStarredModel("openrouter::google/gemini-3-pro")
+            assertEquals(
+                listOf("openrouter::google/gemini-3-pro", "anthropic::claude-opus-4-6"),
+                awaitItem().starredModels,
+            )
+            repository.toggleStarredModel("anthropic::claude-opus-4-6")
+            assertEquals(listOf("openrouter::google/gemini-3-pro"), awaitItem().starredModels)
+
             cancelAndIgnoreRemainingEvents()
         }
     }

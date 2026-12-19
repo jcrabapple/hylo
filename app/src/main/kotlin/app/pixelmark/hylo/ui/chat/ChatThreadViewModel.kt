@@ -36,6 +36,8 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import app.pixelmark.hylo.core.database.dao.AgentProfileDao
 import app.pixelmark.hylo.core.database.dao.MachineDao
@@ -118,6 +120,10 @@ import app.pixelmark.hylo.core.protocol.SlashCompletionItem
 import app.pixelmark.hylo.core.protocol.StoredTranscriptParams
 import app.pixelmark.hylo.core.protocol.StoredTranscriptResult
 import app.pixelmark.hylo.core.protocol.StoredTranscriptRow
+import app.pixelmark.hylo.core.protocol.SubagentIdParams
+import app.pixelmark.hylo.core.protocol.SubagentInterruptResult
+import app.pixelmark.hylo.core.protocol.SubagentSnapshot
+import app.pixelmark.hylo.core.protocol.SubagentTailResult
 import app.pixelmark.hylo.core.protocol.TranscriptMessage
 import app.pixelmark.hylo.core.protocol.Usage
 import app.pixelmark.hylo.core.protocol.ValueResult
@@ -194,6 +200,7 @@ private data class ActiveThreadWorkingState(
     val sessionCwd: String? = null,
     val sessionWorkspace: String? = null,
     val sessionProjectName: String? = null,
+    val activeSubagents: List<SubagentSnapshot> = emptyList(),
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -486,6 +493,7 @@ class ChatThreadViewModel internal constructor(
             sessionWorkspace = work.sessionWorkspace,
             sessionProjectName = work.sessionProjectName,
             availableProfiles = profiles,
+            activeSubagents = work.activeSubagents,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -2932,6 +2940,7 @@ class ChatThreadViewModel internal constructor(
                             id = "gen_$toolName",
                             name = toolName,
                             status = ToolExecutionStatus.GENERATING,
+                            startedAtMs = System.currentTimeMillis(),
                         ),
                         matchGeneratingByName = true,
                     ).copy(isReasoningStreaming = false)
@@ -2945,8 +2954,14 @@ class ChatThreadViewModel internal constructor(
                     args = p.args,
                     argsText = p.argsText,
                 )
+                val delegateMeta = parseDelegateTaskMeta(
+                    toolName = p.name,
+                    args = p.args,
+                    argsText = p.argsText,
+                )
                 val argSummary = p.preview?.takeIf { it.isNotBlank() }
                     ?: pingMeta?.question?.takeIf { it.isNotBlank() }
+                    ?: delegateMeta?.tasks?.firstOrNull()?.goal?.takeIf { it.isNotBlank() }
                     ?: summarizeToolArgs(p.args, p.argsText)
                 val resolvedId = p.toolId.ifBlank { "tool_${syntheticIdCounter.incrementAndGet()}" }
                 state.updateActiveStreamingTurn { turn ->
@@ -2957,6 +2972,9 @@ class ChatThreadViewModel internal constructor(
                             argSummary = argSummary,
                             status = ToolExecutionStatus.RUNNING,
                             pingMeta = pingMeta,
+                            startedAtMs = System.currentTimeMillis(),
+                            inputText = formatToolInputText(p.args, p.argsText),
+                            delegateMeta = delegateMeta,
                         ),
                         matchGeneratingByName = true,
                     ).copy(isReasoningStreaming = false)
@@ -2997,6 +3015,13 @@ class ChatThreadViewModel internal constructor(
                     argsText = null,
                     result = p.result,
                 )
+                val completedDelegateMeta = parseDelegateTaskMeta(
+                    toolName = p.name,
+                    args = p.args,
+                    argsText = null,
+                    result = p.result,
+                    resultText = p.resultText,
+                )
                 state.updateActiveStreamingTurn { turn ->
                     val updatedTurn = turn.updateMatchingTool(toolId = p.toolId, toolName = p.name) { existing ->
                         existing.copy(
@@ -3004,6 +3029,9 @@ class ChatThreadViewModel internal constructor(
                             durationSeconds = p.durationSeconds ?: existing.durationSeconds,
                             outputPreview = summaryText ?: existing.outputPreview,
                             pingMeta = mergeAgentPingMeta(existing.pingMeta, completedPingMeta),
+                            inputText = existing.inputText ?: formatToolInputText(p.args, null),
+                            inlineDiff = p.inlineDiff?.takeIf { it.isNotBlank() } ?: existing.inlineDiff,
+                            delegateMeta = mergeDelegateTaskMeta(existing.delegateMeta, completedDelegateMeta),
                         )
                     }
                     updatedTurn.copy(
@@ -3225,6 +3253,48 @@ class ChatThreadViewModel internal constructor(
                     statusNotice = "Background task finished",
                     statusNoticeIsError = false,
                 )
+            }
+
+            is GatewayEvent.SubagentActivity -> {
+                val p = event.payload
+                val sid = p.subagentId?.takeIf { it.isNotBlank() }
+                    ?: p.childSessionId?.takeIf { it.isNotBlank() }
+                    ?: p.delegationId?.takeIf { it.isNotBlank() }?.let { "${it}_${p.taskIndex}" }
+                if (sid == null) {
+                    state
+                } else {
+                    val derivedStatus = p.status?.takeIf { it.isNotBlank() } ?: when (event.kind) {
+                        GatewayEvent.EVENT_SUBAGENT_COMPLETE -> "completed"
+                        GatewayEvent.EVENT_SUBAGENT_SPAWN_REQUESTED -> "queued"
+                        else -> "running"
+                    }
+                    val existingIdx = state.activeSubagents.indexOfFirst { it.subagentId == sid }
+                    val prev = state.activeSubagents.getOrNull(existingIdx)
+                    val updated = SubagentSnapshot(
+                        subagentId = sid,
+                        parentId = p.parentId ?: prev?.parentId,
+                        depth = p.depth ?: prev?.depth,
+                        goal = p.goal.takeIf { it.isNotBlank() } ?: prev?.goal,
+                        delegationId = p.delegationId ?: prev?.delegationId,
+                        model = p.model ?: prev?.model,
+                        startedAt = prev?.startedAt ?: (System.currentTimeMillis() / 1000.0),
+                        status = derivedStatus,
+                        toolCount = p.toolCount ?: prev?.toolCount,
+                        lastTool = p.toolName?.takeIf { it.isNotBlank() }
+                            ?: p.text?.takeIf { it.isNotBlank() }
+                            ?: p.summary?.takeIf { it.isNotBlank() }
+                            ?: prev?.lastTool,
+                        acceptingSteer = prev?.acceptingSteer,
+                        childSessionId = p.childSessionId ?: prev?.childSessionId,
+                        ownerAgentSessionId = prev?.ownerAgentSessionId ?: state.activeSessionId,
+                    )
+                    val nextList = if (existingIdx >= 0) {
+                        state.activeSubagents.toMutableList().apply { set(existingIdx, updated) }
+                    } else {
+                        state.activeSubagents + updated
+                    }
+                    state.copy(activeSubagents = nextList)
+                }
             }
 
             is GatewayEvent.Unknown -> {
@@ -3859,6 +3929,66 @@ class ChatThreadViewModel internal constructor(
                     if (!state.matchesSession(machineId, sid)) return@update state
                     state.copy(
                         statusNotice = err.message ?: "Unable to branch conversation",
+                        statusNoticeIsError = true,
+                    )
+                }
+            }
+        }
+    }
+
+    suspend fun loadSubagentTail(subagentId: String): SubagentTailResult? {
+        val cur = workingState.value
+        val sid = cur.activeSessionId?.takeIf { it.isNotBlank() } ?: return null
+        val machineId = cur.machineId.takeIf { it.isNotBlank() } ?: return null
+        val targetId = subagentId.trim().takeIf { it.isNotEmpty() } ?: return null
+        return try {
+            gatewaySessionEngine.sendRpc<SubagentIdParams, SubagentTailResult>(
+                machineId = machineId,
+                method = GatewayMethods.SUBAGENT_TAIL,
+                params = SubagentIdParams(
+                    sessionId = sid,
+                    subagentId = targetId,
+                    profile = cur.profileName,
+                ),
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    fun interruptSubagent(subagentId: String) {
+        val cur = workingState.value
+        val sid = cur.activeSessionId?.takeIf { it.isNotBlank() } ?: return
+        val machineId = cur.machineId.takeIf { it.isNotBlank() } ?: return
+        val targetId = subagentId.trim().takeIf { it.isNotEmpty() } ?: return
+        sessionScope.launch {
+            try {
+                gatewaySessionEngine.sendRpc<SubagentIdParams, SubagentInterruptResult>(
+                    machineId = machineId,
+                    method = GatewayMethods.SUBAGENT_INTERRUPT,
+                    params = SubagentIdParams(
+                        sessionId = sid,
+                        subagentId = targetId,
+                        profile = cur.profileName,
+                    ),
+                )
+                workingState.update { state ->
+                    if (!state.matchesSession(machineId, sid)) return@update state
+                    state.copy(
+                        activeSubagents = state.activeSubagents.map { snap ->
+                            if (snap.subagentId == targetId) snap.copy(status = "interrupted") else snap
+                        },
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
+                workingState.update { state ->
+                    if (!state.matchesSession(machineId, sid)) return@update state
+                    state.copy(
+                        statusNotice = err.message ?: "Unable to stop subagent",
                         statusNoticeIsError = true,
                     )
                 }
@@ -4718,6 +4848,13 @@ internal fun mapStoredRowsToTimelineWithRanges(
                     argsText = row.context,
                     result = row.content,
                 )
+                val delegateMeta = parseDelegateTaskMeta(
+                    toolName = resolvedToolName,
+                    args = row.args,
+                    argsText = row.context,
+                    result = row.content,
+                    resultText = row.text,
+                )
                 val resolvedOutput = if (pingMeta != null) {
                     extractAgentPingReply(
                         result = row.content,
@@ -4731,14 +4868,17 @@ internal fun mapStoredRowsToTimelineWithRanges(
                     id = row.toolCallId?.takeIf { it.isNotBlank() } ?: "tool_$stableId",
                     name = resolvedToolName,
                     argSummary = pingMeta?.question?.takeIf { it.isNotBlank() }
+                        ?: delegateMeta?.tasks?.firstOrNull()?.goal?.takeIf { it.isNotBlank() }
                         ?: summarizeToolArgs(row.args, row.context),
-                    status = if (pingMeta != null && isToolErrorResult(row.content)) {
+                    status = if ((pingMeta != null || delegateMeta != null) && isToolErrorResult(row.content)) {
                         ToolExecutionStatus.FAILED
                     } else {
                         ToolExecutionStatus.COMPLETED
                     },
                     outputPreview = resolvedOutput,
                     pingMeta = pingMeta,
+                    inputText = formatToolInputText(row.args, row.context),
+                    delegateMeta = delegateMeta,
                 )
                 val lastPart = pendingAssistantParts.lastOrNull()
                 if (lastPart is AssistantTurnPart.ToolGroup) {
@@ -5067,6 +5207,139 @@ private fun summarizeToolArgs(
         return pairs.joinToString(", ")
     }
     return fallback?.trim()?.replace('\n', ' ')?.take(72).orEmpty()
+}
+
+private fun formatToolInputText(
+    args: JsonObject?,
+    fallback: String?,
+): String? {
+    if (args != null && args.isNotEmpty()) {
+        return args.entries.joinToString("\n") { (k, v) ->
+            val value = when (v) {
+                is JsonPrimitive -> v.content
+                else -> v.toString()
+            }
+            "$k: $value"
+        }.take(4_000)
+    }
+    return fallback?.trim()?.takeIf { it.isNotEmpty() }?.take(4_000)
+}
+
+internal fun parseDelegateTaskMeta(
+    toolName: String,
+    args: JsonObject?,
+    argsText: String?,
+    result: JsonElement? = null,
+    resultText: String? = null,
+): DelegateTaskMeta? {
+    if (!isDelegateTaskToolName(toolName)) return null
+    val resolvedArgs = args ?: argsText
+        ?.trim()
+        ?.takeIf { it.startsWith("{") }
+        ?.let { raw -> runCatching { HyloJson.parseToJsonElement(raw) as? JsonObject }.getOrNull() }
+    val resolvedResult = (result as? JsonObject) ?: resultText
+        ?.trim()
+        ?.takeIf { it.startsWith("{") }
+        ?.let { raw -> runCatching { HyloJson.parseToJsonElement(raw) as? JsonObject }.getOrNull() }
+
+    fun JsonObject?.firstString(vararg keys: String): String? =
+        keys.firstNotNullOfOrNull { key ->
+            (this?.get(key) as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+        }
+
+    val tasks = mutableListOf<DelegateSubtaskItem>()
+    val resultTasks = (resolvedResult?.get("results") as? JsonArray)
+        ?: (resolvedResult?.get("tasks") as? JsonArray)
+    val argTasks = resolvedArgs?.get("tasks") as? JsonArray
+
+    val maxCount = maxOf(argTasks?.size ?: 0, resultTasks?.size ?: 0)
+    if (maxCount > 0) {
+        for (index in 0 until maxCount) {
+            val aObj = argTasks?.getOrNull(index) as? JsonObject
+            val rObj = resultTasks?.getOrNull(index) as? JsonObject
+            val goal = rObj.firstString("goal", "task", "prompt")
+                ?: aObj.firstString("goal", "task", "prompt")
+                ?: "Subagent task ${index + 1}"
+            val statusStr = rObj.firstString("status")?.lowercase()
+            val status = when {
+                statusStr == "failed" || statusStr == "error" || !rObj.firstString("error").isNullOrBlank() ->
+                    ToolExecutionStatus.FAILED
+                statusStr == "completed" || statusStr == "done" || statusStr == "ok" || rObj != null ->
+                    ToolExecutionStatus.COMPLETED
+                else -> ToolExecutionStatus.RUNNING
+            }
+            val subId = rObj.firstString("subagent_id", "id")
+            val childSid = rObj.firstString("child_session_id", "session_id", "transcript_id")
+            tasks += DelegateSubtaskItem(
+                key = subId ?: childSid ?: "subtask_$index",
+                goal = goal,
+                subagentId = subId,
+                childSessionId = childSid,
+                model = rObj.firstString("model") ?: aObj.firstString("model"),
+                status = status,
+                summary = rObj.firstString("summary", "result", "output", "error"),
+                durationSeconds = (rObj?.get("duration_s") as? JsonPrimitive)?.doubleOrNull,
+                toolCount = (rObj?.get("tool_count") as? JsonPrimitive)?.intOrNull,
+            )
+        }
+    } else {
+        val singleGoal = resolvedResult.firstString("goal", "task", "prompt")
+            ?: resolvedArgs.firstString("goal", "task", "prompt")
+            ?: argsText?.trim()?.takeIf { it.isNotEmpty() && !it.startsWith("{") }
+        if (singleGoal != null) {
+            val statusStr = resolvedResult.firstString("status")?.lowercase()
+            val status = when {
+                statusStr == "failed" || statusStr == "error" || !resolvedResult.firstString("error").isNullOrBlank() ->
+                    ToolExecutionStatus.FAILED
+                statusStr == "completed" || statusStr == "done" || statusStr == "ok" || resolvedResult != null ->
+                    ToolExecutionStatus.COMPLETED
+                else -> ToolExecutionStatus.RUNNING
+            }
+            val subId = resolvedResult.firstString("subagent_id", "id")
+            val childSid = resolvedResult.firstString("child_session_id", "session_id", "transcript_id")
+            tasks += DelegateSubtaskItem(
+                key = subId ?: childSid ?: "subtask_0",
+                goal = singleGoal,
+                subagentId = subId,
+                childSessionId = childSid,
+                model = resolvedResult.firstString("model") ?: resolvedArgs.firstString("model"),
+                status = status,
+                summary = resolvedResult.firstString("summary", "result", "output", "error")
+                    ?: resultText?.trim()?.takeIf { it.isNotEmpty() && !it.startsWith("{") },
+                durationSeconds = (resolvedResult?.get("duration_s") as? JsonPrimitive)?.doubleOrNull,
+                toolCount = (resolvedResult?.get("tool_count") as? JsonPrimitive)?.intOrNull,
+            )
+        }
+    }
+    return DelegateTaskMeta(tasks = tasks)
+}
+
+internal fun mergeDelegateTaskMeta(
+    existing: DelegateTaskMeta?,
+    incoming: DelegateTaskMeta?,
+): DelegateTaskMeta? {
+    if (existing == null) return incoming
+    if (incoming == null) return existing
+    if (incoming.tasks.isEmpty()) return existing
+    if (existing.tasks.isEmpty()) return incoming
+    val merged = incoming.tasks.mapIndexed { idx, inc ->
+        val prev = existing.tasks.firstOrNull {
+            (inc.subagentId != null && it.subagentId == inc.subagentId) ||
+                (inc.childSessionId != null && it.childSessionId == inc.childSessionId) ||
+                it.goal == inc.goal
+        } ?: existing.tasks.getOrNull(idx)
+        if (prev == null) inc
+        else inc.copy(
+            goal = inc.goal.ifBlank { prev.goal },
+            subagentId = inc.subagentId ?: prev.subagentId,
+            childSessionId = inc.childSessionId ?: prev.childSessionId,
+            model = inc.model ?: prev.model,
+            summary = inc.summary ?: prev.summary,
+            durationSeconds = inc.durationSeconds ?: prev.durationSeconds,
+            toolCount = inc.toolCount ?: prev.toolCount,
+        )
+    }
+    return DelegateTaskMeta(tasks = merged)
 }
 
 private fun summarizeJsonResult(element: JsonElement?): String? {

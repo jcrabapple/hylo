@@ -1,19 +1,27 @@
 package app.pixelmark.hylo.ui.chat
 
 import android.content.ActivityNotFoundException
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Environment
+import android.provider.MediaStore
 import android.util.Base64
 import android.util.LruCache
+import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -23,8 +31,11 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -32,9 +43,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -60,6 +73,7 @@ import androidx.core.net.toUri
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
@@ -365,16 +379,106 @@ internal fun saveImageToShareCache(
     FileProvider.getUriForFile(context, CameraCaptureStorage.fileProviderAuthority(context), outFile)
 }.getOrNull()
 
+internal fun saveImageToDeviceGallery(
+    context: Context,
+    media: DecodedGatewayMedia,
+    suggestedName: String,
+): Boolean = runCatching {
+    val ext = when (media.mime.lowercase(Locale.ROOT)) {
+        "image/png" -> "png"
+        "image/webp" -> "webp"
+        "image/gif" -> "gif"
+        else -> "jpg"
+    }
+    val safeStem = suggestedName
+        .substringBeforeLast('.')
+        .replace(Regex("[^A-Za-z0-9._-]"), "_")
+        .trim('_', '.')
+        .take(48)
+        .ifBlank { "hylo_media" }
+    val displayName = "${safeStem}_${System.currentTimeMillis()}.$ext"
+    val resolver = context.contentResolver
+    val values = ContentValues().apply {
+        put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
+        put(MediaStore.Images.Media.MIME_TYPE, media.mime.ifBlank { "image/$ext" })
+        put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Hylo")
+        put(MediaStore.Images.Media.IS_PENDING, 1)
+    }
+    val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return@runCatching false
+    try {
+        resolver.openOutputStream(uri)?.use { stream ->
+            stream.write(media.rawBytes)
+        } ?: return@runCatching false
+        val doneValues = ContentValues().apply {
+            put(MediaStore.Images.Media.IS_PENDING, 0)
+        }
+        resolver.update(uri, doneValues, null, null)
+        true
+    } catch (err: Throwable) {
+        runCatching { resolver.delete(uri, null, null) }
+        throw err
+    }
+}.getOrDefault(false)
+
+internal fun shareDecodedGatewayMedia(
+    context: Context,
+    media: DecodedGatewayMedia,
+    title: String,
+) {
+    val shareUri = saveImageToShareCache(context, media, title) ?: return
+    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+        type = media.mime
+        putExtra(Intent.EXTRA_STREAM, shareUri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    try {
+        context.startActivity(Intent.createChooser(shareIntent, "Share image"))
+    } catch (_: ActivityNotFoundException) {
+        // Ignore when no share target handles image intents.
+    }
+}
+
+@Immutable
+internal data class LightboxGalleryEntry(
+    val media: DecodedGatewayMedia,
+    val title: String,
+)
+
 @Composable
 internal fun ChatMediaLightboxDialog(
     media: DecodedGatewayMedia,
     title: String,
     onDismiss: () -> Unit,
 ) {
+    ChatMediaGalleryLightboxDialog(
+        entries = remember(media, title) { listOf(LightboxGalleryEntry(media = media, title = title)) },
+        initialIndex = 0,
+        onDismiss = onDismiss,
+    )
+}
+
+@Composable
+internal fun ChatMediaGalleryLightboxDialog(
+    entries: List<LightboxGalleryEntry>,
+    initialIndex: Int = 0,
+    onDismiss: () -> Unit,
+) {
+    if (entries.isEmpty()) return
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
+    var currentIndex by remember(entries, initialIndex) {
+        mutableIntStateOf(initialIndex.coerceIn(0, entries.lastIndex))
+    }
+    val activeEntry = entries[currentIndex.coerceIn(0, entries.lastIndex)]
+    var scale by remember(currentIndex) { mutableFloatStateOf(1f) }
+    var offset by remember(currentIndex) { mutableStateOf(Offset.Zero) }
+    var savedRecently by remember(currentIndex) { mutableStateOf(false) }
+    LaunchedEffect(savedRecently) {
+        if (savedRecently) {
+            delay(1_500L)
+            savedRecently = false
+        }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -383,7 +487,7 @@ internal fun ChatMediaLightboxDialog(
             decorFitsSystemWindows = false,
         ),
     ) {
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black)
@@ -391,10 +495,62 @@ internal fun ChatMediaLightboxDialog(
                 .navigationBarsPadding()
                 .testTag(ChatTestTags.CHAT_MEDIA_LIGHTBOX),
         ) {
+            // Minimal top bar with title, gallery counter, and close button — sits above the image frame.
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (activeEntry.title.isNotBlank()) {
+                    Text(
+                        text = activeEntry.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+                if (entries.size > 1) {
+                    Text(
+                        text = "${currentIndex + 1} / ${entries.size}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White.copy(alpha = 0.78f),
+                    )
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    colors = IconButtonDefaults.iconButtonColors(contentColor = Color.White),
+                    modifier = Modifier
+                        .defaultMinSize(
+                            minWidth = HyloMotion.MinimumTouchTarget,
+                            minHeight = HyloMotion.MinimumTouchTarget,
+                        )
+                        .testTag(ChatTestTags.CHAT_MEDIA_LIGHTBOX_CLOSE),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Close lightbox",
+                    )
+                }
+            }
+
+            // Centered image canvas — unobstructed by action buttons, swipeable between images when unzoomed.
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInput(Unit) {
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .galleryHorizontalSwipe(
+                        enabled = { entries.size > 1 && scale <= 1.05f },
+                        onStep = { step ->
+                            currentIndex = (currentIndex + step).coerceIn(0, entries.lastIndex)
+                        },
+                    )
+                    .pointerInput(currentIndex) {
                         detectTapGestures(
                             onDoubleTap = {
                                 if (scale > 1.05f) {
@@ -406,7 +562,7 @@ internal fun ChatMediaLightboxDialog(
                             },
                         )
                     }
-                    .pointerInput(Unit) {
+                    .pointerInput(currentIndex) {
                         detectTransformGestures { _, pan, zoom, _ ->
                             val nextScale = (scale * zoom).coerceIn(1f, 4f)
                             scale = nextScale
@@ -420,8 +576,8 @@ internal fun ChatMediaLightboxDialog(
                 contentAlignment = Alignment.Center,
             ) {
                 Image(
-                    bitmap = media.bitmap,
-                    contentDescription = title.ifBlank { "Full size image" },
+                    bitmap = activeEntry.media.bitmap,
+                    contentDescription = activeEntry.title.ifBlank { "Full size image" },
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxSize()
@@ -434,37 +590,50 @@ internal fun ChatMediaLightboxDialog(
                 )
             }
 
+            HorizontalDivider(thickness = 1.dp, color = Color.White.copy(alpha = 0.14f))
+
+            // Clean actions bar below the preview (Save + Share).
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .align(Alignment.TopCenter)
-                    .background(Color.Black.copy(alpha = 0.45f))
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.End,
             ) {
-                if (title.isNotBlank()) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
+                IconButton(
+                    onClick = {
+                        scope.launch {
+                            val ok = withContext(Dispatchers.IO) {
+                                saveImageToDeviceGallery(context, activeEntry.media, activeEntry.title)
+                            }
+                            if (ok) {
+                                savedRecently = true
+                                Toast.makeText(context, "Saved to Pictures/Hylo", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
+                    colors = IconButtonDefaults.iconButtonColors(contentColor = Color.White),
+                    modifier = Modifier
+                        .defaultMinSize(
+                            minWidth = HyloMotion.MinimumTouchTarget,
+                            minHeight = HyloMotion.MinimumTouchTarget,
+                        )
+                        .testTag(ChatTestTags.CHAT_MEDIA_LIGHTBOX_SAVE),
+                ) {
+                    Icon(
+                        imageVector = if (savedRecently) Icons.Rounded.Check else Icons.Rounded.Download,
+                        contentDescription = "Save image",
                     )
-                } else {
-                    Spacer(modifier = Modifier.weight(1f))
                 }
 
                 IconButton(
                     onClick = {
                         scope.launch {
-                            val shareUri = withContext(Dispatchers.IO) {
-                                saveImageToShareCache(context, media, title)
-                            }
-                            if (shareUri != null) {
+                            withContext(Dispatchers.IO) {
+                                saveImageToShareCache(context, activeEntry.media, activeEntry.title)
+                            }?.let { shareUri ->
                                 val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = media.mime
+                                    type = activeEntry.media.mime
                                     putExtra(Intent.EXTRA_STREAM, shareUri)
                                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                 }
@@ -487,22 +656,6 @@ internal fun ChatMediaLightboxDialog(
                     Icon(
                         imageVector = Icons.Rounded.Share,
                         contentDescription = "Share image",
-                    )
-                }
-
-                IconButton(
-                    onClick = onDismiss,
-                    colors = IconButtonDefaults.iconButtonColors(contentColor = Color.White),
-                    modifier = Modifier
-                        .defaultMinSize(
-                            minWidth = HyloMotion.MinimumTouchTarget,
-                            minHeight = HyloMotion.MinimumTouchTarget,
-                        )
-                        .testTag(ChatTestTags.CHAT_MEDIA_LIGHTBOX_CLOSE),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Close lightbox",
                     )
                 }
             }

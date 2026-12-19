@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import app.pixelmark.hylo.core.protocol.HyloJson
@@ -185,6 +186,7 @@ data class UserPreferences(
     val cachedLivingBriefJson: String? = null,
     val keepTeammateAlertsLiveEnabled: Boolean = false,
     val backgroundPeriodicSyncEnabled: Boolean = true,
+    val starredModels: List<String> = emptyList(),
 ) {
     fun resolveChatDisplay(sessionKey: String?): EffectiveChatDisplaySettings {
         val ov = sessionKey?.let { chatDisplayOverrides[it] }
@@ -332,6 +334,7 @@ class HyloPreferencesRepository @Inject constructor(
             val cachedLivingBriefJson = prefs[KEY_CACHED_LIVING_BRIEF_JSON]?.takeIf { it.isNotBlank() }
             val keepTeammateAlertsLiveEnabled = prefs[KEY_KEEP_TEAMMATE_ALERTS_LIVE_ENABLED] ?: false
             val backgroundPeriodicSyncEnabled = prefs[KEY_BACKGROUND_PERIODIC_SYNC_ENABLED] ?: true
+            val starredModels = decodeStarredModels(prefs[KEY_STARRED_MODELS_JSON])
 
             UserPreferences(
                 themeMode = themeMode,
@@ -363,6 +366,7 @@ class HyloPreferencesRepository @Inject constructor(
                 cachedLivingBriefJson = cachedLivingBriefJson,
                 keepTeammateAlertsLiveEnabled = keepTeammateAlertsLiveEnabled,
                 backgroundPeriodicSyncEnabled = backgroundPeriodicSyncEnabled,
+                starredModels = starredModels,
             )
         }
 
@@ -681,9 +685,24 @@ class HyloPreferencesRepository @Inject constructor(
         }
     }
 
+    suspend fun toggleStarredModel(starKey: String) {
+        val normalized = starKey.trim()
+        if (normalized.isEmpty()) return
+        dataStore.edit { prefs ->
+            val current = decodeStarredModels(prefs[KEY_STARRED_MODELS_JSON]).toMutableList()
+            if (!current.remove(normalized)) {
+                current.add(0, normalized)
+            }
+            val bounded = current.distinct().take(MAX_STARRED_MODELS)
+            prefs[KEY_STARRED_MODELS_JSON] = encodeStarredModels(bounded)
+        }
+    }
+
     companion object {
         private const val MAX_CHAT_DISPLAY_OVERRIDE_ENTRIES = 200
         private const val MAX_ROUTINE_ALERT_OVERRIDE_ENTRIES = 500
+        private const val MAX_STARRED_MODELS = 64
+        private val STARRED_MODELS_SERIALIZER = ListSerializer(String.serializer())
         private val OVERRIDES_SERIALIZER = MapSerializer(
             String.serializer(),
             ChatDisplayOverrides.serializer(),
@@ -728,6 +747,7 @@ class HyloPreferencesRepository @Inject constructor(
         private val KEY_CACHED_LIVING_BRIEF_JSON = stringPreferencesKey("cached_living_brief_json")
         private val KEY_KEEP_TEAMMATE_ALERTS_LIVE_ENABLED = booleanPreferencesKey("keep_teammate_alerts_live_enabled")
         private val KEY_BACKGROUND_PERIODIC_SYNC_ENABLED = booleanPreferencesKey("background_periodic_sync_enabled")
+        private val KEY_STARRED_MODELS_JSON = stringPreferencesKey("starred_models_json")
 
         private fun decodeOverrides(raw: String?): Map<String, ChatDisplayOverrides> {
             if (raw.isNullOrBlank()) return emptyMap()
@@ -748,5 +768,19 @@ class HyloPreferencesRepository @Inject constructor(
 
         private fun encodeRoutineAlertOverrides(map: Map<String, RoutineAlertOverride>): String =
             HyloJson.encodeToString(ROUTINE_ALERT_OVERRIDES_SERIALIZER, map)
+
+        private fun decodeStarredModels(raw: String?): List<String> {
+            if (raw.isNullOrBlank()) return emptyList()
+            return runCatching {
+                HyloJson.decodeFromString(STARRED_MODELS_SERIALIZER, raw)
+            }.getOrDefault(emptyList())
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .take(MAX_STARRED_MODELS)
+        }
+
+        private fun encodeStarredModels(list: List<String>): String =
+            HyloJson.encodeToString(STARRED_MODELS_SERIALIZER, list)
     }
 }

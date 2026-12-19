@@ -1,0 +1,452 @@
+package app.pixelmark.hylo.ui.chat
+
+import android.graphics.Bitmap
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import okhttp3.OkHttpClient
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import app.pixelmark.hylo.core.designsystem.theme.HyloExpressiveTheme
+import app.pixelmark.hylo.core.genui.state.GenUiBoardRepository
+import app.pixelmark.hylo.core.genui.state.GenUiLivingBoardRegistry
+import app.pixelmark.hylo.core.network.HermesGatewayRestClient
+import app.pixelmark.hylo.core.network.TokenRefreshCoordinator
+import app.pixelmark.hylo.core.protocol.ModelCapabilities
+import app.pixelmark.hylo.core.protocol.ModelOptionProvider
+import app.pixelmark.hylo.core.protocol.SubagentSnapshot
+import app.pixelmark.hylo.core.protocol.SubagentTailResult
+import app.pixelmark.hylo.core.security.EndpointSecurityValidator
+import app.pixelmark.hylo.core.security.InMemoryCredentialVault
+import java.net.InetAddress
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w412dp-h900dp")
+class ChatUxRefreshTest {
+
+    @get:Rule
+    val composeTestRule = createAndroidComposeRule<ComponentActivity>()
+
+    private lateinit var okHttpClient: OkHttpClient
+    private lateinit var restClient: HermesGatewayRestClient
+    private lateinit var boardScope: CoroutineScope
+
+    @Before
+    fun setUp() {
+        boardScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val vault = InMemoryCredentialVault()
+        val validator = EndpointSecurityValidator { host ->
+            listOf(InetAddress.getByName(host))
+        }
+        okHttpClient = OkHttpClient()
+        val refreshCoordinator = TokenRefreshCoordinator(okHttpClient, vault, validator)
+        restClient = HermesGatewayRestClient(okHttpClient, vault, validator, refreshCoordinator)
+    }
+
+    @After
+    fun tearDown() {
+        boardScope.cancel()
+        okHttpClient.dispatcher.executorService.shutdown()
+        okHttpClient.connectionPool.evictAll()
+    }
+
+    @Test
+    fun computeToolTimelineOffsets_formatsRelativeSecondsAndMinutes() {
+        val base = 1_700_000_000_000L
+        val tools = listOf(
+            ToolCallItem(id = "t1", name = "read_file", startedAtMs = base),
+            ToolCallItem(id = "t2", name = "terminal", startedAtMs = base + 1_450L),
+            ToolCallItem(id = "t3", name = "patch", startedAtMs = base + 65_000L),
+        )
+        assertEquals(listOf("+0.0s", "+1.5s", "+1m 5s"), computeToolTimelineOffsets(tools))
+    }
+
+    @Test
+    fun groupConsecutiveImageBlocks_groupsAdjacentImagesAndKeepsSingletons() {
+        val blocks = listOf(
+            MdBlockNode.ImageBlock(source = "/api/media?path=solo.png", alt = "Solo"),
+            MdBlockNode.ParagraphBlock(listOf(MdInlineNode.Plain("Between"))),
+            MdBlockNode.ImageBlock(source = "/api/media?path=one.png", alt = "One"),
+            MdBlockNode.ImageBlock(source = "/api/media?path=two.png", alt = "Two"),
+        )
+        val grouped = groupConsecutiveImageBlocks(blocks)
+        assertEquals(3, grouped.size)
+        assertTrue(grouped[0] is MdBlockNode.ImageBlock)
+        assertTrue(grouped[1] is MdBlockNode.ParagraphBlock)
+        val gallery = grouped[2] as MdBlockNode.ImageGalleryBlock
+        assertEquals(2, gallery.images.size)
+        assertEquals("One", gallery.images[0].alt)
+        assertEquals("Two", gallery.images[1].alt)
+    }
+
+    @Test
+    fun foldedActivity_singleTapShowsCompactTimelineAndOpensToolDetailsSheet() {
+        val boardRepo = GenUiBoardRepository(restClient = restClient, scope = boardScope)
+        val livingRegistry = GenUiLivingBoardRegistry()
+        val longReasoning = buildString {
+            repeat(12) { idx ->
+                append("Step ${idx + 1}: Inspecting backup rotation logs and verifying disk usage across snapshots.\n")
+            }
+        }
+        assertTrue(isLongReasoningSection(longReasoning))
+
+        composeTestRule.setContent {
+            HyloExpressiveTheme(darkTheme = true) {
+                ChatThreadScreen(
+                    uiState = ChatThreadUiState(
+                        machineId = "m1",
+                        profileName = "default",
+                        activeSessionId = "sess-tools",
+                        timeline = listOf(
+                            TimelineItem.AssistantTurn(
+                                itemKey = "t1",
+                                turnId = "t1",
+                                reasoning = longReasoning,
+                                parts = listOf(
+                                    AssistantTurnPart.ToolGroup(
+                                        partId = "tg1",
+                                        tools = listOf(
+                                            ToolCallItem(
+                                                id = "call-1",
+                                                name = "terminal",
+                                                argSummary = "df -h /mnt/nas",
+                                                status = ToolExecutionStatus.COMPLETED,
+                                                durationSeconds = 0.8,
+                                                startedAtMs = 1_000L,
+                                                inputText = "command: df -h /mnt/nas",
+                                                outputPreview = "Filesystem Size Used Avail Use%\n/dev/sdb1 2.0T 2.0T 0 100%",
+                                            ),
+                                        ),
+                                    ),
+                                    AssistantTurnPart.ProseSegment(
+                                        partId = "p1",
+                                        segmentIndex = 0,
+                                        rawText = "The NAS share is full.",
+                                        isSealed = true,
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                    genUiRepository = boardRepo,
+                    genUiLivingRegistry = livingRegistry,
+                    isExpandedWidth = false,
+                    showBackButton = true,
+                    onNavigateBack = {},
+                    onDraftChanged = {},
+                    onSendPrompt = { _, _ -> },
+                    onRetryOutbox = {},
+                    onStopTurn = {},
+                    onSteerTurn = {},
+                    onUndoLastTurn = {},
+                    onLoadOlderTranscript = {},
+                    onSteerQueuedAdmission = {},
+                    onReplaceQueuedAdmission = { _, _ -> },
+                    onResumeHeldQueue = {},
+                    onAttachPhotos = {},
+                    onRemoveAttachment = {},
+                    onRenameSession = {},
+                    onArchiveSession = {},
+                    onDeleteSession = {},
+                    onOpenAgentSwitcher = {},
+                    onRespondApproval = { _, _ -> },
+                    onRespondClarify = { _, _ -> },
+                    onRespondSecret = { _, _ -> },
+                    onRejectSecret = {},
+                )
+            }
+        }
+
+        // Collapsed by default into single pill
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_FOLDED_TURN_PREFIX}t1").assertIsDisplayed().performClick()
+        composeTestRule.waitForIdle()
+
+        // Single tap reveals compact tool timeline row AND long reasoning details trigger (no double-disclosure)
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_REASONING_OPEN_DETAILS_PREFIX}t1_folded").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_TOOL_TIMELINE_ROW_PREFIX}call-1")
+            .assertIsDisplayed()
+            .performClick()
+        composeTestRule.waitForIdle()
+
+        // Tapping tool row opens dedicated Tool Details sheet with full input & output
+        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_TOOL_DETAILS_SHEET).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Tool details").assertIsDisplayed()
+        composeTestRule.onNodeWithText("command: df -h /mnt/nas").assertIsDisplayed()
+    }
+
+    @Test
+    fun twoStepModelSheet_effortFirstThenCollapsibleProvidersAndFavorites() {
+        val boardRepo = GenUiBoardRepository(restClient = restClient, scope = boardScope)
+        val livingRegistry = GenUiLivingBoardRegistry()
+        var selectedEffort: String? = "initial"
+        var selectedModel: String? = null
+
+        composeTestRule.setContent {
+            var starred by remember { mutableStateOf(emptyList<String>()) }
+            HyloExpressiveTheme(darkTheme = true) {
+                ChatThreadScreen(
+                    uiState = ChatThreadUiState(
+                        machineId = "m1",
+                        profileName = "default",
+                        activeSessionId = "sess-model-two-step",
+                        modelLabel = "claude-sonnet-4-6",
+                        activeProviderSlug = "anthropic",
+                        reasoningEffort = "medium",
+                        modelProviders = listOf(
+                            ModelOptionProvider(
+                                slug = "anthropic",
+                                name = "Anthropic",
+                                models = listOf("claude-sonnet-4-6", "claude-opus-4-6"),
+                                capabilities = mapOf(
+                                    "claude-sonnet-4-6" to ModelCapabilities(
+                                        reasoning = true,
+                                        reasoningEfforts = listOf("low", "medium", "high"),
+                                    ),
+                                ),
+                            ),
+                            ModelOptionProvider(
+                                slug = "openrouter",
+                                name = "OpenRouter",
+                                models = listOf("google/gemini-3-pro"),
+                            ),
+                        ),
+                    ),
+                    genUiRepository = boardRepo,
+                    genUiLivingRegistry = livingRegistry,
+                    isExpandedWidth = false,
+                    showBackButton = true,
+                    starredModels = starred,
+                    onToggleStarModel = { key ->
+                        starred = if (key in starred) starred - key else starred + key
+                    },
+                    onSelectReasoningEffort = { selectedEffort = it },
+                    onSelectSessionModel = { model, _ -> selectedModel = model },
+                    onNavigateBack = {},
+                    onDraftChanged = {},
+                    onSendPrompt = { _, _ -> },
+                    onRetryOutbox = {},
+                    onStopTurn = {},
+                    onSteerTurn = {},
+                    onUndoLastTurn = {},
+                    onLoadOlderTranscript = {},
+                    onSteerQueuedAdmission = {},
+                    onReplaceQueuedAdmission = { _, _ -> },
+                    onResumeHeldQueue = {},
+                    onAttachPhotos = {},
+                    onRemoveAttachment = {},
+                    onRenameSession = {},
+                    onArchiveSession = {},
+                    onDeleteSession = {},
+                    onOpenAgentSwitcher = {},
+                    onRespondApproval = { _, _ -> },
+                    onRespondClarify = { _, _ -> },
+                    onRespondSecret = { _, _ -> },
+                    onRejectSecret = {},
+                )
+            }
+        }
+
+        // Open sheet -> Step 1 shows effort slider & chips inline (no nested dialog)
+        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_MODEL_PICKER_BUTTON).performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_MODEL_EFFORT_SLIDER).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_REASONING_CHIP_PREFIX}high").performClick()
+        assertEquals("high", selectedEffort)
+
+        // Step 2: tap current model row -> active provider expanded, secondary provider collapsed
+        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_MODEL_STEP_OPEN_MODELS).performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_MODEL_OPTION_PREFIX}anthropic_claude-opus-4-6").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_MODEL_OPTION_PREFIX}openrouter_google/gemini-3-pro").assertDoesNotExist()
+
+        // Star a model -> Favorites section appears
+        val starKey = modelStarKey("anthropic", "claude-opus-4-6")
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_MODEL_STAR_PREFIX}$starKey").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("FAVORITES").assertIsDisplayed()
+
+        // Expand collapsed secondary provider and select model
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_MODEL_PROVIDER_TOGGLE_PREFIX}openrouter")
+            .performScrollTo()
+            .performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_MODEL_OPTION_PREFIX}openrouter_google/gemini-3-pro")
+            .performScrollTo()
+            .performClick()
+        assertEquals("google/gemini-3-pro", selectedModel)
+    }
+
+    @Test
+    fun inlineMediaGallery_showsCounterThumbnailsAndBelowPreviewActions() {
+        val bmp = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888).asImageBitmap()
+        val fakeMedia = DecodedGatewayMedia(bitmap = bmp, rawBytes = byteArrayOf(1, 2, 3), mime = "image/png")
+        val fakeLoader = GatewayMediaLoader { fakeMedia }
+
+        composeTestRule.setContent {
+            HyloExpressiveTheme(darkTheme = true) {
+                CompositionLocalProvider(LocalGatewayMediaLoader provides fakeLoader) {
+                    InlineMediaGalleryCard(
+                        images = listOf(
+                            MdBlockNode.ImageBlock(source = "/api/media?path=first.png", alt = "First chart"),
+                            MdBlockNode.ImageBlock(source = "/api/media?path=second.png", alt = "Second chart"),
+                        ),
+                        blockKey = "g1",
+                        linkPreviewsEnabled = true,
+                    )
+                }
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_MEDIA_GALLERY_PREFIX}g1").assertIsDisplayed()
+        composeTestRule.onNodeWithText("1/2 · First chart").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_MEDIA_SAVE_PREFIX}g1").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_MEDIA_SHARE_PREFIX}g1").assertIsDisplayed()
+
+        // Tapping preview opens gallery lightbox with Save & Share actions
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_MEDIA_IMAGE_PREFIX}g1").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_MEDIA_LIGHTBOX).assertIsDisplayed()
+        composeTestRule.onNodeWithText("1 / 2").assertIsDisplayed()
+        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_MEDIA_LIGHTBOX_SAVE).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_MEDIA_LIGHTBOX_SHARE).assertIsDisplayed()
+    }
+
+    @Test
+    fun delegateTask_rendersInlineSubagentTimelineStopAndInspectorSheet() {
+        val boardRepo = GenUiBoardRepository(restClient = restClient, scope = boardScope)
+        val livingRegistry = GenUiLivingBoardRegistry()
+        val stoppedIds = mutableListOf<String>()
+
+        val delegateArgs = JsonObject(
+            mapOf(
+                "tasks" to JsonArray(
+                    listOf(
+                        JsonObject(mapOf("goal" to JsonPrimitive("Check SMART disk health"))),
+                    ),
+                ),
+            ),
+        )
+        val parsedMeta = parseDelegateTaskMeta(
+            toolName = "delegate_task",
+            args = delegateArgs,
+            argsText = null,
+        )
+        assertFalse(parsedMeta?.tasks.isNullOrEmpty())
+
+        composeTestRule.setContent {
+            HyloExpressiveTheme(darkTheme = true) {
+                ChatThreadScreen(
+                    uiState = ChatThreadUiState(
+                        machineId = "m1",
+                        profileName = "default",
+                        activeSessionId = "sess-subagent",
+                        isRunning = true,
+                        activeSubagents = listOf(
+                            SubagentSnapshot(
+                                subagentId = "sub-42",
+                                goal = "Check SMART disk health",
+                                model = "anthropic/claude-haiku-4-5",
+                                status = "running",
+                                toolCount = 3,
+                                lastTool = "smartctl -H /dev/sdb",
+                            ),
+                        ),
+                        timeline = listOf(
+                            TimelineItem.AssistantTurn(
+                                itemKey = "t-sub",
+                                turnId = "t-sub",
+                                isTurnStreaming = true,
+                                parts = listOf(
+                                    AssistantTurnPart.ToolGroup(
+                                        partId = "tg-sub",
+                                        tools = listOf(
+                                            ToolCallItem(
+                                                id = "del-1",
+                                                name = "delegate_task",
+                                                argSummary = "Check SMART disk health",
+                                                status = ToolExecutionStatus.RUNNING,
+                                                delegateMeta = parsedMeta,
+                                            ),
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                    genUiRepository = boardRepo,
+                    genUiLivingRegistry = livingRegistry,
+                    isExpandedWidth = false,
+                    showBackButton = true,
+                    onStopSubagent = { stoppedIds += it },
+                    onLoadSubagentTail = { id ->
+                        SubagentTailResult(
+                            subagentId = id,
+                            available = true,
+                            text = "Running smartctl on /dev/sdb: PASSED",
+                        )
+                    },
+                    onNavigateBack = {},
+                    onDraftChanged = {},
+                    onSendPrompt = { _, _ -> },
+                    onRetryOutbox = {},
+                    onStopTurn = {},
+                    onSteerTurn = {},
+                    onUndoLastTurn = {},
+                    onLoadOlderTranscript = {},
+                    onSteerQueuedAdmission = {},
+                    onReplaceQueuedAdmission = { _, _ -> },
+                    onResumeHeldQueue = {},
+                    onAttachPhotos = {},
+                    onRemoveAttachment = {},
+                    onRenameSession = {},
+                    onArchiveSession = {},
+                    onDeleteSession = {},
+                    onOpenAgentSwitcher = {},
+                    onRespondApproval = { _, _ -> },
+                    onRespondClarify = { _, _ -> },
+                    onRespondSecret = { _, _ -> },
+                    onRejectSecret = {},
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_SUBAGENT_GROUP_PREFIX}del-1").assertIsDisplayed()
+        composeTestRule.onNodeWithText("1 subagent").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_SUBAGENT_STOP_PREFIX}sub-42").performClick()
+        assertEquals(listOf("sub-42"), stoppedIds)
+
+        // Tap row to peek, then tap "Inspect ›" to open in-place inspector sheet
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_SUBAGENT_ROW_PREFIX}subtask_0").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Inspect ›").assertIsDisplayed().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_SUBAGENT_INSPECTOR_SHEET).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Running smartctl on /dev/sdb: PASSED").assertIsDisplayed()
+    }
+}

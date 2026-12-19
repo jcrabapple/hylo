@@ -447,6 +447,7 @@ fun HyloAppRoot(
                     onNotificationSettingsAction = studioDeckViewModel::applyNotificationSettingsAction,
                     onUpdateChatDisplayOverrides = studioDeckViewModel::updateChatDisplayOverrides,
                     onClearChatDisplayOverrides = studioDeckViewModel::clearChatDisplayOverrides,
+                    onToggleStarModel = studioDeckViewModel::toggleStarredModel,
                     onReconnect = studioDeckViewModel::reconnect,
                     onRequestReauth = studioDeckViewModel::requestReauth,
                     onRequestAddMachine = studioDeckViewModel::requestAddMachine,

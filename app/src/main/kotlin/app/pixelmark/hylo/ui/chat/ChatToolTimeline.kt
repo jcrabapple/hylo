@@ -1,0 +1,891 @@
+@file:OptIn(ExperimentalMaterial3Api::class)
+
+package app.pixelmark.hylo.ui.chat
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SmartToy
+import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
+import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
+import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
+import app.pixelmark.hylo.core.designsystem.type.HyloMonoFontFamily
+import java.util.Locale
+import kotlin.math.roundToLong
+
+private const val LIVE_TOOL_VISIBLE_LIMIT = 4
+private const val LONG_REASONING_CHAR_THRESHOLD = 480
+private const val LONG_REASONING_LINE_THRESHOLD = 8
+
+internal fun toolCategoryIcon(name: String): ImageVector {
+    val n = name.trim().lowercase(Locale.ROOT)
+    return when {
+        n == "terminal" || n == "process" || n == "execute_code" || n.contains("shell") || n.contains("bash") ->
+            Icons.Rounded.Terminal
+        n == "patch" || n == "write_file" || n.contains("edit") || n.contains("diff") ->
+            Icons.Rounded.Edit
+        n == "read_file" || n.contains("file") ->
+            Icons.Rounded.Description
+        n == "search_files" || n == "session_search" || n.contains("search") || n.contains("grep") ->
+            Icons.Rounded.Search
+        n.startsWith("web_") || n.startsWith("browser_") || n.contains("fetch") || n.contains("http") ->
+            Icons.Rounded.Language
+        n.contains("image") || n.contains("vision") ->
+            Icons.Rounded.Image
+        n.contains("memory") || n.contains("skill") ->
+            Icons.Rounded.Psychology
+        isDelegateTaskToolName(n) || isAgentPingToolName(n) ->
+            Icons.Rounded.SmartToy
+        n.contains("code") ->
+            Icons.Rounded.Code
+        else -> Icons.Rounded.Build
+    }
+}
+
+internal fun computeToolTimelineOffsets(tools: List<ToolCallItem>): List<String?> {
+    val origin = tools.mapNotNull { it.startedAtMs }.minOrNull() ?: return List(tools.size) { null }
+    return tools.map { tool ->
+        val started = tool.startedAtMs
+        if (started == null || started < origin) {
+            null
+        } else {
+            val tenths = ((started - origin) / 100.0).roundToLong().coerceAtLeast(0L)
+            val seconds = tenths / 10L
+            when {
+                seconds >= 3600L -> "+${seconds / 3600L}h ${(seconds / 60L) % 60L}m"
+                seconds >= 60L -> "+${seconds / 60L}m ${seconds % 60L}s"
+                else -> "+$seconds.${tenths % 10L}s"
+            }
+        }
+    }
+}
+
+internal fun isLongReasoningSection(text: String): Boolean {
+    val trimmed = text.trim()
+    if (trimmed.length > LONG_REASONING_CHAR_THRESHOLD) return true
+    return trimmed.lineSequence().count() > LONG_REASONING_LINE_THRESHOLD
+}
+
+private fun toolStatusColor(
+    status: ToolExecutionStatus,
+    colorScheme: ColorScheme,
+): Color {
+    val isDark = colorScheme.surface.luminance() < 0.5f
+    val successColor = if (isDark) Color(0xFF4ADE80) else Color(0xFF15803D)
+    return when (status) {
+        ToolExecutionStatus.RUNNING, ToolExecutionStatus.GENERATING -> colorScheme.primary
+        ToolExecutionStatus.COMPLETED -> successColor
+        ToolExecutionStatus.FAILED -> colorScheme.error
+    }
+}
+
+private fun toolStatusLabel(status: ToolExecutionStatus): String = when (status) {
+    ToolExecutionStatus.GENERATING -> "Generating"
+    ToolExecutionStatus.RUNNING -> "Running"
+    ToolExecutionStatus.COMPLETED -> "Completed"
+    ToolExecutionStatus.FAILED -> "Failed"
+}
+
+private fun formatToolDurationBadge(tool: ToolCallItem): String = when (tool.status) {
+    ToolExecutionStatus.GENERATING -> "gen"
+    ToolExecutionStatus.RUNNING -> tool.progressPercent?.let { "$it%" } ?: "run"
+    ToolExecutionStatus.COMPLETED -> tool.durationSeconds?.let { dur ->
+        if (dur < 60.0) {
+            String.format(Locale.US, "%.1fs", dur)
+        } else {
+            val totalSec = dur.roundToLong()
+            "${totalSec / 60L}m ${totalSec % 60L}s"
+        }
+    } ?: "done"
+    ToolExecutionStatus.FAILED -> "failed"
+}
+
+private fun formatCompactToolTitle(tool: ToolCallItem): String {
+    val arg = tool.argSummary.trim()
+    return if (arg.isNotEmpty()) "${tool.name} · $arg" else tool.name
+}
+
+/**
+ * Overlapping mini category icon discs used in collapsed tool/activity summaries.
+ */
+@Composable
+internal fun OverlappingToolKindIcons(
+    tools: List<ToolCallItem>,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val icons = remember(tools) {
+        tools.map { toolCategoryIcon(it.name) }.distinct().take(3)
+    }
+    if (icons.isEmpty()) return
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy((-6).dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        icons.forEach { icon ->
+            Surface(
+                shape = CircleShape,
+                color = colorScheme.surfaceContainerHigh,
+                border = BorderStroke(1.5.dp, colorScheme.surfaceContainer),
+                modifier = Modifier.size(22.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(11.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Quiet vertical connector timeline for tool calls inside a turn.
+ *
+ * - While [isLive] is true, shows at most the latest 4 steps (+ an "earlier steps" note);
+ *   first tap peeks a 1-line inline output preview, second tap opens [ToolDetailsSheet].
+ * - When completed, tapping any step opens [ToolDetailsSheet] focused on that tool.
+ */
+@Composable
+internal fun CompactToolTimeline(
+    tools: List<ToolCallItem>,
+    isLive: Boolean,
+    turnKey: String,
+    modifier: Modifier = Modifier,
+) {
+    if (tools.isEmpty()) return
+    val colorScheme = MaterialTheme.colorScheme
+    val metaInk = colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+    val railColor = colorScheme.outlineVariant.copy(alpha = 0.65f)
+    var selectedToolId by rememberSaveable("tool_details_$turnKey") { mutableStateOf<String?>(null) }
+
+    val startIndex = if (isLive) (tools.size - LIVE_TOOL_VISIBLE_LIMIT).coerceAtLeast(0) else 0
+    val visibleTools = remember(tools, startIndex) { tools.subList(startIndex, tools.size) }
+    val allOffsets = remember(tools) { computeToolTimelineOffsets(tools) }
+    val visibleOffsets = remember(allOffsets, startIndex) { allOffsets.subList(startIndex, allOffsets.size) }
+    val showOffsets = remember(visibleOffsets) { visibleOffsets.any { it != null } }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(0.dp),
+    ) {
+        if (startIndex > 0) {
+            Text(
+                text = "$startIndex earlier ${if (startIndex == 1) "step" else "steps"}",
+                style = MaterialTheme.typography.labelSmall,
+                color = metaInk,
+                modifier = Modifier.padding(start = 28.dp, bottom = 4.dp),
+            )
+        }
+
+        visibleTools.forEachIndexed { idx, tool ->
+            key(tool.id) {
+                var peekExpanded by rememberSaveable("peek_${turnKey}_${tool.id}") { mutableStateOf(false) }
+                val peekLine = remember(tool.outputPreview, tool.status) {
+                    tool.outputPreview
+                        ?.lineSequence()
+                        ?.firstOrNull { it.isNotBlank() }
+                        ?.trim()
+                        ?.take(180)
+                        ?: when (tool.status) {
+                            ToolExecutionStatus.RUNNING, ToolExecutionStatus.GENERATING -> "Running…"
+                            ToolExecutionStatus.FAILED -> "Tool failed — tap for details"
+                            ToolExecutionStatus.COMPLETED -> "No output preview — tap for details"
+                        }
+                }
+                val hasPrevious = idx > 0
+                val hasNext = idx < visibleTools.lastIndex
+                val statusColor = toolStatusColor(tool.status, colorScheme)
+                val badge = formatToolDurationBadge(tool)
+
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Canvas(modifier = Modifier.matchParentSize()) {
+                        val inset = 12.dp.toPx()
+                        val x = if (layoutDirection == LayoutDirection.Ltr) inset else size.width - inset
+                        val iconTop = 14.dp.toPx()
+                        val iconBottom = 34.dp.toPx()
+                        if (hasPrevious) {
+                            drawLine(railColor, Offset(x, 0f), Offset(x, iconTop), strokeWidth = 1.dp.toPx())
+                        }
+                        if (hasNext) {
+                            drawLine(railColor, Offset(x, iconBottom), Offset(x, size.height), strokeWidth = 1.dp.toPx())
+                        }
+                    }
+
+                    Icon(
+                        imageVector = toolCategoryIcon(tool.name),
+                        contentDescription = null,
+                        tint = statusColor,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(start = 5.dp, top = 16.dp)
+                            .size(14.dp),
+                    )
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                            .clip(HyloShapeTokens.Small)
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = if (isLive && !peekExpanded) "Peek tool output" else "Inspect tool details",
+                            ) {
+                                if (isLive && !peekExpanded) {
+                                    peekExpanded = true
+                                } else {
+                                    selectedToolId = tool.id
+                                }
+                            }
+                            .semantics(mergeDescendants = true) {
+                                stateDescription = toolStatusLabel(tool.status)
+                            }
+                            .padding(start = 28.dp, end = 4.dp, top = 12.dp, bottom = 10.dp)
+                            .testTag("${ChatTestTags.CHAT_TOOL_TIMELINE_ROW_PREFIX}${tool.id}"),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (showOffsets) {
+                                Text(
+                                    text = visibleOffsets[idx].orEmpty(),
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = HyloMonoFontFamily,
+                                        fontFeatureSettings = "tnum",
+                                    ),
+                                    color = metaInk,
+                                    maxLines = 1,
+                                    modifier = Modifier.widthIn(min = 38.dp),
+                                )
+                            }
+                            Text(
+                                text = formatCompactToolTitle(tool),
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontFamily = HyloMonoFontFamily,
+                                    fontSize = 12.5.sp,
+                                ),
+                                color = colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = badge,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = HyloMonoFontFamily,
+                                    fontFeatureSettings = "tnum",
+                                ),
+                                color = if (tool.status == ToolExecutionStatus.FAILED) colorScheme.error else metaInk,
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                tint = metaInk.copy(alpha = 0.7f),
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+
+                        AnimatedVisibility(
+                            visible = isLive && peekExpanded,
+                            enter = expandVertically(animationSpec = HyloMotion.spatialFast()) +
+                                fadeIn(animationSpec = HyloMotion.effectsFast()),
+                            exit = shrinkVertically(animationSpec = HyloMotion.spatialFast()) +
+                                fadeOut(animationSpec = HyloMotion.effectsFast()),
+                        ) {
+                            Text(
+                                text = peekLine,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = HyloMonoFontFamily,
+                                    fontSize = 11.5.sp,
+                                ),
+                                color = metaInk,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val activeDetailId = selectedToolId
+    if (activeDetailId != null) {
+        ToolDetailsSheet(
+            tools = tools,
+            initialToolId = activeDetailId,
+            onDismiss = { selectedToolId = null },
+        )
+    }
+}
+
+/**
+ * Dedicated inspection sheet for all tool calls in a turn, allowing users to read and copy full
+ * input arguments, inline diffs, and outputs without bloating the chat timeline.
+ */
+@Composable
+internal fun ToolDetailsSheet(
+    tools: List<ToolCallItem>,
+    initialToolId: String,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+    )
+    val colorScheme = MaterialTheme.colorScheme
+    val metaInk = colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+    val offsets = remember(tools) { computeToolTimelineOffsets(tools) }
+    val showOffsets = remember(offsets) { offsets.any { it != null } }
+    var expandedIds by rememberSaveable(initialToolId) { mutableStateOf(listOf(initialToolId)) }
+    val clipboard = LocalClipboardManager.current
+
+    HyloBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = colorScheme.surfaceContainerLow,
+        modifier = Modifier.testTag(ChatTestTags.CHAT_TOOL_DETAILS_SHEET),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 620.dp)
+                .padding(horizontal = 16.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "Tool details",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = colorScheme.onSurface,
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics { heading() },
+                )
+                Text(
+                    text = "${tools.size} ${if (tools.size == 1) "call" else "calls"}",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontFamily = HyloMonoFontFamily,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = metaInk,
+                )
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(HyloMotion.MinimumTouchTarget),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Close tool details",
+                        tint = colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            HorizontalDivider(thickness = 1.dp, color = colorScheme.outlineVariant.copy(alpha = 0.55f))
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false),
+                contentPadding = PaddingValues(vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                itemsIndexed(tools, key = { _, it -> it.id }) { index, tool ->
+                    val isExpanded = tool.id in expandedIds
+                    val chevronRotation by animateFloatAsState(
+                        targetValue = if (isExpanded) 180f else 0f,
+                        animationSpec = HyloMotion.spatialFast(),
+                        label = "tool_detail_chevron_${tool.id}",
+                    )
+                    Surface(
+                        shape = HyloShapeTokens.Medium,
+                        color = colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                    .clickable(role = Role.Button) {
+                                        expandedIds = if (isExpanded) {
+                                            expandedIds - tool.id
+                                        } else {
+                                            expandedIds + tool.id
+                                        }
+                                    }
+                                    .semantics {
+                                        stateDescription = if (isExpanded) "Expanded" else "Collapsed"
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = toolCategoryIcon(tool.name),
+                                    contentDescription = null,
+                                    tint = toolStatusColor(tool.status, colorScheme),
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                if (showOffsets) {
+                                    Text(
+                                        text = offsets[index].orEmpty(),
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = HyloMonoFontFamily,
+                                            fontFeatureSettings = "tnum",
+                                        ),
+                                        color = metaInk,
+                                    )
+                                }
+                                Text(
+                                    text = formatCompactToolTitle(tool),
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontFamily = HyloMonoFontFamily,
+                                        fontSize = 13.sp,
+                                    ),
+                                    color = colorScheme.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = formatToolDurationBadge(tool),
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = HyloMonoFontFamily,
+                                        fontFeatureSettings = "tnum",
+                                    ),
+                                    color = if (tool.status == ToolExecutionStatus.FAILED) {
+                                        colorScheme.error
+                                    } else {
+                                        metaInk
+                                    },
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.ExpandMore,
+                                    contentDescription = null,
+                                    tint = metaInk,
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .rotate(chevronRotation),
+                                )
+                            }
+
+                            AnimatedVisibility(visible = isExpanded) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    HorizontalDivider(
+                                        thickness = 1.dp,
+                                        color = colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                    )
+                                    val inputContent = tool.inputText?.takeIf { it.isNotBlank() }
+                                        ?: tool.argSummary.takeIf { it.isNotBlank() }
+                                    if (inputContent != null) {
+                                        ToolDetailCodeSection(
+                                            label = "Input",
+                                            text = inputContent,
+                                            onCopy = { clipboard.setText(AnnotatedString(inputContent)) },
+                                        )
+                                    }
+                                    val diffContent = tool.inlineDiff?.takeIf { it.isNotBlank() }
+                                    if (diffContent != null) {
+                                        ToolDetailCodeSection(
+                                            label = "Diff",
+                                            text = diffContent,
+                                            onCopy = { clipboard.setText(AnnotatedString(diffContent)) },
+                                        )
+                                    }
+                                    val outputContent = tool.outputPreview?.takeIf { it.isNotBlank() }
+                                    if (outputContent != null) {
+                                        ToolDetailCodeSection(
+                                            label = if (tool.status == ToolExecutionStatus.FAILED) "Error" else "Output",
+                                            text = outputContent,
+                                            isError = tool.status == ToolExecutionStatus.FAILED,
+                                            onCopy = { clipboard.setText(AnnotatedString(outputContent)) },
+                                        )
+                                    }
+                                    if (inputContent == null && diffContent == null && outputContent == null) {
+                                        Text(
+                                            text = if (tool.isRunning) "Waiting for tool output…" else "No additional tool details recorded.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = metaInk,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToolDetailCodeSection(
+    label: String,
+    text: String,
+    isError: Boolean = false,
+    onCopy: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    var copied by remember(text) { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1_400L)
+            copied = false
+        }
+    }
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = label.uppercase(Locale.US),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = HyloMonoFontFamily,
+                    letterSpacing = 0.6.sp,
+                ),
+                color = if (isError) colorScheme.error else colorScheme.onSurfaceVariant,
+            )
+            IconButton(
+                onClick = {
+                    copied = true
+                    onCopy()
+                },
+                modifier = Modifier.size(32.dp),
+            ) {
+                Icon(
+                    imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                    contentDescription = "Copy $label",
+                    tint = if (copied) colorScheme.primary else colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(15.dp),
+                )
+            }
+        }
+        Surface(
+            shape = HyloShapeTokens.Small,
+            color = colorScheme.surfaceContainerLowest,
+            border = BorderStroke(
+                1.dp,
+                if (isError) colorScheme.error.copy(alpha = 0.4f) else colorScheme.outlineVariant.copy(alpha = 0.5f),
+            ),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            SelectionContainer {
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontFamily = HyloMonoFontFamily,
+                        fontSize = 12.sp,
+                        lineHeight = 17.5.sp,
+                    ),
+                    color = if (isError) colorScheme.error else colorScheme.onSurface,
+                    modifier = Modifier.padding(10.dp),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Selectable reasoning block that avoids nested-scroll traps inside `LazyColumn`:
+ * short thoughts expand inline with `SelectionContainer`; long thoughts show a crisp preview and
+ * open [LongSectionDetailsSheet] for comfortable full-screen reading.
+ */
+@Composable
+internal fun AdaptiveReasoningBody(
+    turnKey: String,
+    reasoningText: String,
+    isStreaming: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val isLong = remember(reasoningText, isStreaming) {
+        !isStreaming && isLongReasoningSection(reasoningText)
+    }
+    var showFullSheet by rememberSaveable("reasoning_sheet_$turnKey") { mutableStateOf(false) }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(2.dp)
+                    .heightIn(min = 24.dp)
+                    .background(colorScheme.primary.copy(alpha = 0.42f)),
+            )
+            SelectionContainer(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = reasoningText.trim(),
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 13.5.sp,
+                        lineHeight = 20.sp,
+                    ),
+                    color = colorScheme.onSurfaceVariant,
+                    maxLines = if (isLong) 6 else Int.MAX_VALUE,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        if (isLong) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                    .clip(HyloShapeTokens.Small)
+                    .clickable(role = Role.Button) { showFullSheet = true }
+                    .padding(horizontal = 4.dp)
+                    .testTag("${ChatTestTags.CHAT_REASONING_OPEN_DETAILS_PREFIX}$turnKey"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Description,
+                    contentDescription = null,
+                    tint = colorScheme.primary,
+                    modifier = Modifier.size(15.dp),
+                )
+                Text(
+                    text = "Read full thought process",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                    color = colorScheme.primary,
+                    modifier = Modifier.weight(1f),
+                )
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = null,
+                    tint = colorScheme.primary,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+    }
+
+    if (showFullSheet) {
+        LongSectionDetailsSheet(
+            title = "Thought process",
+            markdownBody = reasoningText.trim(),
+            onDismiss = { showFullSheet = false },
+            testTag = ChatTestTags.CHAT_REASONING_DETAILS_SHEET,
+        )
+    }
+}
+
+/**
+ * Reusable full-height readable details sheet for long Reasoning, Routine, or System sections.
+ */
+@Composable
+internal fun LongSectionDetailsSheet(
+    title: String,
+    markdownBody: String,
+    onDismiss: () -> Unit,
+    subtitle: String? = null,
+    testTag: String = ChatTestTags.CHAT_REASONING_DETAILS_SHEET,
+) {
+    val sheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+    )
+    val colorScheme = MaterialTheme.colorScheme
+    val clipboard = LocalClipboardManager.current
+    var copied by remember(markdownBody) { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1_400L)
+            copied = false
+        }
+    }
+
+    HyloBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = colorScheme.surfaceContainerLow,
+        modifier = Modifier.testTag(testTag),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 640.dp)
+                .padding(horizontal = 16.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = colorScheme.onSurface,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = {
+                        copied = true
+                        clipboard.setText(AnnotatedString(markdownBody))
+                    },
+                    modifier = Modifier.size(HyloMotion.MinimumTouchTarget),
+                ) {
+                    Icon(
+                        imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                        contentDescription = "Copy text",
+                        tint = if (copied) colorScheme.primary else colorScheme.onSurfaceVariant,
+                    )
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(HyloMotion.MinimumTouchTarget),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Close details",
+                        tint = colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            HorizontalDivider(thickness = 1.dp, color = colorScheme.outlineVariant.copy(alpha = 0.55f))
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    .padding(vertical = 14.dp),
+            ) {
+                MarkdownContent(
+                    markdown = markdownBody,
+                    keyPrefix = "long_details_${title.hashCode()}",
+                    linkPreviewsEnabled = false,
+                )
+            }
+        }
+    }
+}
