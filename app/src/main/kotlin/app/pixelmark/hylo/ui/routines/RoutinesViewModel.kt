@@ -249,7 +249,7 @@ class RoutinesViewModel private constructor(
         // Live refresh Cron Jobs, Triggers & Inbox when server pushes `cron.changed` or `triggers.changed`.
         viewModelScope.launch {
             var cronRefreshJob: Job? = null
-            gatewaySessionEngine.events.collect { envelope ->
+            gatewaySessionEngine.controlEvents.collect { envelope ->
                 if (envelope.event is GatewayEvent.CronChanged ||
                     envelope.event is GatewayEvent.TriggersChanged
                 ) {

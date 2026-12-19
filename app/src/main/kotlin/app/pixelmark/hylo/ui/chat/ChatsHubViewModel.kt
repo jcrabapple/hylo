@@ -704,7 +704,7 @@ class ChatsHubViewModel private constructor(
         }
 
         viewModelScope.launch {
-            gatewaySessionEngine.events.collect { envelope ->
+            gatewaySessionEngine.controlEvents.collect { envelope ->
                 refreshTodayBoardIfEventTouchesIt(envelope.event)
                 val machine = primaryMachineFlow.value ?: return@collect
                 val machineId = machine.machineId

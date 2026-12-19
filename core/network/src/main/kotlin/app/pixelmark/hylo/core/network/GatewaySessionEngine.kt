@@ -189,6 +189,12 @@ class GatewaySessionEngine(
     private val _deltaEvents = MutableSharedFlow<GatewayEventEnvelope>(extraBufferCapacity = eventBufferCapacity)
     val deltaEvents: SharedFlow<GatewayEventEnvelope> = _deltaEvents.asSharedFlow()
 
+    val controlEventSubscriberCount: Int
+        get() = _controlEvents.subscriptionCount.value
+
+    val deltaEventSubscriberCount: Int
+        get() = _deltaEvents.subscriptionCount.value
+
     @OptIn(ExperimentalForInheritanceCoroutinesApi::class)
     val events: SharedFlow<GatewayEventEnvelope> = object : SharedFlow<GatewayEventEnvelope> {
         override val replayCache: List<GatewayEventEnvelope>

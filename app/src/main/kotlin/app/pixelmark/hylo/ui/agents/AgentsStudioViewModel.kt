@@ -507,7 +507,7 @@ class AgentsStudioViewModel private constructor(
 
         // Listen for `groups.changed` WS push events to incrementally refresh open Group Rooms.
         viewModelScope.launch {
-            gatewaySessionEngine.events.collect { envelope ->
+            gatewaySessionEngine.controlEvents.collect { envelope ->
                 val evt = envelope.event
                 refreshPinnedBoardIfEventTouchesActiveProfile(evt)
                 if (evt is GatewayEvent.GroupsChanged &&

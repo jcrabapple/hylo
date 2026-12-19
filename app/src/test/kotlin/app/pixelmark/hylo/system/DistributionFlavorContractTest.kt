@@ -19,6 +19,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import app.pixelmark.hylo.BuildConfig
+import app.pixelmark.hylo.system.sync.HyloKeepAliveActionReceiver
 import app.pixelmark.hylo.system.sync.HyloTeammateKeepAliveService
 import java.io.File
 
@@ -82,15 +83,23 @@ class DistributionFlavorContractTest {
         val pm = context.packageManager
         val packageInfo = pm.getPackageInfo(
             context.packageName,
-            PackageManager.GET_PERMISSIONS or PackageManager.GET_SERVICES,
+            PackageManager.GET_PERMISSIONS or PackageManager.GET_SERVICES or PackageManager.GET_RECEIVERS,
         )
         val permissions = packageInfo.requestedPermissions?.toSet().orEmpty()
         val keepAliveComponent = ComponentName(context, HyloTeammateKeepAliveService::class.java)
         val serviceEntry = packageInfo.services?.firstOrNull {
             it.name == keepAliveComponent.className
         }
+        val keepAliveReceiverComponent = ComponentName(context, HyloKeepAliveActionReceiver::class.java)
+        val receiverEntry = packageInfo.receivers?.firstOrNull {
+            it.name == keepAliveReceiverComponent.className
+        }
 
         if (BuildConfig.ENABLE_KEEP_ALIVE_FGS) {
+            assertTrue(
+                "foss manifest must declare FOREGROUND_SERVICE",
+                "android.permission.FOREGROUND_SERVICE" in permissions,
+            )
             assertTrue(
                 "foss manifest must declare FOREGROUND_SERVICE_REMOTE_MESSAGING",
                 "android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" in permissions,
@@ -103,14 +112,22 @@ class DistributionFlavorContractTest {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING,
                 serviceEntry!!.foregroundServiceType,
             )
+            assertNotNull(
+                "foss manifest must register HyloKeepAliveActionReceiver",
+                receiverEntry,
+            )
         } else {
-            assertFalse(
-                "play manifest must NOT declare FOREGROUND_SERVICE_REMOTE_MESSAGING",
-                "android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" in permissions,
+            assertTrue(
+                "play manifest must declare zero FOREGROUND_SERVICE permissions, got $permissions",
+                permissions.none { it.startsWith("android.permission.FOREGROUND_SERVICE") },
             )
             assertNull(
                 "play manifest must NOT register HyloTeammateKeepAliveService",
                 serviceEntry,
+            )
+            assertNull(
+                "play manifest must NOT register HyloKeepAliveActionReceiver",
+                receiverEntry,
             )
         }
     }
@@ -123,8 +140,8 @@ class DistributionFlavorContractTest {
         val playManifest = File(appDir, "src/play/AndroidManifest.xml").readText()
 
         assertFalse(
-            "main AndroidManifest.xml must not contain FOREGROUND_SERVICE_REMOTE_MESSAGING",
-            mainManifest.contains("FOREGROUND_SERVICE_REMOTE_MESSAGING"),
+            "main AndroidManifest.xml must not contain any FOREGROUND_SERVICE permission",
+            mainManifest.contains("FOREGROUND_SERVICE"),
         )
         assertFalse(
             "main AndroidManifest.xml must not contain remoteMessaging",
@@ -134,10 +151,23 @@ class DistributionFlavorContractTest {
             "main AndroidManifest.xml must not declare HyloTeammateKeepAliveService",
             mainManifest.contains("HyloTeammateKeepAliveService"),
         )
+        assertFalse(
+            "main AndroidManifest.xml must not declare HyloKeepAliveActionReceiver",
+            mainManifest.contains("HyloKeepAliveActionReceiver"),
+        )
+        assertTrue(
+            "main AndroidManifest.xml must retain HyloNotificationActionReceiver for play and foss",
+            mainManifest.contains("HyloNotificationActionReceiver"),
+        )
 
         assertFalse(
             "play AndroidManifest.xml must not contain FOREGROUND_SERVICE_REMOTE_MESSAGING",
             playManifest.contains("FOREGROUND_SERVICE_REMOTE_MESSAGING"),
+        )
+        assertTrue(
+            "play AndroidManifest.xml must strip transitive FOREGROUND_SERVICE via tools:node=\"remove\"",
+            playManifest.contains("android.permission.FOREGROUND_SERVICE") &&
+                playManifest.contains("tools:node=\"remove\""),
         )
         assertFalse(
             "play AndroidManifest.xml must not contain remoteMessaging",
@@ -147,7 +177,15 @@ class DistributionFlavorContractTest {
             "play AndroidManifest.xml must not declare HyloTeammateKeepAliveService",
             playManifest.contains("HyloTeammateKeepAliveService"),
         )
+        assertFalse(
+            "play AndroidManifest.xml must not declare HyloKeepAliveActionReceiver",
+            playManifest.contains("HyloKeepAliveActionReceiver"),
+        )
 
+        assertTrue(
+            "foss AndroidManifest.xml must declare android.permission.FOREGROUND_SERVICE",
+            fossManifest.contains("android.permission.FOREGROUND_SERVICE"),
+        )
         assertTrue(
             "foss AndroidManifest.xml must declare FOREGROUND_SERVICE_REMOTE_MESSAGING",
             fossManifest.contains("FOREGROUND_SERVICE_REMOTE_MESSAGING"),
@@ -155,6 +193,10 @@ class DistributionFlavorContractTest {
         assertTrue(
             "foss AndroidManifest.xml must declare HyloTeammateKeepAliveService with remoteMessaging",
             fossManifest.contains("HyloTeammateKeepAliveService") && fossManifest.contains("remoteMessaging"),
+        )
+        assertTrue(
+            "foss AndroidManifest.xml must declare HyloKeepAliveActionReceiver",
+            fossManifest.contains("HyloKeepAliveActionReceiver"),
         )
     }
 
