@@ -14,6 +14,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -182,34 +183,64 @@ class Wave4HostControlPlaneTest {
             }
         }
 
-        waitUntil { viewModel.uiState.value.directoryEntries.isNotEmpty() }
+        waitUntil {
+            viewModel.uiState.value.directoryEntries.isNotEmpty() &&
+                !viewModel.uiState.value.isLoading &&
+                !viewModel.uiState.value.isBusy
+        }
         composeTestRule.waitForIdle()
 
         // Open and edit README.md
         composeTestRule.onNodeWithTag("${HostControlTestTags.FILE_ROW_PREFIX}README.md").performClick()
-        waitUntil { viewModel.uiState.value.openFile != null }
+        waitUntil { viewModel.uiState.value.openFile != null && !viewModel.uiState.value.isBusy }
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag(HostControlTestTags.FILE_EDITOR_INPUT).performTextInput("\nWave 4 verified")
-        composeTestRule.onNodeWithTag(HostControlTestTags.FILE_EDITOR_SAVE).performClick()
-        waitUntil { savedFileContent.get().contains("Wave 4 verified") }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag(HostControlTestTags.FILE_EDITOR_SAVE).assertIsEnabled().performClick()
+        waitUntil {
+            savedFileContent.get().contains("Wave 4 verified") &&
+                !viewModel.uiState.value.isBusy &&
+                viewModel.uiState.value.bannerMessage?.startsWith("Saved ") == true
+        }
         viewModel.closeTextFile()
+        composeTestRule.waitForIdle()
 
         // Multipart streaming upload
         viewModel.uploadFileToWorkspace("hello.txt", "hi".toByteArray(), "text/plain")
-        waitUntil { uploadedMultipartReceived.get() }
+        waitUntil {
+            uploadedMultipartReceived.get() &&
+                !viewModel.uiState.value.isBusy &&
+                viewModel.uiState.value.bannerMessage?.startsWith("Uploaded 'hello.txt'") == true
+        }
+        composeTestRule.waitForIdle()
 
         // Switch to Git submode, stage all, and commit
         composeTestRule.onNodeWithTag("${HostControlTestTags.SUBMODE_PREFIX}${WorkspaceSubMode.GIT.name}").performClick()
-        waitUntil { viewModel.uiState.value.gitStatus != null }
+        waitUntil {
+            viewModel.uiState.value.workspaceSubMode == WorkspaceSubMode.GIT &&
+                viewModel.uiState.value.gitStatus != null &&
+                !viewModel.uiState.value.isLoading &&
+                !viewModel.uiState.value.isBusy
+        }
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNodeWithTag(HostControlTestTags.GIT_STAGE_ALL_BUTTON).performClick()
-        waitUntil { receivedRestRequests.any { it.first == "POST" && it.second.startsWith("/api/git/review/stage") } }
+        composeTestRule.onNodeWithTag(HostControlTestTags.GIT_STAGE_ALL_BUTTON).assertIsEnabled().performClick()
+        waitUntil {
+            receivedRestRequests.any { it.first == "POST" && it.second.startsWith("/api/git/review/stage") } &&
+                !viewModel.uiState.value.isBusy &&
+                viewModel.uiState.value.bannerMessage == "Staged all changes."
+        }
+        composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag(HostControlTestTags.GIT_COMMIT_INPUT).performTextInput("feat: ship wave 4")
-        composeTestRule.onNodeWithTag(HostControlTestTags.GIT_COMMIT_BUTTON).performClick()
-        waitUntil { gitCommitMessage.get() == "feat: ship wave 4" }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag(HostControlTestTags.GIT_COMMIT_BUTTON).assertIsEnabled().performClick()
+        waitUntil {
+            gitCommitMessage.get() == "feat: ship wave 4" &&
+                !viewModel.uiState.value.isBusy &&
+                viewModel.uiState.value.bannerMessage == "Committed staged changes."
+        }
     }
 
     @Test
@@ -236,23 +267,24 @@ class Wave4HostControlPlaneTest {
 
         // Runtime -> Subagents
         composeTestRule.onNodeWithTag("${HostControlTestTags.TAB_PREFIX}${HostControlTab.RUNTIME.name}").performClick()
-        waitUntil { viewModel.uiState.value.activeSubagentSnapshots.isNotEmpty() }
+        waitUntil { viewModel.uiState.value.activeSubagentSnapshots.isNotEmpty() && !viewModel.uiState.value.isLoading }
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag("${HostControlTestTags.SUBAGENT_CARD_PREFIX}sub-1").assertIsDisplayed()
         composeTestRule.onNodeWithText("Tail").performClick()
-        waitUntil { receivedRpcMethods.contains(GatewayMethods.SUBAGENT_TAIL) }
+        waitUntil { receivedRpcMethods.contains(GatewayMethods.SUBAGENT_TAIL) && !viewModel.uiState.value.isBusy }
         viewModel.closeSubagentTail()
+        composeTestRule.waitForIdle()
 
         // Runtime -> Processes
         composeTestRule.onNodeWithTag("${HostControlTestTags.SUBMODE_PREFIX}${RuntimeSubMode.PROCESSES.name}").performClick()
-        waitUntil { viewModel.uiState.value.backgroundProcesses.isNotEmpty() }
+        waitUntil { viewModel.uiState.value.backgroundProcesses.isNotEmpty() && !viewModel.uiState.value.isLoading }
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("${HostControlTestTags.PROCESS_CARD_PREFIX}proc-1").assertIsDisplayed()
 
         // Runtime -> Memory & Learning Graph
         composeTestRule.onNodeWithTag("${HostControlTestTags.SUBMODE_PREFIX}${RuntimeSubMode.MEMORY.name}").performClick()
-        waitUntil { viewModel.uiState.value.learningGraph != null }
+        waitUntil { viewModel.uiState.value.learningGraph != null && !viewModel.uiState.value.isLoading }
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("${HostControlTestTags.MEMORY_NODE_PREFIX}mem-1").assertIsDisplayed()
 
@@ -306,7 +338,8 @@ class Wave4HostControlPlaneTest {
         composeTestRule.onNodeWithTag(HostControlTestTags.ENV_KEY_INPUT).performTextInput("CUSTOM_KEY")
         composeTestRule.onNodeWithTag(HostControlTestTags.ENV_VALUE_INPUT).performTextInput("secret-val-123")
         composeTestRule.onNodeWithTag(HostControlTestTags.ENV_SAVE_BUTTON).performClick()
-        waitUntil { envSavedKey.get() == "CUSTOM_KEY" }
+        waitUntil { envSavedKey.get() == "CUSTOM_KEY" && !viewModel.uiState.value.isBusy }
+        composeTestRule.waitForIdle()
 
         // Navigate away to Ops -> FLAG_SECURE must be cleared
         composeTestRule.onNodeWithTag("${HostControlTestTags.TAB_PREFIX}${HostControlTab.OPS.name}").performClick()
@@ -358,6 +391,8 @@ class Wave4HostControlPlaneTest {
         }
 
         composeTestRule.onNodeWithTag("${HostControlTestTags.TAB_PREFIX}${HostControlTab.RUNTIME.name}").performClick()
+        waitUntil { viewModel.uiState.value.subagentRoster.isNotEmpty() && !viewModel.uiState.value.isLoading }
+        composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("${HostControlTestTags.SUBMODE_PREFIX}${RuntimeSubMode.PROCESSES.name}").performClick()
         waitUntil { viewModel.uiState.value.backgroundProcesses.any { it.sessionId == "proc-child-9" } }
         composeTestRule.waitForIdle()
@@ -430,7 +465,8 @@ class Wave4HostControlPlaneTest {
         composeTestRule.onNodeWithTag(HostControlTestTags.CONFIG_EDIT_SHEET).assertIsDisplayed()
         composeTestRule.onNodeWithTag(HostControlTestTags.CONFIG_EDIT_INPUT).performTextReplacement("40")
         composeTestRule.onNodeWithTag(HostControlTestTags.CONFIG_EDIT_SAVE).performClick()
-        waitUntil { savedConfigPatch.get().contains("\"max_turns\":40") }
+        waitUntil { savedConfigPatch.get().contains("\"max_turns\":40") && !viewModel.uiState.value.isBusy }
+        composeTestRule.waitForIdle()
 
         // Back button returns to categories menu; search finds field directly across categories
         composeTestRule.onNodeWithTag(HostControlTestTags.CONFIG_CATEGORY_BACK).performClick()
