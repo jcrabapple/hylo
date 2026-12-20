@@ -338,6 +338,41 @@ class ChatUxRefreshTest {
     }
 
     @Test
+    fun inlineMediaGallery_preservesLoadedImageWhenGalleryExpandsDuringStreaming() {
+        val bmp = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888).asImageBitmap()
+        val fakeMedia = DecodedGatewayMedia(bitmap = bmp, rawBytes = byteArrayOf(1, 2, 3), mime = "image/png")
+        val fakeLoader = GatewayMediaLoader { fakeMedia }
+        val imagesState = mutableStateOf(
+            listOf(MdBlockNode.ImageBlock(source = "/tmp/concept_1.png", alt = "Generated media")),
+        )
+
+        composeTestRule.setContent {
+            HyloExpressiveTheme(darkTheme = true) {
+                CompositionLocalProvider(LocalGatewayMediaLoader provides fakeLoader) {
+                    InlineMediaGalleryCard(
+                        images = imagesState.value,
+                        blockKey = "stream_g1",
+                        linkPreviewsEnabled = true,
+                    )
+                }
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_MEDIA_SAVE_PREFIX}stream_g1").assertIsDisplayed()
+
+        // Expand gallery with a second streamed image; first image must stay loaded rather than
+        // resetting to the "Generated media" fallback placeholder.
+        imagesState.value = listOf(
+            MdBlockNode.ImageBlock(source = "/tmp/concept_1.png", alt = "Generated media"),
+            MdBlockNode.ImageBlock(source = "/tmp/concept_2.png", alt = "Generated media"),
+        )
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("1/2 · Generated media").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_MEDIA_SAVE_PREFIX}stream_g1").assertIsDisplayed()
+    }
+
+    @Test
     fun delegateTask_rendersInlineSubagentTimelineStopAndInspectorSheet() {
         val boardRepo = GenUiBoardRepository(restClient = restClient, scope = boardScope)
         val livingRegistry = GenUiLivingBoardRegistry()

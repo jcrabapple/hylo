@@ -144,7 +144,9 @@ import app.pixelmark.hylo.ui.chat.ChatThreadViewModel
 import app.pixelmark.hylo.ui.chat.ChatsHubScreen
 import app.pixelmark.hylo.ui.chat.ChatsHubUiState
 import app.pixelmark.hylo.ui.chat.ChatsHubViewModel
+import app.pixelmark.hylo.ui.chat.GatewayMediaScope
 import app.pixelmark.hylo.ui.chat.LocalChatReadingTypography
+import app.pixelmark.hylo.ui.chat.LocalGatewayMediaScope
 import app.pixelmark.hylo.ui.chat.LocalHyloUrlOpener
 import app.pixelmark.hylo.ui.chat.LocalLinkPreviewsEnabled
 import app.pixelmark.hylo.ui.chat.LocalPairedGatewayOrigin
@@ -300,6 +302,10 @@ fun StudioDeckShell(
         LocalChatReadingTypography provides uiState.preferences.readingTypography,
         LocalLinkPreviewsEnabled provides uiState.preferences.linkPreviewsEnabled,
         LocalPairedGatewayOrigin provides uiState.primaryMachine?.baseUrl,
+        LocalGatewayMediaScope provides GatewayMediaScope(
+            machineId = uiState.primaryMachine?.machineId,
+            profile = uiState.primaryMachine?.activeProfileName?.takeIf { it.isNotBlank() },
+        ),
     ) {
     if (useWideRail) {
         val railState = rememberWideNavigationRailState()

@@ -40,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -140,44 +141,47 @@ internal fun InlineMediaGalleryCard(
 ) {
     if (images.isEmpty()) return
     val mediaLoader = LocalGatewayMediaLoader.current
+    val mediaScope = LocalGatewayMediaScope.current
     val pairedOriginUrl = LocalPairedGatewayOrigin.current
     val colorScheme = MaterialTheme.colorScheme
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var selectedIndex by remember(images) { mutableIntStateOf(0) }
+    var selectedIndex by remember(blockKey) { mutableIntStateOf(0) }
     val safeIndex = selectedIndex.coerceIn(0, images.lastIndex)
     val activeBlock = images[safeIndex]
 
-    val loadedBySource = remember(images, mediaLoader) {
+    val loadedBySource = remember(mediaLoader, mediaScope) {
         mutableStateMapOf<String, DecodedGatewayMedia?>()
     }
-    val loadingBySource = remember(images, mediaLoader) {
+    val loadingBySource = remember(mediaLoader, mediaScope) {
         mutableStateMapOf<String, Boolean>()
     }
-    val allowedExternalSources = remember(images) {
+    val allowedExternalSources = remember(blockKey) {
         mutableStateMapOf<String, Boolean>()
     }
 
     images.forEach { img ->
-        val isCrossOrigin = remember(img.source, pairedOriginUrl) {
-            isCrossOriginMarkdownMediaSource(img.source, pairedOriginUrl)
-        }
-        val shouldLoad = !isCrossOrigin || linkPreviewsEnabled || (allowedExternalSources[img.source] == true)
-        LaunchedEffect(img.source, mediaLoader, shouldLoad) {
-            if (mediaLoader == null || !shouldLoad) {
-                loadingBySource[img.source] = false
-                return@LaunchedEffect
+        key(img.source) {
+            val isCrossOrigin = remember(img.source, pairedOriginUrl) {
+                isCrossOriginMarkdownMediaSource(img.source, pairedOriginUrl)
             }
-            if (loadedBySource.containsKey(img.source) && loadedBySource[img.source] != null) {
-                loadingBySource[img.source] = false
-                return@LaunchedEffect
-            }
-            loadingBySource[img.source] = true
-            loadedBySource[img.source] = try {
-                mediaLoader.loadMedia(img.source)
-            } finally {
-                loadingBySource[img.source] = false
+            val shouldLoad = !isCrossOrigin || linkPreviewsEnabled || (allowedExternalSources[img.source] == true)
+            LaunchedEffect(img.source, mediaLoader, mediaScope, shouldLoad) {
+                if (mediaLoader == null || !shouldLoad) {
+                    loadingBySource[img.source] = false
+                    return@LaunchedEffect
+                }
+                if (loadedBySource.containsKey(img.source) && loadedBySource[img.source] != null) {
+                    loadingBySource[img.source] = false
+                    return@LaunchedEffect
+                }
+                loadingBySource[img.source] = true
+                loadedBySource[img.source] = try {
+                    mediaLoader.loadMedia(img.source, mediaScope)
+                } finally {
+                    loadingBySource[img.source] = false
+                }
             }
         }
     }

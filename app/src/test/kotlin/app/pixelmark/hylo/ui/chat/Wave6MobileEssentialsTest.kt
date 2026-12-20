@@ -719,6 +719,110 @@ class Wave6MobileEssentialsTest {
         composeTestRule.onNodeWithTag(ChatTestTags.CHAT_MEDIA_LIGHTBOX).assertDoesNotExist()
     }
 
+    @Test
+    fun generatedMediaLoadsViaGatewayFsReadDataUrlWhenMediaRootsReturn403() {
+        val rawMarkdown = """
+            MEDIA: /home/jason/projects/Hylo/logo_03.png
+
+            MEDIA:"/tmp/my folder/concept 02.png"
+
+            **MEDIA:/tmp/_draft_/bold_h.png**
+
+            `MEDIA:file:///tmp/rendered%20sheet.png`
+
+            Inline prose MEDIA:not_a_block stays literal.
+
+            ```
+            MEDIA:/tmp/code_literal.png
+            ```
+        """.trimIndent()
+
+        val imageBlocks = parseMarkdownBlocks(rawMarkdown).filterIsInstance<MdBlockNode.ImageBlock>()
+        assertEquals(4, imageBlocks.size)
+        assertEquals("/home/jason/projects/Hylo/logo_03.png", imageBlocks[0].source)
+        assertEquals("/tmp/my folder/concept 02.png", imageBlocks[1].source)
+        assertEquals("/tmp/_draft_/bold_h.png", imageBlocks[2].source)
+        assertEquals("file:///tmp/rendered%20sheet.png", imageBlocks[3].source)
+
+        val pngBytes = createPngBytes(20, 20)
+        val pngBase64 = Base64.encodeToString(pngBytes, Base64.NO_WRAP)
+        val fsRequests = mutableListOf<String>()
+        val legacyMediaRequests = mutableListOf<String>()
+
+        httpHandlerRef.set { req ->
+            val path = req.path.orEmpty()
+            when {
+                path.startsWith("/api/media?") -> {
+                    legacyMediaRequests += path
+                    if (path.contains("legacy_only.png")) {
+                        MockResponse()
+                            .setResponseCode(200)
+                            .setHeader("Content-Type", "application/json")
+                            .setBody("""{"data_url":"data:image/png;base64,$pngBase64"}""")
+                    } else {
+                        MockResponse()
+                            .setResponseCode(403)
+                            .setHeader("Content-Type", "application/json")
+                            .setBody("""{"detail":"Path outside media roots"}""")
+                    }
+                }
+                path.startsWith("/api/fs/read-data-url?") &&
+                    req.getHeader("Authorization") == "Bearer at_w6" -> {
+                    fsRequests += path
+                    when {
+                        path.contains("legacy_only.png") -> MockResponse().setResponseCode(404)
+                        path.contains("session_id=ephemeral-session") -> MockResponse()
+                            .setResponseCode(404)
+                            .setHeader("Content-Type", "application/json")
+                            .setBody("""{"detail":"Session not found"}""")
+                        else -> MockResponse()
+                            .setResponseCode(200)
+                            .setHeader("Content-Type", "application/json")
+                            .setBody("""{"dataUrl":"data:image/png;base64,$pngBase64"}""")
+                    }
+                }
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+
+        val realLoader = AuthenticatedGatewayMediaLoader(database.machineDao(), restClient)
+        val designerScope = GatewayMediaScope(
+            machineId = "m-w6",
+            profile = "designer",
+            sessionId = "sess-designer-1",
+        )
+        runBlocking {
+            // Workspace/profile generated image loads via /api/fs/read-data-url even though /api/media returns 403
+            assertNotNull(realLoader.loadMedia("/home/jason/projects/Hylo/logo_03.png", designerScope))
+            assertTrue(
+                fsRequests.any {
+                    it.contains("profile=designer") && it.contains("session_id=sess-designer-1")
+                },
+            )
+            // Local file:/// URI decodes and routes through /api/fs/read-data-url
+            assertNotNull(realLoader.loadMedia("file:///tmp/rendered%20sheet.png", designerScope))
+            // Unpersisted session_id 404 falls back to profile-only /api/fs/read-data-url
+            assertNotNull(
+                realLoader.loadMedia(
+                    "/tmp/retry_without_session.png",
+                    designerScope.copy(sessionId = "ephemeral-session"),
+                ),
+            )
+            assertTrue(
+                fsRequests.any {
+                    it.contains("retry_without_session.png") &&
+                        it.contains("profile=designer") &&
+                        !it.contains("session_id=")
+                },
+            )
+            // Explicit /api/media?path=... falls back to /api/fs/read-data-url when /api/media returns 403
+            assertNotNull(realLoader.loadMedia("/api/media?path=/tmp/outside_roots.png", designerScope))
+            // Older gateways without /api/fs/read-data-url still fall back to /api/media
+            assertNotNull(realLoader.loadMedia("/home/u/.hermes/images/legacy_only.png", designerScope))
+            assertTrue(legacyMediaRequests.any { it.contains("legacy_only.png") })
+        }
+    }
+
     private fun awaitCondition(
         label: String,
         timeoutMs: Long = 5_000L,

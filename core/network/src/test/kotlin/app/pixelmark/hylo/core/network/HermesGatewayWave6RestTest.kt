@@ -107,6 +107,9 @@ class HermesGatewayWave6RestTest {
                     path.startsWith("/api/media?") -> MockResponse()
                         .setResponseCode(200)
                         .setBody("""{"data_url":"data:image/png;base64,QUJD"}""")
+                    path.startsWith("/api/fs/read-data-url?") -> MockResponse()
+                        .setResponseCode(200)
+                        .setBody("""{"dataUrl":"data:image/png;base64,QUJD"}""")
                     else -> MockResponse().setResponseCode(404)
                 }
             }
@@ -139,12 +142,27 @@ class HermesGatewayWave6RestTest {
         val media = restClient.getGatewayMediaDataUrl(machine, "/home/u/.hermes/images/out.png")
         assertEquals("data:image/png;base64,QUJD", media.dataUrl)
 
+        val fsMedia = restClient.getGatewayFsDataUrl(
+            machine = machine,
+            remotePath = "/home/u/projects/logo.png",
+            profile = "designer",
+            sessionId = "sess-42",
+        )
+        assertEquals("data:image/png;base64,QUJD", fsMedia.resolvedDataUrl())
+
         assertTrue(capturedPaths.any { it.contains("GET /api/sessions/search?q=hello&limit=25&profile=coder") })
         assertTrue(capturedPaths.any { it == "POST /api/sessions/bulk-delete" })
         assertTrue(capturedPaths.any { it == "GET /api/sessions/empty/count?profile=coder" })
         assertTrue(capturedPaths.any { it == "DELETE /api/sessions/empty?profile=coder" })
         assertTrue(capturedPaths.any { it == "POST /api/chat/file-upload?profile=coder" })
         assertTrue(capturedPaths.any { it.startsWith("GET /api/media?path=") })
+        assertTrue(
+            capturedPaths.any {
+                it.startsWith("GET /api/fs/read-data-url?path=") &&
+                    it.contains("profile=designer") &&
+                    it.contains("session_id=sess-42")
+            },
+        )
         assertTrue(capturedAuths.all { it == "Bearer at_w6_1" })
     }
 

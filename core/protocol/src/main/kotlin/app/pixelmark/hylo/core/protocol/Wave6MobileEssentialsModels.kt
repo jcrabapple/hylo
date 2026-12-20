@@ -123,3 +123,14 @@ data class FileAttachResult(
 data class GatewayMediaDataUrlResponse(
     @SerialName("data_url") val dataUrl: String = "",
 )
+
+/**
+ * Response from `GET /api/fs/read-data-url` (camelCase `dataUrl`, with snake_case fallback).
+ */
+@Serializable
+data class GatewayFsDataUrlResponse(
+    val dataUrl: String = "",
+    @SerialName("data_url") val snakeDataUrl: String = "",
+) {
+    fun resolvedDataUrl(): String = dataUrl.ifBlank { snakeDataUrl }
+}

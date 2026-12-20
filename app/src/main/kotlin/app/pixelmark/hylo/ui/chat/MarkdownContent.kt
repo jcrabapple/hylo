@@ -737,10 +737,75 @@ private fun collectInlines(
     return out
 }
 
-private val STANDALONE_MEDIA_LINE_REGEX = Regex("^\\s*MEDIA:(\\S.*?)\\s*$")
+private val STANDALONE_MEDIA_LINE_REGEX = Regex("^\\s*MEDIA:\\s*(\\S.*?)\\s*$")
+
+private fun containsMediaTag(nodes: List<MdInlineNode>): Boolean = nodes.any { node ->
+    when (node) {
+        is MdInlineNode.Plain -> node.text.contains("MEDIA:")
+        is MdInlineNode.CodeSpan -> node.code.contains("MEDIA:")
+        is MdInlineNode.Bold -> containsMediaTag(node.children)
+        is MdInlineNode.Italic -> containsMediaTag(node.children)
+        else -> false
+    }
+}
+
+private fun reconstructMediaLineText(
+    nodes: List<MdInlineNode>,
+    unwrapOuterEmphasis: Boolean,
+): String? {
+    if (nodes.isEmpty()) return null
+    if (nodes.size == 1) {
+        return when (val single = nodes[0]) {
+            is MdInlineNode.Plain -> single.text
+            is MdInlineNode.CodeSpan -> single.code
+            is MdInlineNode.Bold -> if (unwrapOuterEmphasis) {
+                reconstructMediaLineText(single.children, unwrapOuterEmphasis = false)
+            } else {
+                null
+            }
+            is MdInlineNode.Italic -> if (unwrapOuterEmphasis) {
+                reconstructMediaLineText(single.children, unwrapOuterEmphasis = false)
+            } else {
+                null
+            }
+            else -> null
+        }
+    }
+    val sb = StringBuilder()
+    for (node in nodes) {
+        when (node) {
+            is MdInlineNode.Plain -> sb.append(node.text)
+            is MdInlineNode.CodeSpan -> sb.append(node.code)
+            is MdInlineNode.Italic -> {
+                val inner = reconstructMediaLineText(node.children, unwrapOuterEmphasis = false) ?: return null
+                sb.append('_').append(inner).append('_')
+            }
+            is MdInlineNode.Bold -> {
+                val inner = reconstructMediaLineText(node.children, unwrapOuterEmphasis = false) ?: return null
+                sb.append("__").append(inner).append("__")
+            }
+            else -> return null
+        }
+    }
+    return sb.toString()
+}
+
+private fun stripMatchingMediaDelimiters(rawPath: String): String {
+    var path = rawPath.trim()
+    while (path.length >= 2) {
+        val first = path.first()
+        val last = path.last()
+        val matchingQuotes = (first == '"' && last == '"') ||
+            (first == '\'' && last == '\'') ||
+            (first == '`' && last == '`')
+        if (!matchingQuotes) break
+        path = path.substring(1, path.length - 1).trim()
+    }
+    return path
+}
 
 private fun expandStandaloneMediaInlines(inlines: List<MdInlineNode>): List<MdInlineNode> {
-    if (inlines.none { it is MdInlineNode.Plain && it.text.contains("MEDIA:") }) {
+    if (!containsMediaTag(inlines)) {
         return inlines
     }
     val splitLines = mutableListOf<MdInlineNode>()
@@ -756,25 +821,27 @@ private fun expandStandaloneMediaInlines(inlines: List<MdInlineNode>): List<MdIn
         }
     }
     val result = mutableListOf<MdInlineNode>()
-    var idx = 0
-    while (idx < splitLines.size) {
-        val node = splitLines[idx]
-        val atLineStart = idx == 0 || (splitLines[idx - 1] as? MdInlineNode.Plain)?.text == "\n"
-        val atLineEnd = idx == splitLines.lastIndex || (splitLines[idx + 1] as? MdInlineNode.Plain)?.text == "\n"
-        val mediaMatch = if (atLineStart && atLineEnd && node is MdInlineNode.Plain) {
-            STANDALONE_MEDIA_LINE_REGEX.matchEntire(node.text)
-        } else {
-            null
+    var lineStart = 0
+    while (lineStart < splitLines.size) {
+        if ((splitLines[lineStart] as? MdInlineNode.Plain)?.text == "\n") {
+            result += splitLines[lineStart]
+            lineStart++
+            continue
         }
-        if (mediaMatch != null) {
-            val mediaPath = mediaMatch.groupValues[1].trim()
-            if (mediaPath.isNotEmpty()) {
-                result += MdInlineNode.ImageRef(source = mediaPath, alt = "Generated media")
-            }
-        } else {
-            result += node
+        var lineEnd = lineStart
+        while (lineEnd < splitLines.size && (splitLines[lineEnd] as? MdInlineNode.Plain)?.text != "\n") {
+            lineEnd++
         }
-        idx++
+        val lineNodes = splitLines.subList(lineStart, lineEnd)
+        val candidateLine = reconstructMediaLineText(lineNodes, unwrapOuterEmphasis = true)
+        val mediaMatch = candidateLine?.let { STANDALONE_MEDIA_LINE_REGEX.matchEntire(it) }
+        val mediaPath = mediaMatch?.groupValues?.get(1)?.let(::stripMatchingMediaDelimiters)
+        if (!mediaPath.isNullOrEmpty() && !mediaPath.contains("MEDIA:")) {
+            result += MdInlineNode.ImageRef(source = mediaPath, alt = "Generated media")
+        } else {
+            result.addAll(lineNodes)
+        }
+        lineStart = lineEnd
     }
     return result
 }

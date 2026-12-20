@@ -392,9 +392,13 @@ class R4HardeningTest {
                 vault.saveSessionToken(machine.machineId, "tok_sec02")
 
                 val loader = AuthenticatedGatewayMediaLoader(database.machineDao(), restClient)
-                // Cross-origin /api/media bypass must be blocked
+                // Cross-origin /api/media and /api/fs/read-data-url bypass must be blocked
                 assertNull(loader.loadMedia("https://evil.example/api/media?path=/etc/passwd"))
                 assertNull(loader.loadMedia("http://evil.example/api/media?path=/etc/passwd"))
+                assertNull(loader.loadMedia("https://evil.example/api/fs/read-data-url?path=/etc/passwd"))
+                assertNull(loader.loadMedia("http://evil.example/api/fs/read-data-url?path=/etc/passwd"))
+                assertNull(loader.loadMedia("file://evil.example/share/secret.png"))
+                assertNull(loader.loadMedia("file:///tmp/..%2f..%2fetc/passwd"))
                 assertTrue("Cross-origin /api/media must never hit gateway media endpoint", mediaPaths.isEmpty())
 
                 // /api/media/proxy SSRF vectors must be blocked

@@ -683,12 +683,31 @@ fun ChatThreadScreen(
         !uiState.canLoadOlderTranscript &&
         !uiState.isLoadingTranscript
 
+    val threadMediaScope = remember(
+        uiState.machineId,
+        uiState.profileName,
+        uiState.storedSessionId,
+        uiState.activeSessionId,
+    ) {
+        GatewayMediaScope(
+            machineId = uiState.machineId.takeIf { it.isNotBlank() },
+            profile = uiState.profileName.takeIf { it.isNotBlank() },
+            sessionId = uiState.storedSessionId?.takeIf { it.isNotBlank() }
+                ?: uiState.activeSessionId?.takeIf { it.isNotBlank() },
+        )
+    }
+    val currentPairedOrigin = LocalPairedGatewayOrigin.current
+
     Surface(
         modifier = modifier
             .fillMaxSize()
             .testTag(ChatTestTags.CHAT_THREAD_PANE),
         color = MaterialTheme.colorScheme.surface,
     ) {
+        CompositionLocalProvider(
+            LocalGatewayMediaScope provides threadMediaScope,
+            LocalPairedGatewayOrigin provides (uiState.activeMachine?.baseUrl ?: currentPairedOrigin),
+        ) {
         Box(modifier = Modifier.fillMaxSize()) {
             Box(
                 modifier = Modifier
@@ -1253,6 +1272,7 @@ fun ChatThreadScreen(
                     }
                 },
             )
+        }
         }
     }
 
@@ -2292,6 +2312,7 @@ private fun UserPromptCapsule(
 
             if (item.attachments.isNotEmpty()) {
                 val mediaLoader = LocalGatewayMediaLoader.current
+                val mediaScope = LocalGatewayMediaScope.current
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -2305,14 +2326,14 @@ private fun UserPromptCapsule(
                         val isPdf = att.mime.equals("application/pdf", ignoreCase = true) ||
                             fileName.endsWith(".pdf", ignoreCase = true)
 
-                        var loadedMedia by remember(att.path, mediaLoader) {
+                        var loadedMedia by remember(att.path, mediaLoader, mediaScope) {
                             mutableStateOf<DecodedGatewayMedia?>(null)
                         }
                         var showLightbox by remember(att.path) { mutableStateOf(false) }
 
                         if (isImage && mediaLoader != null) {
-                            LaunchedEffect(att.path, mediaLoader) {
-                                loadedMedia = mediaLoader.loadMedia(att.path)
+                            LaunchedEffect(att.path, mediaLoader, mediaScope) {
+                                loadedMedia = mediaLoader.loadMedia(att.path, mediaScope)
                             }
                         }
 

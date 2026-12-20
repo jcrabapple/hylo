@@ -45,6 +45,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ProvidableCompositionLocal
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -82,7 +83,10 @@ import app.pixelmark.hylo.core.database.dao.MachineDao
 import app.pixelmark.hylo.core.database.entity.MachineEntity
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.genui.safety.GenUiSafetyFilter
+import app.pixelmark.hylo.core.network.GatewayNetworkError
+import app.pixelmark.hylo.core.network.GatewayNetworkException
 import app.pixelmark.hylo.core.network.HermesGatewayRestClient
+import app.pixelmark.hylo.core.network.getGatewayFsDataUrl
 import app.pixelmark.hylo.core.network.getGatewayMediaDataUrl
 import app.pixelmark.hylo.core.network.getGatewayMediaProxyDataUrl
 import java.io.File
@@ -93,8 +97,8 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Decoded image asset fetched over Hylo's authenticated gateway endpoints (`/api/media`,
- * `/api/media/proxy`) or inline `data:image/...;base64,...` URIs.
+ * Decoded image asset fetched over Hylo's authenticated gateway endpoints (`/api/fs/read-data-url`,
+ * `/api/media`, `/api/media/proxy`) or inline `data:image/...;base64,...` URIs.
  *
  * Completely separate from `LocalLinkPreviewImageLoader` / `PublicOnlyDns`.
  */
@@ -121,12 +125,35 @@ data class DecodedGatewayMedia(
         "DecodedGatewayMedia(mime=$mime, byteSize=${rawBytes.size}, width=${bitmap.width}, height=${bitmap.height})"
 }
 
+/**
+ * Gateway context for resolving agent-generated media paths against the active machine,
+ * profile home, and session workspace/sandbox.
+ */
+@Immutable
+data class GatewayMediaScope(
+    val machineId: String? = null,
+    val profile: String? = null,
+    val sessionId: String? = null,
+) {
+    companion object {
+        val DEFAULT = GatewayMediaScope()
+    }
+}
+
 fun interface GatewayMediaLoader {
     suspend fun loadMedia(source: String): DecodedGatewayMedia?
+
+    suspend fun loadMedia(
+        source: String,
+        scope: GatewayMediaScope,
+    ): DecodedGatewayMedia? = loadMedia(source)
 }
 
 val LocalGatewayMediaLoader: ProvidableCompositionLocal<GatewayMediaLoader?> =
     staticCompositionLocalOf { null }
+
+val LocalGatewayMediaScope: ProvidableCompositionLocal<GatewayMediaScope> =
+    compositionLocalOf { GatewayMediaScope.DEFAULT }
 
 @Singleton
 class AuthenticatedGatewayMediaLoader private constructor(
@@ -154,30 +181,62 @@ class AuthenticatedGatewayMediaLoader private constructor(
         }
     }
 
-    override suspend fun loadMedia(source: String): DecodedGatewayMedia? {
+    override suspend fun loadMedia(source: String): DecodedGatewayMedia? =
+        loadMedia(source, GatewayMediaScope.DEFAULT)
+
+    override suspend fun loadMedia(
+        source: String,
+        scope: GatewayMediaScope,
+    ): DecodedGatewayMedia? {
         val trimmed = source.trim()
         if (trimmed.isEmpty()) return null
 
+        val cacheKey = buildCacheKey(trimmed, scope)
         synchronized(cacheLock) {
-            cache.get(trimmed)
+            cache.get(cacheKey)
         }?.let { return it }
 
-        val dataUrl = resolveDataUrl(trimmed) ?: return null
+        val dataUrl = resolveDataUrl(trimmed, scope) ?: return null
         val decoded = decodeImageDataUrl(dataUrl) ?: return null
 
         if (decoded.rawBytes.size <= MAX_CACHEABLE_BYTES) {
             synchronized(cacheLock) {
-                cache.put(trimmed, decoded)
+                cache.put(cacheKey, decoded)
             }
         }
         return decoded
     }
 
-    private suspend fun resolveDataUrl(source: String): String? {
+    private fun buildCacheKey(source: String, scope: GatewayMediaScope): String {
+        if (source.startsWith("data:", ignoreCase = true)) {
+            return source
+        }
+        val machineKey = scope.machineId?.trim().orEmpty()
+        val profileKey = scope.profile?.trim().orEmpty()
+        val sessionKey = scope.sessionId?.trim().orEmpty()
+        return if (machineKey.isEmpty() && profileKey.isEmpty() && sessionKey.isEmpty()) {
+            source
+        } else {
+            "$machineKey|$profileKey|$sessionKey|$source"
+        }
+    }
+
+    private suspend fun resolveMachine(scope: GatewayMediaScope): MachineEntity? {
+        val requestedId = scope.machineId?.trim()?.takeIf { it.isNotEmpty() }
+        if (requestedId != null) {
+            machineDao.getMachineById(requestedId)?.let { return it }
+        }
+        return machineDao.getPrimaryMachine()
+    }
+
+    private suspend fun resolveDataUrl(
+        source: String,
+        scope: GatewayMediaScope,
+    ): String? {
         if (source.startsWith("data:image/", ignoreCase = true)) {
             return source
         }
-        val machine = machineDao.getPrimaryMachine() ?: return null
+        val machine = resolveMachine(scope) ?: return null
         return try {
             when {
                 source.startsWith("/api/media/proxy", ignoreCase = true) -> {
@@ -187,10 +246,33 @@ class AuthenticatedGatewayMediaLoader private constructor(
                     restClient.getGatewayMediaProxyDataUrl(machine, validatedTarget).dataUrl
                 }
 
+                source.startsWith("/api/fs/read-data-url", ignoreCase = true) -> {
+                    val parsed = source.toUri()
+                    val remotePath = parsed.getQueryParameter("path")?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: return null
+                    val queryScope = scope.copy(
+                        profile = parsed.getQueryParameter("profile")?.trim()?.takeIf { it.isNotEmpty() }
+                            ?: scope.profile,
+                        sessionId = parsed.getQueryParameter("session_id")?.trim()?.takeIf { it.isNotEmpty() }
+                            ?: scope.sessionId,
+                    )
+                    loadGatewayLocalPathDataUrl(
+                        machine = machine,
+                        remotePath = remotePath,
+                        scope = queryScope,
+                        preferLegacyMediaEndpoint = false,
+                    )
+                }
+
                 source.startsWith("/api/media", ignoreCase = true) -> {
                     val remotePath = source.toUri().getQueryParameter("path")?.trim()?.takeIf { it.isNotEmpty() }
                         ?: return null
-                    restClient.getGatewayMediaDataUrl(machine, remotePath).dataUrl
+                    loadGatewayLocalPathDataUrl(
+                        machine = machine,
+                        remotePath = remotePath,
+                        scope = scope,
+                        preferLegacyMediaEndpoint = true,
+                    )
                 }
 
                 source.startsWith("https://", ignoreCase = true) ||
@@ -199,16 +281,33 @@ class AuthenticatedGatewayMediaLoader private constructor(
                     val sourceHttpUrl = source.toHttpUrlOrNull() ?: return null
                     val pairedHttpUrl = machine.baseUrl.trim().toHttpUrlOrNull()
                     val samePairedOrigin = sourceHttpUrl.matchesOrigin(pairedHttpUrl)
-                    val remotePath = if (parsed.path.equals("/api/media", ignoreCase = true)) {
+                    val isMediaPath = parsed.path.equals("/api/media", ignoreCase = true)
+                    val isFsDataUrlPath = parsed.path.equals("/api/fs/read-data-url", ignoreCase = true)
+                    val remotePath = if (isMediaPath || isFsDataUrlPath) {
                         parsed.getQueryParameter("path")?.trim()?.takeIf { it.isNotEmpty() }
                     } else {
                         null
                     }
                     when {
                         remotePath != null && samePairedOrigin -> {
-                            restClient.getGatewayMediaDataUrl(machine, remotePath).dataUrl
+                            val queryScope = if (isFsDataUrlPath) {
+                                scope.copy(
+                                    profile = parsed.getQueryParameter("profile")?.trim()?.takeIf { it.isNotEmpty() }
+                                        ?: scope.profile,
+                                    sessionId = parsed.getQueryParameter("session_id")?.trim()?.takeIf { it.isNotEmpty() }
+                                        ?: scope.sessionId,
+                                )
+                            } else {
+                                scope
+                            }
+                            loadGatewayLocalPathDataUrl(
+                                machine = machine,
+                                remotePath = remotePath,
+                                scope = queryScope,
+                                preferLegacyMediaEndpoint = isMediaPath,
+                            )
                         }
-                        remotePath != null -> {
+                        isMediaPath || isFsDataUrlPath -> {
                             null
                         }
                         parsed.path.equals("/api/media/proxy", ignoreCase = true) && samePairedOrigin -> {
@@ -224,12 +323,27 @@ class AuthenticatedGatewayMediaLoader private constructor(
                     }
                 }
 
+                source.startsWith("file:", ignoreCase = true) -> {
+                    val localPath = localPathFromFileUri(source) ?: return null
+                    loadGatewayLocalPathDataUrl(
+                        machine = machine,
+                        remotePath = localPath,
+                        scope = scope,
+                        preferLegacyMediaEndpoint = false,
+                    )
+                }
+
                 source.startsWith("//") || URI_SCHEME_PREFIX_REGEX.containsMatchIn(source) -> {
                     null
                 }
 
                 else -> {
-                    restClient.getGatewayMediaDataUrl(machine, source).dataUrl
+                    loadGatewayLocalPathDataUrl(
+                        machine = machine,
+                        remotePath = source,
+                        scope = scope,
+                        preferLegacyMediaEndpoint = false,
+                    )
                 }
             }
         } catch (cancelled: CancellationException) {
@@ -237,6 +351,73 @@ class AuthenticatedGatewayMediaLoader private constructor(
         } catch (_: Throwable) {
             null
         }
+    }
+
+    private suspend fun loadGatewayLocalPathDataUrl(
+        machine: MachineEntity,
+        remotePath: String,
+        scope: GatewayMediaScope,
+        preferLegacyMediaEndpoint: Boolean,
+    ): String? {
+        if (preferLegacyMediaEndpoint) {
+            fetchViaLegacyMediaEndpoint(machine, remotePath)?.let { return it }
+            return fetchViaFsDataUrlEndpoint(machine, remotePath, scope)
+        }
+        fetchViaFsDataUrlEndpoint(machine, remotePath, scope)?.let { return it }
+        return fetchViaLegacyMediaEndpoint(machine, remotePath)
+    }
+
+    private suspend fun fetchViaFsDataUrlEndpoint(
+        machine: MachineEntity,
+        remotePath: String,
+        scope: GatewayMediaScope,
+    ): String? {
+        val profile = scope.profile?.trim()?.takeIf { it.isNotEmpty() }
+        val sessionId = scope.sessionId?.trim()?.takeIf { it.isNotEmpty() }
+
+        var abortFurtherRetries = false
+        suspend fun attempt(p: String?, s: String?): String? = try {
+            restClient.getGatewayFsDataUrl(
+                machine = machine,
+                remotePath = remotePath,
+                profile = p,
+                sessionId = s,
+            ).resolvedDataUrl().takeIf { it.isNotBlank() }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (netEx: GatewayNetworkException) {
+            val err = netEx.error
+            if (err is GatewayNetworkError.SessionExpired ||
+                (err is GatewayNetworkError.HttpStatus && err.statusCode == 401)
+            ) {
+                abortFurtherRetries = true
+            }
+            null
+        } catch (_: Throwable) {
+            null
+        }
+
+        attempt(profile, sessionId)?.let { return it }
+        if (abortFurtherRetries) return null
+        if (sessionId != null) {
+            attempt(profile, null)?.let { return it }
+            if (abortFurtherRetries) return null
+        }
+        if (profile != null && isAbsoluteGatewayPath(remotePath)) {
+            attempt(null, null)?.let { return it }
+        }
+        return null
+    }
+
+    private suspend fun fetchViaLegacyMediaEndpoint(
+        machine: MachineEntity,
+        remotePath: String,
+    ): String? = try {
+        restClient.getGatewayMediaDataUrl(machine, remotePath).dataUrl.takeIf { it.isNotBlank() }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Throwable) {
+        null
     }
 
     private fun HttpUrl.matchesOrigin(other: HttpUrl?): Boolean =
@@ -332,6 +513,39 @@ class AuthenticatedGatewayMediaLoader private constructor(
         private const val MAX_BASE64_CHARS = (MAX_DECODE_BYTES.toLong() * 4L / 3L) + 16L
         private const val MAX_DECODE_DIMENSION_PX = 2048
         private val URI_SCHEME_PREFIX_REGEX = Regex("^[A-Za-z][A-Za-z0-9+.-]{1,}:")
+        private val WINDOWS_DRIVE_URI_PATH_REGEX = Regex("^/[A-Za-z]:/.*")
+        private val WINDOWS_DRIVE_PATH_REGEX = Regex("^[A-Za-z]:[/\\\\].*")
+
+        internal fun isAbsoluteGatewayPath(path: String): Boolean {
+            val trimmed = path.trim()
+            return trimmed.startsWith("/") ||
+                trimmed.startsWith("~/") ||
+                trimmed == "~" ||
+                WINDOWS_DRIVE_PATH_REGEX.matches(trimmed)
+        }
+
+        internal fun localPathFromFileUri(source: String): String? {
+            val trimmed = source.trim()
+            if (!trimmed.startsWith("file:", ignoreCase = true)) return null
+            if (trimmed.contains("%2f", ignoreCase = true) ||
+                trimmed.contains("%5c", ignoreCase = true)
+            ) {
+                return null
+            }
+            val parsed = runCatching { trimmed.toUri() }.getOrNull() ?: return null
+            if (!parsed.scheme.equals("file", ignoreCase = true)) return null
+            val authority = parsed.authority.orEmpty()
+            if (authority.isNotEmpty() && !authority.equals("localhost", ignoreCase = true)) {
+                return null
+            }
+            val decodedPath = parsed.path?.takeIf { it.isNotBlank() } ?: return null
+            if (decodedPath.startsWith("//") || decodedPath.startsWith("\\\\")) return null
+            return if (WINDOWS_DRIVE_URI_PATH_REGEX.matches(decodedPath)) {
+                decodedPath.substring(1)
+            } else {
+                decodedPath
+            }
+        }
 
         internal fun parseImageDataUrlHeader(trimmed: String): Pair<String, Int>? {
             if (!trimmed.startsWith("data:", ignoreCase = true)) return null

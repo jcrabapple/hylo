@@ -6,6 +6,7 @@ import app.pixelmark.hylo.core.protocol.BulkDeleteSessionsResponse
 import app.pixelmark.hylo.core.protocol.ChatFileUploadResponse
 import app.pixelmark.hylo.core.protocol.DeleteEmptySessionsResponse
 import app.pixelmark.hylo.core.protocol.EmptySessionsCountResponse
+import app.pixelmark.hylo.core.protocol.GatewayFsDataUrlResponse
 import app.pixelmark.hylo.core.protocol.GatewayMediaDataUrlResponse
 import app.pixelmark.hylo.core.protocol.SessionSearchResponse
 
@@ -143,6 +144,29 @@ suspend fun HermesGatewayRestClient.uploadChatFile(
         writeTimeoutSeconds = 120L,
     )
 }
+
+suspend fun HermesGatewayRestClient.getGatewayFsDataUrl(
+    machine: MachineEntity,
+    remotePath: String,
+    profile: String? = null,
+    sessionId: String? = null,
+): GatewayFsDataUrlResponse = executeAuthenticatedJson(
+    machineId = machine.machineId,
+    baseUrl = machine.baseUrl,
+    allowPrivateCleartext = machine.allowPrivateCleartext,
+    path = buildApiPath(
+        pathSegments = listOf("api", "fs", "read-data-url"),
+        queryParams = listOf(
+            "path" to remotePath,
+            "profile" to profile?.takeIf { it.isNotBlank() },
+            "session_id" to sessionId?.takeIf { it.isNotBlank() },
+        ),
+    ),
+    method = "GET",
+    bodyFactory = { null },
+    serializer = GatewayFsDataUrlResponse.serializer(),
+    maxResponseBytes = HermesGatewayRestClient.MAX_MEDIA_JSON_RESPONSE_BYTES,
+)
 
 suspend fun HermesGatewayRestClient.getGatewayMediaDataUrl(
     machine: MachineEntity,
