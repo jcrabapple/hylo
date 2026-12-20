@@ -2,6 +2,19 @@
 
 All notable changes to Hylo are documented in this file.
 
+## [1.9.1] - 2026-12-20
+
+Hotfix release fixing agent-generated inline media loading across profiles, workspaces, and sandboxes, plus streaming gallery stability and standalone `MEDIA:` Markdown parsing.
+
+### Fixed
+- **Agent-Generated Media Loading (`/api/fs/read-data-url`)**:
+  - Added `GET /api/fs/read-data-url` support (`GatewayFsDataUrlResponse` + `getGatewayFsDataUrl`) and routed gateway-local image paths (`MEDIA:<path>`, local Markdown images, local `file:///...` URIs, and prompt attachments) through it instead of `/api/media`, which returns `403 Path outside media roots` for files outside `~/.hermes/{images,screenshots,cache}` (such as profile homes, project workspaces, `/tmp`, and sandboxes).
+  - Introduced `GatewayMediaScope` / `LocalGatewayMediaScope` (wired from `StudioDeckShell` and `ChatThreadScreen`) to pass the active `machineId`, `profile`, and `session_id` to `/api/fs/read-data-url`, with automatic fallbacks when a session ID is unpersisted or when talking to older gateways via `/api/media`.
+  - Preserved strict `SEC-02` origin and SSRF checks across cross-origin `/api/fs/read-data-url`, `/api/media`, `/api/media/proxy`, and remote-host/encoded-traversal `file://` URIs.
+- **Streaming Gallery State & Standalone `MEDIA:` Parsing**:
+  - Fixed `InlineMediaGalleryCard` resetting already-loaded images back to the `"Generated media"` placeholder when a gallery expands during streaming.
+  - Hardened standalone `MEDIA:` line parsing in `MarkdownContent` to handle optional whitespace after `MEDIA:`, matching quotes/backticks, bold/italic wrappers, and underscored paths while keeping inline prose and fenced code blocks literal.
+
 ## [1.9.0] - 2026-12-19
 
 Minimalist chat UX upgrade bringing compact tool and subagent timelines, a two-step model and thinking effort picker with favorites, adaptive selectable reasoning, swipeable inline galleries with save-to-device, and smoother Android input and scroll behavior.
