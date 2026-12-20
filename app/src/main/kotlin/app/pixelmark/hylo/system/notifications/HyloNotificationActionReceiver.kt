@@ -24,6 +24,8 @@ import app.pixelmark.hylo.core.protocol.ApprovalResult
 import app.pixelmark.hylo.core.protocol.CanonicalResumeParams
 import app.pixelmark.hylo.core.protocol.CanonicalSnapshot
 import app.pixelmark.hylo.core.protocol.CanonicalSubmitParams
+import app.pixelmark.hylo.core.protocol.isLegacyPromptSubmitExtraInput
+import app.pixelmark.hylo.core.protocol.legacyPromptSubmitParamsOrNull
 import app.pixelmark.hylo.core.protocol.ClarifyResult
 import app.pixelmark.hylo.core.protocol.GatewayMethods
 import app.pixelmark.hylo.core.protocol.PromptSubmitResult
@@ -246,16 +248,26 @@ class HyloNotificationActionReceiver : BroadcastReceiver() {
 
                 val submissionId = UUID.randomUUID().toString()
                 val sent = try {
-                    gatewaySessionEngine.sendRpc<CanonicalSubmitParams, PromptSubmitResult>(
-                        machineId = machineId,
-                        method = GatewayMethods.PROMPT_SUBMIT,
-                        params = CanonicalSubmitParams(
-                            sessionId = sessionId,
-                            profile = profileName,
-                            text = replyText,
-                            submissionId = submissionId,
-                        ),
+                    val submitParams = CanonicalSubmitParams(
+                        sessionId = sessionId,
+                        profile = profileName,
+                        text = replyText,
+                        submissionId = submissionId,
                     )
+                    try {
+                        gatewaySessionEngine.sendRpc<CanonicalSubmitParams, PromptSubmitResult>(
+                            machineId = machineId,
+                            method = GatewayMethods.PROMPT_SUBMIT,
+                            params = submitParams,
+                        )
+                    } catch (err: GatewaySessionEngine.GatewayRpcException) {
+                        if (!isLegacyPromptSubmitExtraInput(err.rpcError.code, err.rpcError.message)) throw err
+                        gatewaySessionEngine.sendRpc<CanonicalSubmitParams, PromptSubmitResult>(
+                            machineId = machineId,
+                            method = GatewayMethods.PROMPT_SUBMIT,
+                            params = submitParams.legacyPromptSubmitParamsOrNull() ?: throw err,
+                        )
+                    }
                     true
                 } catch (cancelled: CancellationException) {
                     throw cancelled

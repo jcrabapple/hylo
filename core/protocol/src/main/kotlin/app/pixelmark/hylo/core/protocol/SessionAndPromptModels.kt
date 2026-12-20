@@ -662,6 +662,39 @@ data class CanonicalSubmitParams(
     @SerialName("clarify_batch") val clarifyBatch: Boolean? = null,
 )
 
+/**
+ * Legacy/standalone Hermes `prompt.submit` (`PromptSubmitParams`) rejects canonical-only fields
+ * with extra-input invalid-params, while the canonical gateway contract accepts them.
+ */
+fun isLegacyPromptSubmitExtraInput(code: Int, message: String): Boolean =
+    (code == 4000 || code == JsonRpcErrorCodes.INVALID_PARAMS) &&
+        message.contains("Extra inputs are not permitted", ignoreCase = true) &&
+        listOf("submission_id", "clarify_batch", "attachments", "input_id").any {
+            message.contains(it, ignoreCase = true)
+        }
+
+/**
+ * Params safe for legacy `prompt.submit`, or null when dropping a field would lose user content
+ * (attachments), so callers can fail clearly instead of silently sending text only.
+ */
+fun CanonicalSubmitParams.legacyPromptSubmitParamsOrNull(): CanonicalSubmitParams? =
+    if (!attachments.isNullOrEmpty()) {
+        null
+    } else {
+        copy(
+            submissionId = null,
+            inputId = null,
+            attachments = null,
+            finite = null,
+            unattended = null,
+            hermesLaunched = null,
+            turnAuthor = null,
+            apiText = null,
+            modelOverride = null,
+            clarifyBatch = null,
+        )
+    }
+
 @Serializable
 data class PromptSubmitResult(
     @SerialName("admission_id") val admissionId: String? = null,

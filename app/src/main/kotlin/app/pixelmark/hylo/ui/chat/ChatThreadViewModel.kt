@@ -70,6 +70,8 @@ import app.pixelmark.hylo.core.protocol.CanonicalResumeParams
 import app.pixelmark.hylo.core.protocol.CanonicalSessionRef
 import app.pixelmark.hylo.core.protocol.CanonicalSnapshot
 import app.pixelmark.hylo.core.protocol.CanonicalSubmitParams
+import app.pixelmark.hylo.core.protocol.isLegacyPromptSubmitExtraInput
+import app.pixelmark.hylo.core.protocol.legacyPromptSubmitParamsOrNull
 import app.pixelmark.hylo.core.protocol.ClarifyResult
 import app.pixelmark.hylo.core.protocol.CompleteSlashParams
 import app.pixelmark.hylo.core.protocol.CompleteSlashResult
@@ -2200,19 +2202,37 @@ class ChatThreadViewModel internal constructor(
             createdAtEpochMs = entity.createdAtEpochMs,
         )
         try {
-            val result = gatewaySessionEngine.sendRpc<CanonicalSubmitParams, PromptSubmitResult>(
-                machineId = entity.machineId,
-                method = GatewayMethods.PROMPT_SUBMIT,
-                params = CanonicalSubmitParams(
-                    sessionId = entity.sessionId,
-                    profile = entity.profileName.takeIf { it.isNotBlank() },
-                    text = entity.text,
-                    submissionId = entity.submissionId,
-                    queued = if (entity.queued) true else null,
-                    attachments = decodedAttachments.takeIf { it.isNotEmpty() },
-                    clarifyBatch = true,
-                ),
+            val submitParams = CanonicalSubmitParams(
+                sessionId = entity.sessionId,
+                profile = entity.profileName.takeIf { it.isNotBlank() },
+                text = entity.text,
+                submissionId = entity.submissionId,
+                queued = if (entity.queued) true else null,
+                attachments = decodedAttachments.takeIf { it.isNotEmpty() },
+                clarifyBatch = true,
             )
+            val result = try {
+                gatewaySessionEngine.sendRpc<CanonicalSubmitParams, PromptSubmitResult>(
+                    machineId = entity.machineId,
+                    method = GatewayMethods.PROMPT_SUBMIT,
+                    params = submitParams,
+                )
+            } catch (err: GatewaySessionEngine.GatewayRpcException) {
+                if (!isLegacyPromptSubmitExtraInput(err.rpcError.code, err.rpcError.message)) throw err
+                val legacyParams = submitParams.legacyPromptSubmitParamsOrNull()
+                    ?: throw GatewaySessionEngine.GatewayRpcException(
+                        method = GatewayMethods.PROMPT_SUBMIT,
+                        rpcError = err.rpcError.copy(
+                            message = "This Hermes connection does not support attachments in prompt.submit. " +
+                                "Prompt returned to draft; remove attachments or use the canonical gateway connection.",
+                        ),
+                    )
+                gatewaySessionEngine.sendRpc<CanonicalSubmitParams, PromptSubmitResult>(
+                    machineId = entity.machineId,
+                    method = GatewayMethods.PROMPT_SUBMIT,
+                    params = legacyParams,
+                )
+            }
 
             pendingSubmissionDao.deleteById(entity.submissionId)
             pendingSubmissionDao.deleteByStatusForSession(
