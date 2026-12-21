@@ -1099,19 +1099,41 @@ private fun StudioChatsHubWorkspace(
         }
     }
     val onCreateNewChat: (String?) -> Unit = { profileOverride ->
-        chatsHubViewModel?.createNewChat(profileOverride = profileOverride) { machineId, profileName, snapshot ->
+        val hub = chatsHubViewModel
+        val targetMachineId = chatsHubState.machineId.ifBlank { chatThreadState.machineId }
+        val targetProfileName = (profileOverride ?: chatsHubState.activeProfileName)
+            .trim()
+            .ifBlank { app.pixelmark.hylo.core.database.entity.MachineEntity.DEFAULT_PROFILE_NAME }
+        if (hub != null && targetMachineId.isNotBlank() && !chatsHubState.isCreatingSession) {
             if (
                 chatsHubState.appMode == AppExperienceMode.BOT_FIRST &&
-                profileName.isNotBlank() &&
-                profileName != chatsHubState.activeProfileName
+                targetProfileName != chatsHubState.activeProfileName
             ) {
-                onSelectAgentProfile(profileName)
+                onSelectAgentProfile(targetProfileName)
             }
-            chatThreadViewModel?.openCreatedSession(
-                machineId = machineId,
-                profileName = profileName,
-                snapshot = snapshot,
+            chatThreadViewModel?.openPendingNewSession(
+                machineId = targetMachineId,
+                profileName = targetProfileName,
             )
+            hub.createNewChat(
+                profileOverride = profileOverride,
+                onError = {
+                    chatThreadViewModel?.cancelPendingNewSession()
+                },
+            ) { machineId, profileName, snapshot ->
+                if (
+                    chatsHubState.appMode == AppExperienceMode.BOT_FIRST &&
+                    profileName.isNotBlank() &&
+                    profileName != chatsHubState.activeProfileName
+                ) {
+                    onSelectAgentProfile(profileName)
+                }
+                chatThreadViewModel?.attachPendingCreatedSession(
+                    machineId = machineId,
+                    profileName = profileName,
+                    snapshot = snapshot,
+                )
+            }
         }
     }
     val onArchiveFromRoster: (app.pixelmark.hylo.core.database.entity.SessionSummaryEntity) -> Unit = { session ->

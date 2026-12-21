@@ -584,8 +584,10 @@ fun ChatsHubScreen(
             } else {
                 FloatingActionButton(
                     onClick = {
-                        fabHaptics(HyloHapticEvent.TAP)
-                        onCreateNewChat(if (isBotDrillDown) uiState.focusedBotProfile else null)
+                        if (!uiState.isCreatingSession) {
+                            fabHaptics(HyloHapticEvent.TAP)
+                            onCreateNewChat(if (isBotDrillDown) uiState.focusedBotProfile else null)
+                        }
                     },
                     containerColor = MaterialTheme.colorScheme.primaryContainer,
                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -595,11 +597,18 @@ fun ChatsHubScreen(
                         .defaultMinSize(minWidth = 56.dp, minHeight = 56.dp)
                         .testTag(ChatTestTags.CHATS_FAB_NEW_CHAT),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AddComment,
-                        contentDescription = "New chat",
-                        modifier = Modifier.size(24.dp),
-                    )
+                    if (uiState.isCreatingSession) {
+                        HyloLoadingIndicator(
+                            modifier = Modifier.size(22.dp),
+                            contentDescription = "Starting new chat",
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.AddComment,
+                            contentDescription = "New chat",
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
                 }
             }
 

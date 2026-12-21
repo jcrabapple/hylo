@@ -547,6 +547,7 @@ data class ChatThreadUiState(
     val agentShapeId: AgentShapeId = AgentShapeId.DEFAULT,
     val genUiTarget: GenUiGatewayTarget? = null,
     val connectionStatus: ConnectionStatus = ConnectionStatus.Disconnected,
+    val isCreatingSession: Boolean = false,
     val isLoadingTranscript: Boolean = false,
     val isLoadingOlderTranscript: Boolean = false,
     val nextTranscriptCursor: String? = null,
@@ -612,7 +613,7 @@ data class ChatThreadUiState(
         }
 
     val hasActiveSession: Boolean
-        get() = !activeSessionId.isNullOrBlank()
+        get() = !activeSessionId.isNullOrBlank() || isCreatingSession
 
     val canLoadOlderTranscript: Boolean
         get() = !nextTranscriptCursor.isNullOrBlank()

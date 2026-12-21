@@ -1907,6 +1907,7 @@ class ChatsHubViewModel private constructor(
                         source = CanonicalCreateParams.DEFAULT_DRAWING_SOURCE,
                         client = clientIdentity,
                     ),
+                    timeoutMs = SESSION_CREATE_TIMEOUT_MS,
                 )
                 val now = System.currentTimeMillis()
                 val summary = SessionSummaryEntity(
@@ -2241,6 +2242,7 @@ class ChatsHubViewModel private constructor(
 
     companion object {
         const val DEFAULT_PAGE_LIMIT: Int = 200
+        const val SESSION_CREATE_TIMEOUT_MS: Long = 30_000L
         private const val TARGET_INITIAL_INTERACTIVE_COUNT: Int = 15
         private const val MAX_AUTO_BACKFILL_PAGES: Int = 3
     }

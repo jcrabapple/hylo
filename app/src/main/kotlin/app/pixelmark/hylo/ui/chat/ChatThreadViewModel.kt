@@ -159,6 +159,7 @@ private data class ActiveThreadWorkingState(
     val storedSessionId: String? = null,
     val sessionTitle: String = "",
     val modelLabel: String = "",
+    val isCreatingSession: Boolean = false,
     val isLoadingTranscript: Boolean = false,
     val isLoadingOlderTranscript: Boolean = false,
     val nextTranscriptCursor: String? = null,
@@ -445,6 +446,7 @@ class ChatThreadViewModel internal constructor(
             agentShapeId = agentShapeId,
             genUiTarget = genUiTarget,
             connectionStatus = connectionStatus,
+            isCreatingSession = work.isCreatingSession,
             isLoadingTranscript = work.isLoadingTranscript,
             isLoadingOlderTranscript = work.isLoadingOlderTranscript,
             nextTranscriptCursor = work.nextTranscriptCursor,
@@ -693,18 +695,71 @@ class ChatThreadViewModel internal constructor(
         }
     }
 
+    fun openPendingNewSession(
+        machineId: String,
+        profileName: String,
+    ) {
+        if (machineId.isBlank()) return
+        resetSessionScope()
+        persistCurrentDraft()
+        timelineRowRangesByKey.clear()
+        workingState.value = ActiveThreadWorkingState(
+            machineId = machineId,
+            profileName = profileName.ifBlank { MachineEntity.DEFAULT_PROFILE_NAME },
+            sessionTitle = "New chat",
+            isCreatingSession = true,
+        )
+    }
+
+    fun cancelPendingNewSession() {
+        val cur = workingState.value
+        if (!cur.isCreatingSession || !cur.activeSessionId.isNullOrBlank()) return
+        resetSessionScope()
+        workingState.value = ActiveThreadWorkingState(
+            machineId = cur.machineId,
+            profileName = cur.profileName,
+        )
+    }
+
+    fun attachPendingCreatedSession(
+        machineId: String,
+        profileName: String,
+        snapshot: CanonicalSnapshot,
+    ) {
+        val cur = workingState.value
+        if (
+            !cur.isCreatingSession ||
+            !cur.activeSessionId.isNullOrBlank() ||
+            cur.machineId != machineId ||
+            cur.profileName != profileName
+        ) {
+            return
+        }
+        val preservedDraft = cur.draftText
+        val preservedAttachments = cur.draftAttachments
+        openCreatedSession(
+            machineId = machineId,
+            profileName = profileName,
+            snapshot = snapshot,
+            draftTextOverride = preservedDraft,
+            draftAttachmentsOverride = preservedAttachments,
+        )
+    }
+
     fun openCreatedSession(
         machineId: String,
         profileName: String,
         snapshot: CanonicalSnapshot,
+        draftTextOverride: String? = null,
+        draftAttachmentsOverride: List<DraftImageAttachment>? = null,
     ) {
         resetSessionScope()
         persistCurrentDraft()
 
         val sid = snapshot.sessionId
         val key = SessionDraftKey(machineId, profileName, sid)
-        val restoredDraft = draftsBySession[key].orEmpty()
-        val restoredAttachments = attachmentsBySession[key].orEmpty()
+        val restoredDraft = draftTextOverride ?: draftsBySession[key].orEmpty()
+        val restoredAttachments = draftAttachmentsOverride ?: attachmentsBySession[key].orEmpty()
         val initialMessages = snapshot.displayMessages ?: snapshot.messages
         val mappedInitial = mapTranscriptMessagesToTimelineWithRanges(initialMessages)
         timelineRowRangesByKey.clear()
@@ -717,6 +772,7 @@ class ChatThreadViewModel internal constructor(
             storedSessionId = snapshot.storedSessionId.ifBlank { sid },
             sessionTitle = SessionTitleGenerator.sanitizeTitle(snapshot.info.title.orEmpty()).ifBlank { "New chat" },
             modelLabel = snapshot.info.model.orEmpty(),
+            isCreatingSession = false,
             isLoadingTranscript = false,
             isLoadingOlderTranscript = false,
             nextTranscriptCursor = null,

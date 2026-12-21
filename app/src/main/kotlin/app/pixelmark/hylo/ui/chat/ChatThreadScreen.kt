@@ -4295,7 +4295,7 @@ private fun FloatingComposerDock(
         else -> ComposerActionMode.STEER
     }
     val leadEnabled = when (actionMode) {
-        ComposerActionMode.SEND -> hasDraftContent && !uiState.hasUploadingAttachment
+        ComposerActionMode.SEND -> hasDraftContent && !uiState.hasUploadingAttachment && !uiState.isCreatingSession
         ComposerActionMode.STOP -> true
         ComposerActionMode.STEER -> currentDraftText.isNotBlank() && !uiState.hasUploadingAttachment
     }
@@ -4659,11 +4659,18 @@ private fun FloatingComposerDock(
                                     modifier = Modifier.size(38.dp),
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = iconVector,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(20.dp),
-                                        )
+                                        if (uiState.isCreatingSession && actionMode == ComposerActionMode.SEND) {
+                                            HyloLoadingIndicator(
+                                                modifier = Modifier.size(18.dp),
+                                                contentDescription = "Starting session",
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = iconVector,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                        }
                                     }
                                 }
                             }
