@@ -1,4 +1,4 @@
-# Hylo Play Store Submission Guide (`v1.9.4` / `versionCode 20`)
+# Hylo Play Store Submission Guide (`v1.9.5` / `versionCode 21`)
 
 *Package ID:* `app.pixelmark.hylo`  
 *Target SDK:* Android 16 (API 36), Min SDK: Android 10 (API 29), Compile SDK: Android 17 (API 37)<br>
@@ -51,11 +51,11 @@
   Privacy & Security First
   Hylo includes zero third-party analytics, ads, or trackers. Tokens are encrypted at rest in the Android Keystore, cloud backups of local data are disabled, and HTTPS/WSS is enforced by default (with explicit opt-in required for private LAN or Tailscale hosts).
   ```
-- **What's New (`v1.9.4` Release Notes):**
+- **What's New (`v1.9.5` Release Notes):**
   ```text
-  • Kept tool calls collapsed by default while running with a compact single-line live preview so the chat screen no longer jumps up and down; tap any tool bar to expand all calls and inspect details.
-  • Polished chat animations to eliminate stream-finish text reflow and replace bouncy accordion springs with smooth, critically damped transitions.
-  • Improved contrast and legibility of the context usage bar above the composer in both dark and light themes.
+  • Tapping New Chat now opens the composer immediately so you can start typing while the session connects in the background, preserving your draft and attachments when it attaches.
+  • Added loading indicators on the New Chat button and composer Send button while a new session is starting.
+  • Increased the new-session timeout from 15s to 30s so brief gateway disk-sync spikes do not fail session creation.
   ```
 
 ---

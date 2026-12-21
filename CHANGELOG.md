@@ -2,6 +2,20 @@
 
 All notable changes to Hylo are documented in this file.
 
+## [1.9.5] - 2026-12-21
+
+Faster perceived startup when creating a new chat session, with instant composer transition, visible in-flight progress feedback, and extra timeout headroom during gateway `fsync` spikes.
+
+### Improved
+- **Instant New Chat Composer (`ChatModels`, `ChatThreadViewModel`, `StudioDeckShell`)**:
+  - Opening New Chat now transitions immediately into the `"New chat"` composer (`isCreatingSession`) so you can start typing while `session.create` runs in the background.
+  - Added `openPendingNewSession`, `attachPendingCreatedSession`, and `cancelPendingNewSession` so typed text and draft attachments are preserved when the server responds, backing out early prevents late navigation hijacks, and RPC failures return cleanly to the roster.
+- **In-Flight Creation Feedback (`ChatsHubScreen` & `ChatThreadScreen`)**:
+  - Replaced the New Chat FAB icon with `HyloLoadingIndicator` while creation is in flight and ignored repeat taps.
+  - Disabled Send and displayed `HyloLoadingIndicator` inside the send pill until the created session ID attaches.
+- **Session Create Timeout Headroom (`ChatsHubViewModel`)**:
+  - Raised the `session.create` RPC timeout from `15s` to `30s` (`SESSION_CREATE_TIMEOUT_MS`) so host-side `fsync_directory` stalls do not abort new session creation prematurely.
+
 ## [1.9.4] - 2026-12-21
 
 Chat UI polish eliminating layout jumping during live tool calls, smoothing motion across chat accordions and streaming prose, and improving contrast on the composer context usage indicator.
