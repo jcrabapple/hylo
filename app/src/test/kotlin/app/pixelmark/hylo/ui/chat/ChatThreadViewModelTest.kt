@@ -938,4 +938,68 @@ class ChatThreadViewModelTest {
             !vm.uiState.value.isRunning && vm.uiState.value.pendingAdmissions.isEmpty()
         }
     }
+
+    @Test
+    fun sendSecondPrompt_admittedTransitionNeverRevertsTailBackToFirstAssistantResponse() {
+        connectAndAwait()
+        rpcHandlerRef.set { ws, frame ->
+            val id = frame["id"]?.jsonPrimitive?.content ?: return@set false
+            val method = frame["method"]?.jsonPrimitive?.content ?: return@set false
+            if (method == GatewayMethods.PROMPT_SUBMIT) {
+                ws.send(
+                    """{"jsonrpc":"2.0","id":"$id","result":{"admission_id":"adm-second","status":"started","authority_epoch":1,"execution_generation":2,"user_row_id":12}}""",
+                )
+                true
+            } else {
+                false
+            }
+        }
+
+        vm.openCreatedSession("m-vm", "default", snapshot("sess-tail-atomic", running = false))
+        awaitCondition("session opened") { vm.uiState.value.activeSessionId == "sess-tail-atomic" }
+
+        // Seed a completed first exchange (user #1 + assistant #1)
+        val ws = trackedSockets.last()
+        ws.send(
+            """{"jsonrpc":"2.0","method":"event","params":{"type":"message.start","seq":1,"session_id":"sess-tail-atomic","payload":{"turn_id":"turn-1","display_text":"First prompt"}}}""",
+        )
+        ws.send(
+            """{"jsonrpc":"2.0","method":"event","params":{"type":"message.complete","seq":2,"session_id":"sess-tail-atomic","payload":{"turn_id":"turn-1","text":"First long assistant reply"}}}""",
+        )
+        awaitCondition("first turn complete") {
+            !vm.uiState.value.isRunning &&
+                vm.uiState.value.timeline.lastOrNull() is TimelineItem.AssistantTurn
+        }
+        val firstTurnKey = vm.uiState.value.timeline.last().itemKey
+
+        val observedTailKeys = CopyOnWriteArrayList<String>()
+        val collector = collectorScope.launch {
+            vm.uiState.collect { state ->
+                val tailKey = state.pendingOutbox.lastOrNull()?.let { "outbox_${it.submissionId}" }
+                    ?: state.timeline.lastOrNull()?.itemKey
+                if (tailKey != null) {
+                    observedTailKeys += tailKey
+                }
+            }
+        }
+        try {
+            vm.sendPrompt(textOverride = "Second prompt", queued = false)
+            awaitCondition("second prompt admitted into timeline and removed from outbox") {
+                vm.uiState.value.pendingOutbox.isEmpty() &&
+                    vm.uiState.value.timeline.lastOrNull().let {
+                        it is TimelineItem.UserMessage && it.text == "Second prompt"
+                    }
+            }
+        } finally {
+            collector.cancel()
+        }
+
+        val firstSecondPromptIdx = observedTailKeys.indexOfFirst { it != firstTurnKey }
+        assertTrue("Expected second prompt tail key to be observed", firstSecondPromptIdx >= 0)
+        val tailAfterSecondPrompt = observedTailKeys.drop(firstSecondPromptIdx)
+        assertFalse(
+            "Tail must never revert back to first assistant turn ($firstTurnKey) during outbox-to-timeline handoff: $observedTailKeys",
+            firstTurnKey in tailAfterSecondPrompt,
+        )
+    }
 }

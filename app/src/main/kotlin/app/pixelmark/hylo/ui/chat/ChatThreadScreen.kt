@@ -39,7 +39,9 @@ import androidx.compose.foundation.content.ReceiveContentListener
 import androidx.compose.foundation.content.consume
 import androidx.compose.foundation.content.contentReceiver
 import androidx.compose.foundation.content.hasMediaType
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -156,15 +158,18 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
@@ -172,6 +177,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
@@ -179,6 +185,9 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layoutId
@@ -209,12 +218,17 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import app.pixelmark.hylo.core.database.entity.AgentIdentityDefaults
 import app.pixelmark.hylo.core.database.entity.AgentProfileEntity
@@ -357,7 +371,33 @@ fun ChatThreadScreen(
     val effectiveDisplay = displaySettings ?: EffectiveChatDisplaySettings(
         showLinkPreviews = linkPreviewsEnabled,
     )
-    val listState = rememberLazyListState()
+    val sessionEpochTracker = rememberSaveable(saver = SessionEpochTracker.Saver) {
+        SessionEpochTracker(
+            scope = "${uiState.machineId}::${uiState.profileName}",
+            activeId = uiState.activeSessionId,
+            storedId = uiState.storedSessionId,
+            epoch = 0,
+        )
+    }
+    val sessionScrollEpoch = sessionEpochTracker.resolveEpoch(
+        scope = "${uiState.machineId}::${uiState.profileName}",
+        activeId = uiState.activeSessionId,
+        storedId = uiState.storedSessionId,
+    )
+    val headerOffset = if (uiState.canLoadOlderTranscript) 1 else 0
+    val totalTimelineCount = headerOffset + uiState.timeline.size + uiState.pendingOutbox.size
+    val tailItemKey = uiState.pendingOutbox.lastOrNull()?.let { "outbox_${it.submissionId}" }
+        ?: uiState.timeline.lastOrNull()?.itemKey
+
+    val listState = key(sessionScrollEpoch) {
+        rememberLazyListState(
+            initialFirstVisibleItemIndex = if (!uiState.isLoadingTranscript && totalTimelineCount > 0) {
+                (totalTimelineCount - 1).coerceAtLeast(0)
+            } else {
+                0
+            },
+        )
+    }
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
@@ -394,20 +434,7 @@ fun ChatThreadScreen(
         }
     }
     LaunchedEffect(listState, chatBackdropState) {
-        var previousAfterPadding = 0
-        snapshotFlow { listState.layoutInfo.afterContentPadding }.collect { currentAfterPadding ->
-            val delta = currentAfterPadding - previousAfterPadding
-            val hadPriorLayout = previousAfterPadding > 0
-            previousAfterPadding = currentAfterPadding
-            if (hadPriorLayout && delta > 0) {
-                val layoutInfo = listState.layoutInfo
-                val totalItems = layoutInfo.totalItemsCount
-                val lastVisibleIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-                val nearBottom = totalItems > 0 && lastVisibleIndex >= (totalItems - 2).coerceAtLeast(0)
-                if (nearBottom) {
-                    listState.scrollBy(delta.toFloat())
-                }
-            }
+        snapshotFlow { listState.layoutInfo.afterContentPadding }.collect {
             chatBackdropState.invalidate()
         }
     }
@@ -511,11 +538,38 @@ fun ChatThreadScreen(
             )
         }
     }
+    var isPinnedToBottom by rememberSaveable(sessionScrollEpoch) { mutableStateOf(true) }
+    var hasCompletedInitialScroll by rememberSaveable(sessionScrollEpoch) { mutableStateOf(false) }
+    var hasNewReplyBelow by rememberSaveable(sessionScrollEpoch) { mutableStateOf(false) }
+    var isUserDragging by remember(sessionScrollEpoch) { mutableStateOf(false) }
+    var isProgrammaticScroll by remember(sessionScrollEpoch) { mutableStateOf(false) }
+    var keepBottomSettling by remember(sessionScrollEpoch) { mutableStateOf(false) }
+    var settlePulseNonce by remember(sessionScrollEpoch) { mutableIntStateOf(0) }
+    var scrollRequestSeq by remember(sessionScrollEpoch) { mutableIntStateOf(0) }
+    var pendingScrollRequest by remember(sessionScrollEpoch) { mutableStateOf<ChatScrollRequest?>(null) }
+    val seenTailItemKeys = remember(sessionScrollEpoch) { LinkedHashSet<String>() }
+
+    fun requestScrollToBottom(
+        animated: Boolean,
+        expectedMinCount: Int = totalTimelineCount,
+        startSettleWindow: Boolean = false,
+    ) {
+        if (expectedMinCount <= 0 && totalTimelineCount <= 0) return
+        scrollRequestSeq += 1
+        pendingScrollRequest = ChatScrollRequest(
+            id = scrollRequestSeq,
+            animated = animated,
+            expectedMinCount = expectedMinCount.coerceAtLeast(1),
+        )
+        if (startSettleWindow) {
+            settlePulseNonce += 1
+        }
+    }
+
     // rebuilds a HashMap or invalidates historical AssistantTurnBlock lambdas on every frame.
-    val headerOffset = if (uiState.canLoadOlderTranscript) 1 else 0
     val latestTimeline by rememberUpdatedState(uiState.timeline)
     val latestHeaderOffset by rememberUpdatedState(headerOffset)
-    val onJumpToOwner: (String) -> Unit = remember(coroutineScope, listState) {
+    val onJumpToOwner: (String) -> Unit = remember(coroutineScope, listState, sessionScrollEpoch) {
         { ownerKey ->
             var targetIndex: Int? = null
             val timeline = latestTimeline
@@ -550,41 +604,143 @@ fun ChatThreadScreen(
                 }
             }
             if (targetIndex != null) {
+                isPinnedToBottom = false
+                keepBottomSettling = false
                 coroutineScope.launch {
-                    listState.animateScrollToItem(targetIndex)
+                    isProgrammaticScroll = true
+                    try {
+                        listState.animateScrollToItem(targetIndex)
+                    } catch (_: CancellationException) {
+                        currentCoroutineContext().ensureActive()
+                    } finally {
+                        isProgrammaticScroll = false
+                    }
                 }
             }
         }
     }
 
-    val totalTimelineCount = headerOffset + uiState.timeline.size + uiState.pendingOutbox.size
-    val tailItemKey = uiState.pendingOutbox.lastOrNull()?.let { "outbox_${it.submissionId}" }
-        ?: uiState.timeline.lastOrNull()?.itemKey
-
     val calmerMotion = LocalHyloCalmerMotion.current
     val systemAnimationsDisabled = coroutineScope.coroutineContext[MotionDurationScale]?.scaleFactor == 0f
     val preferInstantJump = calmerMotion || systemAnimationsDisabled
 
-    suspend fun scrollToTimelineBottom(animated: Boolean) {
-        if (totalTimelineCount <= 0) return
-        val lastIdx = totalTimelineCount - 1
-        if (animated && !preferInstantJump) {
-            listState.animateScrollToItem(lastIdx)
-        } else {
-            listState.scrollToItem(lastIdx)
-        }
-        val layoutInfo = listState.layoutInfo
-        val lastInfo = layoutInfo.visibleItemsInfo.lastOrNull()
-        if (lastInfo != null && lastInfo.index == lastIdx) {
-            val visibleBottom = layoutInfo.viewportEndOffset - layoutInfo.afterContentPadding
-            val overflow = (lastInfo.offset + lastInfo.size) - visibleBottom
-            if (overflow > 1) {
-                listState.scrollBy(overflow.toFloat())
+    val latestTotalTimelineCount by rememberUpdatedState(totalTimelineCount)
+    val latestIsRunning by rememberUpdatedState(uiState.isRunning)
+    val latestIsLoadingOlder by rememberUpdatedState(uiState.isLoadingOlderTranscript)
+
+    // Distinguish genuine user scrolling from programmatic scroll-to-bottom so animations or
+    // streaming updates never accidentally unpin the viewport, while dragging up immediately yields.
+    LaunchedEffect(listState, sessionScrollEpoch) {
+        listState.interactionSource.interactions.collect { interaction ->
+            when (interaction) {
+                is DragInteraction.Start -> {
+                    isUserDragging = true
+                    keepBottomSettling = false
+                }
+                is DragInteraction.Stop, is DragInteraction.Cancel -> {
+                    isUserDragging = false
+                }
             }
         }
     }
 
-    var hasNewReplyBelow by remember(uiState.activeSessionId) { mutableStateOf(false) }
+    val userScrollNestedConnection = remember(sessionScrollEpoch) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && available.y > 0.5f) {
+                    isPinnedToBottom = false
+                    keepBottomSettling = false
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (available.y > 50f) {
+                    isPinnedToBottom = false
+                    keepBottomSettling = false
+                }
+                return Velocity.Zero
+            }
+        }
+    }
+
+    suspend fun scrollToTrueBottom(
+        animated: Boolean,
+        expectedMinCount: Int,
+    ) {
+        val targetMinCount = minOf(expectedMinCount, latestTotalTimelineCount)
+        if (targetMinCount <= 0) return
+        val wasProgrammatic = isProgrammaticScroll
+        isProgrammaticScroll = true
+        try {
+            if (listState.layoutInfo.totalItemsCount < targetMinCount) {
+                snapshotFlow { listState.layoutInfo.totalItemsCount }
+                    .first { it >= minOf(targetMinCount, latestTotalTimelineCount) && it > 0 }
+            }
+
+            val doAnimate = animated && !preferInstantJump
+            repeat(6) { pass ->
+                if (isUserDragging) return
+                val info = listState.layoutInfo
+                val total = info.totalItemsCount
+                if (total <= 0) return
+                val lastIdx = total - 1
+                val visibleBottom = info.viewportEndOffset - info.afterContentPadding
+                val lastVisible = info.visibleItemsInfo.lastOrNull()
+
+                if (lastVisible != null && lastVisible.index == lastIdx) {
+                    val overflow = (lastVisible.offset + lastVisible.size) - visibleBottom
+                    if (overflow > 1) {
+                        val viewportHeight = (info.viewportEndOffset - info.viewportStartOffset).coerceAtLeast(1)
+                        if (doAnimate && pass == 0 && overflow < viewportHeight * 3) {
+                            listState.animateScrollBy(overflow.toFloat())
+                        } else {
+                            listState.scrollBy(overflow.toFloat())
+                        }
+                    } else {
+                        return
+                    }
+                } else {
+                    val lastVisibleIdx = lastVisible?.index ?: 0
+                    val distanceItems = lastIdx - lastVisibleIdx
+                    if (doAnimate && pass == 0 && distanceItems in 1..6) {
+                        listState.animateScrollToItem(lastIdx)
+                    } else {
+                        listState.scrollToItem(lastIdx, 0)
+                    }
+                }
+
+                val afterInfo = listState.layoutInfo
+                val afterTotal = afterInfo.totalItemsCount
+                val afterLast = afterInfo.visibleItemsInfo.lastOrNull()
+                if (afterLast != null && afterLast.index == afterTotal - 1) {
+                    val afterVisibleBottom = afterInfo.viewportEndOffset - afterInfo.afterContentPadding
+                    val afterOverflow = (afterLast.offset + afterLast.size) - afterVisibleBottom
+                    if (afterOverflow <= 1) {
+                        return
+                    }
+                    if (!isUserDragging) {
+                        listState.scrollBy(afterOverflow.toFloat())
+                        val finalInfo = listState.layoutInfo
+                        val finalLast = finalInfo.visibleItemsInfo.lastOrNull()
+                        if (finalLast != null && finalLast.index == finalInfo.totalItemsCount - 1) {
+                            val finalOverflow = (finalLast.offset + finalLast.size) -
+                                (finalInfo.viewportEndOffset - finalInfo.afterContentPadding)
+                            if (finalOverflow <= 1) return
+                        }
+                    }
+                }
+                withFrameNanos {}
+            }
+        } catch (_: CancellationException) {
+            // Re-throw if our collector coroutine was cancelled; swallow only MutatorMutex
+            // interruption (e.g. user grabbed the list mid-animation) so the collector stays alive.
+            currentCoroutineContext().ensureActive()
+        } finally {
+            isProgrammaticScroll = wasProgrammatic
+        }
+    }
+
     val latestAssistantReplyFingerprint = remember(uiState.timeline) {
         val lastTurn = uiState.timeline.lastOrNull { it is TimelineItem.AssistantTurn } as? TimelineItem.AssistantTurn
         if (lastTurn == null) {
@@ -594,64 +750,191 @@ fun ChatThreadScreen(
             "${lastTurn.itemKey}:$charCount:${lastTurn.parts.size}"
         }
     }
-    var seenReplyFingerprint by remember(uiState.activeSessionId) { mutableStateOf(latestAssistantReplyFingerprint) }
-    LaunchedEffect(latestAssistantReplyFingerprint) {
+    var seenReplyFingerprint by remember(sessionScrollEpoch) { mutableStateOf(latestAssistantReplyFingerprint) }
+    LaunchedEffect(sessionScrollEpoch, latestAssistantReplyFingerprint) {
         if (latestAssistantReplyFingerprint != seenReplyFingerprint) {
             val hadPrior = seenReplyFingerprint.isNotEmpty()
             seenReplyFingerprint = latestAssistantReplyFingerprint
-            if (hadPrior && listState.canScrollForward) {
-                hasNewReplyBelow = true
+            if (hadPrior) {
+                if (isPinnedToBottom) {
+                    settlePulseNonce += 1
+                } else if (listState.canScrollForward) {
+                    hasNewReplyBelow = true
+                }
             }
         }
     }
-    LaunchedEffect(listState) {
-        snapshotFlow { listState.canScrollForward }.collect { canScrollFwd ->
-            if (!canScrollFwd) {
+
+    var wasRunningForSettle by remember(sessionScrollEpoch) { mutableStateOf(uiState.isRunning) }
+    LaunchedEffect(sessionScrollEpoch, uiState.isRunning) {
+        if (wasRunningForSettle && !uiState.isRunning && isPinnedToBottom) {
+            settlePulseNonce += 1
+        }
+        wasRunningForSettle = uiState.isRunning
+    }
+    LaunchedEffect(sessionScrollEpoch, settlePulseNonce) {
+        if (settlePulseNonce > 0) {
+            keepBottomSettling = true
+            delay(800L)
+            keepBottomSettling = false
+        }
+    }
+    LaunchedEffect(sessionScrollEpoch, uiState.isLoadingOlderTranscript) {
+        if (uiState.isLoadingOlderTranscript) {
+            isPinnedToBottom = false
+            keepBottomSettling = false
+        }
+    }
+
+    // Re-pin automatically once the user manually scrolls all the way back to the bottom.
+    LaunchedEffect(listState, sessionScrollEpoch) {
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val total = info.totalItemsCount
+            val lastVisible = info.visibleItemsInfo.lastOrNull()
+            val visibleBottom = info.viewportEndOffset - info.afterContentPadding
+            val overflow = if (lastVisible != null && total > 0 && lastVisible.index == total - 1) {
+                (lastVisible.offset + lastVisible.size) - visibleBottom
+            } else {
+                Int.MAX_VALUE
+            }
+            Triple(
+                listState.canScrollForward,
+                overflow,
+                isUserDragging to listState.isScrollInProgress,
+            )
+        }.collect { (canScrollFwd, overflow, dragAndScroll) ->
+            val (dragging, inProgress) = dragAndScroll
+            val atBottom = !canScrollFwd || overflow <= 4
+            if (atBottom) {
+                hasNewReplyBelow = false
+                if (!dragging && !inProgress && hasCompletedInitialScroll && !latestIsLoadingOlder) {
+                    isPinnedToBottom = true
+                }
+            }
+        }
+    }
+
+    // Trigger initial instant snap-to-bottom on session open and smooth follow on genuinely new
+    // tail items (never re-triggering if tailItemKey temporarily reverts to an earlier turn).
+    LaunchedEffect(
+        sessionScrollEpoch,
+        tailItemKey,
+        totalTimelineCount,
+        uiState.isLoadingTranscript,
+        uiState.isLoadingOlderTranscript,
+    ) {
+        if (uiState.isLoadingTranscript || totalTimelineCount <= 0 || tailItemKey == null) return@LaunchedEffect
+        val isNewTail = seenTailItemKeys.add(tailItemKey)
+        if (!hasCompletedInitialScroll) {
+            isPinnedToBottom = true
+            hasNewReplyBelow = false
+            requestScrollToBottom(
+                animated = false,
+                expectedMinCount = totalTimelineCount,
+                startSettleWindow = true,
+            )
+        } else if (isNewTail && !uiState.isLoadingOlderTranscript) {
+            val tailIsUserOrigin = uiState.pendingOutbox.isNotEmpty() ||
+                uiState.timeline.lastOrNull() is TimelineItem.UserMessage
+            if (tailIsUserOrigin) {
+                isPinnedToBottom = true
                 hasNewReplyBelow = false
             }
+            if (isPinnedToBottom && !isUserDragging) {
+                requestScrollToBottom(
+                    animated = true,
+                    expectedMinCount = totalTimelineCount,
+                    startSettleWindow = true,
+                )
+            }
         }
     }
 
-    LaunchedEffect(uiState.activeSessionId, tailItemKey) {
-        if (totalTimelineCount > 0 && tailItemKey != null && !uiState.isLoadingOlderTranscript) {
-            scrollToTimelineBottom(animated = !preferInstantJump)
-        }
-    }
-
-    LaunchedEffect(uiState.isRunning, listState) {
-        if (!uiState.isRunning) return@LaunchedEffect
-        var wasPinnedToBottom = !listState.canScrollForward
+    // Single serialized scroll executor for this session: handles initial snap, new tail items,
+    // streaming growth, post-turn layout settling, and IME/dock padding expansion without
+    // competing MutatorMutex callers cancelling each other.
+    LaunchedEffect(sessionScrollEpoch, listState) {
+        var handledRequestId = 0
+        var previousAfterPadding = 0
         snapshotFlow {
-            val layoutInfo = listState.layoutInfo
-            val lastInfo = layoutInfo.visibleItemsInfo.lastOrNull()
-            val totalCount = layoutInfo.totalItemsCount
-            val lastBottom = if (lastInfo != null && totalCount > 0 && lastInfo.index == totalCount - 1) {
-                lastInfo.offset + lastInfo.size
-            } else {
-                null
-            }
-            val visibleBottom = layoutInfo.viewportEndOffset - layoutInfo.afterContentPadding
-            Triple(
-                listState.isScrollInProgress to listState.canScrollForward,
-                totalCount to lastBottom,
-                visibleBottom,
-            )
-        }.collect { (scrollState, countAndBottom, visibleBottom) ->
-            val (inProgress, canScrollFwd) = scrollState
-            val (totalCount, lastBottom) = countAndBottom
-            if (inProgress && canScrollFwd) {
-                wasPinnedToBottom = false
-            } else if (!canScrollFwd) {
-                wasPinnedToBottom = true
-            }
-            if (!inProgress && wasPinnedToBottom && totalCount > 0) {
-                if (lastBottom != null) {
-                    val overflow = lastBottom - visibleBottom
-                    if (overflow > 1) {
-                        listState.scrollBy(overflow.toFloat())
-                    }
+            val info = listState.layoutInfo
+            val total = info.totalItemsCount
+            val lastVisible = info.visibleItemsInfo.lastOrNull()
+            val visibleBottom = info.viewportEndOffset - info.afterContentPadding
+            ChatBottomLayoutSnapshot(
+                request = pendingScrollRequest,
+                pinned = isPinnedToBottom,
+                dragging = isUserDragging,
+                followGrowth = latestIsRunning || keepBottomSettling,
+                totalItems = total,
+                latestExpectedCount = latestTotalTimelineCount,
+                lastVisibleIndex = lastVisible?.index ?: -1,
+                lastItemBottom = if (lastVisible != null && total > 0 && lastVisible.index == total - 1) {
+                    lastVisible.offset + lastVisible.size
                 } else {
-                    scrollToTimelineBottom(animated = false)
+                    null
+                },
+                visibleBottom = visibleBottom,
+                afterContentPadding = info.afterContentPadding,
+                canScrollForward = listState.canScrollForward,
+            )
+        }.collect { snap ->
+            val afterPaddingDelta = snap.afterContentPadding - previousAfterPadding
+            val hadPriorPadding = previousAfterPadding > 0
+            previousAfterPadding = snap.afterContentPadding
+
+            if (snap.dragging || snap.totalItems <= 0 || snap.latestExpectedCount <= 0) {
+                return@collect
+            }
+
+            val req = snap.request
+            if (req != null && req.id > handledRequestId) {
+                val readyMinCount = minOf(req.expectedMinCount, snap.latestExpectedCount)
+                if (snap.totalItems >= readyMinCount) {
+                    handledRequestId = req.id
+                    if (snap.pinned) {
+                        scrollToTrueBottom(
+                            animated = req.animated,
+                            expectedMinCount = readyMinCount,
+                        )
+                        hasCompletedInitialScroll = true
+                    }
+                    return@collect
+                }
+            }
+
+            val afterPaddingGrew = hadPriorPadding && afterPaddingDelta > 0
+            if (snap.pinned && (snap.followGrowth || afterPaddingGrew)) {
+                val lastBottom = snap.lastItemBottom
+                if (lastBottom != null) {
+                    val overflow = lastBottom - snap.visibleBottom
+                    if (overflow > 1) {
+                        val wasProgrammatic = isProgrammaticScroll
+                        isProgrammaticScroll = true
+                        try {
+                            listState.scrollBy(overflow.toFloat())
+                        } catch (_: CancellationException) {
+                            currentCoroutineContext().ensureActive()
+                        } finally {
+                            isProgrammaticScroll = wasProgrammatic
+                        }
+                    }
+                } else if (snap.followGrowth) {
+                    scrollToTrueBottom(
+                        animated = false,
+                        expectedMinCount = snap.totalItems,
+                    )
+                } else if (afterPaddingGrew && snap.lastVisibleIndex >= (snap.totalItems - 2).coerceAtLeast(0)) {
+                    val wasProgrammatic = isProgrammaticScroll
+                    isProgrammaticScroll = true
+                    try {
+                        listState.scrollBy(afterPaddingDelta.toFloat())
+                    } catch (_: CancellationException) {
+                        currentCoroutineContext().ensureActive()
+                    } finally {
+                        isProgrammaticScroll = wasProgrammatic
+                    }
                 }
             }
         }
@@ -739,6 +1022,7 @@ fun ChatThreadScreen(
                             state = listState,
                             modifier = Modifier
                                 .fillMaxSize()
+                                .nestedScroll(userScrollNestedConnection)
                                 .testTag(ChatTestTags.CHAT_TIMELINE_LIST),
                             contentPadding = PaddingValues(
                                 top = topHeaderPadding + 12.dp,
@@ -769,7 +1053,11 @@ fun ChatThreadScreen(
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         OutlinedButton(
-                                            onClick = onLoadOlderTranscript,
+                                            onClick = {
+                                                isPinnedToBottom = false
+                                                keepBottomSettling = false
+                                                onLoadOlderTranscript()
+                                            },
                                             enabled = !uiState.isLoadingOlderTranscript,
                                             shape = HyloShapeTokens.Full,
                                             modifier = Modifier
@@ -858,9 +1146,16 @@ fun ChatThreadScreen(
                                                     onCopyTurn = { text ->
                                                         clipboard.setText(AnnotatedString(text))
                                                     },
-                                                    onRegenerate = onRegenerateLastTurn,
+                                                    onRegenerate = {
+                                                        isPinnedToBottom = true
+                                                        hasNewReplyBelow = false
+                                                        onRegenerateLastTurn()
+                                                    },
                                                     onSendGenUiPrompt = { prompt ->
                                                         GenUiSafetyFilter.sanitizePromptToRun(prompt)?.let { safePrompt ->
+                                                            isPinnedToBottom = true
+                                                            hasNewReplyBelow = false
+                                                            requestScrollToBottom(animated = true, startSettleWindow = true)
                                                             onSendPrompt(safePrompt, false)
                                                         }
                                                     },
@@ -985,13 +1280,14 @@ fun ChatThreadScreen(
                 )
             }
 
-            val showJumpToBottom by remember(listState, totalTimelineCount) {
+            val showJumpToBottom by remember(listState, totalTimelineCount, sessionScrollEpoch) {
                 derivedStateOf {
-                    if (!listState.canScrollForward || totalTimelineCount <= 0) {
+                    if (isPinnedToBottom || !listState.canScrollForward || totalTimelineCount <= 0) {
                         false
                     } else {
                         val layoutInfo = listState.layoutInfo
-                        val viewportHeight = (layoutInfo.viewportEndOffset - layoutInfo.viewportStartOffset)
+                        val visibleBottom = layoutInfo.viewportEndOffset - layoutInfo.afterContentPadding
+                        val viewportHeight = (visibleBottom - layoutInfo.viewportStartOffset)
                             .coerceAtLeast(1)
                         val visibleItems = layoutInfo.visibleItemsInfo
                         if (visibleItems.isEmpty()) {
@@ -1000,7 +1296,7 @@ fun ChatThreadScreen(
                             val lastVisible = visibleItems.last()
                             val avgItemSize = visibleItems.sumOf { it.size } / visibleItems.size.coerceAtLeast(1)
                             val remainingItems = (layoutInfo.totalItemsCount - 1 - lastVisible.index).coerceAtLeast(0)
-                            val distanceToTail = (lastVisible.offset + lastVisible.size - layoutInfo.viewportEndOffset) +
+                            val distanceToTail = (lastVisible.offset + lastVisible.size - visibleBottom) +
                                 remainingItems * avgItemSize
                             distanceToTail > viewportHeight
                         }
@@ -1048,9 +1344,11 @@ fun ChatThreadScreen(
                         .clip(HyloShapeTokens.Full)
                         .clickable(role = Role.Button) {
                             hasNewReplyBelow = false
-                            coroutineScope.launch {
-                                scrollToTimelineBottom(animated = !preferInstantJump)
-                            }
+                            isPinnedToBottom = true
+                            requestScrollToBottom(
+                                animated = !preferInstantJump,
+                                startSettleWindow = true,
+                            )
                         }
                         .testTag(ChatTestTags.CHAT_JUMP_TO_BOTTOM_BUTTON),
                     contentAlignment = Alignment.Center,
@@ -1223,8 +1521,20 @@ fun ChatThreadScreen(
                         onLaunchPhotoPicker = { showAttachSheet = true },
                         onAttachPhotos = onAttachPhotos,
                         onRemoveAttachment = onRemoveAttachment,
-                        onSendPrompt = { queued -> onSendPrompt(null, queued) },
-                        onSteerTurn = onSteerTurn,
+                        onSendPrompt = { queued ->
+                            if (!queued) {
+                                isPinnedToBottom = true
+                                hasNewReplyBelow = false
+                                requestScrollToBottom(animated = true, startSettleWindow = true)
+                            }
+                            onSendPrompt(null, queued)
+                        },
+                        onSteerTurn = {
+                            isPinnedToBottom = true
+                            hasNewReplyBelow = false
+                            requestScrollToBottom(animated = true, startSettleWindow = true)
+                            onSteerTurn()
+                        },
                         onStopTurn = onStopTurn,
                         onRequestUndo = { showUndoConfirmDialog = true },
                         onResumeHeldQueue = onResumeHeldQueue,
@@ -1581,6 +1891,71 @@ fun ChatThreadScreen(
                 onReplaceQueuedAdmission(editingQueued.admissionId, updatedText)
             },
             onDismiss = { editingQueuedAdmission = null },
+        )
+    }
+}
+
+private data class ChatScrollRequest(
+    val id: Int,
+    val animated: Boolean,
+    val expectedMinCount: Int,
+)
+
+private data class ChatBottomLayoutSnapshot(
+    val request: ChatScrollRequest?,
+    val pinned: Boolean,
+    val dragging: Boolean,
+    val followGrowth: Boolean,
+    val totalItems: Int,
+    val latestExpectedCount: Int,
+    val lastVisibleIndex: Int,
+    val lastItemBottom: Int?,
+    val visibleBottom: Int,
+    val afterContentPadding: Int,
+    val canScrollForward: Boolean,
+)
+
+private class SessionEpochTracker(
+    var scope: String,
+    var activeId: String?,
+    var storedId: String?,
+    var epoch: Int,
+) {
+    fun resolveEpoch(scope: String, activeId: String?, storedId: String?): Int {
+        val curIds = setOfNotNull(
+            activeId?.takeIf { it.isNotBlank() },
+            storedId?.takeIf { it.isNotBlank() },
+        )
+        val prevIds = setOfNotNull(
+            this.activeId?.takeIf { it.isNotBlank() },
+            this.storedId?.takeIf { it.isNotBlank() },
+        )
+        val different = this.scope != scope ||
+            (curIds.isNotEmpty() && prevIds.isNotEmpty() && curIds.none { it in prevIds })
+        if (different) {
+            epoch += 1
+            this.scope = scope
+            this.activeId = activeId
+            this.storedId = storedId
+        } else {
+            this.scope = scope
+            if (!activeId.isNullOrBlank()) this.activeId = activeId
+            if (!storedId.isNullOrBlank()) this.storedId = storedId
+        }
+        return epoch
+    }
+
+    companion object {
+        val Saver = listSaver<SessionEpochTracker, Any?>(
+            save = { listOf(it.scope, it.activeId, it.storedId, it.epoch) },
+            restore = { saved ->
+                SessionEpochTracker(
+                    scope = saved[0] as String,
+                    activeId = saved[1] as String?,
+                    storedId = saved[2] as String?,
+                    epoch = saved[3] as Int,
+                )
+            },
         )
     }
 }

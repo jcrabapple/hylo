@@ -2214,13 +2214,6 @@ class ChatThreadViewModel internal constructor(
                 ),
             )
 
-            pendingSubmissionDao.deleteById(entity.submissionId)
-            pendingSubmissionDao.deleteByStatusForSession(
-                machineId = entity.machineId,
-                profileName = entity.profileName,
-                sessionId = entity.sessionId,
-                status = PendingSubmissionStatus.FAILED_NON_ADMITTED,
-            )
             outboxRetryCounts.remove(entity.submissionId)
 
             workingState.update { state ->
@@ -2311,6 +2304,18 @@ class ChatThreadViewModel internal constructor(
                     timeline = nextTimeline,
                 )
             }
+
+            // Delete from Room outbox AFTER workingState includes the admitted UserMessage so
+            // uiState never emits an intermediate frame where pendingOutbox disappears before
+            // the user row enters timeline (which previously caused tailItemKey to revert to the
+            // prior assistant turn and scroll the chat back up).
+            pendingSubmissionDao.deleteById(entity.submissionId)
+            pendingSubmissionDao.deleteByStatusForSession(
+                machineId = entity.machineId,
+                profileName = entity.profileName,
+                sessionId = entity.sessionId,
+                status = PendingSubmissionStatus.FAILED_NON_ADMITTED,
+            )
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (rpcEx: GatewaySessionEngine.GatewayRpcException) {
@@ -2671,12 +2676,6 @@ class ChatThreadViewModel internal constructor(
         if (!matchesActive) return
 
         val admittedId = envelope.admissionId
-        if (!admittedId.isNullOrBlank() && cur.machineId.isNotBlank()) {
-            viewModelScope.launch {
-                pendingSubmissionDao.deleteByAdmissionId(cur.machineId, activeSid, admittedId)
-            }
-        }
-
         workingState.update { state ->
             val nextAuthority = envelope.authorityEpoch ?: state.authorityEpoch
             val nextGen = envelope.executionGeneration ?: state.executionGeneration
@@ -2702,6 +2701,12 @@ class ChatThreadViewModel internal constructor(
                 envelope = envelope,
                 promotedAdmission = matchedQueued,
             )
+        }
+
+        if (!admittedId.isNullOrBlank() && cur.machineId.isNotBlank()) {
+            viewModelScope.launch {
+                pendingSubmissionDao.deleteByAdmissionId(cur.machineId, activeSid, admittedId)
+            }
         }
 
         val updatedState = workingState.value
