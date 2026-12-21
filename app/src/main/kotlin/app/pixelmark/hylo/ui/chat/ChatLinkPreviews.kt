@@ -597,7 +597,7 @@ private fun LinkPreviewCard(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 76.dp)
-            .animateContentSize(animationSpec = HyloMotion.spatialFast())
+            .animateContentSize(animationSpec = HyloMotion.effectsDefault())
             .clip(HyloShapeTokens.Medium)
             .clickable(role = Role.Button, onClick = onClick),
     ) {

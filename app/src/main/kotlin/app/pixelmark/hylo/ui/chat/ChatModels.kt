@@ -115,6 +115,7 @@ object ChatTestTags {
     const val CHAT_STREAMING_RAIL_PREFIX = "chat_streaming_rail_"
     const val CHAT_REASONING_TOGGLE_PREFIX = "chat_reasoning_toggle_"
     const val CHAT_TOOL_GROUP_PREFIX = "chat_tool_group_"
+    const val CHAT_TOOL_RUNNING_PREVIEW_PREFIX = "chat_tool_running_preview_"
     const val CHAT_TOOL_TIMELINE_ROW_PREFIX = "chat_tool_timeline_row_"
     const val CHAT_TOOL_DETAILS_SHEET = "chat_tool_details_sheet"
     const val CHAT_TOOL_WAVY_BAR_PREFIX = "chat_tool_wavy_bar_"

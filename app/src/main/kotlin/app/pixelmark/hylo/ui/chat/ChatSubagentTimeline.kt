@@ -4,10 +4,6 @@ package app.pixelmark.hylo.ui.chat
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
@@ -213,7 +209,7 @@ internal fun InlineSubagentTimeline(
 
     val chevronRotation by animateFloatAsState(
         targetValue = if (groupExpanded) 180f else 0f,
-        animationSpec = HyloMotion.spatialFast(),
+        animationSpec = HyloMotion.effectsFast(),
         label = "subagent_group_chevron",
     )
 
@@ -274,10 +270,8 @@ internal fun InlineSubagentTimeline(
 
             AnimatedVisibility(
                 visible = groupExpanded,
-                enter = expandVertically(animationSpec = HyloMotion.spatialDefault()) +
-                    fadeIn(animationSpec = HyloMotion.effectsFast()),
-                exit = shrinkVertically(animationSpec = HyloMotion.spatialDefault()) +
-                    fadeOut(animationSpec = HyloMotion.effectsFast()),
+                enter = chatSmoothExpandEnter(),
+                exit = chatSmoothExpandExit(),
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     HorizontalDivider(
@@ -384,7 +378,11 @@ internal fun InlineSubagentTimeline(
                                             )
                                         }
 
-                                        AnimatedVisibility(visible = rowExpanded) {
+                                        AnimatedVisibility(
+                                            visible = rowExpanded,
+                                            enter = chatSmoothExpandEnter(),
+                                            exit = chatSmoothExpandExit(),
+                                        ) {
                                             val metaText = formatSubagentMeta(task)
                                             val previewLine = task.summary?.takeIf { it.isNotBlank() }
                                                 ?: if (isLive) "Running in background…" else "Tap to inspect transcript"

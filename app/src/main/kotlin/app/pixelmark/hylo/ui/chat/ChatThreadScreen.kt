@@ -16,17 +16,14 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -62,6 +59,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
@@ -1310,13 +1308,13 @@ fun ChatThreadScreen(
                     EnterTransition.None
                 } else {
                     fadeIn(animationSpec = HyloMotion.effectsFast()) +
-                        scaleIn(initialScale = 0.85f, animationSpec = HyloMotion.spatialFast())
+                        scaleIn(initialScale = 0.94f, animationSpec = HyloMotion.effectsFast())
                 },
                 exit = if (preferInstantJump) {
                     ExitTransition.None
                 } else {
                     fadeOut(animationSpec = HyloMotion.effectsFast()) +
-                        scaleOut(targetScale = 0.85f, animationSpec = HyloMotion.spatialFast())
+                        scaleOut(targetScale = 0.94f, animationSpec = HyloMotion.effectsFast())
                 },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -1325,16 +1323,24 @@ fun ChatThreadScreen(
             ) {
                 val jumpColorScheme = MaterialTheme.colorScheme
                 val showNewReplyLabel = hasNewReplyBelow && listState.canScrollForward
-                val jumpBg = if (showNewReplyLabel) {
-                    jumpColorScheme.primary
-                } else {
-                    jumpColorScheme.surfaceContainerHigh.copy(alpha = 0.94f)
-                }
-                val jumpInk = if (showNewReplyLabel) {
-                    jumpColorScheme.onPrimary
-                } else {
-                    jumpColorScheme.onSurface
-                }
+                val jumpBg by animateColorAsState(
+                    targetValue = if (showNewReplyLabel) {
+                        jumpColorScheme.primary
+                    } else {
+                        jumpColorScheme.surfaceContainerHigh.copy(alpha = 0.94f)
+                    },
+                    animationSpec = HyloMotion.effectsFast(),
+                    label = "jump_pill_bg",
+                )
+                val jumpInk by animateColorAsState(
+                    targetValue = if (showNewReplyLabel) {
+                        jumpColorScheme.onPrimary
+                    } else {
+                        jumpColorScheme.onSurface
+                    },
+                    animationSpec = HyloMotion.effectsFast(),
+                    label = "jump_pill_ink",
+                )
                 Box(
                     modifier = Modifier
                         .defaultMinSize(
@@ -1367,7 +1373,7 @@ fun ChatThreadScreen(
                             .heightIn(min = 40.dp)
                             .widthIn(min = 40.dp)
                             .then(
-                                if (preferInstantJump) Modifier else Modifier.animateContentSize(HyloMotion.spatialFast()),
+                                if (preferInstantJump) Modifier else Modifier.animateContentSize(HyloMotion.effectsDefault()),
                             ),
                     ) {
                         Row(
@@ -2162,14 +2168,18 @@ private fun ActiveChatTopBar(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         if (!uiState.isCanonicalTeammateThread) {
+                            val titleFadeInSpec = HyloMotion.effectsDefault<Float>()
+                            val titleFadeOutSpec = HyloMotion.effectsFast<Float>()
                             AnimatedContent(
                                 targetState = displayedTitle,
                                 transitionSpec = {
                                     if (calmerMotion) {
-                                        EnterTransition.None togetherWith ExitTransition.None
+                                        (EnterTransition.None togetherWith ExitTransition.None)
+                                            .using(SizeTransform(clip = false))
                                     } else {
-                                        (fadeIn(tween(durationMillis = 220)) + slideInVertically(tween(durationMillis = 220)) { it / 3 })
-                                            .togetherWith(fadeOut(tween(durationMillis = 140)))
+                                        (fadeIn(animationSpec = titleFadeInSpec) togetherWith
+                                            fadeOut(animationSpec = titleFadeOutSpec))
+                                            .using(SizeTransform(clip = false))
                                     }
                                 },
                                 modifier = Modifier
@@ -2809,7 +2819,11 @@ private fun UserPromptCapsule(
                 modifier = Modifier.widthIn(max = maxCapsuleWidth),
             )
 
-            AnimatedVisibility(visible = actionsExpanded && item.text.isNotBlank()) {
+            AnimatedVisibility(
+                visible = actionsExpanded && item.text.isNotBlank(),
+                enter = chatSmoothExpandEnter(),
+                exit = chatSmoothExpandExit(),
+            ) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -3343,7 +3357,11 @@ internal fun AssistantTurnBlock(
                 modifier = Modifier.testTag("${ChatTestTags.CHAT_MEMORY_UPDATE_PREFIX}${turn.itemKey}"),
             )
         }
-        AnimatedVisibility(visible = showActionRow) {
+        AnimatedVisibility(
+            visible = showActionRow,
+            enter = chatSmoothExpandEnter(),
+            exit = chatSmoothExpandExit(),
+        ) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -3392,39 +3410,34 @@ private fun StreamingProseRailWrapper(
 ) {
     val railAlpha by animateFloatAsState(
         targetValue = if (isStreaming) 0.55f else 0f,
-        animationSpec = HyloMotion.effectsFast(),
+        animationSpec = HyloMotion.effectsDefault(),
         label = "streaming_prose_rail_alpha",
     )
     val colorScheme = MaterialTheme.colorScheme
 
-    if (isStreaming || railAlpha > 0.02f) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(IntrinsicSize.Min),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .width(2.5.dp)
-                    .fillMaxHeight()
-                    .clip(HyloShapeTokens.ExtraSmall)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                colorScheme.primary.copy(alpha = railAlpha),
-                                colorScheme.tertiary.copy(alpha = railAlpha * 0.65f),
-                                Color.Transparent,
+    Box(modifier = Modifier.fillMaxWidth()) {
+        if (isStreaming || railAlpha > 0.01f) {
+            Box(modifier = Modifier.matchParentSize()) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .offset(x = (-8).dp)
+                        .width(2.5.dp)
+                        .fillMaxHeight()
+                        .clip(HyloShapeTokens.ExtraSmall)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    colorScheme.primary.copy(alpha = railAlpha),
+                                    colorScheme.tertiary.copy(alpha = railAlpha * 0.65f),
+                                    Color.Transparent,
+                                ),
                             ),
-                        ),
-                    )
-                    .testTag(railTag),
-            )
-            Box(modifier = Modifier.weight(1f)) {
-                content()
+                        )
+                        .testTag(railTag),
+                )
             }
         }
-    } else {
         content()
     }
 }
@@ -3459,12 +3472,12 @@ private fun UnifiedTurnProcessRail(
 
     val reasoningChevronRotation by animateFloatAsState(
         targetValue = if (reasoningExpanded) 180f else 0f,
-        animationSpec = HyloMotion.spatialDefault(),
+        animationSpec = HyloMotion.effectsFast(),
         label = "reasoning_chevron",
     )
     val toolsChevronRotation by animateFloatAsState(
         targetValue = if (toolsExpanded) 180f else 0f,
-        animationSpec = HyloMotion.spatialFast(),
+        animationSpec = HyloMotion.effectsFast(),
         label = "tools_chevron",
     )
 
@@ -3564,10 +3577,8 @@ private fun UnifiedTurnProcessRail(
 
                 AnimatedVisibility(
                     visible = reasoningExpanded && reasoningText.isNotBlank(),
-                    enter = expandVertically(animationSpec = HyloMotion.spatialDefault()) +
-                        fadeIn(animationSpec = HyloMotion.effectsFast()),
-                    exit = shrinkVertically(animationSpec = HyloMotion.spatialDefault()) +
-                        fadeOut(animationSpec = HyloMotion.effectsFast()),
+                    enter = chatSmoothExpandEnter(),
+                    exit = chatSmoothExpandExit(),
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         HorizontalDivider(thickness = 1.dp, color = hairlineBorderColor(colorScheme))
@@ -3586,129 +3597,184 @@ private fun UnifiedTurnProcessRail(
 
             if (hasTools) {
                 val primaryGroupId = toolGroups.first().partId
-                val isToolsActive = activeGroup != null && runningCount > 0
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
-                        .clickable(role = Role.Button) { toolsExpanded = !toolsExpanded }
-                        .semantics {
-                            stateDescription = if (toolsExpanded) "Expanded" else "Collapsed"
-                        }
-                        .padding(horizontal = 12.dp)
-                        .testTag("${ChatTestTags.CHAT_TOOL_GROUP_PREFIX}$primaryGroupId"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (isToolsActive) {
-                        val activeHeadline = when {
-                            runningCount > 1 -> "Running $runningCount tools"
-                            activeToolName.isNullOrBlank() || activeToolName == "tool_call" -> "Running tool"
-                            else -> "Running $activeToolName"
-                        }
-                        Text(
-                            text = activeHeadline,
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontFamily = HyloMonoFontFamily,
-                                fontSize = 13.sp,
-                            ),
-                            color = colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Surface(
-                            shape = HyloShapeTokens.Full,
-                            color = colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(1.dp, hairlineBorderColor(colorScheme)),
-                        ) {
-                            Text(
-                                text = "$completedCount/${allTools.size}",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = HyloMonoFontFamily,
-                                    fontFeatureSettings = "tnum",
-                                ),
-                                color = metaInk,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                            )
-                        }
-                    } else {
-                        Icon(
-                            imageVector = if (hasFailed) Icons.Rounded.Error else Icons.Rounded.CheckCircle,
-                            contentDescription = null,
-                            tint = if (hasFailed) colorScheme.error else successColor,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        val total = allTools.size
-                        Text(
-                            text = "Used $total ${if (total == 1) "tool" else "tools"}",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = colorScheme.onSurface,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (totalDurationSeconds != null) {
-                            Text(
-                                text = String.format(Locale.US, "%.1fs", totalDurationSeconds),
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = HyloMonoFontFamily,
-                                    fontFeatureSettings = "tnum",
-                                ),
-                                color = metaInk,
-                            )
-                        }
-                    }
-
-                    Icon(
-                        imageVector = Icons.Rounded.ExpandMore,
-                        contentDescription = null,
-                        tint = metaInk,
-                        modifier = Modifier.rotate(toolsChevronRotation),
-                    )
+                val runningTools = remember(allTools) {
+                    allTools.filter { it.isRunning }
+                }
+                val isToolsActive = activeGroup != null && runningTools.isNotEmpty()
+                val activePreview = remember(runningTools) {
+                    formatRunningToolsPreview(runningTools)
                 }
 
-                AnimatedVisibility(
-                    visible = toolsExpanded || isToolsActive,
-                    enter = expandVertically(animationSpec = HyloMotion.spatialDefault()) +
-                        fadeIn(animationSpec = HyloMotion.effectsFast()),
-                    exit = shrinkVertically(animationSpec = HyloMotion.spatialDefault()) +
-                        fadeOut(animationSpec = HyloMotion.effectsFast()),
-                ) {
+                Box(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        HorizontalDivider(thickness = 1.dp, color = hairlineBorderColor(colorScheme))
-                        CompactToolTimeline(
-                            tools = allTools,
-                            isLive = isToolsActive,
-                            turnKey = turnKey,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                        )
-                    }
-                }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                .clickable(role = Role.Button) { toolsExpanded = !toolsExpanded }
+                                .semantics {
+                                    stateDescription = if (toolsExpanded) "Expanded" else "Collapsed"
+                                }
+                                .padding(horizontal = 12.dp)
+                                .testTag("${ChatTestTags.CHAT_TOOL_GROUP_PREFIX}$primaryGroupId"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (isToolsActive) {
+                                Icon(
+                                    imageVector = toolCategoryIcon(runningTools.last().name),
+                                    contentDescription = null,
+                                    tint = colorScheme.primary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                val activeHeadline = when {
+                                    runningCount > 1 -> "Running $runningCount tools"
+                                    activeToolName.isNullOrBlank() || activeToolName == "tool_call" -> "Running tool"
+                                    else -> "Running $activeToolName"
+                                }
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Text(
+                                        text = activeHeadline,
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontFamily = HyloMonoFontFamily,
+                                            fontSize = 13.sp,
+                                        ),
+                                        color = colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (!toolsExpanded && activePreview != null) {
+                                        Text(
+                                            text = "·",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = metaInk,
+                                            maxLines = 1,
+                                        )
+                                        Text(
+                                            text = activePreview,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontFamily = HyloMonoFontFamily,
+                                                fontSize = 11.5.sp,
+                                            ),
+                                            color = metaInk,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier
+                                                .weight(1f, fill = false)
+                                                .testTag(
+                                                    "${ChatTestTags.CHAT_TOOL_RUNNING_PREVIEW_PREFIX}$primaryGroupId",
+                                                ),
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    shape = HyloShapeTokens.Full,
+                                    color = colorScheme.surfaceContainerHigh,
+                                    border = BorderStroke(1.dp, hairlineBorderColor(colorScheme)),
+                                ) {
+                                    Text(
+                                        text = "$completedCount/${allTools.size}",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = HyloMonoFontFamily,
+                                            fontFeatureSettings = "tnum",
+                                        ),
+                                        color = metaInk,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                    )
+                                }
+                            } else {
+                                Icon(
+                                    imageVector = if (hasFailed) Icons.Rounded.Error else Icons.Rounded.CheckCircle,
+                                    contentDescription = null,
+                                    tint = if (hasFailed) colorScheme.error else successColor,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                val total = allTools.size
+                                Text(
+                                    text = "Used $total ${if (total == 1) "tool" else "tools"}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (totalDurationSeconds != null) {
+                                    Text(
+                                        text = String.format(Locale.US, "%.1fs", totalDurationSeconds),
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = HyloMonoFontFamily,
+                                            fontFeatureSettings = "tnum",
+                                        ),
+                                        color = metaInk,
+                                    )
+                                }
+                            }
 
-                // Flush 2.5dp determinate progress bar anchored cleanly to bottom container edge while active.
-                if (activeGroup != null) {
-                    val runningTools = allTools.filter {
-                        it.status == ToolExecutionStatus.RUNNING || it.status == ToolExecutionStatus.GENERATING
+                            Icon(
+                                imageVector = Icons.Rounded.ExpandMore,
+                                contentDescription = null,
+                                tint = metaInk,
+                                modifier = Modifier.rotate(toolsChevronRotation),
+                            )
+                        }
+
+                        AnimatedVisibility(
+                            visible = toolsExpanded,
+                            enter = chatSmoothExpandEnter(),
+                            exit = chatSmoothExpandExit(),
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                HorizontalDivider(thickness = 1.dp, color = hairlineBorderColor(colorScheme))
+                                CompactToolTimeline(
+                                    tools = allTools,
+                                    turnKey = turnKey,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
                     }
-                    val activePct = runningTools.lastOrNull()?.progressPercent
-                    val total = allTools.size.coerceAtLeast(1)
-                    val progressFraction = when {
-                        activePct != null -> ((completedCount + activePct / 100f) / total.toFloat()).coerceIn(0.06f, 1f)
-                        else -> ((completedCount + 0.35f) / total.toFloat()).coerceIn(0.08f, 0.96f)
+
+                    // Flush 2.5dp determinate progress bar anchored cleanly to bottom container edge while active,
+                    // overlaid so appearing/disappearing never shifts vertical layout height.
+                    val targetProgressFraction = remember(activeGroup, runningTools, completedCount, allTools.size) {
+                        val activePct = runningTools.lastOrNull()?.progressPercent
+                        val total = allTools.size.coerceAtLeast(1)
+                        when {
+                            activeGroup == null -> 1f
+                            activePct != null -> ((completedCount + activePct / 100f) / total.toFloat()).coerceIn(0.06f, 1f)
+                            else -> ((completedCount + 0.35f) / total.toFloat()).coerceIn(0.08f, 0.96f)
+                        }
                     }
-                    Box(
+                    val animatedProgressFraction by animateFloatAsState(
+                        targetValue = targetProgressFraction,
+                        animationSpec = HyloMotion.effectsDefault(),
+                        label = "tool_progress_fraction",
+                    )
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = activeGroup != null,
+                        enter = fadeIn(animationSpec = HyloMotion.effectsFast()),
+                        exit = fadeOut(animationSpec = HyloMotion.effectsDefault()),
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height(2.5.dp)
-                            .background(colorScheme.primary.copy(alpha = 0.16f))
-                            .testTag("${ChatTestTags.CHAT_TOOL_WAVY_BAR_PREFIX}${activeGroup.partId}"),
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth(),
                     ) {
+                        val activePartId = activeGroup?.partId ?: primaryGroupId
                         Box(
                             modifier = Modifier
-                                .fillMaxWidth(progressFraction)
-                                .fillMaxHeight()
-                                .background(colorScheme.primary),
-                        )
+                                .fillMaxWidth()
+                                .height(2.5.dp)
+                                .background(colorScheme.primary.copy(alpha = 0.16f))
+                                .testTag("${ChatTestTags.CHAT_TOOL_WAVY_BAR_PREFIX}$activePartId"),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(animatedProgressFraction)
+                                    .fillMaxHeight()
+                                    .background(colorScheme.primary),
+                            )
+                        }
                     }
                 }
             }
@@ -3779,7 +3845,7 @@ internal fun AgentPingToolPill(
     var expanded by rememberSaveable("ping_${tool.id}") { mutableStateOf(false) }
     val chevronRotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
-        animationSpec = HyloMotion.spatialFast(),
+        animationSpec = HyloMotion.effectsFast(),
         label = "agent_ping_chevron",
     )
     val colorScheme = MaterialTheme.colorScheme
@@ -3916,10 +3982,8 @@ internal fun AgentPingToolPill(
 
             AnimatedVisibility(
                 visible = expanded,
-                enter = expandVertically(animationSpec = HyloMotion.spatialDefault()) +
-                    fadeIn(animationSpec = HyloMotion.effectsFast()),
-                exit = shrinkVertically(animationSpec = HyloMotion.spatialDefault()) +
-                    fadeOut(animationSpec = HyloMotion.effectsFast()),
+                enter = chatSmoothExpandEnter(),
+                exit = chatSmoothExpandExit(),
             ) {
                 Column(
                     modifier = Modifier
@@ -4378,18 +4442,28 @@ private fun FloatingComposerDock(
                                 .testTag(ChatTestTags.CHAT_SLASH_TRIGGER_BUTTON),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = if (isSlashActive) {
+                            val slashBg by animateColorAsState(
+                                targetValue = if (isSlashActive) {
                                     colorScheme.primaryContainer
                                 } else {
                                     colorScheme.surfaceContainerHighest.copy(alpha = 0.85f)
                                 },
-                                contentColor = if (isSlashActive) {
+                                animationSpec = HyloMotion.effectsFast(),
+                                label = "composer_slash_bg",
+                            )
+                            val slashFg by animateColorAsState(
+                                targetValue = if (isSlashActive) {
                                     colorScheme.onPrimaryContainer
                                 } else {
                                     controlInk
                                 },
+                                animationSpec = HyloMotion.effectsFast(),
+                                label = "composer_slash_fg",
+                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = slashBg,
+                                contentColor = slashFg,
                                 border = BorderStroke(1.dp, hairlineBorderColor(colorScheme)),
                                 modifier = Modifier.size(38.dp),
                             ) {
@@ -4563,16 +4637,26 @@ private fun FloatingComposerDock(
                                     .testTag(ChatTestTags.CHAT_SPLIT_SEND_BUTTON),
                                 contentAlignment = Alignment.Center,
                             ) {
+                                val animatedSendContainerColor by animateColorAsState(
+                                    targetValue = containerColor,
+                                    animationSpec = HyloMotion.effectsFast(),
+                                    label = "composer_send_bg",
+                                )
+                                val animatedSendIconTint by animateColorAsState(
+                                    targetValue = iconTint,
+                                    animationSpec = HyloMotion.effectsFast(),
+                                    label = "composer_send_fg",
+                                )
                                 Surface(
                                     shape = CircleShape,
-                                    color = containerColor,
-                                    contentColor = iconTint,
+                                    color = animatedSendContainerColor,
+                                    contentColor = animatedSendIconTint,
                                     border = if (!leadEnabled && actionMode != ComposerActionMode.STOP) {
                                         BorderStroke(1.dp, hairlineBorderColor(colorScheme))
                                     } else {
                                         null
                                     },
-                                    modifier = Modifier.size(if (actionMode == ComposerActionMode.STOP) 40.dp else 38.dp),
+                                    modifier = Modifier.size(38.dp),
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
@@ -4657,6 +4741,24 @@ private fun FloatingComposerDock(
     }
 }
 
+internal fun resolveContextHairlineColors(
+    colorScheme: ColorScheme,
+    percent: Int,
+): Pair<Color, Color> {
+    val isDark = colorScheme.surface.luminance() < 0.5f
+    val trackColor = if (isDark) {
+        colorScheme.surfaceContainerLowest.copy(alpha = 0.90f)
+    } else {
+        colorScheme.onSurface.copy(alpha = 0.16f)
+    }
+    val fillColor = when {
+        percent >= 88 -> colorScheme.error
+        percent >= 70 -> if (isDark) Color(0xFFF59E0B) else Color(0xFF92400E)
+        else -> colorScheme.primary
+    }
+    return trackColor to fillColor
+}
+
 @Composable
 private fun ComposerContextUsageHairline(
     usage: ContextUsageSummary,
@@ -4672,18 +4774,23 @@ private fun ComposerContextUsageHairline(
         label = "composer_context_hairline",
     )
     val colorScheme = MaterialTheme.colorScheme
-    val isDark = colorScheme.surface.luminance() < 0.5f
-    val fillColor = when {
-        pct >= 88 -> colorScheme.error
-        pct >= 70 -> if (isDark) Color(0xFFF59E0B) else Color(0xFFD97706)
-        else -> colorScheme.primary.copy(alpha = 0.72f)
-    }
+    val (trackColor, targetFillColor) = resolveContextHairlineColors(
+        colorScheme = colorScheme,
+        percent = pct,
+    )
+    val fillColor by animateColorAsState(
+        targetValue = targetFillColor,
+        animationSpec = HyloMotion.effectsDefault(),
+        label = "composer_context_hairline_color",
+    )
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(2.dp)
-            .background(hairlineBorderColor(colorScheme).copy(alpha = 0.45f))
+            .padding(start = 18.dp, end = 18.dp, top = 5.dp)
+            .height(3.dp)
+            .clip(HyloShapeTokens.Full)
+            .background(trackColor)
             .semantics {
                 contentDescription = "Context window usage $badgeLabel"
                 progressBarRangeInfo = ProgressBarRangeInfo(
@@ -4697,6 +4804,7 @@ private fun ComposerContextUsageHairline(
             modifier = Modifier
                 .fillMaxWidth(animatedFraction)
                 .fillMaxHeight()
+                .clip(HyloShapeTokens.Full)
                 .background(fillColor),
         )
     }
@@ -5639,7 +5747,7 @@ private fun RoutineDeliveriesHeaderStrip(
     val haptics = rememberHyloHaptics()
     val chevronRotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
-        animationSpec = HyloMotion.spatialFast(),
+        animationSpec = HyloMotion.effectsFast(),
         label = "routine_deliveries_chevron",
     )
     val summaryLabel = if (unreadCount > 0) {
@@ -5723,10 +5831,8 @@ private fun RoutineDeliveriesHeaderStrip(
 
                 AnimatedVisibility(
                     visible = expanded,
-                    enter = expandVertically(animationSpec = HyloMotion.spatialDefault()) +
-                        fadeIn(animationSpec = HyloMotion.effectsFast()),
-                    exit = shrinkVertically(animationSpec = HyloMotion.spatialDefault()) +
-                        fadeOut(animationSpec = HyloMotion.effectsFast()),
+                    enter = chatSmoothExpandEnter(),
+                    exit = chatSmoothExpandExit(),
                 ) {
                     Column(
                         modifier = Modifier
@@ -5851,7 +5957,7 @@ private fun FoldedTurnActivityRow(
     var expanded by rememberSaveable("folded_$turnKey") { mutableStateOf(false) }
     val chevronRotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
-        animationSpec = HyloMotion.spatialFast(),
+        animationSpec = HyloMotion.effectsFast(),
         label = "folded_turn_chevron",
     )
     val colorScheme = MaterialTheme.colorScheme
@@ -5873,9 +5979,7 @@ private fun FoldedTurnActivityRow(
     }
 
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .animateContentSize(animationSpec = HyloMotion.spatialFast()),
+        modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Box(
@@ -5955,10 +6059,8 @@ private fun FoldedTurnActivityRow(
 
         AnimatedVisibility(
             visible = expanded,
-            enter = expandVertically(animationSpec = HyloMotion.spatialDefault()) +
-                fadeIn(animationSpec = HyloMotion.effectsFast()),
-            exit = shrinkVertically(animationSpec = HyloMotion.spatialDefault()) +
-                fadeOut(animationSpec = HyloMotion.effectsFast()),
+            enter = chatSmoothExpandEnter(),
+            exit = chatSmoothExpandExit(),
         ) {
             UnifiedTurnProcessRail(
                 turnKey = "${turnKey}_folded",

@@ -2,18 +2,28 @@ package app.pixelmark.hylo.ui.chat
 
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.dp
+import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -25,6 +35,7 @@ import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -73,6 +84,323 @@ class ChatUxRefreshTest {
         boardScope.cancel()
         okHttpClient.dispatcher.executorService.shutdown()
         okHttpClient.connectionPool.evictAll()
+    }
+
+    @Test
+    fun formatRunningToolsPreview_handlesSingleMultipleAndSameToolCalls() {
+        assertNull(formatRunningToolsPreview(emptyList()))
+        assertNull(
+            formatRunningToolsPreview(
+                listOf(ToolCallItem(id = "t0", name = "read_file", status = ToolExecutionStatus.GENERATING)),
+            ),
+        )
+        assertEquals(
+            "df -h /mnt/nas",
+            formatRunningToolsPreview(
+                listOf(
+                    ToolCallItem(
+                        id = "t1",
+                        name = "terminal",
+                        argSummary = "  df -h   /mnt/nas\nsecond line",
+                        status = ToolExecutionStatus.RUNNING,
+                    ),
+                ),
+            ),
+        )
+        assertEquals(
+            "Scanning 42 files...",
+            formatRunningToolsPreview(
+                listOf(
+                    ToolCallItem(
+                        id = "t2",
+                        name = "search_files",
+                        outputPreview = "\nScanning 42 files...\nextra",
+                        status = ToolExecutionStatus.RUNNING,
+                    ),
+                ),
+            ),
+        )
+        assertEquals(
+            "read_file, search_files",
+            formatRunningToolsPreview(
+                listOf(
+                    ToolCallItem(id = "t3", name = "read_file", argSummary = "Foo.kt", status = ToolExecutionStatus.RUNNING),
+                    ToolCallItem(id = "t4", name = "search_files", argSummary = "bar", status = ToolExecutionStatus.RUNNING),
+                ),
+            ),
+        )
+        assertEquals(
+            "read_file · Foo.kt, Bar.kt",
+            formatRunningToolsPreview(
+                listOf(
+                    ToolCallItem(id = "t5", name = "read_file", argSummary = "Foo.kt", status = ToolExecutionStatus.RUNNING),
+                    ToolCallItem(id = "t6", name = "read_file", argSummary = "Bar.kt", status = ToolExecutionStatus.RUNNING),
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun liveToolCalls_collapsedByDefaultWithRunningPreviewStableHeightAndExpandableDetails() {
+        val boardRepo = GenUiBoardRepository(restClient = restClient, scope = boardScope)
+        val livingRegistry = GenUiLivingBoardRegistry()
+        var toolsState by mutableStateOf(
+            listOf(
+                ToolCallItem(
+                    id = "call-1",
+                    name = "terminal",
+                    argSummary = "df -h /mnt/nas",
+                    status = ToolExecutionStatus.RUNNING,
+                    startedAtMs = 1_000L,
+                    inputText = "command: df -h /mnt/nas",
+                    outputPreview = "Filesystem Size Used Avail Use%",
+                ),
+            ),
+        )
+
+        composeTestRule.setContent {
+            HyloExpressiveTheme(darkTheme = true) {
+                ChatThreadScreen(
+                    uiState = ChatThreadUiState(
+                        machineId = "m1",
+                        profileName = "default",
+                        activeSessionId = "sess-live-tools-collapsed",
+                        isRunning = true,
+                        timeline = listOf(
+                            TimelineItem.AssistantTurn(
+                                itemKey = "t-live",
+                                turnId = "t-live",
+                                isTurnStreaming = true,
+                                parts = listOf(
+                                    AssistantTurnPart.ToolGroup(
+                                        partId = "tg-live",
+                                        tools = toolsState,
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                    genUiRepository = boardRepo,
+                    genUiLivingRegistry = livingRegistry,
+                    isExpandedWidth = false,
+                    showBackButton = true,
+                    onNavigateBack = {},
+                    onDraftChanged = {},
+                    onSendPrompt = { _, _ -> },
+                    onRetryOutbox = {},
+                    onStopTurn = {},
+                    onSteerTurn = {},
+                    onUndoLastTurn = {},
+                    onLoadOlderTranscript = {},
+                    onSteerQueuedAdmission = {},
+                    onReplaceQueuedAdmission = { _, _ -> },
+                    onResumeHeldQueue = {},
+                    onAttachPhotos = {},
+                    onRemoveAttachment = {},
+                    onRenameSession = {},
+                    onArchiveSession = {},
+                    onDeleteSession = {},
+                    onOpenAgentSwitcher = {},
+                    onRespondApproval = { _, _ -> },
+                    onRespondClarify = { _, _ -> },
+                    onRespondSecret = { _, _ -> },
+                    onRejectSecret = {},
+                )
+            }
+        }
+
+        // 1. Collapsed by default while running: timeline rows are NOT shown, short preview IS shown
+        composeTestRule.onNodeWithText("Running terminal").assertIsDisplayed()
+        composeTestRule
+            .onNodeWithTag("${ChatTestTags.CHAT_TOOL_RUNNING_PREVIEW_PREFIX}tg-live", useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeTestRule.onNodeWithText("df -h /mnt/nas").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_TOOL_TIMELINE_ROW_PREFIX}call-1").assertDoesNotExist()
+        val singleRunningBounds = composeTestRule
+            .onNodeWithTag("${ChatTestTags.CHAT_ASSISTANT_TURN_PREFIX}t-live")
+            .getUnclippedBoundsInRoot()
+        val singleRunningHeight = singleRunningBounds.bottom - singleRunningBounds.top
+
+        // 2. Multiple concurrent running tools stay collapsed with updated preview and zero height jump
+        toolsState = listOf(
+            toolsState.first().copy(status = ToolExecutionStatus.COMPLETED, durationSeconds = 0.6),
+            ToolCallItem(
+                id = "call-2",
+                name = "read_file",
+                argSummary = "ChatThreadScreen.kt",
+                status = ToolExecutionStatus.RUNNING,
+                startedAtMs = 1_600L,
+            ),
+            ToolCallItem(
+                id = "call-3",
+                name = "search_files",
+                argSummary = "UnifiedTurnProcessRail",
+                status = ToolExecutionStatus.RUNNING,
+                startedAtMs = 1_700L,
+            ),
+        )
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Running 2 tools").assertIsDisplayed()
+        composeTestRule.onNodeWithText("read_file, search_files").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_TOOL_TIMELINE_ROW_PREFIX}call-1").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_TOOL_TIMELINE_ROW_PREFIX}call-2").assertDoesNotExist()
+        val multiRunningBounds = composeTestRule
+            .onNodeWithTag("${ChatTestTags.CHAT_ASSISTANT_TURN_PREFIX}t-live")
+            .getUnclippedBoundsInRoot()
+        val multiRunningHeight = multiRunningBounds.bottom - multiRunningBounds.top
+        assertTrue(
+            "Expected stable collapsed height between 1 tool ($singleRunningHeight) and 2 running tools ($multiRunningHeight)",
+            abs((multiRunningHeight - singleRunningHeight).value) <= 1f,
+        )
+
+        // 3. Tapping collapsed bar expands all tool calls and tapping a row opens Tool Details sheet
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_TOOL_GROUP_PREFIX}tg-live").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule
+            .onNodeWithTag("${ChatTestTags.CHAT_TOOL_RUNNING_PREVIEW_PREFIX}tg-live", useUnmergedTree = true)
+            .assertDoesNotExist()
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_TOOL_TIMELINE_ROW_PREFIX}call-1").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_TOOL_TIMELINE_ROW_PREFIX}call-2").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_TOOL_TIMELINE_ROW_PREFIX}call-3").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_TOOL_TIMELINE_ROW_PREFIX}call-1").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_TOOL_DETAILS_SHEET).assertIsDisplayed()
+        composeTestRule.onNodeWithText("command: df -h /mnt/nas").assertIsDisplayed()
+
+        // Close sheet and collapse tool bar again
+        composeTestRule.onNodeWithContentDescription("Close tool details").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_TOOL_GROUP_PREFIX}tg-live").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_TOOL_TIMELINE_ROW_PREFIX}call-1").assertDoesNotExist()
+
+        // 4. Completing all tools settles into "Used 3 tools" at the exact same collapsed height (no jump)
+        toolsState = toolsState.map {
+            it.copy(status = ToolExecutionStatus.COMPLETED, durationSeconds = 0.5)
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Used 3 tools").assertIsDisplayed()
+        val settledBounds = composeTestRule
+            .onNodeWithTag("${ChatTestTags.CHAT_ASSISTANT_TURN_PREFIX}t-live")
+            .getUnclippedBoundsInRoot()
+        val settledHeight = settledBounds.bottom - settledBounds.top
+        assertTrue(
+            "Expected stable collapsed height between running ($singleRunningHeight) and settled ($settledHeight)",
+            abs((settledHeight - singleRunningHeight).value) <= 1f,
+        )
+    }
+
+    @Test
+    fun streamingProse_finishingStreamDoesNotShiftTextHorizontally() {
+        val boardRepo = GenUiBoardRepository(restClient = restClient, scope = boardScope)
+        val livingRegistry = GenUiLivingBoardRegistry()
+        var isStreaming by mutableStateOf(true)
+
+        composeTestRule.setContent {
+            HyloExpressiveTheme(darkTheme = true) {
+                ChatThreadScreen(
+                    uiState = ChatThreadUiState(
+                        machineId = "m1",
+                        profileName = "default",
+                        activeSessionId = "sess-stream-rail-stable",
+                        isRunning = isStreaming,
+                        timeline = listOf(
+                            TimelineItem.AssistantTurn(
+                                itemKey = "t-prose",
+                                turnId = "t-prose",
+                                isTurnStreaming = isStreaming,
+                                parts = listOf(
+                                    AssistantTurnPart.ProseSegment(
+                                        partId = "p-prose",
+                                        segmentIndex = 0,
+                                        rawText = "Streaming paragraph that should stay aligned when finished.",
+                                        isSealed = !isStreaming,
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                    genUiRepository = boardRepo,
+                    genUiLivingRegistry = livingRegistry,
+                    isExpandedWidth = false,
+                    showBackButton = true,
+                    onNavigateBack = {},
+                    onDraftChanged = {},
+                    onSendPrompt = { _, _ -> },
+                    onRetryOutbox = {},
+                    onStopTurn = {},
+                    onSteerTurn = {},
+                    onUndoLastTurn = {},
+                    onLoadOlderTranscript = {},
+                    onSteerQueuedAdmission = {},
+                    onReplaceQueuedAdmission = { _, _ -> },
+                    onResumeHeldQueue = {},
+                    onAttachPhotos = {},
+                    onRemoveAttachment = {},
+                    onRenameSession = {},
+                    onArchiveSession = {},
+                    onDeleteSession = {},
+                    onOpenAgentSwitcher = {},
+                    onRespondApproval = { _, _ -> },
+                    onRespondClarify = { _, _ -> },
+                    onRespondSecret = { _, _ -> },
+                    onRejectSecret = {},
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_STREAMING_RAIL_PREFIX}p-prose_0").assertIsDisplayed()
+        val streamingBounds = composeTestRule
+            .onNodeWithText("Streaming paragraph that should stay aligned when finished.")
+            .assertIsDisplayed()
+            .getUnclippedBoundsInRoot()
+
+        isStreaming = false
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_STREAMING_RAIL_PREFIX}p-prose_0").assertDoesNotExist()
+        val settledBounds = composeTestRule
+            .onNodeWithText("Streaming paragraph that should stay aligned when finished.")
+            .assertIsDisplayed()
+            .getUnclippedBoundsInRoot()
+
+        assertTrue(
+            "Expected zero horizontal shift on stream finish (streaming left=${streamingBounds.left}, settled left=${settledBounds.left})",
+            abs((settledBounds.left - streamingBounds.left).value) <= 0.5f,
+        )
+        assertTrue(
+            "Expected identical prose width on stream finish (streaming width=${streamingBounds.right - streamingBounds.left}, settled width=${settledBounds.right - settledBounds.left})",
+            abs(((settledBounds.right - settledBounds.left) - (streamingBounds.right - streamingBounds.left)).value) <= 0.5f,
+        )
+    }
+
+    @Test
+    fun contextHairlineColors_haveClearContrastBetweenTrackAndFillInDarkAndLightThemes() {
+        fun contrastRatio(a: Color, b: Color): Float {
+            val l1 = maxOf(a.luminance(), b.luminance())
+            val l2 = minOf(a.luminance(), b.luminance())
+            return (l1 + 0.05f) / (l2 + 0.05f)
+        }
+
+        val schemes = listOf(
+            "dark" to darkColorScheme(),
+            "light" to lightColorScheme(),
+        )
+        val percents = listOf(25, 75, 92)
+
+        for ((label, scheme) in schemes) {
+            for (pct in percents) {
+                val (track, fill) = resolveContextHairlineColors(scheme, pct)
+                assertEquals("Fill for $label@$pct% must be full opacity", 1f, fill.alpha, 0.001f)
+                val compositedTrack = track.compositeOver(scheme.surfaceContainerHigh)
+                val ratio = contrastRatio(fill, compositedTrack)
+                assertTrue(
+                    "Expected >= 3.0 contrast between fill and track for $label@$pct%, was $ratio",
+                    ratio >= 3.0f,
+                )
+            }
+        }
     }
 
     @Test

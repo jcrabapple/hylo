@@ -3,6 +3,8 @@
 package app.pixelmark.hylo.ui.chat
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -91,14 +93,36 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
+import app.pixelmark.hylo.core.designsystem.motion.LocalHyloCalmerMotion
 import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
 import app.pixelmark.hylo.core.designsystem.type.HyloMonoFontFamily
 import java.util.Locale
 import kotlin.math.roundToLong
 
-private const val LIVE_TOOL_VISIBLE_LIMIT = 4
 private const val LONG_REASONING_CHAR_THRESHOLD = 480
 private const val LONG_REASONING_LINE_THRESHOLD = 8
+
+/**
+ * Critically damped expand/collapse transitions for in-chat accordions so disclosures glide
+ * smoothly without bouncing surrounding messages inside `LazyColumn`.
+ */
+@Composable
+internal fun chatSmoothExpandEnter(): EnterTransition =
+    if (LocalHyloCalmerMotion.current) {
+        fadeIn(animationSpec = HyloMotion.effectsFast())
+    } else {
+        expandVertically(animationSpec = HyloMotion.effectsDefault()) +
+            fadeIn(animationSpec = HyloMotion.effectsFast())
+    }
+
+@Composable
+internal fun chatSmoothExpandExit(): ExitTransition =
+    if (LocalHyloCalmerMotion.current) {
+        fadeOut(animationSpec = HyloMotion.effectsFast())
+    } else {
+        shrinkVertically(animationSpec = HyloMotion.effectsDefault()) +
+            fadeOut(animationSpec = HyloMotion.effectsFast())
+    }
 
 internal fun toolCategoryIcon(name: String): ImageVector {
     val n = name.trim().lowercase(Locale.ROOT)
@@ -188,6 +212,46 @@ private fun formatCompactToolTitle(tool: ToolCallItem): String {
     return if (arg.isNotEmpty()) "${tool.name} · $arg" else tool.name
 }
 
+private fun normalizeSingleLineSnippet(raw: String?): String? = raw
+    ?.lineSequence()
+    ?.map { it.trim() }
+    ?.firstOrNull { it.isNotEmpty() }
+    ?.replace(Regex("\\s+"), " ")
+    ?.takeIf { it.isNotEmpty() }
+
+/**
+ * Formats a compact single-line preview of the currently running tool call(s) for the collapsed
+ * tool header row so live activity stays informative without expanding the chat layout.
+ */
+internal fun formatRunningToolsPreview(runningTools: List<ToolCallItem>): String? {
+    if (runningTools.isEmpty()) return null
+    if (runningTools.size == 1) {
+        val tool = runningTools.single()
+        return normalizeSingleLineSnippet(tool.argSummary)
+            ?: normalizeSingleLineSnippet(tool.outputPreview)
+    }
+
+    val namedTools = runningTools.map { tool ->
+        val cleanName = tool.name.trim().takeIf { it.isNotEmpty() && it != "tool_call" }
+        val snippet = normalizeSingleLineSnippet(tool.argSummary)
+            ?: normalizeSingleLineSnippet(tool.outputPreview)
+        cleanName to snippet
+    }
+
+    val distinctNames = namedTools.mapNotNull { it.first }.distinct()
+    if (distinctNames.size == 1 && namedTools.all { it.first == distinctNames.single() }) {
+        val snippets = namedTools.mapNotNull { it.second }
+        return if (snippets.isNotEmpty()) {
+            "${distinctNames.single()} · ${snippets.joinToString(", ")}"
+        } else {
+            distinctNames.single()
+        }
+    }
+
+    val entries = namedTools.mapNotNull { (name, snippet) -> name ?: snippet }
+    return entries.takeIf { it.isNotEmpty() }?.joinToString(", ")
+}
+
 /**
  * Overlapping mini category icon discs used in collapsed tool/activity summaries.
  */
@@ -227,16 +291,14 @@ internal fun OverlappingToolKindIcons(
 }
 
 /**
- * Quiet vertical connector timeline for tool calls inside a turn.
+ * Quiet vertical connector timeline for all tool calls inside a turn.
  *
- * - While [isLive] is true, shows at most the latest 4 steps (+ an "earlier steps" note);
- *   first tap peeks a 1-line inline output preview, second tap opens [ToolDetailsSheet].
- * - When completed, tapping any step opens [ToolDetailsSheet] focused on that tool.
+ * Shown only when the user expands the collapsed tool summary bar (or opens a folded finished
+ * turn); tapping any step opens [ToolDetailsSheet] focused on that tool.
  */
 @Composable
 internal fun CompactToolTimeline(
     tools: List<ToolCallItem>,
-    isLive: Boolean,
     turnKey: String,
     modifier: Modifier = Modifier,
 ) {
@@ -246,42 +308,17 @@ internal fun CompactToolTimeline(
     val railColor = colorScheme.outlineVariant.copy(alpha = 0.65f)
     var selectedToolId by rememberSaveable("tool_details_$turnKey") { mutableStateOf<String?>(null) }
 
-    val startIndex = if (isLive) (tools.size - LIVE_TOOL_VISIBLE_LIMIT).coerceAtLeast(0) else 0
-    val visibleTools = remember(tools, startIndex) { tools.subList(startIndex, tools.size) }
     val allOffsets = remember(tools) { computeToolTimelineOffsets(tools) }
-    val visibleOffsets = remember(allOffsets, startIndex) { allOffsets.subList(startIndex, allOffsets.size) }
-    val showOffsets = remember(visibleOffsets) { visibleOffsets.any { it != null } }
+    val showOffsets = remember(allOffsets) { allOffsets.any { it != null } }
 
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(0.dp),
     ) {
-        if (startIndex > 0) {
-            Text(
-                text = "$startIndex earlier ${if (startIndex == 1) "step" else "steps"}",
-                style = MaterialTheme.typography.labelSmall,
-                color = metaInk,
-                modifier = Modifier.padding(start = 28.dp, bottom = 4.dp),
-            )
-        }
-
-        visibleTools.forEachIndexed { idx, tool ->
+        tools.forEachIndexed { idx, tool ->
             key(tool.id) {
-                var peekExpanded by rememberSaveable("peek_${turnKey}_${tool.id}") { mutableStateOf(false) }
-                val peekLine = remember(tool.outputPreview, tool.status) {
-                    tool.outputPreview
-                        ?.lineSequence()
-                        ?.firstOrNull { it.isNotBlank() }
-                        ?.trim()
-                        ?.take(180)
-                        ?: when (tool.status) {
-                            ToolExecutionStatus.RUNNING, ToolExecutionStatus.GENERATING -> "Running…"
-                            ToolExecutionStatus.FAILED -> "Tool failed — tap for details"
-                            ToolExecutionStatus.COMPLETED -> "No output preview — tap for details"
-                        }
-                }
                 val hasPrevious = idx > 0
-                val hasNext = idx < visibleTools.lastIndex
+                val hasNext = idx < tools.lastIndex
                 val statusColor = toolStatusColor(tool.status, colorScheme)
                 val badge = formatToolDurationBadge(tool)
 
@@ -316,13 +353,9 @@ internal fun CompactToolTimeline(
                             .clip(HyloShapeTokens.Small)
                             .clickable(
                                 role = Role.Button,
-                                onClickLabel = if (isLive && !peekExpanded) "Peek tool output" else "Inspect tool details",
+                                onClickLabel = "Inspect tool details",
                             ) {
-                                if (isLive && !peekExpanded) {
-                                    peekExpanded = true
-                                } else {
-                                    selectedToolId = tool.id
-                                }
+                                selectedToolId = tool.id
                             }
                             .semantics(mergeDescendants = true) {
                                 stateDescription = toolStatusLabel(tool.status)
@@ -338,7 +371,7 @@ internal fun CompactToolTimeline(
                         ) {
                             if (showOffsets) {
                                 Text(
-                                    text = visibleOffsets[idx].orEmpty(),
+                                    text = allOffsets[idx].orEmpty(),
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontFamily = HyloMonoFontFamily,
                                         fontFeatureSettings = "tnum",
@@ -372,25 +405,6 @@ internal fun CompactToolTimeline(
                                 contentDescription = null,
                                 tint = metaInk.copy(alpha = 0.7f),
                                 modifier = Modifier.size(14.dp),
-                            )
-                        }
-
-                        AnimatedVisibility(
-                            visible = isLive && peekExpanded,
-                            enter = expandVertically(animationSpec = HyloMotion.spatialFast()) +
-                                fadeIn(animationSpec = HyloMotion.effectsFast()),
-                            exit = shrinkVertically(animationSpec = HyloMotion.spatialFast()) +
-                                fadeOut(animationSpec = HyloMotion.effectsFast()),
-                        ) {
-                            Text(
-                                text = peekLine,
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontFamily = HyloMonoFontFamily,
-                                    fontSize = 11.5.sp,
-                                ),
-                                color = metaInk,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
@@ -490,7 +504,7 @@ internal fun ToolDetailsSheet(
                     val isExpanded = tool.id in expandedIds
                     val chevronRotation by animateFloatAsState(
                         targetValue = if (isExpanded) 180f else 0f,
-                        animationSpec = HyloMotion.spatialFast(),
+                        animationSpec = HyloMotion.effectsFast(),
                         label = "tool_detail_chevron_${tool.id}",
                     )
                     Surface(
@@ -567,7 +581,11 @@ internal fun ToolDetailsSheet(
                                 )
                             }
 
-                            AnimatedVisibility(visible = isExpanded) {
+                            AnimatedVisibility(
+                                visible = isExpanded,
+                                enter = chatSmoothExpandEnter(),
+                                exit = chatSmoothExpandExit(),
+                            ) {
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()

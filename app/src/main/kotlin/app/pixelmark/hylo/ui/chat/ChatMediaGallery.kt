@@ -287,7 +287,7 @@ internal fun InlineMediaGalleryCard(
                 modifier = Modifier
                     .widthIn(max = 420.dp)
                     .fillMaxWidth()
-                    .animateContentSize(animationSpec = HyloMotion.spatialFast())
+                    .animateContentSize(animationSpec = HyloMotion.effectsDefault())
                     .clip(HyloShapeTokens.Large)
                     .then(
                         if (images.size > 1) {
