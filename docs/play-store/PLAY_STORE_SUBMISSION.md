@@ -1,4 +1,4 @@
-# Hylo Play Store Submission Guide (`v1.9.1` / `versionCode 17`)
+# Hylo Play Store Submission Guide (`v1.9.2` / `versionCode 18`)
 
 *Package ID:* `app.pixelmark.hylo`  
 *Target SDK:* Android 16 (API 36), Min SDK: Android 10 (API 29), Compile SDK: Android 17 (API 37)<br>
@@ -51,11 +51,11 @@
   Privacy & Security First
   Hylo includes zero third-party analytics, ads, or trackers. Tokens are encrypted at rest in the Android Keystore, cloud backups of local data are disabled, and HTTPS/WSS is enforced by default (with explicit opt-in required for private LAN or Tailscale hosts).
   ```
-- **What's New (`v1.9.1` Release Notes):**
+- **What's New (`v1.9.2` Release Notes):**
   ```text
-  • Fixed agent-generated media (MEDIA: paths and workspace/profile images) failing to render in chat by loading gateway-local images through /api/fs/read-data-url with active machine, profile, and session context plus /api/media fallback.
-  • Fixed streaming inline image galleries resetting already-loaded images back to placeholders when additional images arrive.
-  • Improved standalone MEDIA: Markdown parsing for spaced, quoted, formatted, and underscored file paths as well as local file:/// URIs.
+  • Fixed chat scrolling back up to an earlier response when sending follow-up messages by making outbox-to-timeline handoff atomic and unifying scroll-to-bottom tracking across streaming and post-turn layout settling.
+  • Fixed opening or switching to previous sessions landing on older messages by resetting per-session scroll state and snapping instantaneously to the bottom of the latest message once transcript layout commits.
+  • Improved manual scroll-up detection so reading earlier messages stays unpinned with a New reply indicator while Send, Steer, and Jump-to-bottom reliably return to the latest response.
   ```
 
 ---

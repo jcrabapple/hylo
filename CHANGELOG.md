@@ -2,6 +2,21 @@
 
 All notable changes to Hylo are documented in this file.
 
+## [1.9.2] - 2026-12-20
+
+Hotfix release fixing chat thread scroll position stability when sending follow-up messages and when opening previous sessions.
+
+### Fixed
+- **Follow-Up Message Scroll Stability (`ChatThreadViewModel` & `ChatThreadScreen`)**:
+  - Updated `workingState` before removing admitted prompts from Room's `pending_submissions` outbox so `uiState` transitions atomically from outbox to timeline without an intermediate frame where `tailItemKey` reverts to the prior assistant response.
+  - Replaced three competing `LazyListState` scroll effects (`afterContentPadding`, `tailItemKey`, and `isRunning`) with a single serialized scroll coordinator so `MutatorMutex` calls never cancel in-flight scrolls mid-turn.
+  - Fixed bottom-pinning during streaming and post-`MessageComplete` layout settling (action bar, link previews, GenUI boards) by distinguishing genuine user scroll input (`DragInteraction` + `NestedScrollSource.UserInput`) from programmatic scrolling and guarding `MutatorMutex` interruptions with `currentCoroutineContext().ensureActive()`.
+  - Prevented tall latest messages from jumping back to offset `0` by scrolling strictly by pixel overflow when the last item is already visible, and ignoring reverted `tailItemKey` values already seen in the session.
+- **Opening & Switching Previous Sessions**:
+  - Tracked session scroll epochs cleanly across `activeSessionId` / `storedSessionId` resolution (`SessionEpochTracker` + `key(sessionScrollEpoch)`) so switching sessions resets `LazyListState` cleanly while runtime ID upgrades stay anchored.
+  - Snapped newly opened previous sessions instantaneously to the exact bottom of the latest message once `LazyColumn` layout commits, with an initial layout-settle window so header/dock/media sizing never leaves the viewport on an older message.
+  - Preserved user scroll position on `Load older` and `Jump to owner`, while re-pinning to the bottom on Send, Steer, Regenerate, and Jump-to-bottom.
+
 ## [1.9.1] - 2026-12-20
 
 Hotfix release fixing agent-generated inline media loading across profiles, workspaces, and sandboxes, plus streaming gallery stability and standalone `MEDIA:` Markdown parsing.
