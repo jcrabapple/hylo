@@ -1,4 +1,4 @@
-# Hylo Play Store Submission Guide (`v1.9.3` / `versionCode 19`)
+# Hylo Play Store Submission Guide (`v1.9.4` / `versionCode 20`)
 
 *Package ID:* `app.pixelmark.hylo`  
 *Target SDK:* Android 16 (API 36), Min SDK: Android 10 (API 29), Compile SDK: Android 17 (API 37)<br>
@@ -51,10 +51,11 @@
   Privacy & Security First
   Hylo includes zero third-party analytics, ads, or trackers. Tokens are encrypted at rest in the Android Keystore, cloud backups of local data are disabled, and HTTPS/WSS is enforced by default (with explicit opt-in required for private LAN or Tailscale hosts).
   ```
-- **What's New (`v1.9.3` Release Notes):**
+- **What's New (`v1.9.4` Release Notes):**
   ```text
-  • Refreshed Hylo's app icon with a new winged "h" Hermes mark across the adaptive launcher icon, Android 13+ Material You themed monochrome icon, status bar notifications, and Quick Settings tile.
-  • Includes all v1.9.2 chat scroll stability fixes for follow-up turns and opening previous sessions.
+  • Kept tool calls collapsed by default while running with a compact single-line live preview so the chat screen no longer jumps up and down; tap any tool bar to expand all calls and inspect details.
+  • Polished chat animations to eliminate stream-finish text reflow and replace bouncy accordion springs with smooth, critically damped transitions.
+  • Improved contrast and legibility of the context usage bar above the composer in both dark and light themes.
   ```
 
 ---

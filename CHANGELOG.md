@@ -2,6 +2,22 @@
 
 All notable changes to Hylo are documented in this file.
 
+## [1.9.4] - 2026-12-21
+
+Chat UI polish eliminating layout jumping during live tool calls, smoothing motion across chat accordions and streaming prose, and improving contrast on the composer context usage indicator.
+
+### Fixed
+- **Collapsed-by-Default Tool Calls with Live Preview (`ChatThreadScreen` & `ChatToolTimeline`)**:
+  - Kept `UnifiedTurnProcessRail` tool calls collapsed by default while tools run (`visible = toolsExpanded`) so per-tool expand/collapse transitions no longer make the chat screen jump up and down.
+  - Added a single-line live preview of the currently running tool call(s) (`formatRunningToolsPreview`) alongside the tool category icon inside the fixed-height `48.dp` bar, with the `2.5.dp` progress bar overlaid flush along the bottom edge so height stays identical from running through completion.
+  - Tapping the collapsed bar now expands all tool calls in the turn (removing the 4-item live truncation) and tapping any row opens `ToolDetailsSheet` immediately.
+- **Smoother Chat Motion & Zero Stream-End Reflow**:
+  - Updated `StreamingProseRailWrapper` to overlay the fading left streaming rail in the margin instead of shifting prose horizontally and tearing down/reflowing `MarkdownContent` when streaming finishes.
+  - Removed competing nested springs on `FoldedTurnActivityRow` and standardized chat disclosures, chevrons, cards, top-bar title crossfades, jump-to-bottom pill, progress bar, and composer Send/Stop & Slash buttons on critically damped smooth transitions (`HyloMotion.effectsDefault` / `effectsFast`).
+- **Higher-Contrast Composer Context Indicator (`ComposerContextUsageHairline`)**:
+  - Inset the rounded `3.dp` context bar cleanly inside the top of the composer pill so the `24.dp` corners and `1.dp` frosted border no longer clip or wash out its ends.
+  - Replaced the pale translucent track and fill with a high-contrast recessed track (`surfaceContainerLowest` in dark/AMOLED themes, `onSurface` 16% in light themes) and full-opacity semantic fill colors (`primary`, amber at ≥70%, `error` at ≥88%) with smooth color transitions.
+
 ## [1.9.3] - 2026-12-21
 
 Brand and visual identity refresh adopting the new winged `h` Hermes icon across the Android app, system icons, documentation, and Google Play Store assets.
