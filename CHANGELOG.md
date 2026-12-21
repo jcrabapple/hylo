@@ -2,6 +2,17 @@
 
 All notable changes to Hylo are documented in this file.
 
+## [1.9.3] - 2026-12-21
+
+Brand and visual identity refresh adopting the new winged `h` Hermes icon across the Android app, system icons, documentation, and Google Play Store assets.
+
+### Changed
+- **Winged `h` App Icon & System Drawables**:
+  - Replaced the `H` + sparkle icon with a sculpted winged `h` mark pairing rounded Material 3 Expressive terminals with a 3-feather Hermes wing over a deep indigo backdrop (`ic_launcher_background.xml`, `ic_launcher_foreground.xml`).
+  - Updated `ic_launcher_monochrome.xml` (Android 13+ Material You themed icons) and `24dp` status bar / Quick Settings icons (`ic_hylo_notification.xml`, `ic_hylo_qs_tile.xml`) with a clean 2-contour winged `h` silhouette.
+- **Documentation & Play Store Branding**:
+  - Updated `docs/assets/hylo-logo.svg`, full-bleed `docs/play-store/icon-512x512.png`, and `docs/play-store/feature-graphic-1024x500.png` to match the new winged `h` identity and violet-to-coral palette.
+
 ## [1.9.2] - 2026-12-20
 
 Hotfix release fixing chat thread scroll position stability when sending follow-up messages and when opening previous sessions.
