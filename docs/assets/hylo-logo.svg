@@ -1,44 +1,157 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="18 18 72 72" width="512" height="512" role="img" aria-label="Hylo logo">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Hylo winged h icon">
   <defs>
-    <clipPath id="hylo-squircle">
-      <rect x="18" y="18" width="72" height="72" rx="18" ry="18" />
+    <!-- Continuous-curvature squircle clip -->
+    <clipPath id="squircle-clip">
+      <path d="M 118,0 L 394,0 C 464,0 512,48 512,118 L 512,394 C 512,464 464,512 394,512 L 118,512 C 48,512 0,464 0,394 L 0,118 C 0,48 48,0 118,0 Z" />
     </clipPath>
-    <linearGradient id="bg-linear" gradientUnits="userSpaceOnUse" x1="8" y1="4" x2="100" y2="104">
-      <stop offset="0%" stop-color="#161436" />
-      <stop offset="52%" stop-color="#3A46B5" />
-      <stop offset="100%" stop-color="#6246EA" />
+
+    <!-- Background gradients -->
+    <linearGradient id="bg-grad" gradientUnits="userSpaceOnUse" x1="35" y1="25" x2="480" y2="490">
+      <stop offset="0%" stop-color="#2B2C66" />
+      <stop offset="52%" stop-color="#222154" />
+      <stop offset="100%" stop-color="#171039" />
     </linearGradient>
-    <radialGradient id="bg-glow-center" gradientUnits="userSpaceOnUse" cx="54" cy="50" r="52">
-      <stop offset="0%" stop-color="#8D7CFF" stop-opacity="0.322" />
-      <stop offset="100%" stop-color="#6246EA" stop-opacity="0" />
+    <radialGradient id="bg-sheen" gradientUnits="userSpaceOnUse" cx="120" cy="100" r="350">
+      <stop offset="0%" stop-color="#3A3C84" stop-opacity="0.30" />
+      <stop offset="100%" stop-color="#171039" stop-opacity="0" />
     </radialGradient>
-    <radialGradient id="bg-glow-corner" gradientUnits="userSpaceOnUse" cx="84" cy="20" r="48">
-      <stop offset="0%" stop-color="#5CE8FF" stop-opacity="0.212" />
-      <stop offset="100%" stop-color="#5CE8FF" stop-opacity="0" />
-    </radialGradient>
-    <linearGradient id="fg-sparkle" gradientUnits="userSpaceOnUse" x1="44" y1="38" x2="64" y2="70">
-      <stop offset="0%" stop-color="#FFFFFF" />
-      <stop offset="52%" stop-color="#A6F2FF" />
-      <stop offset="100%" stop-color="#5CE0FF" />
+
+    <!-- Soft drop shadow behind glyph -->
+    <filter id="glyph-shadow" x="-20%" y="-15%" width="145%" height="145%">
+      <feDropShadow dx="0" dy="10" stdDeviation="11" flood-color="#09061D" flood-opacity="0.58" />
+    </filter>
+    <!-- Soft blur for cast shadow under wing -->
+    <filter id="soft-shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="5.5" />
+    </filter>
+
+    <!-- Top-left stem gradients -->
+    <linearGradient id="top-stem-base" gradientUnits="userSpaceOnUse" x1="176" y1="100" x2="170" y2="268">
+      <stop offset="0%" stop-color="#D741C6" />
+      <stop offset="48%" stop-color="#9B35C1" />
+      <stop offset="100%" stop-color="#6031BC" />
     </linearGradient>
-    <linearGradient id="fg-left-pillar" gradientUnits="userSpaceOnUse" x1="38.5" y1="33" x2="38.5" y2="75">
-      <stop offset="0%" stop-color="#FFFFFF" />
-      <stop offset="100%" stop-color="#E8E4FF" />
+    <linearGradient id="top-stem-highlight" gradientUnits="userSpaceOnUse" x1="154" y1="102" x2="146" y2="266">
+      <stop offset="0%" stop-color="#EE56DC" />
+      <stop offset="46%" stop-color="#B546DB" />
+      <stop offset="100%" stop-color="#744AE0" />
     </linearGradient>
-    <linearGradient id="fg-right-pillar" gradientUnits="userSpaceOnUse" x1="69.5" y1="33" x2="69.5" y2="75">
-      <stop offset="0%" stop-color="#FFFFFF" />
-      <stop offset="100%" stop-color="#E8E4FF" />
+
+    <!-- Right leg gradients -->
+    <linearGradient id="right-leg-base" gradientUnits="userSpaceOnUse" x1="322" y1="238" x2="358" y2="410">
+      <stop offset="0%" stop-color="#5B2EB7" />
+      <stop offset="48%" stop-color="#8D36CC" />
+      <stop offset="100%" stop-color="#C844DE" />
     </linearGradient>
+    <linearGradient id="right-leg-inner" gradientUnits="userSpaceOnUse" x1="286" y1="254" x2="334" y2="410">
+      <stop offset="0%" stop-color="#44249A" />
+      <stop offset="46%" stop-color="#6C2BB5" />
+      <stop offset="100%" stop-color="#A832CA" />
+    </linearGradient>
+
+    <!-- Wing feather 3 (lower) -->
+    <linearGradient id="feather3-grad" gradientUnits="userSpaceOnUse" x1="228" y1="254" x2="360" y2="207">
+      <stop offset="0%" stop-color="#5328B0" />
+      <stop offset="30%" stop-color="#782EBB" />
+      <stop offset="70%" stop-color="#B73DCA" />
+      <stop offset="100%" stop-color="#E552DC" />
+    </linearGradient>
+
+    <!-- Wing feather 2 (middle) -->
+    <linearGradient id="feather2-grad" gradientUnits="userSpaceOnUse" x1="228" y1="242" x2="373" y2="154">
+      <stop offset="0%" stop-color="#592BB6" />
+      <stop offset="28%" stop-color="#8633C5" />
+      <stop offset="68%" stop-color="#CF4BCE" />
+      <stop offset="100%" stop-color="#FC58CA" />
+    </linearGradient>
+
+    <!-- Hero sweeping lower-left stem + primary wing feather -->
+    <linearGradient id="hero-base" gradientUnits="userSpaceOnUse" x1="170" y1="412" x2="364" y2="100">
+      <stop offset="0%" stop-color="#5230BE" />
+      <stop offset="27%" stop-color="#7734C1" />
+      <stop offset="52%" stop-color="#BC41BC" />
+      <stop offset="76%" stop-color="#EC5FA9" />
+      <stop offset="100%" stop-color="#FF7F95" />
+    </linearGradient>
+    <linearGradient id="hero-ribbon" gradientUnits="userSpaceOnUse" x1="152" y1="408" x2="360" y2="102">
+      <stop offset="0%" stop-color="#6A42E2" />
+      <stop offset="26%" stop-color="#8943DD" />
+      <stop offset="52%" stop-color="#CC4CC6" />
+      <stop offset="76%" stop-color="#F267AA" />
+      <stop offset="100%" stop-color="#FF8999" />
+    </linearGradient>
+
+    <!-- Subtle shadows between overlapping feathers -->
+    <linearGradient id="f2-shadow-on-f3" gradientUnits="userSpaceOnUse" x1="286" y1="224" x2="302" y2="242">
+      <stop offset="0%" stop-color="#3A188A" stop-opacity="0.34" />
+      <stop offset="100%" stop-color="#6B28B5" stop-opacity="0" />
+    </linearGradient>
+    <linearGradient id="f1-shadow-on-f2" gradientUnits="userSpaceOnUse" x1="278" y1="194" x2="298" y2="216">
+      <stop offset="0%" stop-color="#451D98" stop-opacity="0.32" />
+      <stop offset="100%" stop-color="#8B33C4" stop-opacity="0" />
+    </linearGradient>
+
+    <!-- Clip paths for internal sculpted facets -->
+    <clipPath id="clip-top-stem">
+      <path d="M 140,136 A 36,36 0 0,1 212,136 L 212,188 C 185,208 161,236 140,274 Z" />
+    </clipPath>
+    <clipPath id="clip-right-leg">
+      <path d="M 212,286 C 222,254 252,238 296,226 C 325,218 346,225 358,246 C 367,264 371,284 371,304 L 371,376 A 36,36 0 0,1 299,376 L 299,296 C 299,268 279,254 256,254 C 234,254 218,266 212,286 Z" />
+    </clipPath>
+    <clipPath id="clip-hero">
+      <path d="M 140,376 L 140,332 C 140,279 163,234 206,204 C 244,178 290,165 325,140 C 344,127 357,112 364,99 C 370,118 366,139 354,155 C 337,175 307,190 276,205 C 236,225 212,260 212,310 L 212,376 A 36,36 0 0,1 140,376 Z" />
+    </clipPath>
+    <clipPath id="clip-feather2">
+      <path d="M 212,284 C 224,234 265,201 314,183 C 342,172 361,164 373,154 C 372,174 363,192 346,205 C 324,220 296,226 266,234 C 240,242 222,256 212,284 Z" />
+    </clipPath>
+    <clipPath id="clip-feather3">
+      <path d="M 212,284 C 228,242 270,225 316,219 C 338,216 352,211 360,206 C 356,223 344,236 324,244 C 302,252 276,250 254,254 C 234,257 220,267 212,284 Z" />
+    </clipPath>
   </defs>
-  <g clip-path="url(#hylo-squircle)">
-    <rect x="0" y="0" width="108" height="108" fill="url(#bg-linear)" />
-    <rect x="0" y="0" width="108" height="108" fill="url(#bg-glow-center)" />
-    <rect x="0" y="0" width="108" height="108" fill="url(#bg-glow-corner)" />
-    <g transform="translate(0 2)">
-      <path fill="#120E36" fill-opacity="0.28" fill-rule="nonzero" d="M38.5,33 A5,5 0 0,1 43.5,38 L43.5,70 A5,5 0 0,1 38.5,75 A5,5 0 0,1 33.5,70 L33.5,38 A5,5 0 0,1 38.5,33 Z M69.5,33 A5,5 0 0,1 74.5,38 L74.5,70 A5,5 0 0,1 69.5,75 A5,5 0 0,1 64.5,70 L64.5,38 A5,5 0 0,1 69.5,33 Z M54,37.5 C54,47.5 60.2,54 66.5,54 C60.2,54 54,60.5 54,70.5 C54,60.5 47.8,54 41.5,54 C47.8,54 54,47.5 54,37.5 Z" />
+
+  <!-- Squircle Icon Base -->
+  <g clip-path="url(#squircle-clip)">
+    <rect width="512" height="512" fill="url(#bg-grad)" />
+    <rect width="512" height="512" fill="url(#bg-sheen)" />
+
+    <!-- Winged h Glyph -->
+    <g filter="url(#glyph-shadow)">
+      <!-- 1. Right leg & inner arch (sits behind the wing) -->
+      <g clip-path="url(#clip-right-leg)">
+        <path fill="url(#right-leg-base)" d="M 212,286 C 222,254 252,238 296,226 C 325,218 346,225 358,246 C 367,264 371,284 371,304 L 371,376 A 36,36 0 0,1 299,376 L 299,296 C 299,268 279,254 256,254 C 234,254 218,266 212,286 Z" />
+        <!-- Inner curved darker facet on right leg -->
+        <path fill="url(#right-leg-inner)" d="M 212,286 C 238,248 274,244 301,260 C 327,277 341,310 341,352 C 341,380 339,398 346,414 L 290,414 L 290,295 C 290,270 272,257 254,257 Z" />
+        <!-- Soft cast shadow from overlapping wing -->
+        <path fill="#231066" fill-opacity="0.56" filter="url(#soft-shadow)" d="M 224,252 C 268,245 322,240 362,226 L 374,244 C 344,262 296,262 240,262 Z" />
+      </g>
+
+      <!-- 2. Lower wing feather (3rd) -->
+      <g clip-path="url(#clip-feather3)">
+        <path fill="url(#feather3-grad)" d="M 212,284 C 228,242 270,225 316,219 C 338,216 352,211 360,206 C 356,223 344,236 324,244 C 302,252 276,250 254,254 C 234,257 220,267 212,284 Z" />
+        <!-- Subtle shadow cast by feather 2 onto feather 3 -->
+        <path fill="url(#f2-shadow-on-f3)" d="M 252,238 C 282,226 314,221 344,207 L 352,222 C 322,236 286,242 256,248 Z" />
+      </g>
+
+      <!-- 3. Middle wing feather (2nd) -->
+      <g clip-path="url(#clip-feather2)">
+        <path fill="url(#feather2-grad)" d="M 212,284 C 224,234 265,201 314,183 C 342,172 361,164 373,154 C 372,174 363,192 346,205 C 324,220 296,226 266,234 C 240,242 222,256 212,284 Z" />
+        <!-- Subtle shadow cast by primary feather onto feather 2 -->
+        <path fill="url(#f1-shadow-on-f2)" d="M 244,226 C 272,204 304,190 338,171 L 346,187 C 312,206 278,218 248,236 Z" />
+      </g>
+
+      <!-- 4. Hero lower-left stem sweeping into primary wing feather (1st) -->
+      <g clip-path="url(#clip-hero)">
+        <path fill="url(#hero-base)" d="M 140,376 L 140,332 C 140,279 163,234 206,204 C 244,178 290,165 325,140 C 344,127 357,112 364,99 C 370,118 366,139 354,155 C 337,175 307,190 276,205 C 236,225 212,260 212,310 L 212,376 A 36,36 0 0,1 140,376 Z" />
+        <!-- Bright front curved ribbon highlight sweeping along left stem into primary wing -->
+        <path fill="url(#hero-ribbon)" d="M 136,416 L 136,330 C 136,276 161,230 205,200 C 243,174 289,162 325,137 C 344,124 357,110 364,99 C 367,113 363,128 351,143 C 334,162 304,177 270,193 C 216,219 177,265 177,340 C 177,374 181,398 189,416 Z" />
+      </g>
+
+      <!-- 5. Top-left ascender with diagonal swoosh cut -->
+      <g clip-path="url(#clip-top-stem)">
+        <path fill="url(#top-stem-base)" d="M 140,136 A 36,36 0 0,1 212,136 L 212,188 C 185,208 161,236 140,274 Z" />
+        <!-- Curved bright left highlight facet -->
+        <path fill="url(#top-stem-highlight)" d="M 138,100 L 160,100 C 174,116 179,138 176,162 C 172,194 156,226 140,264 L 138,274 Z" />
+      </g>
     </g>
-    <path fill="url(#fg-sparkle)" d="M54,37.5 C54,47.5 60.2,54 66.5,54 C60.2,54 54,60.5 54,70.5 C54,60.5 47.8,54 41.5,54 C47.8,54 54,47.5 54,37.5 Z" />
-    <path fill="url(#fg-left-pillar)" d="M38.5,33 A5,5 0 0,1 43.5,38 L43.5,70 A5,5 0 0,1 38.5,75 A5,5 0 0,1 33.5,70 L33.5,38 A5,5 0 0,1 38.5,33 Z" />
-    <path fill="url(#fg-right-pillar)" d="M69.5,33 A5,5 0 0,1 74.5,38 L74.5,70 A5,5 0 0,1 69.5,75 A5,5 0 0,1 64.5,70 L64.5,38 A5,5 0 0,1 69.5,33 Z" />
   </g>
 </svg>
