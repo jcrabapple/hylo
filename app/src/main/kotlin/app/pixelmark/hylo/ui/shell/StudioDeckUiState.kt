@@ -64,6 +64,7 @@ data class StudioDeckUiState(
     val isAgentSwitcherOpen: Boolean = false,
     val isAppearanceSheetOpen: Boolean = false,
     val isMachineSheetOpen: Boolean = false,
+    val isQuickPhrasesSheetOpen: Boolean = false,
     val onboardingOverlay: OnboardingOverlayRequest? = null,
 ) {
     val hasPairedMachine: Boolean

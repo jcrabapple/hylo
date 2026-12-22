@@ -116,6 +116,7 @@ import app.pixelmark.hylo.core.database.entity.MachineEntity
 import app.pixelmark.hylo.core.database.prefs.AppExperienceMode
 import app.pixelmark.hylo.core.database.prefs.ChatDisplayOverrides
 import app.pixelmark.hylo.core.database.prefs.PaletteSourceMode
+import app.pixelmark.hylo.core.database.prefs.QuickPhrase
 import app.pixelmark.hylo.core.database.prefs.ThemeMode
 import app.pixelmark.hylo.core.designsystem.component.AgentPolygonAvatar
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
@@ -153,6 +154,7 @@ import app.pixelmark.hylo.ui.chat.LocalLinkPreviewsEnabled
 import app.pixelmark.hylo.ui.chat.LocalPairedGatewayOrigin
 import app.pixelmark.hylo.ui.chat.PinnedBoardHostDeps
 import app.pixelmark.hylo.ui.chat.PinnedBoardsChatBindings
+import app.pixelmark.hylo.ui.chat.QuickPhrasesSheet
 import app.pixelmark.hylo.ui.chat.TwoPaneEmptyChatStage
 import app.pixelmark.hylo.ui.chat.openSafeHyloUrl
 import app.pixelmark.hylo.ui.chat.rememberAgentAvatarColors
@@ -210,6 +212,12 @@ fun StudioDeckShell(
     hostControlViewModel: HostControlViewModel? = null,
     onLaunchExternalUrl: ((String) -> Unit)? = null,
     onRemoveMachine: ((String) -> Unit)? = null,
+    quickPhrases: List<QuickPhrase> = emptyList(),
+    onDismissQuickPhrasesSheet: () -> Unit = {},
+    onSaveQuickPhrase: (QuickPhrase) -> Unit = {},
+    onDeleteQuickPhrase: (String) -> Unit = {},
+    onTogglePinQuickPhrase: (String) -> Unit = {},
+    onMoveQuickPhrase: (id: String, moveUp: Boolean) -> Unit = { _, _ -> },
     onOpenAsBubble: (
         machineId: String,
         profileName: String,
@@ -508,6 +516,12 @@ fun StudioDeckShell(
                 ttsSpeechRate = compactPrefs.ttsSpeechRate,
                 ttsVoiceName = compactPrefs.ttsVoiceName,
                 ttsAutoStopOnDictation = compactPrefs.ttsAutoStopOnDictation,
+                onApplyQuickPhrase = compactThreadVm::applyQuickPhrase,
+                onClearArmedInstruction = compactThreadVm::clearArmedInstruction,
+                onSaveQuickPhrase = compactThreadVm::saveQuickPhrase,
+                onDeleteQuickPhrase = compactThreadVm::deleteQuickPhrase,
+                onTogglePinQuickPhrase = compactThreadVm::togglePinQuickPhrase,
+                onMoveQuickPhrase = compactThreadVm::moveQuickPhrase,
                 canOpenAsBubble = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && compactPrefs.chatBubblesEnabled,
                 canSaveAsRoutine = routinesViewModel != null,
                 onSaveTaskAsTemplate = { template -> routinesViewModel?.saveManualTemplate(template) },
@@ -813,6 +827,18 @@ fun StudioDeckShell(
             onRequestAddMachine = onRequestAddMachine,
             onRemoveMachine = onRemoveMachine,
             onDismiss = onDismissMachineSheet,
+        )
+    }
+
+    if (uiState.isQuickPhrasesSheetOpen) {
+        QuickPhrasesSheet(
+            phrases = quickPhrases,
+            onSelectPhrase = null,
+            onSavePhrase = onSaveQuickPhrase,
+            onDeletePhrase = onDeleteQuickPhrase,
+            onTogglePin = onTogglePinQuickPhrase,
+            onMovePhrase = onMoveQuickPhrase,
+            onDismiss = onDismissQuickPhrasesSheet,
         )
     }
     }
@@ -1378,6 +1404,12 @@ private fun StudioChatsHubWorkspace(
                                 ttsSpeechRate = preferences.ttsSpeechRate,
                                 ttsVoiceName = preferences.ttsVoiceName,
                                 ttsAutoStopOnDictation = preferences.ttsAutoStopOnDictation,
+                                onApplyQuickPhrase = chatThreadViewModel::applyQuickPhrase,
+                                onClearArmedInstruction = chatThreadViewModel::clearArmedInstruction,
+                                onSaveQuickPhrase = chatThreadViewModel::saveQuickPhrase,
+                                onDeleteQuickPhrase = chatThreadViewModel::deleteQuickPhrase,
+                                onTogglePinQuickPhrase = chatThreadViewModel::togglePinQuickPhrase,
+                                onMoveQuickPhrase = chatThreadViewModel::moveQuickPhrase,
                                 canOpenAsBubble = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && preferences.chatBubblesEnabled,
                                 canSaveAsRoutine = routinesViewModel != null,
                                 onSaveTaskAsTemplate = { template -> routinesViewModel?.saveManualTemplate(template) },

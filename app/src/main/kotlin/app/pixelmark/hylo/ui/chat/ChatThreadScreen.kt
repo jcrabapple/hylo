@@ -97,6 +97,7 @@ import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Compress
@@ -295,6 +296,7 @@ import app.pixelmark.hylo.core.protocol.SubagentTailResult
 import app.pixelmark.hylo.core.protocol.ValueResult
 import app.pixelmark.hylo.system.intent.isSafeExternalImageUri
 import app.pixelmark.hylo.system.notifications.HyloLiveUpdateManager
+import app.pixelmark.hylo.core.database.prefs.QuickPhrase
 import app.pixelmark.hylo.ui.chat.voice.DictationEngine
 import app.pixelmark.hylo.ui.chat.voice.HyloLocalTtsController
 import app.pixelmark.hylo.ui.chat.voice.HyloVoiceInputController
@@ -399,6 +401,12 @@ fun ChatThreadScreen(
     ttsAutoStopOnDictation: Boolean = true,
     ttsEngineOverride: TtsEngine? = null,
     dictationEngineOverride: DictationEngine? = null,
+    onApplyQuickPhrase: (QuickPhrase) -> Unit = {},
+    onClearArmedInstruction: () -> Unit = {},
+    onSaveQuickPhrase: (QuickPhrase) -> Unit = {},
+    onDeleteQuickPhrase: (String) -> Unit = {},
+    onTogglePinQuickPhrase: (String) -> Unit = {},
+    onMoveQuickPhrase: (id: String, moveUp: Boolean) -> Unit = { _, _ -> },
     connectionBannerContent: (@Composable () -> Unit)? = null,
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -508,6 +516,7 @@ fun ChatThreadScreen(
     var modelPickerImmediateOnSelect by rememberSaveable { mutableStateOf(false) }
     var showDisplaySettingsSheet by rememberSaveable(uiState.activeSessionId) { mutableStateOf(false) }
     var showSaveAsRoutineSheet by rememberSaveable(uiState.activeSessionId) { mutableStateOf(false) }
+    var showQuickPhrasesSheet by rememberSaveable(uiState.activeSessionId) { mutableStateOf(false) }
     var showAttachSheet by rememberSaveable { mutableStateOf(false) }
     var pendingCameraCapturePath by rememberSaveable { mutableStateOf<String?>(null) }
     var editingQueuedAdmission by remember { mutableStateOf<CanonicalPendingAdmission?>(null) }
@@ -1717,12 +1726,21 @@ fun ChatThreadScreen(
                         )
                     }
 
+                    uiState.armedInstruction?.let { armed ->
+                        ArmedInstructionPill(
+                            phrase = armed,
+                            onOpenPicker = { showQuickPhrasesSheet = true },
+                            onClear = onClearArmedInstruction,
+                        )
+                    }
+
                     FloatingComposerDock(
                         uiState = uiState,
                         backdropState = chatBackdropState,
                         dismissKeyboardOnSend = dismissKeyboardOnSend,
                         onDraftChanged = onDraftChanged,
                         onLaunchPhotoPicker = { showAttachSheet = true },
+                        onOpenQuickPhrases = { showQuickPhrasesSheet = true },
                         onAttachPhotos = onAttachPhotos,
                         onRemoveAttachment = onRemoveAttachment,
                         onStartDictation = startDictation,
@@ -1910,7 +1928,27 @@ fun ChatThreadScreen(
                     // Ignore when no document picker activity is installed.
                 }
             },
+            onOpenQuickPhrases = {
+                showAttachSheet = false
+                showQuickPhrasesSheet = true
+            },
             onDismiss = { showAttachSheet = false },
+        )
+    }
+
+    if (showQuickPhrasesSheet) {
+        QuickPhrasesSheet(
+            phrases = uiState.quickPhrases,
+            armedInstructionId = uiState.armedInstruction?.id,
+            onSelectPhrase = { phrase ->
+                showQuickPhrasesSheet = false
+                onApplyQuickPhrase(phrase)
+            },
+            onSavePhrase = onSaveQuickPhrase,
+            onDeletePhrase = onDeleteQuickPhrase,
+            onTogglePin = onTogglePinQuickPhrase,
+            onMovePhrase = onMoveQuickPhrase,
+            onDismiss = { showQuickPhrasesSheet = false },
         )
     }
 
@@ -4595,12 +4633,64 @@ private enum class ComposerActionMode {
 }
 
 @Composable
+private fun ArmedInstructionPill(
+    phrase: QuickPhrase,
+    onOpenPicker: () -> Unit,
+    onClear: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Surface(
+        shape = HyloShapeTokens.Full,
+        color = colorScheme.secondaryContainer,
+        contentColor = colorScheme.onSecondaryContainer,
+        border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.55f)),
+        modifier = Modifier
+            .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+            .clickable(role = Role.Button, onClick = onOpenPicker)
+            .testTag(ChatTestTags.CHAT_ARMED_INSTRUCTION_CHIP),
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 12.dp, end = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.AutoAwesome,
+                contentDescription = null,
+                tint = colorScheme.primary,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = phrase.title,
+                style = MaterialTheme.typography.labelLargeEmphasized,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 220.dp),
+            )
+            IconButton(
+                onClick = onClear,
+                modifier = Modifier
+                    .size(HyloMotion.MinimumTouchTarget)
+                    .testTag(ChatTestTags.CHAT_ARMED_INSTRUCTION_CLEAR),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Remove instruction ${phrase.title}",
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun FloatingComposerDock(
     uiState: ChatThreadUiState,
     backdropState: HyloBackdropState,
     dismissKeyboardOnSend: Boolean = true,
     onDraftChanged: (String) -> Unit,
     onLaunchPhotoPicker: () -> Unit,
+    onOpenQuickPhrases: () -> Unit = {},
     onRemoveAttachment: (String) -> Unit,
     onSendPrompt: (queued: Boolean) -> Unit,
     onSteerTurn: () -> Unit,
@@ -5097,6 +5187,14 @@ private fun FloatingComposerDock(
                                     onClick = {
                                         splitMenuExpanded = false
                                         onStartDictation(false)
+                                    },
+                                )
+                                HyloSegmentedMenuItem(
+                                    text = "Quick phrases",
+                                    icon = Icons.Rounded.AutoAwesome,
+                                    onClick = {
+                                        splitMenuExpanded = false
+                                        onOpenQuickPhrases()
                                     },
                                 )
                                 if (uiState.isRunning) {
@@ -6063,6 +6161,7 @@ private fun ChatAttachOptionsSheet(
     onTakePhoto: () -> Unit,
     onPickPhotos: () -> Unit,
     onPickFiles: () -> Unit,
+    onOpenQuickPhrases: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberBottomSheetState(
@@ -6111,6 +6210,15 @@ private fun ChatAttachOptionsSheet(
                         subtitle = "Attach documents, code, or PDFs up to 16 MiB",
                         onClick = onPickFiles,
                         modifier = Modifier.testTag(ChatTestTags.CHAT_ATTACH_FILES),
+                    )
+                }
+                HyloSegmentedCardItem {
+                    ChatAttachOptionRow(
+                        icon = Icons.Rounded.AutoAwesome,
+                        title = "Quick phrases",
+                        subtitle = "Insert a snippet or single-turn instruction",
+                        onClick = onOpenQuickPhrases,
+                        modifier = Modifier.testTag(ChatTestTags.CHAT_ATTACH_QUICK_PHRASES),
                     )
                 }
             }

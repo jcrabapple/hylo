@@ -6,6 +6,7 @@ import app.pixelmark.hylo.core.database.entity.MachineEntity
 import app.pixelmark.hylo.core.database.entity.PendingSubmissionEntity
 import app.pixelmark.hylo.core.database.entity.SessionSummaryEntity
 import app.pixelmark.hylo.core.database.prefs.AppExperienceMode
+import app.pixelmark.hylo.core.database.prefs.QuickPhrase
 import app.pixelmark.hylo.core.designsystem.component.AgentShapeId
 import app.pixelmark.hylo.core.genui.state.GenUiGatewayTarget
 import app.pixelmark.hylo.core.network.ConnectionStatus
@@ -151,6 +152,16 @@ object ChatTestTags {
     const val CHAT_ATTACH_TAKE_PHOTO = "chat_attach_take_photo"
     const val CHAT_ATTACH_PHOTO_LIBRARY = "chat_attach_photo_library"
     const val CHAT_ATTACH_FILES = "chat_attach_files"
+    const val CHAT_ATTACH_QUICK_PHRASES = "chat_attach_quick_phrases"
+    const val CHAT_QUICK_PHRASES_SHEET = "chat_quick_phrases_sheet"
+    const val CHAT_QUICK_PHRASE_ROW_PREFIX = "chat_quick_phrase_row_"
+    const val CHAT_QUICK_PHRASE_ADD_BUTTON = "chat_quick_phrase_add_button"
+    const val CHAT_QUICK_PHRASE_FILTER_PREFIX = "chat_quick_phrase_filter_"
+    const val CHAT_QUICK_PHRASE_TITLE_INPUT = "chat_quick_phrase_title_input"
+    const val CHAT_QUICK_PHRASE_CONTENT_INPUT = "chat_quick_phrase_content_input"
+    const val CHAT_QUICK_PHRASE_SAVE_BUTTON = "chat_quick_phrase_save_button"
+    const val CHAT_ARMED_INSTRUCTION_CHIP = "chat_armed_instruction_chip"
+    const val CHAT_ARMED_INSTRUCTION_CLEAR = "chat_armed_instruction_clear"
     const val CHAT_ATTACHMENT_PILL_PREFIX = "chat_attachment_pill_"
     const val CHAT_ATTACHMENT_REMOVE_PREFIX = "chat_attachment_remove_"
     const val CHAT_MEDIA_IMAGE_PREFIX = "chat_media_image_"
@@ -611,6 +622,8 @@ data class ChatThreadUiState(
     val sessionProjectName: String? = null,
     val availableProfiles: List<AgentProfileEntity> = emptyList(),
     val activeSubagents: List<SubagentSnapshot> = emptyList(),
+    val quickPhrases: List<QuickPhrase> = emptyList(),
+    val armedInstruction: QuickPhrase? = null,
 ) {
     val sessionSettingsKey: String?
         get() {

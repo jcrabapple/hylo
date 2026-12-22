@@ -93,6 +93,7 @@ sealed interface SystemReliabilityAction {
 
 sealed interface ChatSettingsAction {
     data class SetChatStyle(val style: ChatStyle) : ChatSettingsAction
+    data object OpenQuickPhrases : ChatSettingsAction
     data class SetResumeLastChat(val enabled: Boolean) : ChatSettingsAction
     data class SetDismissKeyboardOnSend(val enabled: Boolean) : ChatSettingsAction
     data class SetShowWorkspaceLocationInHeader(val enabled: Boolean) : ChatSettingsAction
@@ -276,6 +277,7 @@ object HostControlTestTags {
     const val CHAT_SETTINGS_SCREEN = "host_chat_settings_screen"
     const val CHAT_STYLE_STANDARD_CARD = "host_chat_style_standard_card"
     const val CHAT_STYLE_BUBBLES_CARD = "host_chat_style_bubbles_card"
+    const val CHAT_QUICK_PHRASES_ROW = "host_chat_quick_phrases_row"
     const val CHAT_RESUME_LAST_CHAT_SWITCH = "host_chat_resume_last_chat_switch"
     const val CHAT_DISMISS_KEYBOARD_SWITCH = "host_chat_dismiss_keyboard_switch"
     const val CHAT_WORKSPACE_LOCATION_SWITCH = "host_chat_workspace_location_switch"

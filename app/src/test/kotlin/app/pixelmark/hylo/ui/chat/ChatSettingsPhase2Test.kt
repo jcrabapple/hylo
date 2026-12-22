@@ -213,6 +213,7 @@ class ChatSettingsPhase2Test {
                             when (action) {
                                 is ChatSettingsAction.SetChatStyle ->
                                     preferencesRepository.setChatStyle(action.style)
+                                ChatSettingsAction.OpenQuickPhrases -> Unit
                                 is ChatSettingsAction.SetResumeLastChat ->
                                     preferencesRepository.setResumeLastChatEnabled(action.enabled)
                                 is ChatSettingsAction.SetDismissKeyboardOnSend ->

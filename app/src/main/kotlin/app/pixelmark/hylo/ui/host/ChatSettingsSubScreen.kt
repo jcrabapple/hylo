@@ -5,6 +5,7 @@ package app.pixelmark.hylo.ui.host
 import androidx.activity.BackEventCompat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.material.icons.automirrored.rounded.WrapText
@@ -450,6 +452,56 @@ internal fun ChatSettingsSubScreen(
                                 },
                                 testTag = HostControlTestTags.CHAT_RESUME_LAST_CHAT_SWITCH,
                             )
+                        }
+                        HyloSegmentedCardItem {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 60.dp)
+                                    .clickable(role = Role.Button) {
+                                        haptics(HyloHapticEvent.TICK)
+                                        onAction(ChatSettingsAction.OpenQuickPhrases)
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                                    .testTag(HostControlTestTags.CHAT_QUICK_PHRASES_ROW),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(HyloShapeTokens.Medium)
+                                        .background(colorScheme.surfaceContainerHigh),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = "Quick phrases",
+                                        style = MaterialTheme.typography.titleSmallEmphasized,
+                                        color = colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = "Manage composer snippets and single-turn instruction cards.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                 }

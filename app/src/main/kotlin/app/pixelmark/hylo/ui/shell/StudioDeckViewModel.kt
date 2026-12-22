@@ -28,6 +28,8 @@ import app.pixelmark.hylo.core.database.prefs.ChatDisplayOverrides
 import app.pixelmark.hylo.core.database.prefs.ChatDraftsRepository
 import app.pixelmark.hylo.core.database.prefs.HyloPreferencesRepository
 import app.pixelmark.hylo.core.database.prefs.PaletteSourceMode
+import app.pixelmark.hylo.core.database.prefs.QuickPhrase
+import app.pixelmark.hylo.core.database.prefs.QuickPhrasesRepository
 import app.pixelmark.hylo.core.database.prefs.ThemeMode
 import app.pixelmark.hylo.core.network.ConnectionStatus
 import app.pixelmark.hylo.core.network.GatewaySessionEngine
@@ -52,6 +54,7 @@ private data class LocalShellOverlayState(
     val isAgentSwitcherOpen: Boolean = false,
     val isAppearanceSheetOpen: Boolean = false,
     val isMachineSheetOpen: Boolean = false,
+    val isQuickPhrasesSheetOpen: Boolean = false,
     val onboardingOverlay: OnboardingOverlayRequest? = null,
 )
 
@@ -70,6 +73,7 @@ class StudioDeckViewModel internal constructor(
     private val appContext: Context? = null,
     private val onPurgeMachineRuntimeState: (String) -> Unit = {},
     private val chatDraftsRepository: ChatDraftsRepository? = null,
+    private val quickPhrasesRepository: QuickPhrasesRepository? = null,
 ) : ViewModel() {
 
     @Inject
@@ -79,6 +83,7 @@ class StudioDeckViewModel internal constructor(
         agentProfileDao: AgentProfileDao,
         preferencesRepository: HyloPreferencesRepository,
         chatDraftsRepository: ChatDraftsRepository,
+        quickPhrasesRepository: QuickPhrasesRepository,
         gatewaySessionEngine: GatewaySessionEngine,
         credentialVault: CredentialVault,
         liveUpdateManager: HyloLiveUpdateManager,
@@ -99,6 +104,7 @@ class StudioDeckViewModel internal constructor(
             liveUpdateManager.clearMachineState(machineId)
         },
         chatDraftsRepository = chatDraftsRepository,
+        quickPhrasesRepository = quickPhrasesRepository,
     )
 
     internal constructor(
@@ -163,6 +169,7 @@ class StudioDeckViewModel internal constructor(
             isAgentSwitcherOpen = overlay.isAgentSwitcherOpen,
             isAppearanceSheetOpen = overlay.isAppearanceSheetOpen,
             isMachineSheetOpen = overlay.isMachineSheetOpen,
+            isQuickPhrasesSheetOpen = overlay.isQuickPhrasesSheetOpen,
             onboardingOverlay = overlay.onboardingOverlay,
         )
     }.stateIn(
@@ -170,6 +177,14 @@ class StudioDeckViewModel internal constructor(
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = StudioDeckUiState(currentDestination = initialDestination),
     )
+
+    val quickPhrases: StateFlow<List<QuickPhrase>> =
+        (quickPhrasesRepository?.phrases ?: flowOf(emptyList()))
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5_000),
+                initialValue = emptyList(),
+            )
 
     init {
         viewModelScope.launch {
@@ -220,6 +235,42 @@ class StudioDeckViewModel internal constructor(
 
     fun dismissMachineDiagnosticsSheet() {
         overlayState.update { it.copy(isMachineSheetOpen = false) }
+    }
+
+    fun openQuickPhrasesSheet() {
+        overlayState.update { it.copy(isQuickPhrasesSheetOpen = true) }
+    }
+
+    fun dismissQuickPhrasesSheet() {
+        overlayState.update { it.copy(isQuickPhrasesSheetOpen = false) }
+    }
+
+    fun saveQuickPhrase(phrase: QuickPhrase) {
+        val repo = quickPhrasesRepository ?: return
+        viewModelScope.launch {
+            repo.savePhrase(phrase)
+        }
+    }
+
+    fun deleteQuickPhrase(id: String) {
+        val repo = quickPhrasesRepository ?: return
+        viewModelScope.launch {
+            repo.deletePhrase(id)
+        }
+    }
+
+    fun togglePinQuickPhrase(id: String) {
+        val repo = quickPhrasesRepository ?: return
+        viewModelScope.launch {
+            repo.togglePinned(id)
+        }
+    }
+
+    fun moveQuickPhrase(id: String, moveUp: Boolean) {
+        val repo = quickPhrasesRepository ?: return
+        viewModelScope.launch {
+            repo.movePhrase(id, moveUp)
+        }
     }
 
     fun requestAddMachine() {
@@ -366,6 +417,7 @@ class StudioDeckViewModel internal constructor(
         viewModelScope.launch {
             when (action) {
                 is ChatSettingsAction.SetChatStyle -> preferencesRepository.setChatStyle(action.style)
+                ChatSettingsAction.OpenQuickPhrases -> openQuickPhrasesSheet()
                 is ChatSettingsAction.SetResumeLastChat ->
                     preferencesRepository.setResumeLastChatEnabled(action.enabled)
                 is ChatSettingsAction.SetDismissKeyboardOnSend ->

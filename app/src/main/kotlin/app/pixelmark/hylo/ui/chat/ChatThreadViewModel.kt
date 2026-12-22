@@ -13,6 +13,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -53,6 +54,9 @@ import app.pixelmark.hylo.core.database.prefs.ChatDraftsRepository
 import app.pixelmark.hylo.core.database.prefs.HyloPreferencesRepository
 import app.pixelmark.hylo.core.database.prefs.LastActiveSessionRecord
 import app.pixelmark.hylo.core.database.prefs.PersistedDraftAttachment
+import app.pixelmark.hylo.core.database.prefs.QuickPhrase
+import app.pixelmark.hylo.core.database.prefs.QuickPhraseKind
+import app.pixelmark.hylo.core.database.prefs.QuickPhrasesRepository
 import app.pixelmark.hylo.core.designsystem.component.AgentShapeId
 import app.pixelmark.hylo.core.genui.parser.GenUiDirectiveParser
 import app.pixelmark.hylo.core.genui.parser.MessageSegment
@@ -217,7 +221,30 @@ private data class ActiveThreadWorkingState(
     val sessionWorkspace: String? = null,
     val sessionProjectName: String? = null,
     val activeSubagents: List<SubagentSnapshot> = emptyList(),
+    val armedInstruction: QuickPhrase? = null,
 )
+
+internal fun appendSnippetToDraft(
+    existingDraft: String,
+    snippetContent: String,
+): String {
+    if (snippetContent.isEmpty()) return existingDraft
+    if (existingDraft.isEmpty()) return snippetContent
+    return if (existingDraft.endsWith('\n') || existingDraft.endsWith(' ')) {
+        "$existingDraft$snippetContent"
+    } else {
+        "$existingDraft\n$snippetContent"
+    }
+}
+
+internal fun composePromptWithInstruction(
+    instruction: QuickPhrase?,
+    userText: String,
+): String {
+    val cleanInstruction = instruction?.content?.trim().orEmpty()
+    if (cleanInstruction.isEmpty() || userText.isBlank()) return userText
+    return "[Instruction: $cleanInstruction]\n\n$userText"
+}
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
@@ -245,6 +272,7 @@ class ChatThreadViewModel internal constructor(
     private val waitStallThresholdSeconds: Int = DEFAULT_WAIT_STALL_THRESHOLD_SECONDS,
     private val waitTickIntervalMs: Long = DEFAULT_WAIT_TICK_INTERVAL_MS,
     private val draftPersistScope: CoroutineScope? = null,
+    private val quickPhrasesRepository: QuickPhrasesRepository? = null,
 ) : ViewModel() {
 
     @Inject
@@ -262,6 +290,7 @@ class ChatThreadViewModel internal constructor(
         chatDraftsRepository: ChatDraftsRepository,
         preferencesRepository: HyloPreferencesRepository,
         @GatewayEngineScope draftPersistScope: CoroutineScope,
+        quickPhrasesRepository: QuickPhrasesRepository,
     ) : this(
         machineDao = machineDao,
         agentProfileDao = agentProfileDao,
@@ -278,6 +307,7 @@ class ChatThreadViewModel internal constructor(
         chatDraftsRepository = chatDraftsRepository,
         preferencesRepository = preferencesRepository,
         draftPersistScope = draftPersistScope,
+        quickPhrasesRepository = quickPhrasesRepository,
     )
 
     private val workingState = MutableStateFlow(ActiveThreadWorkingState())
@@ -407,13 +437,18 @@ class ChatThreadViewModel internal constructor(
             }
         }
 
+    private val quickPhrasesFlow: Flow<List<QuickPhrase>> =
+        quickPhrasesRepository?.phrases ?: flowOf(emptyList())
+
     val uiState: StateFlow<ChatThreadUiState> = combine(
-        combine(primaryMachineFlow, profilesFlow) { machine, profiles -> machine to profiles },
+        combine(primaryMachineFlow, profilesFlow, quickPhrasesFlow) { machine, profiles, phrases ->
+            Triple(machine, profiles, phrases)
+        },
         workingState,
         outboxForActiveSessionFlow,
         gatewaySessionEngine.connectionState,
         gatewaySessionEngine.pendingServerRequests,
-    ) { (primaryMachine, profiles), work, outboxRows, connectionStatus, serverRequests ->
+    ) { (primaryMachine, profiles, quickPhrases), work, outboxRows, connectionStatus, serverRequests ->
         val resolvedMachineId = work.machineId.ifBlank { primaryMachine?.machineId.orEmpty() }
         val resolvedProfileName = work.profileName.ifBlank {
             primaryMachine?.activeProfileName?.ifBlank { MachineEntity.DEFAULT_PROFILE_NAME }
@@ -532,6 +567,8 @@ class ChatThreadViewModel internal constructor(
             sessionProjectName = work.sessionProjectName,
             availableProfiles = profiles,
             activeSubagents = work.activeSubagents,
+            quickPhrases = quickPhrases,
+            armedInstruction = work.armedInstruction,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -1184,6 +1221,53 @@ class ChatThreadViewModel internal constructor(
         dismissSlashSuggestions()
     }
 
+    fun applyQuickPhrase(phrase: QuickPhrase) {
+        when (phrase.kind) {
+            QuickPhraseKind.SNIPPET -> {
+                val updated = appendSnippetToDraft(workingState.value.draftText, phrase.content)
+                onDraftChanged(updated)
+            }
+            QuickPhraseKind.INSTRUCTION -> {
+                workingState.update { it.copy(armedInstruction = phrase) }
+            }
+        }
+    }
+
+    fun clearArmedInstruction() {
+        workingState.update { it.copy(armedInstruction = null) }
+    }
+
+    fun saveQuickPhrase(phrase: QuickPhrase) {
+        val repo = quickPhrasesRepository ?: return
+        viewModelScope.launch {
+            repo.savePhrase(phrase)
+        }
+    }
+
+    fun deleteQuickPhrase(id: String) {
+        val repo = quickPhrasesRepository ?: return
+        if (workingState.value.armedInstruction?.id == id) {
+            clearArmedInstruction()
+        }
+        viewModelScope.launch {
+            repo.deletePhrase(id)
+        }
+    }
+
+    fun togglePinQuickPhrase(id: String) {
+        val repo = quickPhrasesRepository ?: return
+        viewModelScope.launch {
+            repo.togglePinned(id)
+        }
+    }
+
+    fun moveQuickPhrase(id: String, moveUp: Boolean) {
+        val repo = quickPhrasesRepository ?: return
+        viewModelScope.launch {
+            repo.movePhrase(id, moveUp)
+        }
+    }
+
     fun dismissSlashSuggestions() {
         slashCompleteJob?.cancel()
         workingState.update {
@@ -1325,7 +1409,7 @@ class ChatThreadViewModel internal constructor(
         } else {
             emptyList()
         }
-        val promptText = buildString {
+        val rawCombinedText = buildString {
             if (fileRefs.isNotEmpty()) {
                 append(fileRefs.joinToString("\n"))
                 if (rawPromptText.isNotEmpty()) {
@@ -1339,12 +1423,12 @@ class ChatThreadViewModel internal constructor(
         } else {
             emptyList()
         }
-        if (promptText.isEmpty() && attachments.isEmpty()) return
+        if (rawCombinedText.isEmpty() && attachments.isEmpty()) return
 
         // Intercept `/btw <question>` and `/bg` / `/background <task>` side-agent commands
         // while attachments are empty.
         if (attachments.isEmpty() && fileRefs.isEmpty()) {
-            val sideAgentCmd = parseSideAgentCommand(promptText)
+            val sideAgentCmd = parseSideAgentCommand(rawCombinedText)
             if (sideAgentCmd != null) {
                 dispatchSideAgentCommand(
                     machineId = machineId,
@@ -1352,11 +1436,26 @@ class ChatThreadViewModel internal constructor(
                     sessionId = sessionId,
                     method = sideAgentCmd.first,
                     body = sideAgentCmd.second,
-                    rawPrompt = promptText,
+                    rawPrompt = rawCombinedText,
                     clearComposer = fromComposer,
                 )
                 return
             }
+        }
+
+        val effectiveUserText = if (fromComposer && rawPromptText.isNotEmpty()) {
+            composePromptWithInstruction(cur.armedInstruction, rawPromptText)
+        } else {
+            rawPromptText
+        }
+        val promptText = buildString {
+            if (fileRefs.isNotEmpty()) {
+                append(fileRefs.joinToString("\n"))
+                if (effectiveUserText.isNotEmpty()) {
+                    append("\n\n")
+                }
+            }
+            append(effectiveUserText)
         }
 
         val submissionId = submissionIdProvider()
@@ -1395,6 +1494,7 @@ class ChatThreadViewModel internal constructor(
                 it.copy(
                     draftText = "",
                     draftAttachments = emptyList(),
+                    armedInstruction = null,
                     statusNotice = null,
                 )
             }
@@ -1503,14 +1603,19 @@ class ChatThreadViewModel internal constructor(
         } else {
             emptyList()
         }
+        val effectiveSteerBody = if (fromComposer && rawSteerText.isNotEmpty()) {
+            composePromptWithInstruction(cur.armedInstruction, rawSteerText)
+        } else {
+            rawSteerText
+        }
         val steerText = buildString {
             if (fileRefs.isNotEmpty()) {
                 append(fileRefs.joinToString("\n"))
-                if (rawSteerText.isNotEmpty()) {
+                if (effectiveSteerBody.isNotEmpty()) {
                     append("\n\n")
                 }
             }
-            append(rawSteerText)
+            append(effectiveSteerBody)
         }
         if (steerText.isEmpty()) return
 
@@ -1538,6 +1643,7 @@ class ChatThreadViewModel internal constructor(
                 state.copy(
                     draftText = "",
                     draftAttachments = remainingAttachments,
+                    armedInstruction = null,
                 )
             }
             consumedPreviews.forEach(cameraCaptureCleanup)

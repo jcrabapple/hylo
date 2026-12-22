@@ -187,6 +187,7 @@ fun HyloAppRoot(
     ) -> Boolean = { _, _, _, _, _ -> false },
 ) {
     val deckState by studioDeckViewModel.uiState.collectAsStateWithLifecycle()
+    val quickPhrases by studioDeckViewModel.quickPhrases.collectAsStateWithLifecycle()
     val pendingSystemAction by studioDeckViewModel.pendingSystemAction.collectAsStateWithLifecycle()
     val systemDark = isSystemInDarkTheme()
     val darkTheme = deckState.resolveDarkTheme(systemDark)
@@ -583,6 +584,12 @@ fun HyloAppRoot(
                     routinesViewModel = routinesViewModel,
                     hostControlViewModel = hostControlViewModel,
                     onRemoveMachine = studioDeckViewModel::removeMachine,
+                    quickPhrases = quickPhrases,
+                    onDismissQuickPhrasesSheet = studioDeckViewModel::dismissQuickPhrasesSheet,
+                    onSaveQuickPhrase = studioDeckViewModel::saveQuickPhrase,
+                    onDeleteQuickPhrase = studioDeckViewModel::deleteQuickPhrase,
+                    onTogglePinQuickPhrase = studioDeckViewModel::togglePinQuickPhrase,
+                    onMoveQuickPhrase = studioDeckViewModel::moveQuickPhrase,
                     onOpenAsBubble = onOpenAsBubble,
                 )
             }
