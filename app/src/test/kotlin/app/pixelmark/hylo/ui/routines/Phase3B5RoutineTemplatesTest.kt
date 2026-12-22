@@ -267,4 +267,50 @@ class Phase3B5RoutineTemplatesTest {
 
         assertEquals("ops" to "Check billing on prod", sentPair)
     }
+
+    @Test
+    fun routineTemplateEngine_allRegexFieldsUseIcuSafeBraces() {
+        val regexFields = RoutineTemplateEngine::class.java.declaredFields.filter {
+            Regex::class.java.isAssignableFrom(it.type)
+        }
+        assertTrue("Expected Regex fields on RoutineTemplateEngine", regexFields.isNotEmpty())
+        val quantifierPrefix = Regex("""^\{\d+(?:,\d*)?\}""")
+        for (field in regexFields) {
+            field.isAccessible = true
+            val pattern = (field.get(RoutineTemplateEngine) as Regex).pattern
+            var i = 0
+            var inCharClass = false
+            while (i < pattern.length) {
+                val c = pattern[i]
+                if (c == '\\') {
+                    i += 2
+                    continue
+                }
+                if (inCharClass) {
+                    if (c == ']') inCharClass = false
+                    i++
+                    continue
+                }
+                if (c == '[') {
+                    inCharClass = true
+                    i++
+                    continue
+                }
+                if (c == '{') {
+                    val match = quantifierPrefix.find(pattern.substring(i))
+                    assertTrue(
+                        "Unescaped '{' in RoutineTemplateEngine.${field.name} at index $i: $pattern",
+                        match != null,
+                    )
+                    i += match!!.value.length
+                    continue
+                }
+                assertTrue(
+                    "Unescaped '}' in RoutineTemplateEngine.${field.name} at index $i: $pattern",
+                    c != '}',
+                )
+                i++
+            }
+        }
+    }
 }

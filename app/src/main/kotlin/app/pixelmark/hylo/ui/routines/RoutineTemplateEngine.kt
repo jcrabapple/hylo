@@ -58,7 +58,7 @@ object RoutineTemplateEngine {
 
     private const val ESCAPED_OPEN_SENTINEL = "\uE000"
     private const val ESCAPED_CLOSE_SENTINEL = "\uE001"
-    private val TOKEN_REGEX = Regex("""\{\{([^}\r\n]+)}}""")
+    private val TOKEN_REGEX = Regex("""\{\{([^}\r\n]+)\}\}""")
     private val VARIABLE_NAME_REGEX = Regex("""^[A-Za-z][A-Za-z0-9_]*$""")
 
     private val URL_CANDIDATE_REGEX = Regex("""https?://[^\s"'`<>)]+""")

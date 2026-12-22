@@ -357,6 +357,59 @@ class Phase3B4VoiceAndTtsTest {
         assertTrue(actions.contains(ChatSettingsAction.SetTtsAutoStopOnDictation(false)))
     }
 
+    @Test
+    fun speechMarkdownSanitizer_stripsBlocksDirectiveAndUsesIcuSafeBraces() {
+        val raw = """
+            Intro paragraph.
+            ::blocks{id="chart-1"}
+            Outro paragraph.
+        """.trimIndent()
+        assertEquals("Intro paragraph. Outro paragraph.", SpeechMarkdownSanitizer.sanitizeForSpeech(raw))
+
+        val regexFields = SpeechMarkdownSanitizer::class.java.declaredFields.filter {
+            Regex::class.java.isAssignableFrom(it.type)
+        }
+        assertTrue("Expected Regex fields on SpeechMarkdownSanitizer", regexFields.isNotEmpty())
+        val quantifierPrefix = Regex("""^\{\d+(?:,\d*)?\}""")
+        for (field in regexFields) {
+            field.isAccessible = true
+            val pattern = (field.get(SpeechMarkdownSanitizer) as Regex).pattern
+            var i = 0
+            var inCharClass = false
+            while (i < pattern.length) {
+                val c = pattern[i]
+                if (c == '\\') {
+                    i += 2
+                    continue
+                }
+                if (inCharClass) {
+                    if (c == ']') inCharClass = false
+                    i++
+                    continue
+                }
+                if (c == '[') {
+                    inCharClass = true
+                    i++
+                    continue
+                }
+                if (c == '{') {
+                    val match = quantifierPrefix.find(pattern.substring(i))
+                    assertTrue(
+                        "Unescaped '{' in SpeechMarkdownSanitizer.${field.name} at index $i: $pattern",
+                        match != null,
+                    )
+                    i += match!!.value.length
+                    continue
+                }
+                assertTrue(
+                    "Unescaped '}' in SpeechMarkdownSanitizer.${field.name} at index $i: $pattern",
+                    c != '}',
+                )
+                i++
+            }
+        }
+    }
+
     private class FakeRecognizerBackend(private val available: Boolean) : SpeechRecognizerBackend {
         var startCount = 0
         override fun isAvailable(): Boolean = available

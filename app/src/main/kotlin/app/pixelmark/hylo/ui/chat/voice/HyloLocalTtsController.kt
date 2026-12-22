@@ -117,8 +117,8 @@ class HyloLocalTtsController(
     private fun initializeEngine() {
         val initResult = runCatching {
             TextToSpeech(appContext) { status ->
-                runOnMain {
-                    if (isReleased) return@runOnMain
+                mainHandler.post {
+                    if (isReleased) return@post
                     if (status == TextToSpeech.SUCCESS) {
                         isInitialized = true
                         val engine = tts
@@ -218,12 +218,31 @@ class HyloLocalTtsController(
         }
         val prefix = "hylo_tts_${request.turnKey}_"
         var finalId: String? = null
-        request.chunks.forEachIndexed { index, chunk ->
-            val utteranceId = "$prefix$index"
-            val queueMode = if (index == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
-            val params = Bundle()
-            runCatching { engine.speak(chunk, queueMode, params, utteranceId) }
-            finalId = utteranceId
+        var hadFailure = false
+        request.chunks.withIndex().let { indexedChunks ->
+            for ((index, chunk) in indexedChunks) {
+                val utteranceId = "$prefix$index"
+                val queueMode = if (index == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+                val params = Bundle()
+                val status = runCatching { engine.speak(chunk, queueMode, params, utteranceId) }
+                    .getOrDefault(TextToSpeech.ERROR)
+                if (status != TextToSpeech.SUCCESS) {
+                    hadFailure = true
+                    break
+                }
+                finalId = utteranceId
+            }
+        }
+        if (hadFailure || finalId == null) {
+            lastChunkUtteranceId = null
+            runCatching { engine.stop() }
+            _state.value = TtsUiState(
+                activeTurnKey = null,
+                isInitializing = false,
+                isSpeaking = false,
+                errorMessage = "Could not play spoken reply.",
+            )
+            return
         }
         lastChunkUtteranceId = finalId
         _state.value = TtsUiState(
