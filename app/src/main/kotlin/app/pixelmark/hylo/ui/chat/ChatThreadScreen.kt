@@ -1393,6 +1393,36 @@ fun ChatThreadScreen(
                                 }
                             }
                         }
+
+                        val minimapMarkers = remember(
+                            uiState.timeline,
+                            headerOffset,
+                            uiState.starredMessageIds,
+                            messageIdsByItemKey,
+                        ) {
+                            buildMinimapMarkers(
+                                timeline = uiState.timeline,
+                                headerOffset = headerOffset,
+                                starredMessageIds = uiState.starredMessageIds,
+                                messageIdsByItemKey = messageIdsByItemKey,
+                            )
+                        }
+                        if (minimapMarkers.isNotEmpty()) {
+                            ConversationMinimapRail(
+                                markers = minimapMarkers,
+                                listState = listState,
+                                isScrolledAwayFromBottom = !isPinnedToBottom && listState.canScrollForward,
+                                onScrubToListIndex = { targetListIndex, animated ->
+                                    requestScrollToIndex(targetListIndex, animated = animated)
+                                },
+                                modifier = Modifier
+                                    .align(Alignment.CenterEnd)
+                                    .padding(
+                                        top = topHeaderPadding + 12.dp,
+                                        bottom = dynamicBottomPadding + 12.dp,
+                                    ),
+                            )
+                        }
                     }
                 }
             }

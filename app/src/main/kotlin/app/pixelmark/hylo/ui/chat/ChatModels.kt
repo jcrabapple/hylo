@@ -149,6 +149,8 @@ object ChatTestTags {
     const val CHAT_SUBAGENT_STOP_PREFIX = "chat_subagent_stop_"
     const val CHAT_SUBAGENT_INSPECTOR_SHEET = "chat_subagent_inspector_sheet"
     const val CHAT_NEW_REPLY_PILL = "chat_new_reply_pill"
+    const val CHAT_MINIMAP_RAIL = "chat_minimap_rail"
+    const val CHAT_MINIMAP_SCRUB_PILL = "chat_minimap_scrub_pill"
     const val CHAT_COMPACTION_DIVIDER_PREFIX = "chat_compaction_divider_"
     const val CHAT_CODE_COPY_PREFIX = "chat_code_copy_"
     const val CHAT_CODE_WRAP_PREFIX = "chat_code_wrap_"
