@@ -219,8 +219,8 @@ object BrowserRecordRedactor {
     )
 
     private val CARD_CANDIDATE_REGEX = Regex("(?<!\\d)(?:\\d[ -]?){13,19}(?!\\d)")
-    private val PLACEHOLDER_REGEX = Regex("\\{\\{(?:vault|ask_user):[^}\\r\\n]+}}")
-    private val EXACT_PLACEHOLDER_REGEX = Regex("^\\{\\{(?:vault|ask_user):[^}\\r\\n]+}}$")
+    private val PLACEHOLDER_REGEX = Regex("\\{\\{(?:vault|ask_user):[^}\\r\\n]+\\}\\}")
+    private val EXACT_PLACEHOLDER_REGEX = Regex("^\\{\\{(?:vault|ask_user):[^}\\r\\n]+\\}\\}$")
 
     fun scrubStep(
         step: BrowserRecordedStep,

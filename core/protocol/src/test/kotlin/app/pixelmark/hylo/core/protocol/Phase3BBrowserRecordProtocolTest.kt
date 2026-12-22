@@ -239,4 +239,58 @@ class Phase3BBrowserRecordProtocolTest {
         assertFalse(report.sanitizedMarkdown.contains("BEGIN RSA PRIVATE KEY"))
         assertTrue(report.redactedRawSecretCount >= 5)
     }
+
+    @Test
+    fun `browser record redactor regexes use android icu safe braces`() {
+        val patterns = mutableListOf<Pair<String, String>>()
+        for (field in BrowserRecordRedactor::class.java.declaredFields) {
+            field.isAccessible = true
+            val value = field.get(BrowserRecordRedactor)
+            when (value) {
+                is Regex -> patterns += field.name to value.pattern
+                is Collection<*> -> value.forEachIndexed { idx, item ->
+                    if (item is Regex) {
+                        patterns += "${field.name}[$idx]" to item.pattern
+                    }
+                }
+            }
+        }
+        assertTrue("Expected Regex fields on BrowserRecordRedactor", patterns.isNotEmpty())
+        val quantifierPrefix = Regex("""^\{\d+(?:,\d*)?\}""")
+        for ((name, pattern) in patterns) {
+            var i = 0
+            var inCharClass = false
+            while (i < pattern.length) {
+                val c = pattern[i]
+                if (c == '\\') {
+                    i += 2
+                    continue
+                }
+                if (inCharClass) {
+                    if (c == ']') inCharClass = false
+                    i++
+                    continue
+                }
+                if (c == '[') {
+                    inCharClass = true
+                    i++
+                    continue
+                }
+                if (c == '{') {
+                    val match = quantifierPrefix.find(pattern.substring(i))
+                    assertTrue(
+                        "Unescaped '{' in BrowserRecordRedactor.$name at index $i: $pattern",
+                        match != null,
+                    )
+                    i += match!!.value.length
+                    continue
+                }
+                assertTrue(
+                    "Unescaped '}' in BrowserRecordRedactor.$name at index $i: $pattern",
+                    c != '}',
+                )
+                i++
+            }
+        }
+    }
 }
