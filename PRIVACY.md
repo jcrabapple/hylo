@@ -48,9 +48,10 @@ Hylo connects only to endpoints you configure or opt into:
 | `INTERNET` | Connects to your configured Hermes Gateway, optional Nous Portal authentication, and optional HTTPS link previews. |
 | `POST_NOTIFICATIONS` *(Runtime, Android 13+)* | Displays streaming reply updates, tool/action approval alerts, and routine delivery notifications according to your notification settings. |
 | `POST_PROMOTED_NOTIFICATIONS` *(Android 16+)* | Supports Android 16 promoted Live Updates progress notifications during active agent turns when permitted by the system. |
+| `RECORD_AUDIO` *(Runtime, optional)* | Requested strictly when you tap or hold the microphone button to dictate a message via Android's `SpeechRecognizer`. Audio is routed directly to the device's configured speech recognition service (never recorded in the background, never stored by Hylo, and never sent to the Hylo developer). |
 | `FOREGROUND_SERVICE` & `FOREGROUND_SERVICE_REMOTE_MESSAGING` *(**`foss`** flavor only)* | Powers the strictly **opt-in** *"Keep teammate alerts live"* toggle so Hylo can maintain a persistent WebSocket to your Hermes Gateway for timely approvals and alerts. Disabled by default. The **`play`** flavor does **not** declare or request `FOREGROUND_SERVICE_REMOTE_MESSAGING` and omits the indefinite keep-alive toggle; Play builds rely on WorkManager periodic sync and the WebSocket while Hylo is in the foreground. |
 
-Hylo does **not** request location, contacts, calendar, call logs, SMS, camera, or microphone permissions in `v1.9.5` (both `play` and `foss` flavors).
+Hylo does **not** request location, contacts, calendar, call logs, SMS, or camera permissions in either the `play` or `foss` flavors. Microphone access (`RECORD_AUDIO`) is strictly optional and user-initiated for voice dictation.
 
 ### Build Flavor Behavior (`play` vs `foss`)
 

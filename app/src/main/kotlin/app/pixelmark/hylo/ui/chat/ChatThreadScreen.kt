@@ -6,8 +6,10 @@
 
 package app.pixelmark.hylo.ui.chat
 
+import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -84,6 +86,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.CallSplit
 import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.ArrowDownward
@@ -107,6 +110,7 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Lightbulb
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PictureAsPdf
@@ -198,9 +202,11 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -287,6 +293,12 @@ import app.pixelmark.hylo.core.protocol.SubagentTailResult
 import app.pixelmark.hylo.core.protocol.ValueResult
 import app.pixelmark.hylo.system.intent.isSafeExternalImageUri
 import app.pixelmark.hylo.system.notifications.HyloLiveUpdateManager
+import app.pixelmark.hylo.ui.chat.voice.DictationEngine
+import app.pixelmark.hylo.ui.chat.voice.HyloLocalTtsController
+import app.pixelmark.hylo.ui.chat.voice.HyloVoiceInputController
+import app.pixelmark.hylo.ui.chat.voice.TtsEngine
+import app.pixelmark.hylo.ui.chat.voice.VoiceDictationBar
+import app.pixelmark.hylo.ui.chat.voice.VoiceMicTriggerButton
 import java.io.File
 import java.util.Locale
 
@@ -376,19 +388,75 @@ fun ChatThreadScreen(
     onFlushDraft: () -> Unit = {},
     canOpenAsBubble: Boolean = false,
     onOpenAsBubble: () -> Boolean = { false },
+    ttsSpeechRate: Float = 1.0f,
+    ttsVoiceName: String? = null,
+    ttsAutoStopOnDictation: Boolean = true,
+    ttsEngineOverride: TtsEngine? = null,
+    dictationEngineOverride: DictationEngine? = null,
     connectionBannerContent: (@Composable () -> Unit)? = null,
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
     val latestOnFlushDraft by rememberUpdatedState(onFlushDraft)
-    DisposableEffect(lifecycleOwner) {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val ttsEngine = remember(ttsEngineOverride, context) {
+        ttsEngineOverride ?: HyloLocalTtsController(context)
+    }
+    val latestAutoStopOnDictation by rememberUpdatedState(ttsAutoStopOnDictation)
+    val latestTtsEngine by rememberUpdatedState(ttsEngine)
+    val dictationEngine = remember(dictationEngineOverride, context) {
+        dictationEngineOverride ?: HyloVoiceInputController(context) {
+            if (latestAutoStopOnDictation) latestTtsEngine.stop()
+        }
+    }
+    val ttsState by ttsEngine.state.collectAsStateWithLifecycle()
+    val dictationState by dictationEngine.state.collectAsStateWithLifecycle()
+    var pendingLockedDictation by remember { mutableStateOf(false) }
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            dictationEngine.startListening(locked = pendingLockedDictation)
+        } else {
+            coroutineScope.launch {
+                snackbarHostState.showSnackbar(
+                    message = "Microphone permission is needed for voice dictation",
+                    duration = SnackbarDuration.Short,
+                )
+            }
+        }
+        pendingLockedDictation = false
+    }
+    val startDictation: (Boolean) -> Unit = { locked ->
+        if (latestAutoStopOnDictation) latestTtsEngine.stop()
+        val hasPermission = dictationEngineOverride != null ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (hasPermission) {
+            dictationEngine.startListening(locked = locked)
+        } else {
+            pendingLockedDictation = locked
+            audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+    DisposableEffect(lifecycleOwner, ttsEngine, dictationEngine, ttsEngineOverride, dictationEngineOverride) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
                 latestOnFlushDraft()
+            }
+            if (event == Lifecycle.Event.ON_STOP) {
+                ttsEngine.stop()
+                if (dictationEngine.state.value.isListening) {
+                    dictationEngine.pause()
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+            if (ttsEngineOverride == null) ttsEngine.release()
+            if (dictationEngineOverride == null) dictationEngine.release()
         }
     }
     val effectiveDisplay = displaySettings ?: EffectiveChatDisplaySettings(
@@ -421,9 +489,6 @@ fun ChatThreadScreen(
             },
         )
     }
-    val coroutineScope = rememberCoroutineScope()
-    val snackbarHostState = remember { SnackbarHostState() }
-    val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val density = LocalDensity.current
 
@@ -1171,6 +1236,22 @@ fun ChatThreadScreen(
                                                     onCopyTurn = { text ->
                                                         clipboard.setText(AnnotatedString(text))
                                                     },
+                                                    isSpeakingThisTurn = ttsState.activeTurnKey == item.itemKey &&
+                                                        (ttsState.isSpeaking || ttsState.isInitializing),
+                                                    onToggleReadAloud = { text ->
+                                                        val active = ttsState.activeTurnKey == item.itemKey &&
+                                                            (ttsState.isSpeaking || ttsState.isInitializing)
+                                                        if (active) {
+                                                            ttsEngine.stop()
+                                                        } else {
+                                                            ttsEngine.speak(
+                                                                turnKey = item.itemKey,
+                                                                rawMarkdown = text,
+                                                                speechRate = ttsSpeechRate,
+                                                                voiceName = ttsVoiceName,
+                                                            )
+                                                        }
+                                                    },
                                                     onRegenerate = {
                                                         isPinnedToBottom = true
                                                         hasNewReplyBelow = false
@@ -1598,6 +1679,35 @@ fun ChatThreadScreen(
                         }
                     }
 
+                    if (dictationState.isActive) {
+                        VoiceDictationBar(
+                            state = dictationState,
+                            onTogglePauseResume = dictationEngine::togglePauseResume,
+                            onUndo = dictationEngine::undoLast,
+                            onCancel = dictationEngine::cancel,
+                            onInsert = {
+                                val spoken = dictationEngine.finishAndTakeText()
+                                if (spoken.isNotBlank()) {
+                                    val existing = uiState.draftText
+                                    val merged = if (existing.isBlank()) spoken else "${existing.trimEnd()} $spoken"
+                                    onDraftChanged(merged)
+                                }
+                            },
+                            onSend = {
+                                val spoken = dictationEngine.finishAndTakeText()
+                                if (spoken.isNotBlank()) {
+                                    val existing = uiState.draftText
+                                    val merged = if (existing.isBlank()) spoken else "${existing.trimEnd()} $spoken"
+                                    onDraftChanged(merged)
+                                    isPinnedToBottom = true
+                                    hasNewReplyBelow = false
+                                    requestScrollToBottom(animated = true, startSettleWindow = true)
+                                    onSendPrompt(merged, false)
+                                }
+                            },
+                        )
+                    }
+
                     FloatingComposerDock(
                         uiState = uiState,
                         backdropState = chatBackdropState,
@@ -1606,6 +1716,10 @@ fun ChatThreadScreen(
                         onLaunchPhotoPicker = { showAttachSheet = true },
                         onAttachPhotos = onAttachPhotos,
                         onRemoveAttachment = onRemoveAttachment,
+                        onStartDictation = startDictation,
+                        onSlideLockDictation = { dictationEngine.setLocked(true) },
+                        onSlideCancelDictation = { dictationEngine.cancel() },
+                        onHoldReleaseDictation = { dictationEngine.pause() },
                         onSendPrompt = { queued ->
                             if (!queued) {
                                 isPinnedToBottom = true
@@ -3281,6 +3395,8 @@ internal fun AssistantTurnBlock(
     streamReplies: Boolean = true,
     displaySettings: EffectiveChatDisplaySettings = EffectiveChatDisplaySettings(),
     onCopyTurn: (String) -> Unit = {},
+    isSpeakingThisTurn: Boolean = false,
+    onToggleReadAloud: (String) -> Unit = {},
     onRegenerate: () -> Unit = {},
     onSendGenUiPrompt: (String) -> Unit,
     onPrefillComposer: (String) -> Unit,
@@ -3581,6 +3697,19 @@ internal fun AssistantTurnBlock(
                         imageVector = if (justCopiedTurn) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
                         contentDescription = "Copy response",
                         tint = if (justCopiedTurn) semanticSuccessColor(colorScheme) else secondaryMetaInk(colorScheme),
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+                IconButton(
+                    onClick = { onToggleReadAloud(copyableText) },
+                    modifier = Modifier
+                        .size(HyloMotion.MinimumTouchTarget)
+                        .testTag("${ChatTestTags.CHAT_READ_ALOUD_PREFIX}${turn.itemKey}"),
+                ) {
+                    Icon(
+                        imageVector = if (isSpeakingThisTurn) Icons.Rounded.Stop else Icons.AutoMirrored.Rounded.VolumeUp,
+                        contentDescription = if (isSpeakingThisTurn) "Stop reading reply" else "Read reply aloud",
+                        tint = if (isSpeakingThisTurn) colorScheme.primary else secondaryMetaInk(colorScheme),
                         modifier = Modifier.size(16.dp),
                     )
                 }
@@ -4424,6 +4553,10 @@ private fun FloatingComposerDock(
     onRequestUndo: () -> Unit,
     onResumeHeldQueue: () -> Unit,
     onAttachPhotos: (List<Uri>) -> Unit = {},
+    onStartDictation: (locked: Boolean) -> Unit = {},
+    onSlideLockDictation: () -> Unit = {},
+    onSlideCancelDictation: () -> Unit = {},
+    onHoldReleaseDictation: () -> Unit = {},
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -4814,64 +4947,86 @@ private fun FloatingComposerDock(
                         }
 
                         Box {
-                            Box(
-                                modifier = Modifier
-                                    .defaultMinSize(
-                                        minWidth = HyloMotion.MinimumTouchTarget,
-                                        minHeight = HyloMotion.MinimumTouchTarget,
-                                    )
-                                    .clip(CircleShape)
-                                    .combinedClickable(
-                                        enabled = leadEnabled,
-                                        role = Role.Button,
-                                        onClickLabel = actionDescription,
-                                        onLongClickLabel = "Send options",
-                                        onClick = triggerPrimaryAction,
-                                        onLongClick = {
-                                            dockHaptics(HyloHapticEvent.TICK)
-                                            splitMenuExpanded = true
-                                        },
-                                    )
-                                    .semantics {
-                                        contentDescription = actionDescription
-                                        if (!leadEnabled) disabled()
-                                    }
-                                    .testTag(ChatTestTags.CHAT_SPLIT_SEND_BUTTON),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                val animatedSendContainerColor by animateColorAsState(
-                                    targetValue = containerColor,
-                                    animationSpec = HyloMotion.effectsFast(),
-                                    label = "composer_send_bg",
-                                )
-                                val animatedSendIconTint by animateColorAsState(
-                                    targetValue = iconTint,
-                                    animationSpec = HyloMotion.effectsFast(),
-                                    label = "composer_send_fg",
-                                )
-                                Surface(
-                                    shape = CircleShape,
-                                    color = animatedSendContainerColor,
-                                    contentColor = animatedSendIconTint,
-                                    border = if (!leadEnabled && actionMode != ComposerActionMode.STOP) {
-                                        BorderStroke(1.dp, hairlineBorderColor(colorScheme))
-                                    } else {
-                                        null
+                            if (!uiState.isRunning && !hasDraftContent && !uiState.isCreatingSession) {
+                                VoiceMicTriggerButton(
+                                    onTapStart = {
+                                        dockHaptics(HyloHapticEvent.TICK)
+                                        onStartDictation(false)
                                     },
-                                    modifier = Modifier.size(38.dp),
+                                    onHoldStart = {
+                                        dockHaptics(HyloHapticEvent.TICK)
+                                        onStartDictation(false)
+                                    },
+                                    onSlideLock = {
+                                        dockHaptics(HyloHapticEvent.CONFIRM)
+                                        onSlideLockDictation()
+                                    },
+                                    onSlideCancel = {
+                                        dockHaptics(HyloHapticEvent.REJECT)
+                                        onSlideCancelDictation()
+                                    },
+                                    onHoldRelease = onHoldReleaseDictation,
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .defaultMinSize(
+                                            minWidth = HyloMotion.MinimumTouchTarget,
+                                            minHeight = HyloMotion.MinimumTouchTarget,
+                                        )
+                                        .clip(CircleShape)
+                                        .combinedClickable(
+                                            enabled = leadEnabled,
+                                            role = Role.Button,
+                                            onClickLabel = actionDescription,
+                                            onLongClickLabel = "Send options",
+                                            onClick = triggerPrimaryAction,
+                                            onLongClick = {
+                                                dockHaptics(HyloHapticEvent.TICK)
+                                                splitMenuExpanded = true
+                                            },
+                                        )
+                                        .semantics {
+                                            contentDescription = actionDescription
+                                            if (!leadEnabled) disabled()
+                                        }
+                                        .testTag(ChatTestTags.CHAT_SPLIT_SEND_BUTTON),
+                                    contentAlignment = Alignment.Center,
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        if (uiState.isCreatingSession && actionMode == ComposerActionMode.SEND) {
-                                            HyloLoadingIndicator(
-                                                modifier = Modifier.size(18.dp),
-                                                contentDescription = "Starting session",
-                                            )
+                                    val animatedSendContainerColor by animateColorAsState(
+                                        targetValue = containerColor,
+                                        animationSpec = HyloMotion.effectsFast(),
+                                        label = "composer_send_bg",
+                                    )
+                                    val animatedSendIconTint by animateColorAsState(
+                                        targetValue = iconTint,
+                                        animationSpec = HyloMotion.effectsFast(),
+                                        label = "composer_send_fg",
+                                    )
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = animatedSendContainerColor,
+                                        contentColor = animatedSendIconTint,
+                                        border = if (!leadEnabled && actionMode != ComposerActionMode.STOP) {
+                                            BorderStroke(1.dp, hairlineBorderColor(colorScheme))
                                         } else {
-                                            Icon(
-                                                imageVector = iconVector,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(20.dp),
-                                            )
+                                            null
+                                        },
+                                        modifier = Modifier.size(38.dp),
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            if (uiState.isCreatingSession && actionMode == ComposerActionMode.SEND) {
+                                                HyloLoadingIndicator(
+                                                    modifier = Modifier.size(18.dp),
+                                                    contentDescription = "Starting session",
+                                                )
+                                            } else {
+                                                Icon(
+                                                    imageVector = iconVector,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(20.dp),
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -4881,6 +5036,14 @@ private fun FloatingComposerDock(
                                 expanded = splitMenuExpanded,
                                 onDismissRequest = { splitMenuExpanded = false },
                             ) {
+                                HyloSegmentedMenuItem(
+                                    text = "Dictate voice",
+                                    icon = Icons.Rounded.Mic,
+                                    onClick = {
+                                        splitMenuExpanded = false
+                                        onStartDictation(false)
+                                    },
+                                )
                                 if (uiState.isRunning) {
                                     HyloSegmentedMenuItem(
                                         text = "Queue prompt",

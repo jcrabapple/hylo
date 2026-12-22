@@ -505,6 +505,9 @@ fun StudioDeckShell(
                     compactSessionKey?.let { onClearChatDisplayOverrides(it) }
                 },
                 onFlushDraft = compactThreadVm::flushCurrentDraft,
+                ttsSpeechRate = compactPrefs.ttsSpeechRate,
+                ttsVoiceName = compactPrefs.ttsVoiceName,
+                ttsAutoStopOnDictation = compactPrefs.ttsAutoStopOnDictation,
                 canOpenAsBubble = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && compactPrefs.chatBubblesEnabled,
                 onOpenAsBubble = {
                     val sid = chatThreadState.storedSessionId ?: chatThreadState.activeSessionId
@@ -1333,6 +1336,9 @@ private fun StudioChatsHubWorkspace(
                                     wideSessionKey?.let { onClearChatDisplayOverrides(it) }
                                 },
                                 onFlushDraft = chatThreadViewModel::flushCurrentDraft,
+                                ttsSpeechRate = preferences.ttsSpeechRate,
+                                ttsVoiceName = preferences.ttsVoiceName,
+                                ttsAutoStopOnDictation = preferences.ttsAutoStopOnDictation,
                                 canOpenAsBubble = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && preferences.chatBubblesEnabled,
                                 onOpenAsBubble = {
                                     val sid = chatThreadState.storedSessionId ?: chatThreadState.activeSessionId

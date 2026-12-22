@@ -194,6 +194,9 @@ class HyloBubbleChatActivity : ComponentActivity() {
                             }
                         },
                         onFlushDraft = chatThreadViewModel::flushCurrentDraft,
+                        ttsSpeechRate = preferences.ttsSpeechRate,
+                        ttsVoiceName = preferences.ttsVoiceName,
+                        ttsAutoStopOnDictation = preferences.ttsAutoStopOnDictation,
                         onNavigateBack = { finish() },
                         onDraftChanged = chatThreadViewModel::onDraftChanged,
                         onSendPrompt = chatThreadViewModel::sendPrompt,

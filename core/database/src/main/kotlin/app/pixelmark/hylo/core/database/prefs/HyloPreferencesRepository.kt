@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.flow.Flow
@@ -200,6 +201,9 @@ data class UserPreferences(
     val keepTeammateAlertsLiveEnabled: Boolean = false,
     val backgroundPeriodicSyncEnabled: Boolean = true,
     val starredModels: List<String> = emptyList(),
+    val ttsSpeechRate: Float = 1.0f,
+    val ttsVoiceName: String? = null,
+    val ttsAutoStopOnDictation: Boolean = true,
 ) {
     fun resolveChatDisplay(sessionKey: String?): EffectiveChatDisplaySettings {
         val ov = sessionKey?.let { chatDisplayOverrides[it] }
@@ -351,6 +355,9 @@ class HyloPreferencesRepository @Inject constructor(
             val keepTeammateAlertsLiveEnabled = prefs[KEY_KEEP_TEAMMATE_ALERTS_LIVE_ENABLED] ?: false
             val backgroundPeriodicSyncEnabled = prefs[KEY_BACKGROUND_PERIODIC_SYNC_ENABLED] ?: true
             val starredModels = decodeStarredModels(prefs[KEY_STARRED_MODELS_JSON])
+            val ttsSpeechRate = clampTtsSpeechRate(prefs[KEY_TTS_SPEECH_RATE] ?: 1.0f)
+            val ttsVoiceName = prefs[KEY_TTS_VOICE_NAME]?.trim()?.takeIf { it.isNotEmpty() }
+            val ttsAutoStopOnDictation = prefs[KEY_TTS_AUTO_STOP_ON_DICTATION] ?: true
 
             UserPreferences(
                 themeMode = themeMode,
@@ -386,6 +393,9 @@ class HyloPreferencesRepository @Inject constructor(
                 keepTeammateAlertsLiveEnabled = keepTeammateAlertsLiveEnabled,
                 backgroundPeriodicSyncEnabled = backgroundPeriodicSyncEnabled,
                 starredModels = starredModels,
+                ttsSpeechRate = ttsSpeechRate,
+                ttsVoiceName = ttsVoiceName,
+                ttsAutoStopOnDictation = ttsAutoStopOnDictation,
             )
         }
 
@@ -760,7 +770,36 @@ class HyloPreferencesRepository @Inject constructor(
         }
     }
 
+    suspend fun setTtsSpeechRate(rate: Float) {
+        dataStore.edit { prefs ->
+            prefs[KEY_TTS_SPEECH_RATE] = clampTtsSpeechRate(rate)
+        }
+    }
+
+    suspend fun setTtsVoiceName(voiceName: String?) {
+        val clean = voiceName?.trim()?.takeIf { it.isNotEmpty() }
+        dataStore.edit { prefs ->
+            if (clean == null) {
+                prefs.remove(KEY_TTS_VOICE_NAME)
+            } else {
+                prefs[KEY_TTS_VOICE_NAME] = clean
+            }
+        }
+    }
+
+    suspend fun setTtsAutoStopOnDictation(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_TTS_AUTO_STOP_ON_DICTATION] = enabled
+        }
+    }
+
     companion object {
+        const val MIN_TTS_SPEECH_RATE: Float = 0.75f
+        const val MAX_TTS_SPEECH_RATE: Float = 1.75f
+
+        fun clampTtsSpeechRate(rate: Float): Float =
+            if (rate.isNaN() || rate.isInfinite()) 1.0f else rate.coerceIn(MIN_TTS_SPEECH_RATE, MAX_TTS_SPEECH_RATE)
+
         private const val MAX_CHAT_DISPLAY_OVERRIDE_ENTRIES = 200
         private const val MAX_ROUTINE_ALERT_OVERRIDE_ENTRIES = 500
         private const val MAX_STARRED_MODELS = 64
@@ -813,6 +852,9 @@ class HyloPreferencesRepository @Inject constructor(
         private val KEY_KEEP_TEAMMATE_ALERTS_LIVE_ENABLED = booleanPreferencesKey("keep_teammate_alerts_live_enabled")
         private val KEY_BACKGROUND_PERIODIC_SYNC_ENABLED = booleanPreferencesKey("background_periodic_sync_enabled")
         private val KEY_STARRED_MODELS_JSON = stringPreferencesKey("starred_models_json")
+        private val KEY_TTS_SPEECH_RATE = floatPreferencesKey("tts_speech_rate")
+        private val KEY_TTS_VOICE_NAME = stringPreferencesKey("tts_voice_name")
+        private val KEY_TTS_AUTO_STOP_ON_DICTATION = booleanPreferencesKey("tts_auto_stop_on_dictation")
 
         private fun decodeOverrides(raw: String?): Map<String, ChatDisplayOverrides> {
             if (raw.isNullOrBlank()) return emptyMap()

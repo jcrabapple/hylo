@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 
 package app.pixelmark.hylo.ui.host
 
@@ -8,6 +8,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -33,13 +35,16 @@ import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardHide
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.SpaceBar
 import androidx.compose.material.icons.rounded.UnfoldLess
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -631,6 +636,74 @@ internal fun ChatSettingsSubScreen(
                                     onAction(ChatSettingsAction.SetShowRoomActivityEmoji(next))
                                 },
                                 testTag = HostControlTestTags.CHAT_ROOM_ACTIVITY_EMOJI_SWITCH,
+                            )
+                        }
+                    }
+                }
+            }
+
+            item(key = "chat_voice_section") {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ChatSectionLabel(
+                        title = "VOICE & READ ALOUD",
+                        icon = Icons.Rounded.RecordVoiceOver,
+                    )
+                    HyloSegmentedCardGroup {
+                        HyloSegmentedCardItem {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = "Speech rate",
+                                    style = MaterialTheme.typography.titleSmallEmphasized,
+                                    color = colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = "Speed used when reading assistant replies aloud on this phone.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colorScheme.onSurfaceVariant,
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    listOf(
+                                        0.75f to "0.75x",
+                                        1.0f to "1.0x",
+                                        1.25f to "1.25x",
+                                        1.5f to "1.5x",
+                                        1.75f to "1.75x",
+                                    ).forEach { (rate, label) ->
+                                        val selected = kotlin.math.abs(preferences.ttsSpeechRate - rate) < 0.05f
+                                        FilterChip(
+                                            selected = selected,
+                                            onClick = {
+                                                haptics(HyloHapticEvent.TICK)
+                                                onAction(ChatSettingsAction.SetTtsSpeechRate(rate))
+                                            },
+                                            label = { Text(label) },
+                                            modifier = Modifier
+                                                .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                                .testTag("${HostControlTestTags.CHAT_VOICE_RATE_PREFIX}$label"),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        HyloSegmentedCardItem {
+                            ChatSettingsSwitchRow(
+                                icon = Icons.Rounded.Mic,
+                                title = "Stop read aloud when dictating",
+                                subtitle = "Automatically pauses spoken replies when voice dictation starts listening.",
+                                checked = preferences.ttsAutoStopOnDictation,
+                                onCheckedChange = { next ->
+                                    haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
+                                    onAction(ChatSettingsAction.SetTtsAutoStopOnDictation(next))
+                                },
+                                testTag = HostControlTestTags.CHAT_VOICE_AUTO_STOP_SWITCH,
                             )
                         }
                     }

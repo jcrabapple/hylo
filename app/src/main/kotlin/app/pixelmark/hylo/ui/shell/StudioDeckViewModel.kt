@@ -404,6 +404,12 @@ class StudioDeckViewModel internal constructor(
                     preferencesRepository.setReadingWideTextSpacing(action.wide)
                 ChatSettingsAction.ResetReadingTypography ->
                     preferencesRepository.resetReadingTypography()
+                is ChatSettingsAction.SetTtsSpeechRate ->
+                    preferencesRepository.setTtsSpeechRate(action.rate)
+                is ChatSettingsAction.SetTtsVoiceName ->
+                    preferencesRepository.setTtsVoiceName(action.voiceName)
+                is ChatSettingsAction.SetTtsAutoStopOnDictation ->
+                    preferencesRepository.setTtsAutoStopOnDictation(action.enabled)
             }
         }
     }

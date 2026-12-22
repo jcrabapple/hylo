@@ -81,6 +81,7 @@ Because Hylo has **no backend operated by the developer**, collects zero telemet
     - If declaring data sent to Nous Portal / paired gateways:
       - **App activity / Messages / Files & docs**: Sent directly to the user's configured Hermes Gateway (encrypted in transit via HTTPS/WSS; stored locally in device Room DB only; **not** collected by the developer and **not** shared with third parties).
       - **Authentication credentials (tokens/account info when using Nous Portal)**: Encrypted at rest in Android Keystore, ephemeral in transit, never shared with third parties, deletable by removing the host or clearing app data.
+    - **Optional `RECORD_AUDIO` (Voice Dictation):** Requested at runtime only when the user taps or holds the composer microphone button. Audio is handled by the device's configured Android `SpeechRecognizer` / `RecognitionService` and transcribed into the local composer draft; Hylo does **not** record audio in the background, store audio files, or send audio to the developer.
     - **Zero** collection/sharing for Analytics, Advertising/Marketing, or Fraud/Third-party SDKs.
 - **Security Practices:**
   - Is data encrypted in transit? **Yes** (HTTPS/WSS enforced by default; private HTTP requires explicit user opt-in for RFC1918/Tailscale addresses).

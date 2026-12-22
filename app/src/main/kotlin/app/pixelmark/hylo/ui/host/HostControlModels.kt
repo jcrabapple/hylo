@@ -112,6 +112,9 @@ sealed interface ChatSettingsAction {
     data class SetReadingWrapCodeLines(val wrap: Boolean) : ChatSettingsAction
     data class SetReadingWideTextSpacing(val wide: Boolean) : ChatSettingsAction
     data object ResetReadingTypography : ChatSettingsAction
+    data class SetTtsSpeechRate(val rate: Float) : ChatSettingsAction
+    data class SetTtsVoiceName(val voiceName: String?) : ChatSettingsAction
+    data class SetTtsAutoStopOnDictation(val enabled: Boolean) : ChatSettingsAction
 }
 
 internal fun formatHostInt(value: Int): String =
@@ -293,6 +296,8 @@ object HostControlTestTags {
     const val CHAT_READING_WRAP_CODE_SWITCH = "host_chat_reading_wrap_code_switch"
     const val CHAT_READING_WIDE_SPACING_SWITCH = "host_chat_reading_wide_spacing_switch"
     const val CHAT_READING_RESET_BUTTON = "host_chat_reading_reset_button"
+    const val CHAT_VOICE_RATE_PREFIX = "host_chat_voice_rate_"
+    const val CHAT_VOICE_AUTO_STOP_SWITCH = "host_chat_voice_auto_stop_switch"
     const val ENV_ROW_PREFIX = "host_env_row_"
     const val ENV_ADD_BUTTON = "host_env_add_button"
     const val ENV_KEY_INPUT = "host_env_key_input"
