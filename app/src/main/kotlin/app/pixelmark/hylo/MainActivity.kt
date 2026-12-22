@@ -188,6 +188,7 @@ fun HyloAppRoot(
 ) {
     val deckState by studioDeckViewModel.uiState.collectAsStateWithLifecycle()
     val quickPhrases by studioDeckViewModel.quickPhrases.collectAsStateWithLifecycle()
+    val starredMessages by studioDeckViewModel.machineStarredMessages.collectAsStateWithLifecycle()
     val pendingSystemAction by studioDeckViewModel.pendingSystemAction.collectAsStateWithLifecycle()
     val systemDark = isSystemInDarkTheme()
     val darkTheme = deckState.resolveDarkTheme(systemDark)
@@ -590,6 +591,8 @@ fun HyloAppRoot(
                     onDeleteQuickPhrase = studioDeckViewModel::deleteQuickPhrase,
                     onTogglePinQuickPhrase = studioDeckViewModel::togglePinQuickPhrase,
                     onMoveQuickPhrase = studioDeckViewModel::moveQuickPhrase,
+                    starredMessages = starredMessages,
+                    onUnstarMessage = studioDeckViewModel::unstarMessage,
                     onOpenAsBubble = onOpenAsBubble,
                 )
             }

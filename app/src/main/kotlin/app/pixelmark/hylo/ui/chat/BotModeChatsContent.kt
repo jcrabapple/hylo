@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -143,6 +144,8 @@ internal fun BotModeChatsContent(
     showTodayEntry: Boolean = false,
     todayLiveDot: Boolean = false,
     onOpenToday: () -> Unit = {},
+    starredCount: Int = 0,
+    onOpenStarred: () -> Unit = {},
 ) {
     val floatingBarInset = LocalHyloFloatingBarInset.current
     val haptics = rememberHyloHaptics()
@@ -206,6 +209,36 @@ internal fun BotModeChatsContent(
                                     .background(MaterialTheme.colorScheme.tertiary),
                             )
                         }
+                    }
+                }
+                Box {
+                    FilledTonalIconButton(
+                        onClick = {
+                            haptics(HyloHapticEvent.TICK)
+                            onOpenStarred()
+                        },
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        ),
+                        modifier = Modifier
+                            .size(HyloMotion.MinimumTouchTarget)
+                            .testTag(ChatTestTags.BOT_MODE_STARRED_BUTTON),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.StarOutline,
+                            contentDescription = "Starred replies",
+                        )
+                    }
+                    if (starredCount > 0) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(8.dp)
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.tertiary),
+                        )
                     }
                 }
                 Box {

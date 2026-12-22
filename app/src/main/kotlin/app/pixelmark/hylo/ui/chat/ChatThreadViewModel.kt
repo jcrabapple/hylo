@@ -53,10 +53,12 @@ import app.pixelmark.hylo.core.database.entity.PendingSubmissionStatus
 import app.pixelmark.hylo.core.database.prefs.ChatDraftsRepository
 import app.pixelmark.hylo.core.database.prefs.HyloPreferencesRepository
 import app.pixelmark.hylo.core.database.prefs.LastActiveSessionRecord
+import app.pixelmark.hylo.core.database.prefs.MessageFavoritesRepository
 import app.pixelmark.hylo.core.database.prefs.PersistedDraftAttachment
 import app.pixelmark.hylo.core.database.prefs.QuickPhrase
 import app.pixelmark.hylo.core.database.prefs.QuickPhraseKind
 import app.pixelmark.hylo.core.database.prefs.QuickPhrasesRepository
+import app.pixelmark.hylo.core.database.prefs.StarredMessageRecord
 import app.pixelmark.hylo.core.designsystem.component.AgentShapeId
 import app.pixelmark.hylo.core.genui.parser.GenUiDirectiveParser
 import app.pixelmark.hylo.core.genui.parser.MessageSegment
@@ -222,6 +224,8 @@ private data class ActiveThreadWorkingState(
     val sessionProjectName: String? = null,
     val activeSubagents: List<SubagentSnapshot> = emptyList(),
     val armedInstruction: QuickPhrase? = null,
+    val pendingScrollToMessageId: String? = null,
+    val pendingScrollToRowId: Long? = null,
 )
 
 internal fun appendSnippetToDraft(
@@ -273,6 +277,7 @@ class ChatThreadViewModel internal constructor(
     private val waitTickIntervalMs: Long = DEFAULT_WAIT_TICK_INTERVAL_MS,
     private val draftPersistScope: CoroutineScope? = null,
     private val quickPhrasesRepository: QuickPhrasesRepository? = null,
+    private val messageFavoritesRepository: MessageFavoritesRepository? = null,
 ) : ViewModel() {
 
     @Inject
@@ -291,6 +296,7 @@ class ChatThreadViewModel internal constructor(
         preferencesRepository: HyloPreferencesRepository,
         @GatewayEngineScope draftPersistScope: CoroutineScope,
         quickPhrasesRepository: QuickPhrasesRepository,
+        messageFavoritesRepository: MessageFavoritesRepository,
     ) : this(
         machineDao = machineDao,
         agentProfileDao = agentProfileDao,
@@ -308,6 +314,7 @@ class ChatThreadViewModel internal constructor(
         preferencesRepository = preferencesRepository,
         draftPersistScope = draftPersistScope,
         quickPhrasesRepository = quickPhrasesRepository,
+        messageFavoritesRepository = messageFavoritesRepository,
     )
 
     private val workingState = MutableStateFlow(ActiveThreadWorkingState())
@@ -437,6 +444,35 @@ class ChatThreadViewModel internal constructor(
             }
         }
 
+    private val sessionFavoritesFlow: Flow<List<StarredMessageRecord>> = workingState
+        .map { state ->
+            val sid = state.activeSessionId
+            if (state.machineId.isBlank() || sid.isNullOrBlank()) {
+                null
+            } else {
+                OutboxObserveCoords(
+                    machineId = state.machineId,
+                    profileName = state.profileName,
+                    activeSessionId = sid,
+                    storedSessionId = state.storedSessionId?.takeIf { it.isNotBlank() } ?: sid,
+                )
+            }
+        }
+        .distinctUntilChanged()
+        .flatMapLatest { coords ->
+            val repo = messageFavoritesRepository
+            if (coords == null || repo == null) {
+                flowOf(emptyList())
+            } else {
+                repo.observeForSession(
+                    machineId = coords.machineId,
+                    profileName = coords.profileName,
+                    sessionId = coords.storedSessionId,
+                    alternateSessionId = coords.activeSessionId,
+                )
+            }
+        }
+
     private val quickPhrasesFlow: Flow<List<QuickPhrase>> =
         quickPhrasesRepository?.phrases ?: flowOf(emptyList())
 
@@ -445,10 +481,10 @@ class ChatThreadViewModel internal constructor(
             Triple(machine, profiles, phrases)
         },
         workingState,
-        outboxForActiveSessionFlow,
+        combine(outboxForActiveSessionFlow, sessionFavoritesFlow) { outbox, favs -> outbox to favs },
         gatewaySessionEngine.connectionState,
         gatewaySessionEngine.pendingServerRequests,
-    ) { (primaryMachine, profiles, quickPhrases), work, outboxRows, connectionStatus, serverRequests ->
+    ) { (primaryMachine, profiles, quickPhrases), work, (outboxRows, sessionFavorites), connectionStatus, serverRequests ->
         val resolvedMachineId = work.machineId.ifBlank { primaryMachine?.machineId.orEmpty() }
         val resolvedProfileName = work.profileName.ifBlank {
             primaryMachine?.activeProfileName?.ifBlank { MachineEntity.DEFAULT_PROFILE_NAME }
@@ -569,6 +605,10 @@ class ChatThreadViewModel internal constructor(
             activeSubagents = work.activeSubagents,
             quickPhrases = quickPhrases,
             armedInstruction = work.armedInstruction,
+            starredMessageIds = sessionFavorites.mapTo(HashSet()) { it.messageId },
+            sessionStarredMessages = sessionFavorites,
+            pendingScrollToMessageId = work.pendingScrollToMessageId,
+            pendingScrollToRowId = work.pendingScrollToRowId,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -1265,6 +1305,75 @@ class ChatThreadViewModel internal constructor(
         val repo = quickPhrasesRepository ?: return
         viewModelScope.launch {
             repo.movePhrase(id, moveUp)
+        }
+    }
+
+    fun toggleStarMessage(itemKey: String) {
+        val repo = messageFavoritesRepository ?: return
+        val cur = workingState.value
+        val machineId = cur.machineId
+        val sid = canonicalDraftSessionId(cur.activeSessionId, cur.storedSessionId) ?: return
+        if (machineId.isBlank()) return
+        val item = cur.timeline.firstOrNull { it.itemKey == itemKey } ?: return
+        val messageId = computeTimelineMessageIds(cur.timeline)[itemKey] ?: return
+        val markdown = extractTimelineItemMarkdown(item).takeIf { it.isNotBlank() } ?: return
+        val role = when (item) {
+            is TimelineItem.UserMessage -> "user"
+            is TimelineItem.AssistantTurn -> "assistant"
+            is TimelineItem.CompactionDivider -> return
+        }
+        val rowId = (item as? TimelineItem.UserMessage)?.rowId ?: timelineRowRangesByKey[itemKey]?.first
+        val record = StarredMessageRecord(
+            machineId = machineId,
+            profileName = cur.profileName,
+            sessionId = sid,
+            sessionTitle = cur.sessionTitle,
+            messageId = messageId,
+            role = role,
+            excerpt = markdown,
+            fullMarkdown = markdown,
+            rowId = rowId,
+        )
+        viewModelScope.launch {
+            repo.toggleFavorite(record)
+        }
+    }
+
+    fun unstarMessage(record: StarredMessageRecord) {
+        val repo = messageFavoritesRepository ?: return
+        viewModelScope.launch {
+            repo.removeFavorite(
+                machineId = record.machineId,
+                profileName = record.profileName,
+                sessionId = record.sessionId,
+                messageId = record.messageId,
+            )
+        }
+    }
+
+    fun requestScrollToStarredMessage(
+        messageId: String,
+        rowId: Long? = null,
+    ) {
+        if (messageId.isBlank() && rowId == null) return
+        workingState.update {
+            it.copy(
+                pendingScrollToMessageId = messageId.takeIf { id -> id.isNotBlank() },
+                pendingScrollToRowId = rowId,
+            )
+        }
+    }
+
+    fun consumePendingScrollTarget() {
+        workingState.update {
+            if (it.pendingScrollToMessageId == null && it.pendingScrollToRowId == null) {
+                it
+            } else {
+                it.copy(
+                    pendingScrollToMessageId = null,
+                    pendingScrollToRowId = null,
+                )
+            }
         }
     }
 

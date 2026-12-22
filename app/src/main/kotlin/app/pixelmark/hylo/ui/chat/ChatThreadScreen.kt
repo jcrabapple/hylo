@@ -124,6 +124,8 @@ import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SmartToy
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Tune
@@ -297,6 +299,7 @@ import app.pixelmark.hylo.core.protocol.ValueResult
 import app.pixelmark.hylo.system.intent.isSafeExternalImageUri
 import app.pixelmark.hylo.system.notifications.HyloLiveUpdateManager
 import app.pixelmark.hylo.core.database.prefs.QuickPhrase
+import app.pixelmark.hylo.core.database.prefs.StarredMessageRecord
 import app.pixelmark.hylo.ui.chat.voice.DictationEngine
 import app.pixelmark.hylo.ui.chat.voice.HyloLocalTtsController
 import app.pixelmark.hylo.ui.chat.voice.HyloVoiceInputController
@@ -407,6 +410,9 @@ fun ChatThreadScreen(
     onDeleteQuickPhrase: (String) -> Unit = {},
     onTogglePinQuickPhrase: (String) -> Unit = {},
     onMoveQuickPhrase: (id: String, moveUp: Boolean) -> Unit = { _, _ -> },
+    onToggleStarMessage: (String) -> Unit = {},
+    onUnstarMessage: (StarredMessageRecord) -> Unit = {},
+    onConsumePendingScrollTarget: () -> Unit = {},
     connectionBannerContent: (@Composable () -> Unit)? = null,
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -517,7 +523,11 @@ fun ChatThreadScreen(
     var showDisplaySettingsSheet by rememberSaveable(uiState.activeSessionId) { mutableStateOf(false) }
     var showSaveAsRoutineSheet by rememberSaveable(uiState.activeSessionId) { mutableStateOf(false) }
     var showQuickPhrasesSheet by rememberSaveable(uiState.activeSessionId) { mutableStateOf(false) }
+    var showStarredMessagesSheet by rememberSaveable(uiState.activeSessionId) { mutableStateOf(false) }
     var showAttachSheet by rememberSaveable { mutableStateOf(false) }
+    val messageIdsByItemKey = remember(uiState.timeline) {
+        computeTimelineMessageIds(uiState.timeline)
+    }
     var pendingCameraCapturePath by rememberSaveable { mutableStateOf<String?>(null) }
     var editingQueuedAdmission by remember { mutableStateOf<CanonicalPendingAdmission?>(null) }
     var routineDeliveriesExpanded by rememberSaveable(uiState.activeSessionId) { mutableStateOf(false) }
@@ -653,6 +663,8 @@ fun ChatThreadScreen(
     var settlePulseNonce by remember(sessionScrollEpoch) { mutableIntStateOf(0) }
     var scrollRequestSeq by remember(sessionScrollEpoch) { mutableIntStateOf(0) }
     var pendingScrollRequest by remember(sessionScrollEpoch) { mutableStateOf<ChatScrollRequest?>(null) }
+    var jumpRequestSeq by remember(sessionScrollEpoch) { mutableIntStateOf(0) }
+    var pendingJumpRequest by remember(sessionScrollEpoch) { mutableStateOf<ChatJumpRequest?>(null) }
     val seenTailItemKeys = remember(sessionScrollEpoch) { LinkedHashSet<String>() }
 
     fun requestScrollToBottom(
@@ -729,6 +741,42 @@ fun ChatThreadScreen(
     val calmerMotion = LocalHyloCalmerMotion.current
     val systemAnimationsDisabled = coroutineScope.coroutineContext[MotionDurationScale]?.scaleFactor == 0f
     val preferInstantJump = calmerMotion || systemAnimationsDisabled
+
+    fun requestScrollToIndex(
+        targetListIndex: Int,
+        animated: Boolean,
+    ) {
+        if (totalTimelineCount <= 0) return
+        isPinnedToBottom = false
+        keepBottomSettling = false
+        hasNewReplyBelow = false
+        jumpRequestSeq += 1
+        pendingJumpRequest = ChatJumpRequest(
+            id = jumpRequestSeq,
+            targetListIndex = targetListIndex.coerceIn(0, (totalTimelineCount - 1).coerceAtLeast(0)),
+            animated = animated && !preferInstantJump,
+        )
+    }
+
+    LaunchedEffect(
+        sessionScrollEpoch,
+        uiState.pendingScrollToMessageId,
+        uiState.pendingScrollToRowId,
+        uiState.isLoadingTranscript,
+        uiState.timeline,
+    ) {
+        val targetId = uiState.pendingScrollToMessageId
+        val targetRowId = uiState.pendingScrollToRowId
+        if ((targetId == null && targetRowId == null) || uiState.isLoadingTranscript) return@LaunchedEffect
+        val targetIdx = uiState.timeline.indexOfFirst { item ->
+            (targetId != null && messageIdsByItemKey[item.itemKey] == targetId) ||
+                (targetRowId != null && (item as? TimelineItem.UserMessage)?.rowId == targetRowId)
+        }
+        if (targetIdx >= 0) {
+            requestScrollToIndex(headerOffset + targetIdx, animated = !preferInstantJump)
+        }
+        onConsumePendingScrollTarget()
+    }
 
     val latestTotalTimelineCount by rememberUpdatedState(totalTimelineCount)
     val latestIsRunning by rememberUpdatedState(uiState.isRunning)
@@ -962,6 +1010,7 @@ fun ChatThreadScreen(
     // competing MutatorMutex callers cancelling each other.
     LaunchedEffect(sessionScrollEpoch, listState) {
         var handledRequestId = 0
+        var handledJumpId = 0
         var previousAfterPadding = 0
         snapshotFlow {
             val info = listState.layoutInfo
@@ -970,6 +1019,7 @@ fun ChatThreadScreen(
             val visibleBottom = info.viewportEndOffset - info.afterContentPadding
             ChatBottomLayoutSnapshot(
                 request = pendingScrollRequest,
+                jumpRequest = pendingJumpRequest,
                 pinned = isPinnedToBottom,
                 dragging = isUserDragging,
                 followGrowth = latestIsRunning || keepBottomSettling,
@@ -991,6 +1041,26 @@ fun ChatThreadScreen(
             previousAfterPadding = snap.afterContentPadding
 
             if (snap.dragging || snap.totalItems <= 0 || snap.latestExpectedCount <= 0) {
+                return@collect
+            }
+
+            val jumpReq = snap.jumpRequest
+            if (jumpReq != null && jumpReq.id > handledJumpId) {
+                handledJumpId = jumpReq.id
+                val clampedTarget = jumpReq.targetListIndex.coerceIn(0, (snap.totalItems - 1).coerceAtLeast(0))
+                val wasProgrammatic = isProgrammaticScroll
+                isProgrammaticScroll = true
+                try {
+                    if (jumpReq.animated) {
+                        listState.animateScrollToItem(clampedTarget)
+                    } else {
+                        listState.scrollToItem(clampedTarget, 0)
+                    }
+                } catch (_: CancellationException) {
+                    currentCoroutineContext().ensureActive()
+                } finally {
+                    isProgrammaticScroll = wasProgrammatic
+                }
                 return@collect
             }
 
@@ -1214,14 +1284,17 @@ fun ChatThreadScreen(
                                             }
 
                                             is TimelineItem.UserMessage -> {
+                                                val itemMessageId = messageIdsByItemKey[item.itemKey]
                                                 UserPromptCapsule(
                                                     item = item,
                                                     isExpandedWidth = isExpandedWidth,
                                                     canRewind = !uiState.isRunning && item.rowId != null,
                                                     linkPreviewsEnabled = effectiveDisplay.showLinkPreviews,
+                                                    isStarred = itemMessageId != null && itemMessageId in uiState.starredMessageIds,
                                                     onCopy = {
                                                         clipboard.setText(AnnotatedString(item.text))
                                                     },
+                                                    onToggleStar = { onToggleStarMessage(item.itemKey) },
                                                     onEditAndRewind = { rowId ->
                                                         onRewindToUserMessage(rowId, item.text)
                                                     },
@@ -1229,6 +1302,7 @@ fun ChatThreadScreen(
                                             }
 
                                             is TimelineItem.AssistantTurn -> {
+                                                val itemMessageId = messageIdsByItemKey[item.itemKey]
                                                 AssistantTurnBlock(
                                                     turn = item,
                                                     sessionId = uiState.activeSessionId.orEmpty(),
@@ -1249,9 +1323,11 @@ fun ChatThreadScreen(
                                                     chatStyle = chatStyle,
                                                     streamReplies = streamReplies,
                                                     displaySettings = effectiveDisplay,
+                                                    isStarred = itemMessageId != null && itemMessageId in uiState.starredMessageIds,
                                                     onCopyTurn = { text ->
                                                         clipboard.setText(AnnotatedString(text))
                                                     },
+                                                    onToggleStar = { onToggleStarMessage(item.itemKey) },
                                                     isSpeakingThisTurn = ttsState.activeTurnKey == item.itemKey &&
                                                         (ttsState.isSpeaking || ttsState.isInitializing),
                                                     onToggleReadAloud = { text ->
@@ -1371,6 +1447,8 @@ fun ChatThreadScreen(
                     },
                     canSaveAsRoutine = canSaveAsRoutine,
                     onSaveAsRoutine = { showSaveAsRoutineSheet = true },
+                    starredCount = uiState.sessionStarredMessages.size,
+                    onOpenStarredMessages = { showStarredMessagesSheet = true },
                     onOpenUsageDetails = {
                         showUsageSheet = true
                         onLoadContextBreakdown()
@@ -1952,6 +2030,34 @@ fun ChatThreadScreen(
         )
     }
 
+    if (showStarredMessagesSheet) {
+        val loadedIds = remember(messageIdsByItemKey) { messageIdsByItemKey.values.toSet() }
+        StarredMessagesSheet(
+            title = "Starred in chat",
+            subtitle = if (uiState.sessionStarredMessages.isEmpty()) {
+                "Save important turns from this conversation"
+            } else {
+                "${uiState.sessionStarredMessages.size} starred in this chat"
+            },
+            favorites = uiState.sessionStarredMessages,
+            showSessionTitle = false,
+            isMessageLoadedInCurrentThread = { record -> record.messageId in loadedIds },
+            onJumpToMessage = { record ->
+                val targetIdx = uiState.timeline.indexOfFirst { item ->
+                    messageIdsByItemKey[item.itemKey] == record.messageId ||
+                        (record.rowId != null && (item as? TimelineItem.UserMessage)?.rowId == record.rowId)
+                }
+                if (targetIdx >= 0) {
+                    showStarredMessagesSheet = false
+                    requestScrollToIndex(headerOffset + targetIdx, animated = !preferInstantJump)
+                }
+            },
+            onOpenSession = null,
+            onUnstar = onUnstarMessage,
+            onDismiss = { showStarredMessagesSheet = false },
+        )
+    }
+
     if (showRenameDialog) {
         RenameSessionDialog(
             initialTitle = uiState.sessionTitle,
@@ -2197,8 +2303,15 @@ private data class ChatScrollRequest(
     val expectedMinCount: Int,
 )
 
+private data class ChatJumpRequest(
+    val id: Int,
+    val targetListIndex: Int,
+    val animated: Boolean,
+)
+
 private data class ChatBottomLayoutSnapshot(
     val request: ChatScrollRequest?,
+    val jumpRequest: ChatJumpRequest?,
     val pinned: Boolean,
     val dragging: Boolean,
     val followGrowth: Boolean,
@@ -2415,6 +2528,8 @@ private fun ActiveChatTopBar(
     onOpenAsBubble: () -> Unit = {},
     canSaveAsRoutine: Boolean = false,
     onSaveAsRoutine: () -> Unit = {},
+    starredCount: Int = 0,
+    onOpenStarredMessages: () -> Unit = {},
     onOpenUsageDetails: () -> Unit,
     onOpenCheckpoints: () -> Unit,
     onBranchSession: () -> Unit,
@@ -2812,6 +2927,15 @@ private fun ActiveChatTopBar(
                     )
                 }
                 HyloSegmentedMenuItem(
+                    text = if (starredCount > 0) "Starred in chat ($starredCount)" else "Starred in chat",
+                    icon = Icons.Rounded.StarOutline,
+                    modifier = Modifier.testTag(ChatTestTags.CHAT_MENU_STARRED_MESSAGES),
+                    onClick = {
+                        actionsMenuOpen = false
+                        onOpenStarredMessages()
+                    },
+                )
+                HyloSegmentedMenuItem(
                     text = "Context breakdown",
                     icon = Icons.Rounded.DataUsage,
                     onClick = {
@@ -3053,7 +3177,9 @@ private fun UserPromptCapsule(
     isExpandedWidth: Boolean,
     canRewind: Boolean = false,
     linkPreviewsEnabled: Boolean = true,
+    isStarred: Boolean = false,
     onCopy: () -> Unit = {},
+    onToggleStar: () -> Unit = {},
     onEditAndRewind: (Long) -> Unit = {},
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -3253,6 +3379,26 @@ private fun UserPromptCapsule(
                             imageVector = if (justCopied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
                             contentDescription = "Copy prompt",
                             tint = if (justCopied) semanticSuccessColor(colorScheme) else secondaryMetaInk(colorScheme),
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                    val starHaptics = rememberHyloHaptics()
+                    IconButton(
+                        onClick = {
+                            starHaptics(if (isStarred) HyloHapticEvent.TOGGLE_OFF else HyloHapticEvent.TOGGLE_ON)
+                            onToggleStar()
+                        },
+                        modifier = Modifier
+                            .defaultMinSize(
+                                minWidth = HyloMotion.MinimumTouchTarget,
+                                minHeight = HyloMotion.MinimumTouchTarget,
+                            )
+                            .testTag("${ChatTestTags.CHAT_STAR_MESSAGE_PREFIX}${item.itemKey}"),
+                    ) {
+                        Icon(
+                            imageVector = if (isStarred) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                            contentDescription = if (isStarred) "Unstar prompt" else "Star prompt",
+                            tint = if (isStarred) colorScheme.tertiary else secondaryMetaInk(colorScheme),
                             modifier = Modifier.size(16.dp),
                         )
                     }
@@ -3487,7 +3633,9 @@ internal fun AssistantTurnBlock(
     chatStyle: ChatStyle = ChatStyle.STANDARD,
     streamReplies: Boolean = true,
     displaySettings: EffectiveChatDisplaySettings = EffectiveChatDisplaySettings(),
+    isStarred: Boolean = false,
     onCopyTurn: (String) -> Unit = {},
+    onToggleStar: () -> Unit = {},
     isSpeakingThisTurn: Boolean = false,
     onToggleReadAloud: (String) -> Unit = {},
     onRegenerate: () -> Unit = {},
@@ -3790,6 +3938,23 @@ internal fun AssistantTurnBlock(
                         imageVector = if (justCopiedTurn) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
                         contentDescription = "Copy response",
                         tint = if (justCopiedTurn) semanticSuccessColor(colorScheme) else secondaryMetaInk(colorScheme),
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+                val starHaptics = rememberHyloHaptics()
+                IconButton(
+                    onClick = {
+                        starHaptics(if (isStarred) HyloHapticEvent.TOGGLE_OFF else HyloHapticEvent.TOGGLE_ON)
+                        onToggleStar()
+                    },
+                    modifier = Modifier
+                        .size(HyloMotion.MinimumTouchTarget)
+                        .testTag("${ChatTestTags.CHAT_STAR_MESSAGE_PREFIX}${turn.itemKey}"),
+                ) {
+                    Icon(
+                        imageVector = if (isStarred) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                        contentDescription = if (isStarred) "Unstar response" else "Star response",
+                        tint = if (isStarred) colorScheme.tertiary else secondaryMetaInk(colorScheme),
                         modifier = Modifier.size(16.dp),
                     )
                 }

@@ -32,6 +32,10 @@ annotation class RoutineTemplatesDataStore
 @Retention(AnnotationRetention.BINARY)
 annotation class QuickPhrasesDataStore
 
+@Qualifier
+@Retention(AnnotationRetention.BINARY)
+annotation class MessageFavoritesDataStore
+
 @Module
 @InstallIn(SingletonComponent::class)
 object DatabaseModule {
@@ -40,6 +44,7 @@ object DatabaseModule {
     private const val CHAT_DRAFTS_STORE_NAME = "hylo_chat_drafts"
     private const val ROUTINE_TEMPLATES_STORE_NAME = "hylo_routine_templates"
     private const val QUICK_PHRASES_STORE_NAME = "hylo_quick_phrases"
+    private const val MESSAGE_FAVORITES_STORE_NAME = "hylo_message_favorites"
 
     @Provides
     @Singleton
@@ -104,5 +109,15 @@ object DatabaseModule {
     ): DataStore<Preferences> = PreferenceDataStoreFactory.create(
         corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
         produceFile = { context.preferencesDataStoreFile(QUICK_PHRASES_STORE_NAME) },
+    )
+
+    @Provides
+    @Singleton
+    @MessageFavoritesDataStore
+    fun provideMessageFavoritesDataStore(
+        @ApplicationContext context: Context,
+    ): DataStore<Preferences> = PreferenceDataStoreFactory.create(
+        corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+        produceFile = { context.preferencesDataStoreFile(MESSAGE_FAVORITES_STORE_NAME) },
     )
 }

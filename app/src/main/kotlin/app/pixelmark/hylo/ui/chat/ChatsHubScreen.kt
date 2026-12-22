@@ -63,6 +63,7 @@ import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
+import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -124,6 +125,7 @@ import app.pixelmark.hylo.core.database.entity.AgentIdentityDefaults
 import app.pixelmark.hylo.core.database.entity.AgentProfileEntity
 import app.pixelmark.hylo.core.database.entity.SessionSummaryEntity
 import app.pixelmark.hylo.core.database.prefs.AppExperienceMode
+import app.pixelmark.hylo.core.database.prefs.StarredMessageRecord
 import app.pixelmark.hylo.core.designsystem.color.HyloPaletteEngine
 import app.pixelmark.hylo.core.designsystem.component.AgentPolygonAvatar
 import app.pixelmark.hylo.core.designsystem.component.AgentShapeId
@@ -199,6 +201,9 @@ fun ChatsHubScreen(
     onRepinTodayBoard: (boardId: String, profileName: String) -> Unit = { _, _ -> },
     onTodayBoardLoaded: () -> Unit = {},
     onSendTodayPrompt: (String) -> Unit = {},
+    starredMessages: List<StarredMessageRecord> = emptyList(),
+    onOpenStarredMessage: (StarredMessageRecord) -> Unit = {},
+    onUnstarMessage: (StarredMessageRecord) -> Unit = {},
 ) {
     val containerColor = if (isTwoPaneBench) {
         MaterialTheme.colorScheme.surfaceContainerLow
@@ -210,6 +215,7 @@ fun ChatsHubScreen(
     var sessionPendingDelete by remember { mutableStateOf<SessionSummaryEntity?>(null) }
     var showBulkDeleteConfirm by rememberSaveable { mutableStateOf(false) }
     var showPruneEmptyConfirm by rememberSaveable { mutableStateOf(false) }
+    var showStarredSheet by rememberSaveable { mutableStateOf(false) }
     val fabHaptics = rememberHyloHaptics()
     val floatingBarInset = LocalHyloFloatingBarInset.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -277,6 +283,8 @@ fun ChatsHubScreen(
                 showTodayEntry = uiState.showTodayEntry,
                 todayLiveDot = uiState.todayBoardRefreshedThisSession,
                 onOpenToday = onOpenTodaySheet,
+                starredCount = starredMessages.size,
+                onOpenStarred = { showStarredSheet = true },
             )
         } else {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -331,6 +339,8 @@ fun ChatsHubScreen(
                     onToggleOtherProfiles = onToggleShowOtherProfiles,
                     onToggleArchived = onToggleShowArchivedSessions,
                     onRequestPruneEmpty = { showPruneEmptyConfirm = true },
+                    starredCount = starredMessages.size,
+                    onOpenStarred = { showStarredSheet = true },
                     modifier = Modifier.padding(bottom = 4.dp),
                 )
 
@@ -652,6 +662,27 @@ fun ChatsHubScreen(
         )
     }
 
+    if (showStarredSheet) {
+        StarredMessagesSheet(
+            title = "Starred replies",
+            subtitle = if (starredMessages.isEmpty()) {
+                "Star replies inside any chat to keep them handy here"
+            } else {
+                "${starredMessages.size} starred across this host"
+            },
+            favorites = starredMessages,
+            showSessionTitle = true,
+            isMessageLoadedInCurrentThread = null,
+            onJumpToMessage = null,
+            onOpenSession = { record ->
+                showStarredSheet = false
+                onOpenStarredMessage(record)
+            },
+            onUnstar = onUnstarMessage,
+            onDismiss = { showStarredSheet = false },
+        )
+    }
+
     val renameTarget = sessionPendingRename
     if (renameTarget != null) {
         RenameSessionDialog(
@@ -942,6 +973,8 @@ private fun ChatsFilterChipRow(
     onRequestPruneEmpty: () -> Unit,
     modifier: Modifier = Modifier,
     showOtherProfilesChip: Boolean = true,
+    starredCount: Int = 0,
+    onOpenStarred: () -> Unit = {},
 ) {
     val haptics = rememberHyloHaptics()
     Row(
@@ -987,6 +1020,10 @@ private fun ChatsFilterChipRow(
             add(
                 Triple("Archived", showArchivedSessions, Icons.Rounded.Archive) to
                     (onToggleArchived to ChatTestTags.CHATS_FILTER_ARCHIVED),
+            )
+            add(
+                Triple(if (starredCount > 0) "Starred ($starredCount)" else "Starred", false, Icons.Rounded.StarOutline) to
+                    (onOpenStarred to ChatTestTags.CHATS_FILTER_STARRED),
             )
         }.forEach { (descriptor, actionAndTag) ->
             val (label, selected, icon) = descriptor

@@ -117,6 +117,7 @@ import app.pixelmark.hylo.core.database.prefs.AppExperienceMode
 import app.pixelmark.hylo.core.database.prefs.ChatDisplayOverrides
 import app.pixelmark.hylo.core.database.prefs.PaletteSourceMode
 import app.pixelmark.hylo.core.database.prefs.QuickPhrase
+import app.pixelmark.hylo.core.database.prefs.StarredMessageRecord
 import app.pixelmark.hylo.core.database.prefs.ThemeMode
 import app.pixelmark.hylo.core.designsystem.component.AgentPolygonAvatar
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
@@ -218,6 +219,8 @@ fun StudioDeckShell(
     onDeleteQuickPhrase: (String) -> Unit = {},
     onTogglePinQuickPhrase: (String) -> Unit = {},
     onMoveQuickPhrase: (id: String, moveUp: Boolean) -> Unit = { _, _ -> },
+    starredMessages: List<StarredMessageRecord> = emptyList(),
+    onUnstarMessage: (StarredMessageRecord) -> Unit = {},
     onOpenAsBubble: (
         machineId: String,
         profileName: String,
@@ -458,6 +461,8 @@ fun StudioDeckShell(
                     onClearChatDisplayOverrides = onClearChatDisplayOverrides,
                     onToggleStarModel = onToggleStarModel,
                     onOpenBotRoutines = onOpenBotRoutines,
+                    starredMessages = starredMessages,
+                    onUnstarMessage = onUnstarMessage,
                     onOpenAsBubble = onOpenAsBubble,
                     modifier = Modifier
                         .weight(1f)
@@ -522,6 +527,9 @@ fun StudioDeckShell(
                 onDeleteQuickPhrase = compactThreadVm::deleteQuickPhrase,
                 onTogglePinQuickPhrase = compactThreadVm::togglePinQuickPhrase,
                 onMoveQuickPhrase = compactThreadVm::moveQuickPhrase,
+                onToggleStarMessage = compactThreadVm::toggleStarMessage,
+                onUnstarMessage = compactThreadVm::unstarMessage,
+                onConsumePendingScrollTarget = compactThreadVm::consumePendingScrollTarget,
                 canOpenAsBubble = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && compactPrefs.chatBubblesEnabled,
                 canSaveAsRoutine = routinesViewModel != null,
                 onSaveTaskAsTemplate = { template -> routinesViewModel?.saveManualTemplate(template) },
@@ -715,6 +723,8 @@ fun StudioDeckShell(
                     onClearChatDisplayOverrides = onClearChatDisplayOverrides,
                     onToggleStarModel = onToggleStarModel,
                     onOpenBotRoutines = onOpenBotRoutines,
+                    starredMessages = starredMessages,
+                    onUnstarMessage = onUnstarMessage,
                     onOpenAsBubble = onOpenAsBubble,
                     modifier = Modifier
                         .fillMaxSize()
@@ -878,6 +888,8 @@ private fun StudioMainWorkspace(
     onClearChatDisplayOverrides: (String) -> Unit = {},
     onToggleStarModel: (String) -> Unit = {},
     onOpenBotRoutines: (String) -> Unit = {},
+    starredMessages: List<StarredMessageRecord> = emptyList(),
+    onUnstarMessage: (StarredMessageRecord) -> Unit = {},
     onOpenAsBubble: (
         machineId: String,
         profileName: String,
@@ -990,6 +1002,8 @@ private fun StudioMainWorkspace(
                 onClearChatDisplayOverrides = onClearChatDisplayOverrides,
                 onToggleStarModel = onToggleStarModel,
                 onViewBotRoutines = onOpenBotRoutines,
+                starredMessages = starredMessages,
+                onUnstarMessage = onUnstarMessage,
                 onOpenAsBubble = onOpenAsBubble,
                 modifier = Modifier
                     .weight(1f)
@@ -1147,6 +1161,8 @@ private fun StudioChatsHubWorkspace(
     onClearChatDisplayOverrides: (String) -> Unit = {},
     onToggleStarModel: (String) -> Unit = {},
     onViewBotRoutines: (String) -> Unit = {},
+    starredMessages: List<StarredMessageRecord> = emptyList(),
+    onUnstarMessage: (StarredMessageRecord) -> Unit = {},
     onOpenAsBubble: (
         machineId: String,
         profileName: String,
@@ -1359,6 +1375,21 @@ private fun StudioChatsHubWorkspace(
                         onRepinTodayBoard = { boardId, profile -> chatsHubViewModel?.repinTodayBoard(boardId, profile) },
                         onTodayBoardLoaded = { chatsHubViewModel?.onTodayBoardLoaded() },
                         onSendTodayPrompt = onSendTodayPrompt,
+                        starredMessages = starredMessages,
+                        onOpenStarredMessage = { record ->
+                            chatThreadViewModel?.openExistingSession(
+                                machineId = record.machineId,
+                                profileName = record.profileName,
+                                sessionId = record.sessionId,
+                                fallbackTitle = record.sessionTitle,
+                                fallbackModel = "",
+                            )
+                            chatThreadViewModel?.requestScrollToStarredMessage(
+                                messageId = record.messageId,
+                                rowId = record.rowId,
+                            )
+                        },
+                        onUnstarMessage = onUnstarMessage,
                         modifier = Modifier
                             .width(rosterPaneWidth)
                             .fillMaxHeight(),
@@ -1410,6 +1441,9 @@ private fun StudioChatsHubWorkspace(
                                 onDeleteQuickPhrase = chatThreadViewModel::deleteQuickPhrase,
                                 onTogglePinQuickPhrase = chatThreadViewModel::togglePinQuickPhrase,
                                 onMoveQuickPhrase = chatThreadViewModel::moveQuickPhrase,
+                                onToggleStarMessage = chatThreadViewModel::toggleStarMessage,
+                                onUnstarMessage = chatThreadViewModel::unstarMessage,
+                                onConsumePendingScrollTarget = chatThreadViewModel::consumePendingScrollTarget,
                                 canOpenAsBubble = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && preferences.chatBubblesEnabled,
                                 canSaveAsRoutine = routinesViewModel != null,
                                 onSaveTaskAsTemplate = { template -> routinesViewModel?.saveManualTemplate(template) },
@@ -1598,6 +1632,21 @@ private fun StudioChatsHubWorkspace(
             onRepinTodayBoard = { boardId, profile -> chatsHubViewModel?.repinTodayBoard(boardId, profile) },
             onTodayBoardLoaded = { chatsHubViewModel?.onTodayBoardLoaded() },
             onSendTodayPrompt = onSendTodayPrompt,
+            starredMessages = starredMessages,
+            onOpenStarredMessage = { record ->
+                chatThreadViewModel?.openExistingSession(
+                    machineId = record.machineId,
+                    profileName = record.profileName,
+                    sessionId = record.sessionId,
+                    fallbackTitle = record.sessionTitle,
+                    fallbackModel = "",
+                )
+                chatThreadViewModel?.requestScrollToStarredMessage(
+                    messageId = record.messageId,
+                    rowId = record.rowId,
+                )
+            },
+            onUnstarMessage = onUnstarMessage,
             modifier = modifier.fillMaxSize(),
         )
     }

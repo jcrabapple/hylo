@@ -7,7 +7,9 @@ import app.pixelmark.hylo.core.database.entity.PendingSubmissionEntity
 import app.pixelmark.hylo.core.database.entity.SessionSummaryEntity
 import app.pixelmark.hylo.core.database.prefs.AppExperienceMode
 import app.pixelmark.hylo.core.database.prefs.QuickPhrase
+import app.pixelmark.hylo.core.database.prefs.StarredMessageRecord
 import app.pixelmark.hylo.core.designsystem.component.AgentShapeId
+import java.security.MessageDigest
 import app.pixelmark.hylo.core.genui.state.GenUiGatewayTarget
 import app.pixelmark.hylo.core.network.ConnectionStatus
 import app.pixelmark.hylo.core.network.PendingServerRequest
@@ -32,6 +34,8 @@ object ChatTestTags {
     const val CHATS_FILTER_BOTS = "chats_filter_bots"
     const val CHATS_FILTER_OTHER_PROFILES = "chats_filter_other_profiles"
     const val CHATS_FILTER_ARCHIVED = "chats_filter_archived"
+    const val CHATS_FILTER_STARRED = "chats_filter_starred"
+    const val BOT_MODE_STARRED_BUTTON = "bot_mode_starred_button"
     const val CHATS_PINNED_STRIP = "chats_pinned_strip"
     const val CHATS_TODAY_PILL = "chats_today_pill"
     const val BOT_MODE_TODAY_BUTTON = "bot_mode_today_button"
@@ -93,7 +97,14 @@ object ChatTestTags {
     const val CHAT_SLASH_AUTOCOMPLETE_LIST = "chat_slash_autocomplete_list"
     const val CHAT_JUMP_TO_BOTTOM_BUTTON = "chat_jump_to_bottom_button"
     const val CHAT_COPY_MESSAGE_PREFIX = "chat_copy_message_"
+    const val CHAT_STAR_MESSAGE_PREFIX = "chat_star_message_"
     const val CHAT_READ_ALOUD_PREFIX = "chat_read_aloud_"
+    const val CHAT_MENU_STARRED_MESSAGES = "chat_menu_starred_messages"
+    const val CHAT_STARRED_SHEET = "chat_starred_sheet"
+    const val CHAT_STARRED_ITEM_PREFIX = "chat_starred_item_"
+    const val CHAT_STARRED_VIEW_COPY_PREFIX = "chat_starred_view_copy_"
+    const val CHAT_STARRED_OPEN_SESSION_PREFIX = "chat_starred_open_session_"
+    const val CHAT_STARRED_UNSTAR_PREFIX = "chat_starred_unstar_"
     const val CHAT_REWIND_MESSAGE_PREFIX = "chat_rewind_message_"
     const val CHAT_REGENERATE_BUTTON = "chat_regenerate_button"
     const val CHAT_VOICE_MIC_BUTTON = "chat_voice_mic_button"
@@ -340,6 +351,49 @@ data class ChatsHubUiState(
 
 internal fun chatsSessionCompositeKey(profileName: String, sessionId: String): String =
     "$profileName::$sessionId"
+
+internal fun extractTimelineItemMarkdown(item: TimelineItem): String = when (item) {
+    is TimelineItem.UserMessage -> item.text.trim()
+    is TimelineItem.AssistantTurn -> item.parts
+        .filterIsInstance<AssistantTurnPart.ProseSegment>()
+        .joinToString("\n\n") { it.rawText.trim() }
+        .trim()
+    is TimelineItem.CompactionDivider -> ""
+}
+
+/**
+ * Deterministic content-fingerprint message IDs (`fp:<role>:<sha256_16>:<occ>`) that match
+ * identically between live streaming turns (`turn_*`) and reloaded transcripts (`snap_*`/`tx_*`).
+ */
+internal fun computeTimelineMessageIds(timeline: List<TimelineItem>): Map<String, String> {
+    if (timeline.isEmpty()) return emptyMap()
+    val digest = MessageDigest.getInstance("SHA-256")
+    val counts = HashMap<String, Int>()
+    val result = HashMap<String, String>(timeline.size)
+    for (item in timeline) {
+        val role = when (item) {
+            is TimelineItem.UserMessage -> "user"
+            is TimelineItem.AssistantTurn -> "assistant"
+            is TimelineItem.CompactionDivider -> continue
+        }
+        val markdown = extractTimelineItemMarkdown(item)
+        if (markdown.isEmpty()) continue
+        digest.reset()
+        val hashBytes = digest.digest("$role|$markdown".toByteArray(Charsets.UTF_8))
+        val hex16 = buildString(16) {
+            for (i in 0 until 8) {
+                val b = hashBytes[i].toInt() and 0xFF
+                append("0123456789abcdef"[b ushr 4])
+                append("0123456789abcdef"[b and 0x0F])
+            }
+        }
+        val base = "$role:$hex16"
+        val occ = counts.getOrDefault(base, 0)
+        counts[base] = occ + 1
+        result[item.itemKey] = "fp:$base:$occ"
+    }
+    return result
+}
 
 @Immutable
 data class DraftImageAttachment(
@@ -624,6 +678,10 @@ data class ChatThreadUiState(
     val activeSubagents: List<SubagentSnapshot> = emptyList(),
     val quickPhrases: List<QuickPhrase> = emptyList(),
     val armedInstruction: QuickPhrase? = null,
+    val starredMessageIds: Set<String> = emptySet(),
+    val sessionStarredMessages: List<StarredMessageRecord> = emptyList(),
+    val pendingScrollToMessageId: String? = null,
+    val pendingScrollToRowId: Long? = null,
 ) {
     val sessionSettingsKey: String?
         get() {

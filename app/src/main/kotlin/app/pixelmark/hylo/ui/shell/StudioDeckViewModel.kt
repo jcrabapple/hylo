@@ -27,9 +27,11 @@ import app.pixelmark.hylo.core.database.prefs.AppExperienceMode
 import app.pixelmark.hylo.core.database.prefs.ChatDisplayOverrides
 import app.pixelmark.hylo.core.database.prefs.ChatDraftsRepository
 import app.pixelmark.hylo.core.database.prefs.HyloPreferencesRepository
+import app.pixelmark.hylo.core.database.prefs.MessageFavoritesRepository
 import app.pixelmark.hylo.core.database.prefs.PaletteSourceMode
 import app.pixelmark.hylo.core.database.prefs.QuickPhrase
 import app.pixelmark.hylo.core.database.prefs.QuickPhrasesRepository
+import app.pixelmark.hylo.core.database.prefs.StarredMessageRecord
 import app.pixelmark.hylo.core.database.prefs.ThemeMode
 import app.pixelmark.hylo.core.network.ConnectionStatus
 import app.pixelmark.hylo.core.network.GatewaySessionEngine
@@ -74,6 +76,7 @@ class StudioDeckViewModel internal constructor(
     private val onPurgeMachineRuntimeState: (String) -> Unit = {},
     private val chatDraftsRepository: ChatDraftsRepository? = null,
     private val quickPhrasesRepository: QuickPhrasesRepository? = null,
+    private val messageFavoritesRepository: MessageFavoritesRepository? = null,
 ) : ViewModel() {
 
     @Inject
@@ -84,6 +87,7 @@ class StudioDeckViewModel internal constructor(
         preferencesRepository: HyloPreferencesRepository,
         chatDraftsRepository: ChatDraftsRepository,
         quickPhrasesRepository: QuickPhrasesRepository,
+        messageFavoritesRepository: MessageFavoritesRepository,
         gatewaySessionEngine: GatewaySessionEngine,
         credentialVault: CredentialVault,
         liveUpdateManager: HyloLiveUpdateManager,
@@ -105,6 +109,7 @@ class StudioDeckViewModel internal constructor(
         },
         chatDraftsRepository = chatDraftsRepository,
         quickPhrasesRepository = quickPhrasesRepository,
+        messageFavoritesRepository = messageFavoritesRepository,
     )
 
     internal constructor(
@@ -185,6 +190,35 @@ class StudioDeckViewModel internal constructor(
                 started = SharingStarted.WhileSubscribed(5_000),
                 initialValue = emptyList(),
             )
+
+    val machineStarredMessages: StateFlow<List<StarredMessageRecord>> = primaryMachineFlow
+        .map { it?.machineId.orEmpty() }
+        .distinctUntilChanged()
+        .flatMapLatest { machineId ->
+            val repo = messageFavoritesRepository
+            if (machineId.isBlank() || repo == null) {
+                flowOf(emptyList())
+            } else {
+                repo.observeForMachine(machineId)
+            }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptyList(),
+        )
+
+    fun unstarMessage(record: StarredMessageRecord) {
+        val repo = messageFavoritesRepository ?: return
+        viewModelScope.launch {
+            repo.removeFavorite(
+                machineId = record.machineId,
+                profileName = record.profileName,
+                sessionId = record.sessionId,
+                messageId = record.messageId,
+            )
+        }
+    }
 
     init {
         viewModelScope.launch {
@@ -341,6 +375,7 @@ class StudioDeckViewModel internal constructor(
             preferencesRepository.clearAllRoutineAlertOverrides()
             preferencesRepository.clearLastActiveSession(machineId)
             chatDraftsRepository?.clearDraftsForMachine(machineId)
+            messageFavoritesRepository?.clearForMachine(machineId)
             onPurgeMachineRuntimeState(machineId)
             appContext?.let { ctx ->
                 WidgetInboxCache.clearMachine(ctx, machineId)
