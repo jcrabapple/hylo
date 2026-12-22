@@ -17,13 +17,19 @@ import app.pixelmark.hylo.core.database.dao.AgentProfileDao
 import app.pixelmark.hylo.core.database.dao.MachineDao
 import app.pixelmark.hylo.core.database.dao.PendingSubmissionDao
 import app.pixelmark.hylo.core.database.dao.SessionSummaryDao
+import javax.inject.Qualifier
 import javax.inject.Singleton
+
+@Qualifier
+@Retention(AnnotationRetention.BINARY)
+annotation class ChatDraftsDataStore
 
 @Module
 @InstallIn(SingletonComponent::class)
 object DatabaseModule {
 
     private const val PREFERENCES_STORE_NAME = "hylo_user_preferences"
+    private const val CHAT_DRAFTS_STORE_NAME = "hylo_chat_drafts"
 
     @Provides
     @Singleton
@@ -58,5 +64,15 @@ object DatabaseModule {
     ): DataStore<Preferences> = PreferenceDataStoreFactory.create(
         corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
         produceFile = { context.preferencesDataStoreFile(PREFERENCES_STORE_NAME) },
+    )
+
+    @Provides
+    @Singleton
+    @ChatDraftsDataStore
+    fun provideChatDraftsDataStore(
+        @ApplicationContext context: Context,
+    ): DataStore<Preferences> = PreferenceDataStoreFactory.create(
+        corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+        produceFile = { context.preferencesDataStoreFile(CHAT_DRAFTS_STORE_NAME) },
     )
 }

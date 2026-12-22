@@ -156,6 +156,16 @@ data class EffectiveChatDisplaySettings(
     val hasCustomOverrides: Boolean = false,
 )
 
+@Serializable
+data class LastActiveSessionRecord(
+    val machineId: String,
+    val profileName: String,
+    val sessionId: String,
+    val title: String = "",
+    val model: String = "",
+    val updatedAtEpochMs: Long = 0L,
+)
+
 data class UserPreferences(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val paletteSource: PaletteSourceMode = PaletteSourceMode.AGENT_SEED,
@@ -179,6 +189,8 @@ data class UserPreferences(
     val defaultShowMemoryUpdates: Boolean = false,
     val openLinksInApp: Boolean = true,
     val showRoomActivityEmoji: Boolean = true,
+    val resumeLastChatEnabled: Boolean = true,
+    val lastActiveSession: LastActiveSessionRecord? = null,
     val readingTypography: ChatReadingTypography = ChatReadingTypography.DEFAULT,
     val chatDisplayOverrides: Map<String, ChatDisplayOverrides> = emptyMap(),
     val pinnedTodayBoardId: String? = null,
@@ -302,6 +314,8 @@ class HyloPreferencesRepository @Inject constructor(
             val defaultShowMemoryUpdates = prefs[KEY_DEFAULT_SHOW_MEMORY_UPDATES] ?: false
             val openLinksInApp = prefs[KEY_OPEN_LINKS_IN_APP] ?: true
             val showRoomActivityEmoji = prefs[KEY_SHOW_ROOM_ACTIVITY_EMOJI] ?: true
+            val resumeLastChatEnabled = prefs[KEY_RESUME_LAST_CHAT_ENABLED] ?: true
+            val lastActiveSession = decodeLastActiveSession(prefs[KEY_LAST_ACTIVE_SESSION_JSON])
             val readingFontFamily = prefs[KEY_READING_FONT_FAMILY]
                 ?.let { raw -> ReadingFontFamily.entries.firstOrNull { it.name == raw } }
                 ?: ReadingFontFamily.SANS
@@ -359,6 +373,8 @@ class HyloPreferencesRepository @Inject constructor(
                 defaultShowMemoryUpdates = defaultShowMemoryUpdates,
                 openLinksInApp = openLinksInApp,
                 showRoomActivityEmoji = showRoomActivityEmoji,
+                resumeLastChatEnabled = resumeLastChatEnabled,
+                lastActiveSession = lastActiveSession,
                 readingTypography = readingTypography,
                 chatDisplayOverrides = chatDisplayOverrides,
                 pinnedTodayBoardId = pinnedTodayBoardId,
@@ -535,6 +551,43 @@ class HyloPreferencesRepository @Inject constructor(
     suspend fun setShowRoomActivityEmoji(enabled: Boolean) {
         dataStore.edit { prefs ->
             prefs[KEY_SHOW_ROOM_ACTIVITY_EMOJI] = enabled
+        }
+    }
+
+    suspend fun setResumeLastChatEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_RESUME_LAST_CHAT_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setLastActiveSession(record: LastActiveSessionRecord?) {
+        val clean = record?.takeIf { it.machineId.isNotBlank() && it.sessionId.isNotBlank() }?.let {
+            it.copy(
+                machineId = it.machineId.trim(),
+                profileName = it.profileName.trim().ifBlank { "default" },
+                sessionId = it.sessionId.trim(),
+            )
+        }
+        dataStore.edit { prefs ->
+            if (clean == null) {
+                prefs.remove(KEY_LAST_ACTIVE_SESSION_JSON)
+            } else {
+                prefs[KEY_LAST_ACTIVE_SESSION_JSON] = encodeLastActiveSession(clean)
+            }
+        }
+    }
+
+    suspend fun clearLastActiveSession(machineId: String? = null) {
+        val filterMachine = machineId?.trim()?.takeIf { it.isNotEmpty() }
+        dataStore.edit { prefs ->
+            if (filterMachine == null) {
+                prefs.remove(KEY_LAST_ACTIVE_SESSION_JSON)
+            } else {
+                val existing = decodeLastActiveSession(prefs[KEY_LAST_ACTIVE_SESSION_JSON])
+                if (existing?.machineId == filterMachine) {
+                    prefs.remove(KEY_LAST_ACTIVE_SESSION_JSON)
+                }
+            }
         }
     }
 
@@ -734,6 +787,8 @@ class HyloPreferencesRepository @Inject constructor(
         private val KEY_DEFAULT_SHOW_MEMORY_UPDATES = booleanPreferencesKey("default_show_memory_updates")
         private val KEY_OPEN_LINKS_IN_APP = booleanPreferencesKey("open_links_in_app")
         private val KEY_SHOW_ROOM_ACTIVITY_EMOJI = booleanPreferencesKey("show_room_activity_emoji")
+        private val KEY_RESUME_LAST_CHAT_ENABLED = booleanPreferencesKey("resume_last_chat_enabled")
+        private val KEY_LAST_ACTIVE_SESSION_JSON = stringPreferencesKey("last_active_session_json")
         private val KEY_READING_FONT_FAMILY = stringPreferencesKey("reading_font_family")
         private val KEY_READING_TEXT_SCALE_PERCENT = intPreferencesKey("reading_text_scale_percent")
         private val KEY_READING_LINE_SPACING = stringPreferencesKey("reading_line_spacing")
@@ -782,5 +837,15 @@ class HyloPreferencesRepository @Inject constructor(
 
         private fun encodeStarredModels(list: List<String>): String =
             HyloJson.encodeToString(STARRED_MODELS_SERIALIZER, list)
+
+        private fun decodeLastActiveSession(raw: String?): LastActiveSessionRecord? {
+            if (raw.isNullOrBlank()) return null
+            return runCatching {
+                HyloJson.decodeFromString(LastActiveSessionRecord.serializer(), raw)
+            }.getOrNull()?.takeIf { it.machineId.isNotBlank() && it.sessionId.isNotBlank() }
+        }
+
+        private fun encodeLastActiveSession(record: LastActiveSessionRecord): String =
+            HyloJson.encodeToString(LastActiveSessionRecord.serializer(), record)
     }
 }

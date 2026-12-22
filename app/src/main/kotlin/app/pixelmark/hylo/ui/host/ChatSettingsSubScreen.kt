@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardHide
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.OpenInBrowser
@@ -422,6 +423,27 @@ internal fun ChatSettingsSubScreen(
                                     onAction(ChatSettingsAction.SetReadingWideTextSpacing(next))
                                 },
                                 testTag = HostControlTestTags.CHAT_READING_WIDE_SPACING_SWITCH,
+                            )
+                        }
+                    }
+                }
+            }
+
+            item(key = "chat_continuity_section") {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ChatSectionLabel("CONTINUITY")
+                    HyloSegmentedCardGroup {
+                        HyloSegmentedCardItem {
+                            ChatSettingsSwitchRow(
+                                icon = Icons.Rounded.History,
+                                title = "Resume last chat",
+                                subtitle = "Reopen your most recent conversation when launching Hylo.",
+                                checked = preferences.resumeLastChatEnabled,
+                                onCheckedChange = { next ->
+                                    haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
+                                    onAction(ChatSettingsAction.SetResumeLastChat(next))
+                                },
+                                testTag = HostControlTestTags.CHAT_RESUME_LAST_CHAT_SWITCH,
                             )
                         }
                     }

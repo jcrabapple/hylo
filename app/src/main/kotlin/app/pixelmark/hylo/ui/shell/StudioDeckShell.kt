@@ -495,6 +495,7 @@ fun StudioDeckShell(
                 onResetDisplayOverrides = {
                     compactSessionKey?.let { onClearChatDisplayOverrides(it) }
                 },
+                onFlushDraft = compactThreadVm::flushCurrentDraft,
                 onNavigateBack = compactThreadVm::closeActiveSession,
                 onDraftChanged = compactThreadVm::onDraftChanged,
                 onSendPrompt = compactThreadVm::sendPrompt,
@@ -1288,6 +1289,7 @@ private fun StudioChatsHubWorkspace(
                                 onResetDisplayOverrides = {
                                     wideSessionKey?.let { onClearChatDisplayOverrides(it) }
                                 },
+                                onFlushDraft = chatThreadViewModel::flushCurrentDraft,
                                 onNavigateBack = chatThreadViewModel::closeActiveSession,
                                 onDraftChanged = chatThreadViewModel::onDraftChanged,
                                 onSendPrompt = chatThreadViewModel::sendPrompt,

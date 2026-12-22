@@ -25,7 +25,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,6 +43,8 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import app.pixelmark.hylo.core.database.prefs.LastActiveSessionRecord
+import app.pixelmark.hylo.core.database.prefs.UserPreferences
 import app.pixelmark.hylo.core.designsystem.color.PaletteSource
 import app.pixelmark.hylo.core.designsystem.component.HyloContainedLoadingIndicator
 import app.pixelmark.hylo.core.designsystem.theme.HyloExpressiveTheme
@@ -89,9 +94,14 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null &&
-            ((intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0
-        ) {
+        val launchedFromHistory = ((intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+        val hasExplicitIncomingDeepLink = !launchedFromHistory && (
+            isAuthCompleteIntent(intent) || HyloSystemIntents.parseSystemAction(this, intent) != null
+        )
+        val allowColdStartResume = savedInstanceState == null &&
+            !launchedFromHistory &&
+            !hasExplicitIncomingDeepLink
+        if (savedInstanceState == null && !launchedFromHistory) {
             handleIncomingIntent(intent)
         }
 
@@ -101,7 +111,10 @@ class MainActivity : ComponentActivity() {
                 LocalLinkPreviewImageLoader provides chatLinkPreviewRepository.previewImageLoader,
                 LocalGatewayMediaLoader provides gatewayMediaLoader,
             ) {
-                HyloAppRoot(studioDeckViewModel = studioDeckViewModel)
+                HyloAppRoot(
+                    studioDeckViewModel = studioDeckViewModel,
+                    allowColdStartResume = allowColdStartResume,
+                )
             }
         }
     }
@@ -148,6 +161,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun HyloAppRoot(
     studioDeckViewModel: StudioDeckViewModel = hiltViewModel(),
+    allowColdStartResume: Boolean = false,
 ) {
     val deckState by studioDeckViewModel.uiState.collectAsStateWithLifecycle()
     val pendingSystemAction by studioDeckViewModel.pendingSystemAction.collectAsStateWithLifecycle()
@@ -244,6 +258,42 @@ fun HyloAppRoot(
                 val agentsStudioViewModel: AgentsStudioViewModel = hiltViewModel()
                 val routinesViewModel: RoutinesViewModel = hiltViewModel()
                 val hostControlViewModel: HostControlViewModel = hiltViewModel()
+                var coldStartResumeHandled by rememberSaveable {
+                    mutableStateOf(!allowColdStartResume)
+                }
+
+                LaunchedEffect(
+                    coldStartResumeHandled,
+                    pendingSystemAction?.eventId,
+                    deckState.primaryMachine?.machineId,
+                    deckState.preferences.resumeLastChatEnabled,
+                    deckState.preferences.lastActiveSession,
+                ) {
+                    if (coldStartResumeHandled) return@LaunchedEffect
+                    if (pendingSystemAction != null) {
+                        coldStartResumeHandled = true
+                        return@LaunchedEffect
+                    }
+                    val primaryId = deckState.primaryMachine?.machineId ?: return@LaunchedEffect
+                    coldStartResumeHandled = true
+                    val target = resolveColdStartResumeTarget(
+                        allowColdStartResume = allowColdStartResume,
+                        hasPendingSystemAction = false,
+                        primaryMachineId = primaryId,
+                        preferences = deckState.preferences,
+                    ) ?: return@LaunchedEffect
+                    if (!chatThreadViewModel.uiState.value.hasActiveSession) {
+                        studioDeckViewModel.selectDestination(TopLevelDestination.CHATS)
+                        chatThreadViewModel.openExistingSession(
+                            machineId = target.machineId,
+                            profileName = target.profileName,
+                            sessionId = target.sessionId,
+                            fallbackTitle = target.title,
+                            fallbackModel = target.model,
+                            isAutoResume = true,
+                        )
+                    }
+                }
 
                 LaunchedEffect(
                     pendingSystemAction?.eventId,
@@ -464,6 +514,25 @@ fun HyloAppRoot(
 }
 
 private const val MAX_SHARED_IMAGE_CACHE_BYTES: Long = 25L * 1024L * 1024L
+internal const val LAST_ACTIVE_SESSION_MAX_AGE_MS: Long = 7L * 24L * 60L * 60L * 1_000L
+
+internal fun resolveColdStartResumeTarget(
+    allowColdStartResume: Boolean,
+    hasPendingSystemAction: Boolean,
+    primaryMachineId: String?,
+    preferences: UserPreferences,
+    nowEpochMs: Long = System.currentTimeMillis(),
+    maxAgeMs: Long = LAST_ACTIVE_SESSION_MAX_AGE_MS,
+): LastActiveSessionRecord? {
+    if (!allowColdStartResume || hasPendingSystemAction) return null
+    if (primaryMachineId.isNullOrBlank() || !preferences.resumeLastChatEnabled) return null
+    val last = preferences.lastActiveSession ?: return null
+    if (last.machineId != primaryMachineId || last.sessionId.isBlank()) return null
+    if (last.updatedAtEpochMs <= 0L) return null
+    val ageMs = nowEpochMs - last.updatedAtEpochMs
+    if (ageMs !in 0L..maxAgeMs) return null
+    return last
+}
 
 internal fun cleanupCachedShareImages(context: Context, paths: List<String>) {
     if (paths.isEmpty()) return

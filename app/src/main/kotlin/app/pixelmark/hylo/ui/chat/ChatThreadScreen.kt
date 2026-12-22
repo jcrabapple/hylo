@@ -153,6 +153,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -196,6 +197,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -364,8 +368,22 @@ fun ChatThreadScreen(
     currentDisplayOverrides: ChatDisplayOverrides = ChatDisplayOverrides(),
     onUpdateDisplayOverrides: (ChatDisplayOverrides) -> Unit = {},
     onResetDisplayOverrides: () -> Unit = {},
+    onFlushDraft: () -> Unit = {},
     connectionBannerContent: (@Composable () -> Unit)? = null,
 ) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val latestOnFlushDraft by rememberUpdatedState(onFlushDraft)
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                latestOnFlushDraft()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
     val effectiveDisplay = displaySettings ?: EffectiveChatDisplaySettings(
         showLinkPreviews = linkPreviewsEnabled,
     )

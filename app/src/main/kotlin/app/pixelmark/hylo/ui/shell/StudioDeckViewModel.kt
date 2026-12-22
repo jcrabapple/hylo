@@ -25,6 +25,7 @@ import app.pixelmark.hylo.core.database.entity.AgentProfileEntity
 import app.pixelmark.hylo.core.database.entity.MachineEntity
 import app.pixelmark.hylo.core.database.prefs.AppExperienceMode
 import app.pixelmark.hylo.core.database.prefs.ChatDisplayOverrides
+import app.pixelmark.hylo.core.database.prefs.ChatDraftsRepository
 import app.pixelmark.hylo.core.database.prefs.HyloPreferencesRepository
 import app.pixelmark.hylo.core.database.prefs.PaletteSourceMode
 import app.pixelmark.hylo.core.database.prefs.ThemeMode
@@ -68,6 +69,7 @@ class StudioDeckViewModel internal constructor(
     private val savedStateHandle: SavedStateHandle = SavedStateHandle(),
     private val appContext: Context? = null,
     private val onPurgeMachineRuntimeState: (String) -> Unit = {},
+    private val chatDraftsRepository: ChatDraftsRepository? = null,
 ) : ViewModel() {
 
     @Inject
@@ -76,6 +78,7 @@ class StudioDeckViewModel internal constructor(
         machineDao: MachineDao,
         agentProfileDao: AgentProfileDao,
         preferencesRepository: HyloPreferencesRepository,
+        chatDraftsRepository: ChatDraftsRepository,
         gatewaySessionEngine: GatewaySessionEngine,
         credentialVault: CredentialVault,
         liveUpdateManager: HyloLiveUpdateManager,
@@ -95,6 +98,7 @@ class StudioDeckViewModel internal constructor(
             gatewaySessionEngine.clearMachineWatermarks(machineId)
             liveUpdateManager.clearMachineState(machineId)
         },
+        chatDraftsRepository = chatDraftsRepository,
     )
 
     internal constructor(
@@ -284,6 +288,8 @@ class StudioDeckViewModel internal constructor(
             preferencesRepository.clearCachedLivingBriefJson()
             preferencesRepository.clearAllChatDisplayOverrides()
             preferencesRepository.clearAllRoutineAlertOverrides()
+            preferencesRepository.clearLastActiveSession(machineId)
+            chatDraftsRepository?.clearDraftsForMachine(machineId)
             onPurgeMachineRuntimeState(machineId)
             appContext?.let { ctx ->
                 WidgetInboxCache.clearMachine(ctx, machineId)
@@ -360,6 +366,8 @@ class StudioDeckViewModel internal constructor(
         viewModelScope.launch {
             when (action) {
                 is ChatSettingsAction.SetChatStyle -> preferencesRepository.setChatStyle(action.style)
+                is ChatSettingsAction.SetResumeLastChat ->
+                    preferencesRepository.setResumeLastChatEnabled(action.enabled)
                 is ChatSettingsAction.SetDismissKeyboardOnSend ->
                     preferencesRepository.setDismissKeyboardOnSend(action.enabled)
                 is ChatSettingsAction.SetShowWorkspaceLocationInHeader ->

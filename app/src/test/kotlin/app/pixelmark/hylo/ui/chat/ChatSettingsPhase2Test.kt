@@ -213,6 +213,8 @@ class ChatSettingsPhase2Test {
                             when (action) {
                                 is ChatSettingsAction.SetChatStyle ->
                                     preferencesRepository.setChatStyle(action.style)
+                                is ChatSettingsAction.SetResumeLastChat ->
+                                    preferencesRepository.setResumeLastChatEnabled(action.enabled)
                                 is ChatSettingsAction.SetDismissKeyboardOnSend ->
                                     preferencesRepository.setDismissKeyboardOnSend(action.enabled)
                                 is ChatSettingsAction.SetShowWorkspaceLocationInHeader ->
