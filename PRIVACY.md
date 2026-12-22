@@ -20,7 +20,7 @@ Hylo stores the following data solely on your Android device to operate the app:
 
 - **Encrypted Credentials:** Gateway bearer tokens, OAuth refresh tokens, and Nous Portal tokens are encrypted at rest inside the Android Keystore via AES-GCM.
 - **Local Cache (Room Database):** Paired gateway host metadata, agent profiles, synced conversation summaries/messages, pinned Living Board snapshots, and pending outbox items.
-- **App Preferences, Drafts & Routine Templates (DataStore):** Theme/palette, reading typography settings, voice/TTS options, notification preferences, UI options, persisted per-chat drafts (dedicated `hylo_chat_drafts` store, max 50 entries / 16 KB UTF-8 each), and saved manual routine templates (dedicated `hylo_routine_templates` store, max 50 entries).
+- **App Preferences, Drafts, Templates, Quick Phrases & Favorites (DataStore):** Theme/palette, reading typography settings, voice/TTS options, notification preferences, UI options, persisted per-chat drafts (dedicated `hylo_chat_drafts` store, max 50 entries / 16 KB UTF-8 each), saved manual routine templates (dedicated `hylo_routine_templates` store, max 50 entries), quick phrases and single-turn instruction cards (dedicated `hylo_quick_phrases` store, max 30 entries / 2 KB UTF-8 each), and starred message favorites (dedicated `hylo_message_favorites` store, max 200 entries / 16 KB UTF-8 each, purged when a host is removed).
 - **Cloud Backup Excluded:** Android Auto Backup and device-to-device transfers are explicitly disabled (`android:allowBackup="false"`, `data_extraction_rules.xml`, and `full_backup_content.xml`) so local databases, preferences, and tokens are never uploaded to cloud backup services.
 
 ---

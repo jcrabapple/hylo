@@ -2,6 +2,27 @@
 
 All notable changes to Hylo are documented in this file.
 
+## [1.11.0] - 2026-12-22
+
+Workflow and navigation release adding the read-only "Ask Hylo" text-selection intent, quick phrases and single-turn instruction cards, message-level favorites with offline saved copies, and a conversation minimap jump rail for long threads.
+
+### Added
+- **Android Text-Selection Menu — "Ask Hylo" (`K1`)**:
+  - Added a read-only `ACTION_PROCESS_TEXT` `<intent-filter>` on `MainActivity` (`process_text_ask_hylo = "Ask Hylo"`) with zero new permissions, never calling `setResult` and clearing processed extras after handling.
+  - Added `StartNewChatSource.PROCESS_TEXT` and surrogate-safe `clampSharedTextUtf8` (16,000 chars and 16,384 UTF-8 bytes) with toast feedback when truncated, flushing the existing draft before populating the new session composer (never auto-sending).
+  - Added a horizontal `FilterChip` target-agent picker inside the confirmation dialog when multiple agent profiles exist.
+- **Quick Phrases & Single-Turn Instruction Cards (`K2`)**:
+  - Added a dedicated `hylo_quick_phrases` DataStore (`QuickPhrasesRepository`, max 30 entries with oldest-unpinned eviction, 2 KB UTF-8 content clamp, 60-character title clamp, and one-time idempotent seeding of 5 editable starter cards).
+  - Added `QuickPhrasesSheet` with inline create/edit/pin/delete controls accessible from the `+` attach sheet, send long-press menu, and **Host > Config > App Settings > Chat > Quick phrases**.
+  - Added dismissible `ArmedInstructionPill` above the composer so single-turn instruction cards prepend once on send/steer without mutating `SOUL.md` or system prompts, clearing automatically on send, steer, or session switch.
+- **Message-Level Favorites & Starred Replies (`K3`)**:
+  - Added a dedicated `hylo_message_favorites` DataStore (`MessageFavoritesRepository`, max 200 entries with oldest eviction, 1,000-character ICU-safe excerpt sanitization, 16 KB UTF-8 `fullMarkdown` clamp, and host-removal cleanup via `clearForMachine`).
+  - Added deterministic SHA-256 content-fingerprint message IDs (`fp:<role>:<sha256_16>:<occ>`) so stars survive transcript reloads across sessions.
+  - Added Star/Unstar actions on both user and assistant messages, **Starred in chat** in the active chat overflow menu, **Starred** entry points in both Classic (`ChatsHubScreen`) and Bot-First (`BotModeChatsContent`) Chats Hubs, and `StarredMessagesSheet` with inline **"View saved copy"** expansion, jump-to-message, open-session, and unstar actions.
+- **Conversation Minimap Jump Rail (`K4`)**:
+  - Added `ConversationMinimapRail` along the right edge for conversations with 10+ turns, featuring 2-second idle auto-fade, user/assistant tick markers, starred message indicators, a live viewport thumb, and a tabular-numeric (`tnum`) scrub preview pill.
+  - Routed minimap jumps through the serialized `ChatJumpRequest` scroll coordinator so scrubbing and starred-message jumps never collide with streaming bottom-pinning.
+
 ## [1.10.0] - 2026-12-22
 
 Major feature release delivering persistent drafts and resume-last-chat, stall recovery with queued model switching, native Android Conversations Bubbles, on-device Read Aloud and segmented voice dictation, reusable parameterized routine templates, and Android ICU regex compatibility fixes.
