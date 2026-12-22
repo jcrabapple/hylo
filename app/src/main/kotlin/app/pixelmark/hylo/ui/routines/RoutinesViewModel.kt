@@ -31,6 +31,8 @@ import app.pixelmark.hylo.core.database.entity.MachineEntity
 import app.pixelmark.hylo.core.database.prefs.HyloPreferencesRepository
 import app.pixelmark.hylo.core.database.prefs.RoutineAlertOverride
 import app.pixelmark.hylo.core.database.prefs.RoutineNotificationMode
+import app.pixelmark.hylo.core.database.prefs.RoutineTemplatesRepository
+import app.pixelmark.hylo.core.database.prefs.SavedRoutineTemplate
 import app.pixelmark.hylo.core.database.prefs.UserPreferences
 import app.pixelmark.hylo.core.network.BrowserStreamClientFactory
 import app.pixelmark.hylo.core.network.ConnectionStatus
@@ -111,6 +113,7 @@ class RoutinesViewModel private constructor(
     private val restClient: HermesGatewayRestClient,
     private val gatewaySessionEngine: GatewaySessionEngine,
     private val preferencesRepository: HyloPreferencesRepository?,
+    private val routineTemplatesRepository: RoutineTemplatesRepository?,
     browserFactoryHolder: RoutinesBrowserFactoryHolder,
 ) : ViewModel() {
 
@@ -123,6 +126,7 @@ class RoutinesViewModel private constructor(
         restClient: HermesGatewayRestClient,
         gatewaySessionEngine: GatewaySessionEngine,
         preferencesRepository: HyloPreferencesRepository,
+        routineTemplatesRepository: RoutineTemplatesRepository,
         browserStreamClientFactory: BrowserStreamClientFactory,
     ) : this(
         machineDao = machineDao,
@@ -130,6 +134,7 @@ class RoutinesViewModel private constructor(
         restClient = restClient,
         gatewaySessionEngine = gatewaySessionEngine,
         preferencesRepository = preferencesRepository,
+        routineTemplatesRepository = routineTemplatesRepository,
         browserFactoryHolder = RoutinesBrowserFactoryHolder(browserStreamClientFactory),
     )
 
@@ -139,12 +144,14 @@ class RoutinesViewModel private constructor(
         restClient: HermesGatewayRestClient,
         gatewaySessionEngine: GatewaySessionEngine,
         browserStreamClientFactory: BrowserStreamClientFactory? = null,
+        routineTemplatesRepository: RoutineTemplatesRepository? = null,
     ) : this(
         machineDao = machineDao,
         agentProfileDao = agentProfileDao,
         restClient = restClient,
         gatewaySessionEngine = gatewaySessionEngine,
         preferencesRepository = null,
+        routineTemplatesRepository = routineTemplatesRepository,
         browserFactoryHolder = RoutinesBrowserFactoryHolder(browserStreamClientFactory),
     )
 
@@ -160,13 +167,15 @@ class RoutinesViewModel private constructor(
         }
 
     private val _state = MutableStateFlow(RoutinesUiState())
+    private val templatesFlow = routineTemplatesRepository?.templates ?: flowOf(emptyList())
 
     val uiState: StateFlow<RoutinesUiState> = combine(
         primaryMachineFlow,
         profilesFlow,
         preferencesFlow,
+        templatesFlow,
         _state,
-    ) { machine, profiles, prefs, local ->
+    ) { machine, profiles, prefs, templates, local ->
         val activeProfile = machine?.activeProfileName?.takeIf { it.isNotBlank() } ?: "default"
         local.copy(
             machine = machine,
@@ -175,6 +184,7 @@ class RoutinesViewModel private constructor(
             routineNotificationMode = prefs.routineNotificationMode,
             routineApprovalsNotificationsEnabled = prefs.routineApprovalsNotificationsEnabled,
             routineAlertOverrides = prefs.routineAlertOverrides,
+            savedTemplates = templates,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -755,6 +765,7 @@ class RoutinesViewModel private constructor(
         deliver: String,
         model: String? = null,
         workdir: String? = null,
+        profileOverride: String? = null,
         onComplete: () -> Unit = {},
     ) {
         val machine = currentMachine ?: return
@@ -767,7 +778,9 @@ class RoutinesViewModel private constructor(
             val epoch = coordinateEpoch.get()
             _state.update(epoch) { it.copy(isBusy = true, errorMessage = null, bannerMessage = null) }
             try {
-                val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
+                val profile = profileOverride?.trim()?.takeIf { it.isNotBlank() }
+                    ?: machine.activeProfileName.takeIf { it.isNotBlank() }
+                    ?: "default"
                 val created = restClient.createCronJob(
                     machine = machine,
                     profile = profile,
@@ -1915,5 +1928,46 @@ class RoutinesViewModel private constructor(
                 }
             }
         }
+    }
+
+    fun saveManualTemplate(template: SavedRoutineTemplate) {
+        val repo = routineTemplatesRepository ?: return
+        viewModelScope.launch {
+            repo.saveTemplate(template)
+            _state.update {
+                it.copy(bannerMessage = "Saved template '${template.name.trim()}'.")
+            }
+        }
+    }
+
+    fun deleteManualTemplate(templateId: String) {
+        val repo = routineTemplatesRepository ?: return
+        viewModelScope.launch {
+            repo.deleteTemplate(templateId)
+        }
+    }
+
+    fun stageCronDraft(
+        name: String,
+        prompt: String,
+        profileName: String = "default",
+        schedule: String = "every 1h",
+    ) {
+        val scrubbed = RoutineTemplateEngine.scrubPromptForRoutine(prompt)
+        _state.update {
+            it.copy(
+                selectedTab = RoutinesHubTab.CRON,
+                pendingCronDraft = PendingCronDraft(
+                    name = name.trim(),
+                    prompt = scrubbed.scrubbedText,
+                    profileName = profileName.trim().ifBlank { "default" },
+                    schedule = schedule.trim().ifBlank { "every 1h" },
+                ),
+            )
+        }
+    }
+
+    fun consumePendingCronDraft() {
+        _state.update { it.copy(pendingCronDraft = null) }
     }
 }

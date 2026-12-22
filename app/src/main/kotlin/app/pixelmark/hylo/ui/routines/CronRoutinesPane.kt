@@ -83,6 +83,7 @@ import app.pixelmark.hylo.ui.chat.LiveBrowserSheet
 import app.pixelmark.hylo.core.database.prefs.RoutineAlertOverride
 import app.pixelmark.hylo.core.database.prefs.RoutineNotificationKey
 import app.pixelmark.hylo.core.database.prefs.RoutineNotificationMode
+import app.pixelmark.hylo.core.database.prefs.SavedRoutineTemplate
 import app.pixelmark.hylo.core.designsystem.component.AgentPolygonAvatar
 import app.pixelmark.hylo.ui.host.RoutineAlertOverrideSheet
 import app.pixelmark.hylo.ui.host.RoutineGlobalPolicySheet
@@ -123,8 +124,10 @@ internal fun CronRoutinesPane(
     viewModel: RoutinesViewModel,
     onOpenSession: (String, String, String, String, String) -> Unit,
     modifier: Modifier = Modifier,
+    onLaunchTemplatePrompt: (profileName: String, prompt: String, sendImmediately: Boolean) -> Unit = { _, _, _ -> },
 ) {
     var isCreateSheetOpen by rememberSaveable { mutableStateOf(false) }
+    var runningTemplate by remember { mutableStateOf<SavedRoutineTemplate?>(null) }
     var editingJobKey by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingDeleteJobKey by rememberSaveable { mutableStateOf<String?>(null) }
     var isCreateTriggerOpen by rememberSaveable { mutableStateOf(false) }
@@ -396,6 +399,84 @@ internal fun CronRoutinesPane(
                                 },
                                 modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                             )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (uiState.savedTemplates.isNotEmpty()) {
+            item(key = "saved_templates_section") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag(RoutinesTestTags.SAVED_TEMPLATES_SECTION),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "Saved Templates (${uiState.savedTemplates.size})",
+                        style = MaterialTheme.typography.titleSmallEmphasized,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    uiState.savedTemplates.forEachIndexed { index, template ->
+                        HyloGroupedRowContainer(
+                            index = index,
+                            count = uiState.savedTemplates.size,
+                            outerRadius = 20.dp,
+                            innerRadius = 6.dp,
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.testTag("${RoutinesTestTags.SAVED_TEMPLATE_CARD_PREFIX}${template.id}"),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = template.name,
+                                        style = MaterialTheme.typography.titleSmallEmphasized,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = "@${template.defaultProfileName} · ${template.variables.size} blank(s)",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                FilledTonalButton(
+                                    onClick = { runningTemplate = template },
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                        .testTag("${RoutinesTestTags.SAVED_TEMPLATE_RUN_PREFIX}${template.id}"),
+                                ) {
+                                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Run")
+                                }
+                                IconButton(
+                                    onClick = { viewModel.deleteManualTemplate(template.id) },
+                                    modifier = Modifier
+                                        .defaultMinSize(
+                                            minWidth = HyloMotion.MinimumTouchTarget,
+                                            minHeight = HyloMotion.MinimumTouchTarget,
+                                        )
+                                        .testTag("${RoutinesTestTags.SAVED_TEMPLATE_DELETE_PREFIX}${template.id}"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Delete,
+                                        contentDescription = "Delete template ${template.name}",
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -678,12 +759,20 @@ internal fun CronRoutinesPane(
         )
     }
 
-    if (isCreateSheetOpen) {
+    val pendingDraft = uiState.pendingCronDraft
+    if (isCreateSheetOpen || pendingDraft != null) {
         CronJobEditorSheet(
             existingJob = null,
+            initialName = pendingDraft?.name.orEmpty(),
+            initialSchedule = pendingDraft?.schedule.orEmpty().ifBlank { "every 1h" },
+            initialPrompt = pendingDraft?.prompt.orEmpty(),
+            initialProfileName = pendingDraft?.profileName.orEmpty(),
             deliveryTargets = uiState.deliveryTargets.map { it.id }.ifEmpty { listOf("local", "inbox") },
             isBusy = uiState.isBusy,
-            onDismiss = { isCreateSheetOpen = false },
+            onDismiss = {
+                isCreateSheetOpen = false
+                if (pendingDraft != null) viewModel.consumePendingCronDraft()
+            },
             onSave = { name, schedule, prompt, deliver, model, workdir ->
                 viewModel.createCronRoutine(
                     name = name,
@@ -692,9 +781,28 @@ internal fun CronRoutinesPane(
                     deliver = deliver,
                     model = model,
                     workdir = workdir,
-                    onComplete = { isCreateSheetOpen = false },
+                    profileOverride = pendingDraft?.profileName,
+                    onComplete = {
+                        isCreateSheetOpen = false
+                        if (pendingDraft != null) viewModel.consumePendingCronDraft()
+                    },
                 )
             },
+        )
+    }
+
+    runningTemplate?.let { template ->
+        RunRoutineTemplateSheet(
+            template = template,
+            onEditInComposer = { profileName, renderedPrompt ->
+                runningTemplate = null
+                onLaunchTemplatePrompt(profileName, renderedPrompt, false)
+            },
+            onSendNow = { profileName, renderedPrompt ->
+                runningTemplate = null
+                onLaunchTemplatePrompt(profileName, renderedPrompt, true)
+            },
+            onDismiss = { runningTemplate = null },
         )
     }
 
@@ -1250,14 +1358,21 @@ private fun CronJobEditorSheet(
     isBusy: Boolean,
     onDismiss: () -> Unit,
     onSave: (name: String, schedule: String, prompt: String, deliver: String, model: String?, workdir: String?) -> Unit,
+    initialName: String = "",
+    initialSchedule: String = "every 1h",
+    initialPrompt: String = "",
+    initialProfileName: String = "",
 ) {
-    var name by rememberSaveable(existingJob?.id) { mutableStateOf(existingJob?.name.orEmpty()) }
-    var schedule by rememberSaveable(existingJob?.id) { mutableStateOf(existingJob?.scheduleDisplay.orEmpty().ifBlank { "every 1h" }) }
-    var prompt by rememberSaveable(existingJob?.id) { mutableStateOf(existingJob?.prompt.orEmpty()) }
-    var deliver by rememberSaveable(existingJob?.id) { mutableStateOf(existingJob?.deliverDisplay ?: "local") }
-    var model by rememberSaveable(existingJob?.id) { mutableStateOf(existingJob?.model.orEmpty()) }
-    var workdir by rememberSaveable(existingJob?.id) { mutableStateOf(existingJob?.workdir.orEmpty()) }
-    var showAdvanced by rememberSaveable(existingJob?.id) { mutableStateOf(false) }
+    val draftKey = existingJob?.id ?: "new:$initialName:$initialPrompt:$initialProfileName"
+    var name by rememberSaveable(draftKey) { mutableStateOf(existingJob?.name ?: initialName) }
+    var schedule by rememberSaveable(draftKey) {
+        mutableStateOf(existingJob?.scheduleDisplay.orEmpty().ifBlank { initialSchedule.ifBlank { "every 1h" } })
+    }
+    var prompt by rememberSaveable(draftKey) { mutableStateOf(existingJob?.prompt ?: initialPrompt) }
+    var deliver by rememberSaveable(draftKey) { mutableStateOf(existingJob?.deliverDisplay ?: "local") }
+    var model by rememberSaveable(draftKey) { mutableStateOf(existingJob?.model.orEmpty()) }
+    var workdir by rememberSaveable(draftKey) { mutableStateOf(existingJob?.workdir.orEmpty()) }
+    var showAdvanced by rememberSaveable(draftKey) { mutableStateOf(false) }
     val (channelTargets, teammateTargets) = remember(deliveryTargets) {
         partitionDeliveryTargets(deliveryTargets)
     }
@@ -1282,6 +1397,13 @@ private fun CronJobEditorSheet(
                 text = if (existingJob == null) "New Cron Routine" else "Edit Routine",
                 style = MaterialTheme.typography.titleLargeEmphasized,
             )
+            if (existingJob == null && initialProfileName.isNotBlank()) {
+                Text(
+                    text = "Target agent profile: @$initialProfileName",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
 
             OutlinedTextField(
                 value = name,

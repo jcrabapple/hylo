@@ -4,6 +4,7 @@ import app.pixelmark.hylo.core.database.entity.AgentProfileEntity
 import app.pixelmark.hylo.core.database.entity.MachineEntity
 import app.pixelmark.hylo.core.database.prefs.RoutineAlertOverride
 import app.pixelmark.hylo.core.database.prefs.RoutineNotificationMode
+import app.pixelmark.hylo.core.database.prefs.SavedRoutineTemplate
 import app.pixelmark.hylo.core.protocol.BrowserRecordedStep
 import app.pixelmark.hylo.core.protocol.BrowserSessionDescriptor
 import app.pixelmark.hylo.core.protocol.CronBlueprintEntry
@@ -48,6 +49,14 @@ data class DraftSkillReviewState(
     val warnings: List<String> = emptyList(),
 )
 
+data class PendingCronDraft(
+    val name: String,
+    val prompt: String,
+    val profileName: String = "default",
+    val schedule: String = "every 1h",
+    val requestId: Long = System.currentTimeMillis(),
+)
+
 data class RoutinesUiState(
     val machine: MachineEntity? = null,
     val activeProfileName: String = "default",
@@ -87,6 +96,9 @@ data class RoutinesUiState(
     val teachTargetProfile: String = "default",
     val isSynthesizingDraftSkill: Boolean = false,
     val activeDraftSkill: DraftSkillReviewState? = null,
+    // Saved manual routine templates & cross-tab Cron draft handoff (Phase 3 / B5)
+    val savedTemplates: List<SavedRoutineTemplate> = emptyList(),
+    val pendingCronDraft: PendingCronDraft? = null,
     // Automation Blueprints
     val blueprints: List<CronBlueprintEntry> = emptyList(),
     val blueprintCategoryFilter: String? = null,
@@ -254,4 +266,21 @@ object RoutinesTestTags {
     const val DRAFT_SKILL_SCHEDULE_INPUT = "routines_draft_skill_schedule_input"
     const val DRAFT_SKILL_SAVE_BUTTON = "routines_draft_skill_save_button"
     const val DRAFT_SKILL_SAVE_AND_SCHEDULE_BUTTON = "routines_draft_skill_save_schedule_button"
+
+    // Phase 3 / B5: Save Task as Routine templates
+    const val SAVED_TEMPLATES_SECTION = "routines_saved_templates_section"
+    const val SAVED_TEMPLATE_CARD_PREFIX = "routines_saved_template_"
+    const val SAVED_TEMPLATE_RUN_PREFIX = "routines_saved_template_run_"
+    const val SAVED_TEMPLATE_DELETE_PREFIX = "routines_saved_template_delete_"
+    const val SAVE_TASK_ROUTINE_SHEET = "routines_save_task_sheet"
+    const val SAVE_TASK_REDACTION_BANNER = "routines_save_task_redaction_banner"
+    const val SAVE_TASK_NAME_INPUT = "routines_save_task_name_input"
+    const val SAVE_TASK_PROMPT_INPUT = "routines_save_task_prompt_input"
+    const val SAVE_TASK_SUGGESTION_PREFIX = "routines_save_task_suggestion_"
+    const val SAVE_TASK_SAVE_TEMPLATE_BUTTON = "routines_save_task_save_template_button"
+    const val SAVE_TASK_SCHEDULE_CRON_BUTTON = "routines_save_task_schedule_cron_button"
+    const val RUN_TEMPLATE_SHEET = "routines_run_template_sheet"
+    const val RUN_TEMPLATE_VAR_PREFIX = "routines_run_template_var_"
+    const val RUN_TEMPLATE_EDIT_BUTTON = "routines_run_template_edit_button"
+    const val RUN_TEMPLATE_SEND_BUTTON = "routines_run_template_send_button"
 }

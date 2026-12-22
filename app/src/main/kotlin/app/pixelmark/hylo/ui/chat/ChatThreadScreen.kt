@@ -115,6 +115,7 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Queue
 import androidx.compose.material.icons.rounded.Refresh
@@ -245,6 +246,7 @@ import app.pixelmark.hylo.core.database.entity.PendingSubmissionEntity
 import app.pixelmark.hylo.core.database.prefs.ChatDisplayOverrides
 import app.pixelmark.hylo.core.database.prefs.ChatStyle
 import app.pixelmark.hylo.core.database.prefs.EffectiveChatDisplaySettings
+import app.pixelmark.hylo.core.database.prefs.SavedRoutineTemplate
 import app.pixelmark.hylo.core.designsystem.component.AgentPolygonAvatar
 import app.pixelmark.hylo.core.designsystem.component.AgentShapeId
 import app.pixelmark.hylo.core.designsystem.component.HyloBackdropState
@@ -299,6 +301,7 @@ import app.pixelmark.hylo.ui.chat.voice.HyloVoiceInputController
 import app.pixelmark.hylo.ui.chat.voice.TtsEngine
 import app.pixelmark.hylo.ui.chat.voice.VoiceDictationBar
 import app.pixelmark.hylo.ui.chat.voice.VoiceMicTriggerButton
+import app.pixelmark.hylo.ui.routines.SaveTaskAsRoutineSheet
 import java.io.File
 import java.util.Locale
 
@@ -388,6 +391,9 @@ fun ChatThreadScreen(
     onFlushDraft: () -> Unit = {},
     canOpenAsBubble: Boolean = false,
     onOpenAsBubble: () -> Boolean = { false },
+    canSaveAsRoutine: Boolean = false,
+    onSaveTaskAsTemplate: (SavedRoutineTemplate) -> Unit = {},
+    onScheduleTaskAsCron: (name: String, prompt: String, profileName: String) -> Unit = { _, _, _ -> },
     ttsSpeechRate: Float = 1.0f,
     ttsVoiceName: String? = null,
     ttsAutoStopOnDictation: Boolean = true,
@@ -501,6 +507,7 @@ fun ChatThreadScreen(
     var modelPickerInitialStep by rememberSaveable { mutableStateOf(false) }
     var modelPickerImmediateOnSelect by rememberSaveable { mutableStateOf(false) }
     var showDisplaySettingsSheet by rememberSaveable(uiState.activeSessionId) { mutableStateOf(false) }
+    var showSaveAsRoutineSheet by rememberSaveable(uiState.activeSessionId) { mutableStateOf(false) }
     var showAttachSheet by rememberSaveable { mutableStateOf(false) }
     var pendingCameraCapturePath by rememberSaveable { mutableStateOf<String?>(null) }
     var editingQueuedAdmission by remember { mutableStateOf<CanonicalPendingAdmission?>(null) }
@@ -1353,6 +1360,8 @@ fun ChatThreadScreen(
                             }
                         }
                     },
+                    canSaveAsRoutine = canSaveAsRoutine,
+                    onSaveAsRoutine = { showSaveAsRoutineSheet = true },
                     onOpenUsageDetails = {
                         showUsageSheet = true
                         onLoadContextBreakdown()
@@ -1998,6 +2007,38 @@ fun ChatThreadScreen(
         )
     }
 
+    if (showSaveAsRoutineSheet) {
+        val initialPrompt = remember(uiState.timeline) {
+            (uiState.timeline.lastOrNull { it is TimelineItem.UserMessage && it.text.isNotBlank() } as? TimelineItem.UserMessage)
+                ?.text
+                .orEmpty()
+        }
+        val initialName = uiState.sessionTitle
+            .takeIf { it.isNotBlank() && !it.equals("New chat", ignoreCase = true) }
+            .orEmpty()
+        SaveTaskAsRoutineSheet(
+            initialName = initialName,
+            initialPrompt = initialPrompt,
+            defaultProfileName = uiState.profileName,
+            availableProfiles = uiState.availableProfiles.map { it.profileName },
+            onSaveTemplate = { template ->
+                showSaveAsRoutineSheet = false
+                onSaveTaskAsTemplate(template)
+                coroutineScope.launch {
+                    snackbarHostState.showSnackbar(
+                        message = "Saved routine template '${template.name}'",
+                        duration = SnackbarDuration.Short,
+                    )
+                }
+            },
+            onScheduleAsCron = { name, prompt, profileName ->
+                showSaveAsRoutineSheet = false
+                onScheduleTaskAsCron(name, prompt, profileName)
+            },
+            onDismiss = { showSaveAsRoutineSheet = false },
+        )
+    }
+
     if (showModelPickerSheet) {
         val activeSheetProfile = uiState.availableProfiles.firstOrNull {
             it.profileName == uiState.profileName
@@ -2334,6 +2375,8 @@ private fun ActiveChatTopBar(
     onOpenDisplaySettings: () -> Unit,
     canOpenAsBubble: Boolean = false,
     onOpenAsBubble: () -> Unit = {},
+    canSaveAsRoutine: Boolean = false,
+    onSaveAsRoutine: () -> Unit = {},
     onOpenUsageDetails: () -> Unit,
     onOpenCheckpoints: () -> Unit,
     onBranchSession: () -> Unit,
@@ -2715,6 +2758,18 @@ private fun ActiveChatTopBar(
                         onClick = {
                             actionsMenuOpen = false
                             onOpenAsBubble()
+                        },
+                    )
+                }
+                if (canSaveAsRoutine) {
+                    HyloSegmentedMenuItem(
+                        text = "Save as routine",
+                        icon = Icons.Rounded.PlaylistAdd,
+                        enabled = uiState.timeline.any { it is TimelineItem.UserMessage && it.text.isNotBlank() },
+                        modifier = Modifier.testTag(ChatTestTags.CHAT_MENU_SAVE_AS_ROUTINE),
+                        onClick = {
+                            actionsMenuOpen = false
+                            onSaveAsRoutine()
                         },
                     )
                 }

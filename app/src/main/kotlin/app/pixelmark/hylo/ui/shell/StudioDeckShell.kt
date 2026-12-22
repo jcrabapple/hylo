@@ -509,6 +509,16 @@ fun StudioDeckShell(
                 ttsVoiceName = compactPrefs.ttsVoiceName,
                 ttsAutoStopOnDictation = compactPrefs.ttsAutoStopOnDictation,
                 canOpenAsBubble = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && compactPrefs.chatBubblesEnabled,
+                canSaveAsRoutine = routinesViewModel != null,
+                onSaveTaskAsTemplate = { template -> routinesViewModel?.saveManualTemplate(template) },
+                onScheduleTaskAsCron = { name, prompt, profileName ->
+                    routinesViewModel?.stageCronDraft(
+                        name = name,
+                        prompt = prompt,
+                        profileName = profileName,
+                    )
+                    onSelectDestination(TopLevelDestination.ROUTINES)
+                },
                 onOpenAsBubble = {
                     val sid = chatThreadState.storedSessionId ?: chatThreadState.activeSessionId
                     if (sid.isNullOrBlank() || chatThreadState.machineId.isBlank()) {
@@ -945,6 +955,7 @@ private fun StudioMainWorkspace(
                 chatsHubViewModel = chatsHubViewModel,
                 chatThreadViewModel = chatThreadViewModel,
                 agentsStudioViewModel = agentsStudioViewModel,
+                routinesViewModel = routinesViewModel,
                 onOpenAgentSwitcher = onOpenAgentSwitcher,
                 onSelectDestination = onSelectDestination,
                 onSelectAgentProfile = onSelectAgentProfile,
@@ -1004,6 +1015,33 @@ private fun StudioMainWorkspace(
                     uiState = routinesState,
                     viewModel = routinesViewModel,
                     onOpenSession = onOpenBotChat,
+                    onLaunchTemplatePrompt = { profileName, prompt, sendImmediately ->
+                        val hub = chatsHubViewModel
+                        if (hub != null) {
+                            val targetMachineId = uiState.primaryMachine?.machineId.orEmpty()
+                            if (targetMachineId.isNotBlank()) {
+                                chatThreadViewModel?.openPendingNewSession(
+                                    machineId = targetMachineId,
+                                    profileName = profileName,
+                                )
+                            }
+                            onSelectDestination(TopLevelDestination.CHATS)
+                            hub.createNewChat(
+                                profileOverride = profileName,
+                                onError = { chatThreadViewModel?.cancelPendingNewSession() },
+                            ) { machineId, resolvedProfile, snapshot ->
+                                chatThreadViewModel?.openCreatedSession(
+                                    machineId = machineId,
+                                    profileName = resolvedProfile,
+                                    snapshot = snapshot,
+                                    draftTextOverride = if (sendImmediately) "" else prompt,
+                                )
+                                if (sendImmediately) {
+                                    chatThreadViewModel?.sendPrompt(textOverride = prompt)
+                                }
+                            }
+                        }
+                    },
                     modifier = Modifier
                         .then(
                             if (routinesState.selectedTab == app.pixelmark.hylo.ui.routines.RoutinesHubTab.KANBAN) {
@@ -1074,6 +1112,7 @@ private fun StudioChatsHubWorkspace(
     onOpenAgentSwitcher: () -> Unit,
     modifier: Modifier = Modifier,
     agentsStudioViewModel: AgentsStudioViewModel? = null,
+    routinesViewModel: RoutinesViewModel? = null,
     preferences: app.pixelmark.hylo.core.database.prefs.UserPreferences = app.pixelmark.hylo.core.database.prefs.UserPreferences(),
     onSelectDestination: (TopLevelDestination) -> Unit = {},
     onSelectAgentProfile: (String) -> Unit = {},
@@ -1340,6 +1379,16 @@ private fun StudioChatsHubWorkspace(
                                 ttsVoiceName = preferences.ttsVoiceName,
                                 ttsAutoStopOnDictation = preferences.ttsAutoStopOnDictation,
                                 canOpenAsBubble = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && preferences.chatBubblesEnabled,
+                                canSaveAsRoutine = routinesViewModel != null,
+                                onSaveTaskAsTemplate = { template -> routinesViewModel?.saveManualTemplate(template) },
+                                onScheduleTaskAsCron = { name, prompt, profileName ->
+                                    routinesViewModel?.stageCronDraft(
+                                        name = name,
+                                        prompt = prompt,
+                                        profileName = profileName,
+                                    )
+                                    onSelectDestination(TopLevelDestination.ROUTINES)
+                                },
                                 onOpenAsBubble = {
                                     val sid = chatThreadState.storedSessionId ?: chatThreadState.activeSessionId
                                     if (sid.isNullOrBlank() || chatThreadState.machineId.isBlank()) {

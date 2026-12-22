@@ -33,6 +33,7 @@ fun RoutinesHubScreen(
     viewModel: RoutinesViewModel,
     onOpenSession: (machineId: String, profileName: String, sessionId: String, title: String, model: String) -> Unit,
     modifier: Modifier = Modifier,
+    onLaunchTemplatePrompt: (profileName: String, prompt: String, sendImmediately: Boolean) -> Unit = { _, _, _ -> },
 ) {
     Column(
         modifier = modifier
@@ -132,6 +133,7 @@ fun RoutinesHubScreen(
                         uiState = uiState,
                         viewModel = viewModel,
                         onOpenSession = onOpenSession,
+                        onLaunchTemplatePrompt = onLaunchTemplatePrompt,
                     )
 
                     RoutinesHubTab.BLUEPRINTS -> BlueprintsGalleryPane(

@@ -24,12 +24,17 @@ import javax.inject.Singleton
 @Retention(AnnotationRetention.BINARY)
 annotation class ChatDraftsDataStore
 
+@Qualifier
+@Retention(AnnotationRetention.BINARY)
+annotation class RoutineTemplatesDataStore
+
 @Module
 @InstallIn(SingletonComponent::class)
 object DatabaseModule {
 
     private const val PREFERENCES_STORE_NAME = "hylo_user_preferences"
     private const val CHAT_DRAFTS_STORE_NAME = "hylo_chat_drafts"
+    private const val ROUTINE_TEMPLATES_STORE_NAME = "hylo_routine_templates"
 
     @Provides
     @Singleton
@@ -74,5 +79,15 @@ object DatabaseModule {
     ): DataStore<Preferences> = PreferenceDataStoreFactory.create(
         corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
         produceFile = { context.preferencesDataStoreFile(CHAT_DRAFTS_STORE_NAME) },
+    )
+
+    @Provides
+    @Singleton
+    @RoutineTemplatesDataStore
+    fun provideRoutineTemplatesDataStore(
+        @ApplicationContext context: Context,
+    ): DataStore<Preferences> = PreferenceDataStoreFactory.create(
+        corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+        produceFile = { context.preferencesDataStoreFile(ROUTINE_TEMPLATES_STORE_NAME) },
     )
 }
