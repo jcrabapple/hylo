@@ -17,6 +17,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.CoroutineScope
@@ -168,7 +169,10 @@ class Phase1B1DraftsAndResumeTest {
         runCatching { server.shutdown() }
     }
 
-    private fun newThreadVm(nowMs: Long = 5_000L): ChatThreadViewModel {
+    private fun newThreadVm(
+        nowMs: Long = 5_000L,
+        draftDebounceMs: Long = 0L,
+    ): ChatThreadViewModel {
         val vm = ChatThreadViewModel(
             machineDao = database.machineDao(),
             agentProfileDao = database.agentProfileDao(),
@@ -180,8 +184,9 @@ class Phase1B1DraftsAndResumeTest {
             photoAttachmentEncoder = AndroidPhotoAttachmentEncoder(context),
             chatDraftsRepository = draftsRepository,
             preferencesRepository = preferencesRepository,
-            draftDebounceMs = 0L,
+            draftDebounceMs = draftDebounceMs,
             clockMs = { nowMs },
+            draftPersistScope = engineScope,
         )
         createdViewModels += vm
         collectorScope.launch { vm.uiState.collect { } }
@@ -460,5 +465,90 @@ class Phase1B1DraftsAndResumeTest {
         composeTestRule
             .onNodeWithTag(HostControlTestTags.CHAT_RESUME_LAST_CHAT_SWITCH)
             .assertIsOff()
+    }
+
+    @Test
+    fun coldStartChatThreadScreen_doesNotWipePersistedDraftBeforeAsyncHydration() {
+        runBlocking {
+            draftsRepository.saveDraft(
+                machineId = "m-b1",
+                profileName = "default",
+                sessionId = "sess-cold",
+                text = "survives swipe away",
+                updatedAtEpochMs = 10_000L,
+            )
+        }
+        val vm = newThreadVm(nowMs = 11_000L, draftDebounceMs = 50L)
+
+        composeTestRule.setContent {
+            val state by vm.uiState.collectAsStateWithLifecycle()
+            HyloExpressiveTheme(animatePaletteTransition = false) {
+                ChatThreadScreen(
+                    uiState = state,
+                    genUiRepository = vm.genUiBoardRepository,
+                    genUiLivingRegistry = vm.genUiLivingBoardRegistry,
+                    isExpandedWidth = false,
+                    showBackButton = true,
+                    onFlushDraft = vm::flushCurrentDraft,
+                    onNavigateBack = {},
+                    onDraftChanged = vm::onDraftChanged,
+                    onSendPrompt = { _, _ -> },
+                    onRetryOutbox = {},
+                    onStopTurn = {},
+                    onSteerTurn = {},
+                    onUndoLastTurn = {},
+                    onLoadOlderTranscript = {},
+                    onSteerQueuedAdmission = {},
+                    onReplaceQueuedAdmission = { _, _ -> },
+                    onResumeHeldQueue = {},
+                    onAttachPhotos = {},
+                    onRemoveAttachment = {},
+                    onRenameSession = {},
+                    onArchiveSession = {},
+                    onDeleteSession = {},
+                    onOpenAgentSwitcher = {},
+                    onRespondApproval = { _, _ -> },
+                    onRespondClarify = { _, _ -> },
+                    onRespondSecret = { _, _ -> },
+                    onRejectSecret = {},
+                )
+            }
+        }
+
+        vm.openExistingSession(
+            machineId = "m-b1",
+            profileName = "default",
+            sessionId = "sess-cold",
+            fallbackTitle = "Cold Chat",
+            isAutoResume = true,
+        )
+        // Wait well beyond the 50ms debounce window so any spurious empty echo would have wiped DataStore.
+        Thread.sleep(180L)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        composeTestRule.waitForIdle()
+
+        awaitCondition("draft hydrated into UI state after cold start") {
+            vm.uiState.value.draftText == "survives swipe away"
+        }
+        assertEquals(
+            "survives swipe away",
+            runBlocking { draftsRepository.getDraft("m-b1", "default", "sess-cold")?.text },
+        )
+    }
+
+    @Test
+    fun swipeAwayTeardown_flushesPendingDebouncedDraftBeyondViewModelScope() {
+        val vm = newThreadVm(nowMs = 20_000L, draftDebounceMs = 5_000L)
+        vm.openExistingSession("m-b1", "default", "sess-swipe", fallbackTitle = "Swipe Chat")
+        awaitCondition("session opened") { vm.uiState.value.activeSessionId == "sess-swipe" }
+        vm.onDraftChanged("typed right before swipe")
+        vm.flushCurrentDraft()
+        vm.viewModelScope.cancel()
+
+        awaitCondition("flushed draft survives viewModelScope cancellation") {
+            runBlocking {
+                draftsRepository.getDraft("m-b1", "default", "sess-swipe")?.text == "typed right before swipe"
+            }
+        }
     }
 }

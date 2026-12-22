@@ -4465,8 +4465,8 @@ private fun FloatingComposerDock(
                     pendingEchoedDrafts.removeFirst()
                 }
                 pendingEchoedDrafts.addLast(latest)
+                latestOnDraftChanged(latest)
             }
-            latestOnDraftChanged(latest)
         }
     }
 

@@ -10,6 +10,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,6 +27,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.ListSerializer
@@ -63,6 +65,7 @@ import app.pixelmark.hylo.core.network.ConnectionStatus
 import app.pixelmark.hylo.core.network.GatewaySessionEngine
 import app.pixelmark.hylo.core.network.HermesGatewayRestClient
 import app.pixelmark.hylo.core.network.PendingServerRequest
+import app.pixelmark.hylo.core.network.di.GatewayEngineScope
 import app.pixelmark.hylo.core.network.getGatewayConfig
 import app.pixelmark.hylo.core.network.sendRpc
 import app.pixelmark.hylo.core.network.uploadChatFile
@@ -184,6 +187,7 @@ private data class ActiveThreadWorkingState(
     val timeline: List<TimelineItem> = emptyList(),
     val draftText: String = "",
     val draftAttachments: List<DraftImageAttachment> = emptyList(),
+    val isHydratingDraft: Boolean = false,
     val usageSummary: ContextUsageSummary = ContextUsageSummary(),
     val dismissedRequestIds: Set<String> = emptySet(),
     val browserHandoffAutoOpen: BrowserHandoffAutoOpen? = null,
@@ -240,6 +244,7 @@ class ChatThreadViewModel internal constructor(
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val waitStallThresholdSeconds: Int = DEFAULT_WAIT_STALL_THRESHOLD_SECONDS,
     private val waitTickIntervalMs: Long = DEFAULT_WAIT_TICK_INTERVAL_MS,
+    private val draftPersistScope: CoroutineScope? = null,
 ) : ViewModel() {
 
     @Inject
@@ -256,6 +261,7 @@ class ChatThreadViewModel internal constructor(
         browserStreamClientFactory: BrowserStreamClientFactory,
         chatDraftsRepository: ChatDraftsRepository,
         preferencesRepository: HyloPreferencesRepository,
+        @GatewayEngineScope draftPersistScope: CoroutineScope,
     ) : this(
         machineDao = machineDao,
         agentProfileDao = agentProfileDao,
@@ -271,6 +277,7 @@ class ChatThreadViewModel internal constructor(
         browserStreamClientFactory = browserStreamClientFactory,
         chatDraftsRepository = chatDraftsRepository,
         preferencesRepository = preferencesRepository,
+        draftPersistScope = draftPersistScope,
     )
 
     private val workingState = MutableStateFlow(ActiveThreadWorkingState())
@@ -777,7 +784,7 @@ class ChatThreadViewModel internal constructor(
             persistDraftNow(
                 machineId = machineId,
                 profileName = profileName,
-                sessionId = snapshot.sessionId,
+                sessionId = canonicalDraftSessionId(snapshot.sessionId, snapshot.storedSessionId) ?: snapshot.sessionId,
                 text = preservedDraft,
                 attachments = preservedAttachments,
             )
@@ -798,6 +805,11 @@ class ChatThreadViewModel internal constructor(
         val key = SessionDraftKey(machineId, profileName, sid)
         val restoredDraft = draftTextOverride ?: draftsBySession[key].orEmpty()
         val restoredAttachments = draftAttachmentsOverride ?: attachmentsBySession[key].orEmpty()
+        val shouldHydrateDraft = chatDraftsRepository != null &&
+            draftTextOverride == null &&
+            draftAttachmentsOverride == null &&
+            restoredDraft.isEmpty() &&
+            restoredAttachments.isEmpty()
         val initialMessages = snapshot.displayMessages ?: snapshot.messages
         val mappedInitial = mapTranscriptMessagesToTimelineWithRanges(initialMessages)
         timelineRowRangesByKey.clear()
@@ -827,6 +839,7 @@ class ChatThreadViewModel internal constructor(
             timeline = mappedInitial.items,
             draftText = restoredDraft,
             draftAttachments = restoredAttachments,
+            isHydratingDraft = shouldHydrateDraft,
             usageSummary = snapshot.info.usage?.toContextUsageSummary(
                 contextLengthOverride = snapshot.info.contextLength,
                 modelOverride = snapshot.info.model,
@@ -849,14 +862,12 @@ class ChatThreadViewModel internal constructor(
             title = workingState.value.sessionTitle,
             model = workingState.value.modelLabel,
         )
-        if (draftTextOverride == null && draftAttachmentsOverride == null &&
-            restoredDraft.isEmpty() && restoredAttachments.isEmpty()
-        ) {
+        if (shouldHydrateDraft) {
             hydratePersistedDraftAsync(
                 machineId = machineId,
                 profileName = profileName,
-                sessionId = sid,
-                alternateSessionId = snapshot.storedSessionId.takeIf { it.isNotBlank() && it != sid },
+                sessionId = canonicalDraftSessionId(sid, snapshot.storedSessionId) ?: sid,
+                alternateSessionId = sid.takeIf { snapshot.storedSessionId.isNotBlank() && snapshot.storedSessionId != it },
             )
         }
         sessionScope.launch {
@@ -890,6 +901,9 @@ class ChatThreadViewModel internal constructor(
         val key = SessionDraftKey(machineId, profileName, sessionId)
         val restoredDraft = draftsBySession[key].orEmpty()
         val restoredAttachments = attachmentsBySession[key].orEmpty()
+        val shouldHydrateDraft = chatDraftsRepository != null &&
+            restoredDraft.isEmpty() &&
+            restoredAttachments.isEmpty()
 
         workingState.value = ActiveThreadWorkingState(
             machineId = machineId,
@@ -901,9 +915,10 @@ class ChatThreadViewModel internal constructor(
             isLoadingTranscript = true,
             draftText = restoredDraft,
             draftAttachments = restoredAttachments,
+            isHydratingDraft = shouldHydrateDraft,
         )
 
-        if (restoredDraft.isEmpty() && restoredAttachments.isEmpty()) {
+        if (shouldHydrateDraft) {
             hydratePersistedDraftAsync(
                 machineId = machineId,
                 profileName = profileName,
@@ -1052,6 +1067,7 @@ class ChatThreadViewModel internal constructor(
 
     fun onDraftChanged(nextDraft: String) {
         val currentState = workingState.value
+        if (nextDraft == currentState.draftText) return
         var shouldClearFailed = false
         var clearedMachineId = ""
         var clearedProfileName = ""
@@ -1060,10 +1076,15 @@ class ChatThreadViewModel internal constructor(
             val sid = cur.activeSessionId
             if (!sid.isNullOrBlank() && cur.machineId.isNotBlank()) {
                 val key = SessionDraftKey(cur.machineId, cur.profileName, sid)
+                val storedKey = cur.storedSessionId
+                    ?.takeIf { it.isNotBlank() && it != sid }
+                    ?.let { SessionDraftKey(cur.machineId, cur.profileName, it) }
                 if (nextDraft.isNotEmpty()) {
                     draftsBySession[key] = nextDraft
+                    if (storedKey != null) draftsBySession[storedKey] = nextDraft
                 } else {
                     draftsBySession.remove(key)
+                    if (storedKey != null) draftsBySession.remove(storedKey)
                     if (cur.draftText.isNotEmpty() && cur.draftAttachments.isEmpty()) {
                         shouldClearFailed = true
                         clearedMachineId = cur.machineId
@@ -1072,10 +1093,13 @@ class ChatThreadViewModel internal constructor(
                     }
                 }
             }
-            cur.copy(draftText = nextDraft)
+            cur.copy(
+                draftText = nextDraft,
+                isHydratingDraft = false,
+            )
         }
         val afterState = workingState.value
-        val persistSid = afterState.activeSessionId
+        val persistSid = canonicalDraftSessionId(afterState.activeSessionId, afterState.storedSessionId)
         if (!persistSid.isNullOrBlank() && afterState.machineId.isNotBlank()) {
             schedulePersistedDraftSave(
                 machineId = afterState.machineId,
@@ -2696,6 +2720,18 @@ class ChatThreadViewModel internal constructor(
             resolvedRuntimeId = snapshot.sessionId.ifBlank { sessionId }
             resolvedStoredId = snapshot.storedSessionId.ifBlank { resolvedRuntimeId }
             applySnapshotMetadata(snapshot)
+            if (
+                (resolvedRuntimeId != sessionId || resolvedStoredId != sessionId) &&
+                workingState.value.draftText.isEmpty() &&
+                workingState.value.draftAttachments.isEmpty()
+            ) {
+                hydratePersistedDraftAsync(
+                    machineId = machineId,
+                    profileName = profileName,
+                    sessionId = resolvedStoredId,
+                    alternateSessionId = resolvedRuntimeId,
+                )
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (rpcEx: GatewaySessionEngine.GatewayRpcException) {
@@ -2777,6 +2813,7 @@ class ChatThreadViewModel internal constructor(
         profileName: String,
         sessionId: String,
     ) {
+        draftPersistJob?.cancel()
         viewModelScope.launch {
             preferencesRepository?.clearLastActiveSession(machineId)
         }
@@ -3881,30 +3918,47 @@ class ChatThreadViewModel internal constructor(
         }
     }
 
+    private fun canonicalDraftSessionId(
+        activeSessionId: String?,
+        storedSessionId: String?,
+    ): String? = storedSessionId?.takeIf { it.isNotBlank() }
+        ?: activeSessionId?.takeIf { it.isNotBlank() }
+
     private fun persistCurrentDraft() {
         flushCurrentDraft()
     }
 
     fun flushCurrentDraft() {
-        draftPersistJob?.cancel()
         val cur = workingState.value
-        val sid = cur.activeSessionId ?: return
-        if (cur.machineId.isBlank()) return
-        val key = SessionDraftKey(cur.machineId, cur.profileName, sid)
-        if (cur.draftText.isNotEmpty()) {
-            draftsBySession[key] = cur.draftText
-        } else {
-            draftsBySession.remove(key)
+        if (cur.isHydratingDraft && cur.draftText.isEmpty() && cur.draftAttachments.isEmpty()) {
+            return
         }
-        if (cur.draftAttachments.isNotEmpty()) {
-            attachmentsBySession[key] = cur.draftAttachments
-        } else {
-            attachmentsBySession.remove(key)
+        draftPersistJob?.cancel()
+        val persistSid = canonicalDraftSessionId(cur.activeSessionId, cur.storedSessionId) ?: return
+        if (cur.machineId.isBlank()) return
+        val activeSid = cur.activeSessionId
+        val keys = buildSet {
+            add(SessionDraftKey(cur.machineId, cur.profileName, persistSid))
+            if (!activeSid.isNullOrBlank()) {
+                add(SessionDraftKey(cur.machineId, cur.profileName, activeSid))
+            }
+        }
+        keys.forEach { key ->
+            if (cur.draftText.isNotEmpty()) {
+                draftsBySession[key] = cur.draftText
+            } else {
+                draftsBySession.remove(key)
+            }
+            if (cur.draftAttachments.isNotEmpty()) {
+                attachmentsBySession[key] = cur.draftAttachments
+            } else {
+                attachmentsBySession.remove(key)
+            }
         }
         persistDraftNow(
             machineId = cur.machineId,
             profileName = cur.profileName,
-            sessionId = sid,
+            sessionId = persistSid,
             text = cur.draftText,
             attachments = cur.draftAttachments,
         )
@@ -3943,15 +3997,17 @@ class ChatThreadViewModel internal constructor(
         val repo = chatDraftsRepository ?: return
         if (machineId.isBlank() || sessionId.isBlank()) return
         val persistedAttachments = toPersistedAttachments(attachments)
-        viewModelScope.launch {
-            repo.saveDraft(
-                machineId = machineId,
-                profileName = profileName,
-                sessionId = sessionId,
-                text = text,
-                attachments = persistedAttachments,
-                updatedAtEpochMs = clockMs(),
-            )
+        (draftPersistScope ?: viewModelScope).launch {
+            withContext(NonCancellable) {
+                repo.saveDraft(
+                    machineId = machineId,
+                    profileName = profileName,
+                    sessionId = sessionId,
+                    text = text,
+                    attachments = persistedAttachments,
+                    updatedAtEpochMs = clockMs(),
+                )
+            }
         }
     }
 
@@ -3963,29 +4019,60 @@ class ChatThreadViewModel internal constructor(
     ) {
         val repo = chatDraftsRepository ?: return
         sessionScope.launch {
-            val saved = repo.getDraft(
-                machineId = machineId,
-                profileName = profileName,
-                sessionId = sessionId,
-                alternateSessionId = alternateSessionId,
-            ) ?: return@launch
-            val restoredAttachments = fromPersistedAttachments(saved.attachments)
-            if (saved.text.isEmpty() && restoredAttachments.isEmpty()) return@launch
-            val key = SessionDraftKey(machineId, profileName, sessionId)
-            workingState.update { state ->
-                val sameSession = state.machineId == machineId &&
-                    state.profileName == profileName &&
-                    (state.activeSessionId == sessionId ||
-                        (!alternateSessionId.isNullOrBlank() && state.storedSessionId == alternateSessionId))
-                if (!sameSession || state.draftText.isNotEmpty() || state.draftAttachments.isNotEmpty()) {
-                    return@update state
+            try {
+                val saved = repo.getDraft(
+                    machineId = machineId,
+                    profileName = profileName,
+                    sessionId = sessionId,
+                    alternateSessionId = alternateSessionId,
+                ) ?: return@launch
+                val restoredAttachments = fromPersistedAttachments(saved.attachments)
+                if (saved.text.isEmpty() && restoredAttachments.isEmpty()) return@launch
+                var restored = false
+                workingState.update { state ->
+                    val sameSession = state.machineId == machineId &&
+                        state.profileName == profileName &&
+                        (state.activeSessionId == sessionId ||
+                            state.storedSessionId == sessionId ||
+                            (!alternateSessionId.isNullOrBlank() &&
+                                (state.activeSessionId == alternateSessionId ||
+                                    state.storedSessionId == alternateSessionId)))
+                    if (!sameSession || state.draftText.isNotEmpty() || state.draftAttachments.isNotEmpty()) {
+                        return@update state
+                    }
+                    restored = true
+                    val primaryKey = SessionDraftKey(machineId, profileName, sessionId)
+                    if (saved.text.isNotEmpty()) draftsBySession[primaryKey] = saved.text
+                    if (restoredAttachments.isNotEmpty()) attachmentsBySession[primaryKey] = restoredAttachments
+                    state.activeSessionId?.takeIf { it.isNotBlank() && it != sessionId }?.let { activeSid ->
+                        val activeKey = SessionDraftKey(machineId, profileName, activeSid)
+                        if (saved.text.isNotEmpty()) draftsBySession[activeKey] = saved.text
+                        if (restoredAttachments.isNotEmpty()) attachmentsBySession[activeKey] = restoredAttachments
+                    }
+                    state.copy(
+                        draftText = saved.text,
+                        draftAttachments = restoredAttachments,
+                        isHydratingDraft = false,
+                    )
                 }
-                if (saved.text.isNotEmpty()) draftsBySession[key] = saved.text
-                if (restoredAttachments.isNotEmpty()) attachmentsBySession[key] = restoredAttachments
-                state.copy(
-                    draftText = saved.text,
-                    draftAttachments = restoredAttachments,
-                )
+                if (restored) {
+                    draftPersistJob?.cancel()
+                }
+            } finally {
+                workingState.update { state ->
+                    val sameSession = state.machineId == machineId &&
+                        state.profileName == profileName &&
+                        (state.activeSessionId == sessionId ||
+                            state.storedSessionId == sessionId ||
+                            (!alternateSessionId.isNullOrBlank() &&
+                                (state.activeSessionId == alternateSessionId ||
+                                    state.storedSessionId == alternateSessionId)))
+                    if (sameSession && state.isHydratingDraft) {
+                        state.copy(isHydratingDraft = false)
+                    } else {
+                        state
+                    }
+                }
             }
         }
     }
@@ -4038,10 +4125,14 @@ class ChatThreadViewModel internal constructor(
             }
         }
         textToPersist?.let { draftText ->
+            val persistSid = canonicalDraftSessionId(
+                workingState.value.activeSessionId,
+                workingState.value.storedSessionId,
+            ) ?: sessionId
             schedulePersistedDraftSave(
                 machineId = machineId,
                 profileName = profileName,
-                sessionId = sessionId,
+                sessionId = persistSid,
                 text = draftText,
                 attachments = attachmentsToPersist,
             )
@@ -5340,6 +5431,9 @@ class ChatThreadViewModel internal constructor(
     }
 
     override fun onCleared() {
+        if (draftPersistJob?.isActive == true) {
+            flushCurrentDraft()
+        }
         draftPersistJob?.cancel()
         sessionScopeJob.cancel()
         attachmentUploadJobs.values.forEach { it.cancel() }
