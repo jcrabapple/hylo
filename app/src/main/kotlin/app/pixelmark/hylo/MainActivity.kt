@@ -51,6 +51,7 @@ import app.pixelmark.hylo.core.designsystem.theme.HyloExpressiveTheme
 import app.pixelmark.hylo.core.network.ConnectionStatus
 import app.pixelmark.hylo.system.intent.HyloSystemAction
 import app.pixelmark.hylo.system.intent.HyloSystemIntents
+import app.pixelmark.hylo.system.notifications.HyloLiveUpdateManager
 import app.pixelmark.hylo.ui.agents.AgentsStudioViewModel
 import app.pixelmark.hylo.ui.chat.AuthenticatedGatewayMediaLoader
 import app.pixelmark.hylo.ui.chat.CameraCaptureStorage
@@ -89,6 +90,9 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var gatewayMediaLoader: AuthenticatedGatewayMediaLoader
 
+    @Inject
+    lateinit var liveUpdateManager: HyloLiveUpdateManager
+
     private val studioDeckViewModel: StudioDeckViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -114,6 +118,7 @@ class MainActivity : ComponentActivity() {
                 HyloAppRoot(
                     studioDeckViewModel = studioDeckViewModel,
                     allowColdStartResume = allowColdStartResume,
+                    onOpenAsBubble = liveUpdateManager::openSessionAsBubble,
                 )
             }
         }
@@ -162,6 +167,13 @@ class MainActivity : ComponentActivity() {
 fun HyloAppRoot(
     studioDeckViewModel: StudioDeckViewModel = hiltViewModel(),
     allowColdStartResume: Boolean = false,
+    onOpenAsBubble: (
+        machineId: String,
+        profileName: String,
+        sessionId: String,
+        title: String,
+        model: String,
+    ) -> Boolean = { _, _, _, _, _ -> false },
 ) {
     val deckState by studioDeckViewModel.uiState.collectAsStateWithLifecycle()
     val pendingSystemAction by studioDeckViewModel.pendingSystemAction.collectAsStateWithLifecycle()
@@ -507,6 +519,7 @@ fun HyloAppRoot(
                     routinesViewModel = routinesViewModel,
                     hostControlViewModel = hostControlViewModel,
                     onRemoveMachine = studioDeckViewModel::removeMachine,
+                    onOpenAsBubble = onOpenAsBubble,
                 )
             }
         }

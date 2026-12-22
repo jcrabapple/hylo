@@ -595,6 +595,8 @@ class RoutineAndChatNotificationsTest {
                                     preferencesRepository.setChatRepliesNotificationsEnabled(action.enabled)
                                 is NotificationSettingsAction.SetChatApprovalsEnabled ->
                                     preferencesRepository.setChatApprovalsNotificationsEnabled(action.enabled)
+                                is NotificationSettingsAction.SetChatBubblesEnabled ->
+                                    preferencesRepository.setChatBubblesEnabled(action.enabled)
                                 is NotificationSettingsAction.SetRoutineNotificationMode ->
                                     preferencesRepository.setRoutineNotificationMode(action.mode)
                                 is NotificationSettingsAction.SetRoutineApprovalsEnabled ->

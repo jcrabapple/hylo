@@ -91,6 +91,7 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
@@ -285,6 +286,7 @@ import app.pixelmark.hylo.core.protocol.SubagentSnapshot
 import app.pixelmark.hylo.core.protocol.SubagentTailResult
 import app.pixelmark.hylo.core.protocol.ValueResult
 import app.pixelmark.hylo.system.intent.isSafeExternalImageUri
+import app.pixelmark.hylo.system.notifications.HyloLiveUpdateManager
 import java.io.File
 import java.util.Locale
 
@@ -372,6 +374,8 @@ fun ChatThreadScreen(
     onUpdateDisplayOverrides: (ChatDisplayOverrides) -> Unit = {},
     onResetDisplayOverrides: () -> Unit = {},
     onFlushDraft: () -> Unit = {},
+    canOpenAsBubble: Boolean = false,
+    onOpenAsBubble: () -> Boolean = { false },
     connectionBannerContent: (@Composable () -> Unit)? = null,
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -1252,6 +1256,26 @@ fun ChatThreadScreen(
                         onLoadModelOptions()
                     },
                     onOpenDisplaySettings = { showDisplaySettingsSheet = true },
+                    canOpenAsBubble = canOpenAsBubble,
+                    onOpenAsBubble = {
+                        val opened = onOpenAsBubble()
+                        if (!opened) {
+                            coroutineScope.launch {
+                                val result = snackbarHostState.showSnackbar(
+                                    message = "Enable chat bubbles in Android notification settings",
+                                    actionLabel = "Settings",
+                                    duration = SnackbarDuration.Short,
+                                )
+                                if (result == SnackbarResult.ActionPerformed) {
+                                    runCatching {
+                                        context.startActivity(
+                                            HyloLiveUpdateManager.buildAppNotificationsSettingsIntent(context),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    },
                     onOpenUsageDetails = {
                         showUsageSheet = true
                         onLoadContextBreakdown()
@@ -2198,6 +2222,8 @@ private fun ActiveChatTopBar(
     onOpenRename: () -> Unit,
     onOpenModelPicker: () -> Unit,
     onOpenDisplaySettings: () -> Unit,
+    canOpenAsBubble: Boolean = false,
+    onOpenAsBubble: () -> Unit = {},
     onOpenUsageDetails: () -> Unit,
     onOpenCheckpoints: () -> Unit,
     onBranchSession: () -> Unit,
@@ -2570,6 +2596,18 @@ private fun ActiveChatTopBar(
                         onOpenDisplaySettings()
                     },
                 )
+                if (canOpenAsBubble) {
+                    HyloSegmentedMenuItem(
+                        text = "Open as bubble",
+                        icon = Icons.Rounded.ChatBubbleOutline,
+                        enabled = !(uiState.storedSessionId ?: uiState.activeSessionId).isNullOrBlank(),
+                        modifier = Modifier.testTag(ChatTestTags.CHAT_MENU_OPEN_AS_BUBBLE),
+                        onClick = {
+                            actionsMenuOpen = false
+                            onOpenAsBubble()
+                        },
+                    )
+                }
                 HyloSegmentedMenuItem(
                     text = "Context breakdown",
                     icon = Icons.Rounded.DataUsage,

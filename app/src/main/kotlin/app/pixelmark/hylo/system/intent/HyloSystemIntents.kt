@@ -11,6 +11,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import app.pixelmark.hylo.MainActivity
 import app.pixelmark.hylo.system.notifications.HyloNotificationActionReceiver
+import app.pixelmark.hylo.ui.chat.HyloBubbleChatActivity
 import app.pixelmark.hylo.ui.navigation.TopLevelDestination
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -61,9 +62,18 @@ sealed interface HyloSystemAction {
     ) : HyloSystemAction
 }
 
+data class HyloBubbleChatArgs(
+    val machineId: String,
+    val profileName: String,
+    val sessionId: String,
+    val title: String = "",
+    val model: String = "",
+)
+
 object HyloSystemIntents {
     const val ACTION_NEW_CHAT: String = "app.pixelmark.hylo.action.NEW_CHAT"
     const val ACTION_OPEN_SESSION: String = "app.pixelmark.hylo.action.OPEN_SESSION"
+    const val ACTION_OPEN_BUBBLE_CHAT: String = "app.pixelmark.hylo.action.OPEN_BUBBLE_CHAT"
     const val ACTION_OPEN_DESTINATION: String = "app.pixelmark.hylo.action.OPEN_DESTINATION"
     const val ACTION_OPEN_BROWSER_HANDOFF: String = "app.pixelmark.hylo.action.OPEN_BROWSER_HANDOFF"
     const val ACTION_OPEN_TEAMMATE: String = "app.pixelmark.hylo.action.OPEN_TEAMMATE"
@@ -171,6 +181,69 @@ object HyloSystemIntents {
         putExtra(EXTRA_SESSION_ID, sessionId)
         if (title.isNotBlank()) putExtra(EXTRA_SESSION_TITLE, title)
         if (model.isNotBlank()) putExtra(EXTRA_SESSION_MODEL, model)
+    }
+
+    fun bubbleChatIntent(
+        context: Context,
+        machineId: String,
+        profileName: String,
+        sessionId: String,
+        title: String = "",
+        model: String = "",
+    ): Intent = Intent(context, HyloBubbleChatActivity::class.java).apply {
+        action = ACTION_OPEN_BUBBLE_CHAT
+        putExtra(EXTRA_INTERNAL_TOKEN, getOrCreateInternalToken(context))
+        putExtra(EXTRA_MACHINE_ID, machineId)
+        putExtra(EXTRA_PROFILE_NAME, profileName.ifBlank { "default" })
+        putExtra(EXTRA_SESSION_ID, sessionId)
+        if (title.isNotBlank()) putExtra(EXTRA_SESSION_TITLE, title)
+        if (model.isNotBlank()) putExtra(EXTRA_SESSION_MODEL, model)
+    }
+
+    /**
+     * Explicit, internally signed, API 31+ `FLAG_MUTABLE` [PendingIntent] required by Android
+     * `BubbleMetadata.Builder`. Constructs the explicit [Intent] inline so Android Lint
+     * `MutableImplicitPendingIntent` verifies component binding directly.
+     */
+    fun bubbleChatPendingIntent(
+        context: Context,
+        requestCode: Int,
+        machineId: String,
+        profileName: String,
+        sessionId: String,
+        title: String = "",
+        model: String = "",
+    ): PendingIntent {
+        val intent = Intent(context, HyloBubbleChatActivity::class.java).apply {
+            action = ACTION_OPEN_BUBBLE_CHAT
+            putExtra(EXTRA_INTERNAL_TOKEN, getOrCreateInternalToken(context))
+            putExtra(EXTRA_MACHINE_ID, machineId)
+            putExtra(EXTRA_PROFILE_NAME, profileName.ifBlank { "default" })
+            putExtra(EXTRA_SESSION_ID, sessionId)
+            if (title.isNotBlank()) putExtra(EXTRA_SESSION_TITLE, title)
+            if (model.isNotBlank()) putExtra(EXTRA_SESSION_MODEL, model)
+        }
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+        } else {
+            PendingIntent.FLAG_UPDATE_CURRENT
+        }
+        return PendingIntent.getActivity(context, requestCode, intent, flags)
+    }
+
+    fun parseBubbleChatIntent(context: Context, intent: Intent?): HyloBubbleChatArgs? {
+        if (intent == null || intent.action != ACTION_OPEN_BUBBLE_CHAT) return null
+        if (!hasValidInternalToken(context, intent)) return null
+        val machineId = intent.getStringExtra(EXTRA_MACHINE_ID)?.trim().orEmpty()
+        val sessionId = intent.getStringExtra(EXTRA_SESSION_ID)?.trim().orEmpty()
+        if (machineId.isBlank() || sessionId.isBlank()) return null
+        return HyloBubbleChatArgs(
+            machineId = machineId,
+            profileName = intent.getStringExtra(EXTRA_PROFILE_NAME)?.trim().orEmpty().ifBlank { "default" },
+            sessionId = sessionId,
+            title = intent.getStringExtra(EXTRA_SESSION_TITLE).orEmpty(),
+            model = intent.getStringExtra(EXTRA_SESSION_MODEL).orEmpty(),
+        )
     }
 
     fun openDestinationIntent(

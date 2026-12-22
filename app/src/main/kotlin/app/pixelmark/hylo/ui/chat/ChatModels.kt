@@ -168,6 +168,7 @@ object ChatTestTags {
     const val CHAT_FOLDED_TURN_PREFIX = "chat_folded_turn_"
     const val CHAT_MEMORY_UPDATE_PREFIX = "chat_memory_update_"
     const val CHAT_MENU_DISPLAY_SETTINGS = "chat_menu_display_settings"
+    const val CHAT_MENU_OPEN_AS_BUBBLE = "chat_menu_open_as_bubble"
     const val CHAT_DISPLAY_SETTINGS_SHEET = "chat_display_settings_sheet"
     const val CHAT_DISPLAY_TOGGLE_TOOLS = "chat_display_toggle_tools"
     const val CHAT_DISPLAY_TOGGLE_THINKING = "chat_display_toggle_thinking"

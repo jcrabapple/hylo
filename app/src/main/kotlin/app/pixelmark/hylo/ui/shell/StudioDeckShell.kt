@@ -2,6 +2,7 @@
 
 package app.pixelmark.hylo.ui.shell
 
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -209,6 +210,13 @@ fun StudioDeckShell(
     hostControlViewModel: HostControlViewModel? = null,
     onLaunchExternalUrl: ((String) -> Unit)? = null,
     onRemoveMachine: ((String) -> Unit)? = null,
+    onOpenAsBubble: (
+        machineId: String,
+        profileName: String,
+        sessionId: String,
+        title: String,
+        model: String,
+    ) -> Boolean = { _, _, _, _, _ -> false },
 ) {
     val adaptiveInfo = currentWindowAdaptiveInfoV2()
     val useWideRail = adaptiveInfo.windowSizeClass.isWidthAtLeastBreakpoint(
@@ -442,6 +450,7 @@ fun StudioDeckShell(
                     onClearChatDisplayOverrides = onClearChatDisplayOverrides,
                     onToggleStarModel = onToggleStarModel,
                     onOpenBotRoutines = onOpenBotRoutines,
+                    onOpenAsBubble = onOpenAsBubble,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight(),
@@ -496,6 +505,21 @@ fun StudioDeckShell(
                     compactSessionKey?.let { onClearChatDisplayOverrides(it) }
                 },
                 onFlushDraft = compactThreadVm::flushCurrentDraft,
+                canOpenAsBubble = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && compactPrefs.chatBubblesEnabled,
+                onOpenAsBubble = {
+                    val sid = chatThreadState.storedSessionId ?: chatThreadState.activeSessionId
+                    if (sid.isNullOrBlank() || chatThreadState.machineId.isBlank()) {
+                        false
+                    } else {
+                        onOpenAsBubble(
+                            chatThreadState.machineId,
+                            chatThreadState.profileName,
+                            sid,
+                            chatThreadState.sessionTitle,
+                            chatThreadState.modelLabel,
+                        )
+                    }
+                },
                 onNavigateBack = compactThreadVm::closeActiveSession,
                 onDraftChanged = compactThreadVm::onDraftChanged,
                 onSendPrompt = compactThreadVm::sendPrompt,
@@ -664,6 +688,7 @@ fun StudioDeckShell(
                     onClearChatDisplayOverrides = onClearChatDisplayOverrides,
                     onToggleStarModel = onToggleStarModel,
                     onOpenBotRoutines = onOpenBotRoutines,
+                    onOpenAsBubble = onOpenAsBubble,
                     modifier = Modifier
                         .fillMaxSize()
                         .hyloBackdropSource(
@@ -814,6 +839,13 @@ private fun StudioMainWorkspace(
     onClearChatDisplayOverrides: (String) -> Unit = {},
     onToggleStarModel: (String) -> Unit = {},
     onOpenBotRoutines: (String) -> Unit = {},
+    onOpenAsBubble: (
+        machineId: String,
+        profileName: String,
+        sessionId: String,
+        title: String,
+        model: String,
+    ) -> Boolean = { _, _, _, _, _ -> false },
 ) {
     Column(
         modifier = modifier
@@ -918,6 +950,7 @@ private fun StudioMainWorkspace(
                 onClearChatDisplayOverrides = onClearChatDisplayOverrides,
                 onToggleStarModel = onToggleStarModel,
                 onViewBotRoutines = onOpenBotRoutines,
+                onOpenAsBubble = onOpenAsBubble,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
@@ -1046,6 +1079,13 @@ private fun StudioChatsHubWorkspace(
     onClearChatDisplayOverrides: (String) -> Unit = {},
     onToggleStarModel: (String) -> Unit = {},
     onViewBotRoutines: (String) -> Unit = {},
+    onOpenAsBubble: (
+        machineId: String,
+        profileName: String,
+        sessionId: String,
+        title: String,
+        model: String,
+    ) -> Boolean = { _, _, _, _, _ -> false },
 ) {
     val todayDeps = remember(chatThreadViewModel) {
         chatThreadViewModel?.let { PinnedBoardHostDeps(it.genUiBoardRepository, it.genUiLivingBoardRegistry) }
@@ -1293,6 +1333,21 @@ private fun StudioChatsHubWorkspace(
                                     wideSessionKey?.let { onClearChatDisplayOverrides(it) }
                                 },
                                 onFlushDraft = chatThreadViewModel::flushCurrentDraft,
+                                canOpenAsBubble = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && preferences.chatBubblesEnabled,
+                                onOpenAsBubble = {
+                                    val sid = chatThreadState.storedSessionId ?: chatThreadState.activeSessionId
+                                    if (sid.isNullOrBlank() || chatThreadState.machineId.isBlank()) {
+                                        false
+                                    } else {
+                                        onOpenAsBubble(
+                                            chatThreadState.machineId,
+                                            chatThreadState.profileName,
+                                            sid,
+                                            chatThreadState.sessionTitle,
+                                            chatThreadState.modelLabel,
+                                        )
+                                    }
+                                },
                                 onNavigateBack = chatThreadViewModel::closeActiveSession,
                                 onDraftChanged = chatThreadViewModel::onDraftChanged,
                                 onSendPrompt = chatThreadViewModel::sendPrompt,

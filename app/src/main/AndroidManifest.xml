@@ -59,6 +59,15 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".ui.chat.HyloBubbleChatActivity"
+            android:allowEmbedded="true"
+            android:documentLaunchMode="always"
+            android:exported="false"
+            android:resizeableActivity="true"
+            android:theme="@android:style/Theme.Material.NoActionBar"
+            android:windowSoftInputMode="adjustResize" />
+
         <!-- Android Quick Settings Tile -->
         <service
             android:name=".system.tile.HyloQuickSettingsTileService"

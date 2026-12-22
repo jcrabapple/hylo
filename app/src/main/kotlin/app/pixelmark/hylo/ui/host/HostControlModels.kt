@@ -76,6 +76,7 @@ internal const val APP_ABOUT_CATEGORY_KEY = "__app_about_hylo__"
 sealed interface NotificationSettingsAction {
     data class SetChatRepliesEnabled(val enabled: Boolean) : NotificationSettingsAction
     data class SetChatApprovalsEnabled(val enabled: Boolean) : NotificationSettingsAction
+    data class SetChatBubblesEnabled(val enabled: Boolean) : NotificationSettingsAction
     data class SetRoutineNotificationMode(val mode: RoutineNotificationMode) : NotificationSettingsAction
     data class SetRoutineApprovalsEnabled(val enabled: Boolean) : NotificationSettingsAction
     data class SetRoutineAlertOverride(
@@ -250,6 +251,7 @@ object HostControlTestTags {
     const val NOTIFICATIONS_SETTINGS_SCREEN = "host_notifications_settings_screen"
     const val NOTIF_CHAT_REPLIES_SWITCH = "host_notif_chat_replies_switch"
     const val NOTIF_CHAT_APPROVALS_SWITCH = "host_notif_chat_approvals_switch"
+    const val NOTIF_CHAT_BUBBLES_SWITCH = "host_notif_chat_bubbles_switch"
     const val NOTIF_ROUTINE_APPROVALS_SWITCH = "host_notif_routine_approvals_switch"
     const val NOTIF_ROUTINE_MODE_PREFIX = "host_notif_routine_mode_"
     const val NOTIF_ROUTINE_ROW_PREFIX = "host_notif_routine_row_"

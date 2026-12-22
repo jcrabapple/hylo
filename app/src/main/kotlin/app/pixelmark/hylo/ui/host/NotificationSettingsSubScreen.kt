@@ -30,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -316,6 +317,25 @@ internal fun NotificationSettingsSubScreen(
                                     onAction(NotificationSettingsAction.SetChatApprovalsEnabled(enabled))
                                 },
                                 testTag = HostControlTestTags.NOTIF_CHAT_APPROVALS_SWITCH,
+                            )
+                        }
+                        HyloSegmentedCardItem {
+                            val bubblesSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                            NotificationSwitchRow(
+                                categoryKey = "general",
+                                icon = Icons.Rounded.ChatBubbleOutline,
+                                title = "Enable chat bubbles",
+                                subtitle = if (bubblesSupported) {
+                                    "Show active chats as floating Android Conversation bubbles and allow opening any chat as a bubble"
+                                } else {
+                                    "Requires Android 11 or newer"
+                                },
+                                checked = bubblesSupported && preferences.chatBubblesEnabled,
+                                enabled = bubblesSupported,
+                                onCheckedChange = { enabled ->
+                                    onAction(NotificationSettingsAction.SetChatBubblesEnabled(enabled))
+                                },
+                                testTag = HostControlTestTags.NOTIF_CHAT_BUBBLES_SWITCH,
                             )
                         }
                     }
@@ -903,6 +923,7 @@ private fun NotificationSwitchRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     testTag: String,
+    enabled: Boolean = true,
 ) {
     val haptics = rememberHyloHaptics()
     Row(
@@ -911,6 +932,7 @@ private fun NotificationSwitchRow(
             .defaultMinSize(minHeight = 60.dp)
             .toggleable(
                 value = checked,
+                enabled = enabled,
                 role = Role.Switch,
                 onValueChange = { next ->
                     haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
@@ -934,17 +956,26 @@ private fun NotificationSwitchRow(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleSmallEmphasized,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = if (enabled) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                },
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (enabled) {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                },
             )
         }
         HyloSplitSwitchDivider()
         Switch(
             checked = checked,
+            enabled = enabled,
             onCheckedChange = null,
         )
     }

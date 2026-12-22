@@ -143,7 +143,14 @@ class ChatDraftsAndResumePreferencesTest {
         repo.preferences.test {
             val initial = awaitItem()
             assertTrue(initial.resumeLastChatEnabled)
+            assertFalse(initial.chatBubblesEnabled)
             assertNull(initial.lastActiveSession)
+
+            repo.setChatBubblesEnabled(true)
+            assertTrue(awaitItem().chatBubblesEnabled)
+
+            repo.setChatBubblesEnabled(false)
+            assertFalse(awaitItem().chatBubblesEnabled)
 
             repo.setResumeLastChatEnabled(false)
             assertFalse(awaitItem().resumeLastChatEnabled)

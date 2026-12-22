@@ -31,6 +31,7 @@ import app.pixelmark.hylo.system.notifications.HyloLiveUpdateManager
 import app.pixelmark.hylo.system.sync.HyloBackgroundSyncScheduler
 import app.pixelmark.hylo.system.sync.HyloTeammateKeepAliveService
 import app.pixelmark.hylo.system.widget.HyloWidgetUpdater
+import app.pixelmark.hylo.ui.chat.HyloBubbleChatActivity
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
@@ -165,6 +166,7 @@ class HyloApplication : Application(), SingletonImageLoader.Factory {
 }
 
 internal class ForegroundActivityTracker(
+    private val isIgnoredActivity: (Activity) -> Boolean = { it is HyloBubbleChatActivity },
     private val onForegroundChanged: (Boolean) -> Unit,
 ) : Application.ActivityLifecycleCallbacks {
     private var startedActivities: Int = 0
@@ -174,6 +176,7 @@ internal class ForegroundActivityTracker(
         get() = startedActivities > 0 || isChangingConfigurations
 
     override fun onActivityStarted(activity: Activity) {
+        if (isIgnoredActivity(activity)) return
         val wasChangingConfigs = isChangingConfigurations
         isChangingConfigurations = false
         startedActivities++
@@ -183,6 +186,7 @@ internal class ForegroundActivityTracker(
     }
 
     override fun onActivityStopped(activity: Activity) {
+        if (isIgnoredActivity(activity)) return
         val changingConfigs = activity.isChangingConfigurations
         isChangingConfigurations = changingConfigs
         startedActivities = (startedActivities - 1).coerceAtLeast(0)

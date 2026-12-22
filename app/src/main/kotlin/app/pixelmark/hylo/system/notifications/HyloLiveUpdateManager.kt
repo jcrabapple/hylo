@@ -14,8 +14,12 @@ import android.os.SystemClock
 import android.provider.Settings
 import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationCompat
+import androidx.core.app.Person
 import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.core.graphics.drawable.IconCompat
 import androidx.core.graphics.toColorInt
 import androidx.core.net.toUri
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -63,6 +67,7 @@ import app.pixelmark.hylo.core.protocol.ServerRequestPayload
 import app.pixelmark.hylo.core.protocol.TriggersChangedPayload
 import app.pixelmark.hylo.system.intent.HyloSystemIntents
 import app.pixelmark.hylo.ui.navigation.TopLevelDestination
+import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -224,6 +229,7 @@ class HyloLiveUpdateManager private constructor(
 
     private val approvalLock = Any()
     private val appInForeground = AtomicBoolean(false)
+    private val visibleBubbleSessions = ConcurrentHashMap.newKeySet<Pair<String, String>>()
     private val preferencesRef = AtomicReference(UserPreferences())
     private var latestPendingRequests: List<PendingServerRequest> = emptyList()
     private val notifiedRequestIds = LinkedHashSet<String>()
@@ -393,6 +399,33 @@ class HyloLiveUpdateManager private constructor(
     }
 
     fun isAppInForeground(): Boolean = appInForeground.get()
+
+    fun setBubbleSessionVisible(
+        machineId: String,
+        sessionId: String,
+        visible: Boolean,
+    ) {
+        val cleanMachine = machineId.trim()
+        val cleanSession = sessionId.trim()
+        if (cleanMachine.isEmpty() || cleanSession.isEmpty()) return
+        val key = cleanMachine to cleanSession
+        if (visible) {
+            visibleBubbleSessions.add(key)
+        } else {
+            visibleBubbleSessions.remove(key)
+        }
+        syncApprovalAlerts(latestPendingRequests)
+    }
+
+    internal fun isSessionVisibleInBubble(
+        machineId: String,
+        sessionId: String,
+    ): Boolean {
+        val cleanMachine = machineId.trim()
+        val cleanSession = sessionId.trim()
+        if (cleanMachine.isEmpty() || cleanSession.isEmpty()) return false
+        return visibleBubbleSessions.contains(cleanMachine to cleanSession)
+    }
 
     fun setAppInForeground(inForeground: Boolean) {
         val changed = appInForeground.getAndSet(inForeground) != inForeground
@@ -913,16 +946,28 @@ class HyloLiveUpdateManager private constructor(
         }
 
         if (!prefs.chatRepliesNotificationsEnabled) return
+        if (isSessionVisibleInBubble(machineId, sessionId)) return
         ensureChannelsCreated()
         val notifId = completionNotificationId("reply:$machineId:$sessionId")
-        val notification = buildBackgroundReplyNotification(
-            machineId = machineId,
-            profileName = profileName,
-            sessionId = sessionId,
-            title = title,
-            summary = summary,
-            notificationId = notifId,
-        )
+        val notification = if (prefs.chatBubblesEnabled && areBubblesSupportedAndAllowed(context)) {
+            buildBubbleChatNotification(
+                machineId = machineId,
+                profileName = profileName,
+                sessionId = sessionId,
+                title = title,
+                summary = summary,
+                notificationId = notifId,
+            )
+        } else {
+            buildBackgroundReplyNotification(
+                machineId = machineId,
+                profileName = profileName,
+                sessionId = sessionId,
+                title = title,
+                summary = summary,
+                notificationId = notifId,
+            )
+        }
         postNotificationSafely(notifId, notification)
     }
 
@@ -1579,6 +1624,7 @@ class HyloLiveUpdateManager private constructor(
     }
 
     private fun shouldPostApprovalAlert(request: PendingServerRequest): Boolean {
+        if (isSessionVisibleInBubble(request.machineId, request.sessionId)) return false
         val prefs = preferencesRef.get()
         return if (isRoutineRequest(request)) {
             prefs.routineApprovalsNotificationsEnabled
@@ -2200,6 +2246,193 @@ class HyloLiveUpdateManager private constructor(
             .build()
     }
 
+    internal fun pushBubbleConversationShortcut(
+        machineId: String,
+        profileName: String,
+        sessionId: String,
+        title: String,
+        model: String = "",
+    ): String {
+        val cleanProfile = profileName.trim().ifBlank { MachineEntity.DEFAULT_PROFILE_NAME }
+        val shortcutId = bubbleShortcutId(machineId, cleanProfile, sessionId)
+        val displayTitle = title.trim().ifBlank { "@$cleanProfile" }
+        val shortLabel = displayTitle.take(MAX_SHORTCUT_SHORT_LABEL_CHARS)
+        val longLabel = displayTitle.take(MAX_SHORTCUT_LONG_LABEL_CHARS)
+        val avatarIcon = IconCompat.createWithResource(context, R.mipmap.ic_launcher)
+        val person = Person.Builder()
+            .setKey(shortcutId)
+            .setName(shortLabel)
+            .setIcon(avatarIcon)
+            .setImportant(true)
+            .build()
+        val shortcutIntent = HyloSystemIntents.openSessionIntent(
+            context = context,
+            machineId = machineId,
+            profileName = cleanProfile,
+            sessionId = sessionId,
+            title = displayTitle,
+            model = model,
+        )
+        val shortcut = ShortcutInfoCompat.Builder(context, shortcutId)
+            .setShortLabel(shortLabel)
+            .setLongLabel(longLabel)
+            .setIcon(avatarIcon)
+            .setIntent(shortcutIntent)
+            .setLongLived(true)
+            .setPerson(person)
+            .build()
+        runCatching {
+            ShortcutManagerCompat.pushDynamicShortcut(context, shortcut)
+        }
+        return shortcutId
+    }
+
+    internal fun buildBubbleChatNotification(
+        machineId: String,
+        profileName: String,
+        sessionId: String,
+        title: String,
+        summary: String,
+        model: String = "",
+        notificationId: Int = completionNotificationId("reply:$machineId:$sessionId"),
+        sdkInt: Int = Build.VERSION.SDK_INT,
+        bubblesAllowedOverride: Boolean? = null,
+        autoExpandBubble: Boolean = false,
+        suppressNotification: Boolean = false,
+    ): Notification {
+        val cleanProfile = profileName.trim().ifBlank { MachineEntity.DEFAULT_PROFILE_NAME }
+        val shortcutId = bubbleShortcutId(machineId, cleanProfile, sessionId)
+        val displayTitle = title.trim().ifBlank { "@$cleanProfile" }
+        val displaySummary = summary.trim().ifBlank { "Reply ready." }
+        val avatarIcon = IconCompat.createWithResource(context, R.mipmap.ic_launcher)
+        val selfUser = Person.Builder()
+            .setKey("hylo_user")
+            .setName("You")
+            .build()
+        val person = Person.Builder()
+            .setKey(shortcutId)
+            .setName(displayTitle.take(MAX_SHORTCUT_SHORT_LABEL_CHARS))
+            .setIcon(avatarIcon)
+            .setImportant(true)
+            .build()
+        val messagingStyle = NotificationCompat.MessagingStyle(selfUser)
+            .setConversationTitle(displayTitle)
+            .addMessage(displaySummary, System.currentTimeMillis(), person)
+
+        val tapIntent = HyloSystemIntents.openSessionIntent(
+            context = context,
+            machineId = machineId,
+            profileName = cleanProfile,
+            sessionId = sessionId,
+            title = displayTitle,
+            model = model,
+        )
+        val contentIntent = HyloSystemIntents.activityPendingIntent(
+            context = context,
+            requestCode = notificationId,
+            intent = tapIntent,
+        )
+        val remoteInput = RemoteInput.Builder(HyloSystemIntents.KEY_REMOTE_INPUT_REPLY)
+            .setLabel("Quick reply")
+            .build()
+        val replyPendingIntent = HyloSystemIntents.broadcastPendingIntent(
+            context = context,
+            requestCode = notificationId * 10 + 4,
+            intent = HyloSystemIntents.notificationQuickReplyIntent(
+                context = context,
+                machineId = machineId,
+                profileName = cleanProfile,
+                sessionId = sessionId,
+                notificationId = notificationId,
+            ),
+            mutable = true,
+        )
+
+        val builder = NotificationCompat.Builder(context, CHANNEL_CHAT_REPLIES)
+            .setSmallIcon(R.drawable.ic_hylo_notification)
+            .setContentTitle(displayTitle)
+            .setContentText(displaySummary)
+            .setStyle(messagingStyle)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setGroup(GROUP_CHAT_REPLIES)
+            .setOnlyAlertOnce(true)
+            .setAutoCancel(!autoExpandBubble)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(
+                buildPublicNotification(
+                    channelId = CHANNEL_CHAT_REPLIES,
+                    publicText = "New reply in Hylo",
+                    category = NotificationCompat.CATEGORY_MESSAGE,
+                ),
+            )
+            .setContentIntent(contentIntent)
+            .addAction(
+                NotificationCompat.Action.Builder(0, "Reply", replyPendingIntent)
+                    .addRemoteInput(remoteInput)
+                    .setAllowGeneratedReplies(false)
+                    .setAuthenticationRequired(true)
+                    .build(),
+            )
+
+        if (areBubblesSupportedAndAllowed(context, sdkInt = sdkInt, bubblesAllowedOverride = bubblesAllowedOverride)) {
+            pushBubbleConversationShortcut(
+                machineId = machineId,
+                profileName = cleanProfile,
+                sessionId = sessionId,
+                title = displayTitle,
+                model = model,
+            )
+            val bubblePendingIntent = HyloSystemIntents.bubbleChatPendingIntent(
+                context = context,
+                requestCode = notificationId * 10 + 5,
+                machineId = machineId,
+                profileName = cleanProfile,
+                sessionId = sessionId,
+                title = displayTitle,
+                model = model,
+            )
+            val bubbleMetadata = NotificationCompat.BubbleMetadata.Builder(bubblePendingIntent, avatarIcon)
+                .setDesiredHeight(BUBBLE_DESIRED_HEIGHT_DP)
+                .setAutoExpandBubble(autoExpandBubble)
+                .setSuppressNotification(suppressNotification)
+                .build()
+            builder
+                .setBubbleMetadata(bubbleMetadata)
+                .setShortcutId(shortcutId)
+                .addPerson(person)
+        }
+
+        return builder.build()
+    }
+
+    fun openSessionAsBubble(
+        machineId: String,
+        profileName: String,
+        sessionId: String,
+        title: String,
+        model: String = "",
+        summary: String = "Chat ready in bubble",
+    ): Boolean {
+        if (machineId.isBlank() || sessionId.isBlank()) return false
+        if (!canPostNotifications(context)) return false
+        if (!areBubblesSupportedAndAllowed(context)) return false
+        ensureChannelsCreated()
+        val notifId = completionNotificationId("reply:$machineId:$sessionId")
+        val notification = buildBubbleChatNotification(
+            machineId = machineId,
+            profileName = profileName,
+            sessionId = sessionId,
+            title = title,
+            summary = summary,
+            model = model,
+            notificationId = notifId,
+            autoExpandBubble = true,
+            suppressNotification = true,
+        )
+        postNotificationSafely(notifId, notification)
+        return true
+    }
+
     internal fun buildStatusAlertNotification(
         channelId: String,
         title: String,
@@ -2316,6 +2549,10 @@ class HyloLiveUpdateManager private constructor(
         private const val MAX_NOTIFICATION_PREVIEW_CHARS: Int = 240
         private const val MAX_NOTIFIED_RUN_KEYS: Int = 256
         private const val MAX_TRACKED_ROUTINE_SESSIONS: Int = 256
+        internal const val MAX_BUBBLE_SHORTCUT_ID_LENGTH: Int = 120
+        private const val MAX_SHORTCUT_SHORT_LABEL_CHARS: Int = 40
+        private const val MAX_SHORTCUT_LONG_LABEL_CHARS: Int = 80
+        internal const val BUBBLE_DESIRED_HEIGHT_DP: Int = 600
         internal const val LIVE_UPDATE_MIN_INTERVAL_MS: Long = 500L
         internal const val CRON_ALERT_MIN_INTERVAL_MS: Long = 2_000L
         internal const val ROUTINE_HYDRATION_DEBOUNCE_MS: Long = 350L
@@ -2377,6 +2614,54 @@ class HyloLiveUpdateManager private constructor(
 
         fun routineNotificationId(key: String): Int =
             ROUTINE_NOTIFICATION_BASE_ID + (key.hashCode() and 0x0FFF)
+
+        internal fun bubbleShortcutId(
+            machineId: String,
+            profileName: String,
+            sessionId: String,
+        ): String {
+            val cleanMachine = sanitizeShortcutSegment(machineId)
+            val cleanProfile = sanitizeShortcutSegment(profileName.ifBlank { MachineEntity.DEFAULT_PROFILE_NAME })
+            val cleanSession = sanitizeShortcutSegment(sessionId)
+            val raw = "hylo_bubble:$cleanMachine:$cleanProfile:$cleanSession"
+            if (raw.length <= MAX_BUBBLE_SHORTCUT_ID_LENGTH) return raw
+            val digest = MessageDigest.getInstance("SHA-256")
+                .digest("$machineId\u0000$profileName\u0000$sessionId".toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }
+                .take(16)
+            val prefixBudget = (MAX_BUBBLE_SHORTCUT_ID_LENGTH - digest.length - 1).coerceAtLeast(1)
+            return "${raw.take(prefixBudget)}:$digest"
+        }
+
+        private fun sanitizeShortcutSegment(raw: String): String =
+            raw.trim()
+                .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                .ifBlank { "default" }
+
+        fun areBubblesSupportedAndAllowed(
+            context: Context,
+            sdkInt: Int = Build.VERSION.SDK_INT,
+            bubblesAllowedOverride: Boolean? = null,
+        ): Boolean {
+            if (sdkInt < Build.VERSION_CODES.R) return false
+            if (bubblesAllowedOverride != null) return bubblesAllowedOverride
+            val nm = context.getSystemService(NotificationManager::class.java) ?: return false
+            return when {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+                    isBubblePreferenceAllowedApi31(nm)
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ->
+                    isBubblesAllowedApi30(nm)
+                else -> false
+            }
+        }
+
+        @RequiresApi(Build.VERSION_CODES.S)
+        private fun isBubblePreferenceAllowedApi31(nm: NotificationManager): Boolean =
+            nm.bubblePreference != NotificationManager.BUBBLE_PREFERENCE_NONE
+
+        @RequiresApi(Build.VERSION_CODES.R)
+        private fun isBubblesAllowedApi30(nm: NotificationManager): Boolean =
+            nm.areBubblesAllowed()
 
         internal fun isRoutineSessionId(sessionId: String): Boolean {
             val lower = sessionId.trim().lowercase()

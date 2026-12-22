@@ -175,6 +175,7 @@ data class UserPreferences(
     val cronNotificationsEnabled: Boolean = true,
     val chatRepliesNotificationsEnabled: Boolean = true,
     val chatApprovalsNotificationsEnabled: Boolean = true,
+    val chatBubblesEnabled: Boolean = false,
     val routineNotificationMode: RoutineNotificationMode = RoutineNotificationMode.SELECTED_ONLY,
     val routineApprovalsNotificationsEnabled: Boolean = true,
     val routineAlertOverrides: Map<String, RoutineAlertOverride> = emptyMap(),
@@ -297,6 +298,7 @@ class HyloPreferencesRepository @Inject constructor(
             val cronNotificationsEnabled = routineNotificationMode != RoutineNotificationMode.OFF
             val chatRepliesNotificationsEnabled = prefs[KEY_CHAT_REPLIES_NOTIFICATIONS_ENABLED] ?: true
             val chatApprovalsNotificationsEnabled = prefs[KEY_CHAT_APPROVALS_NOTIFICATIONS_ENABLED] ?: true
+            val chatBubblesEnabled = prefs[KEY_CHAT_BUBBLES_ENABLED] ?: false
             val routineApprovalsNotificationsEnabled = prefs[KEY_ROUTINE_APPROVALS_NOTIFICATIONS_ENABLED] ?: true
             val routineAlertOverrides = decodeRoutineAlertOverrides(prefs[KEY_ROUTINE_ALERT_OVERRIDES_JSON])
             val appMode = prefs[KEY_APP_MODE]
@@ -359,6 +361,7 @@ class HyloPreferencesRepository @Inject constructor(
                 cronNotificationsEnabled = cronNotificationsEnabled,
                 chatRepliesNotificationsEnabled = chatRepliesNotificationsEnabled,
                 chatApprovalsNotificationsEnabled = chatApprovalsNotificationsEnabled,
+                chatBubblesEnabled = chatBubblesEnabled,
                 routineNotificationMode = routineNotificationMode,
                 routineApprovalsNotificationsEnabled = routineApprovalsNotificationsEnabled,
                 routineAlertOverrides = routineAlertOverrides,
@@ -436,6 +439,12 @@ class HyloPreferencesRepository @Inject constructor(
     suspend fun setChatApprovalsNotificationsEnabled(enabled: Boolean) {
         dataStore.edit { prefs ->
             prefs[KEY_CHAT_APPROVALS_NOTIFICATIONS_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setChatBubblesEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_CHAT_BUBBLES_ENABLED] = enabled
         }
     }
 
@@ -773,6 +782,7 @@ class HyloPreferencesRepository @Inject constructor(
         private val KEY_CRON_NOTIFICATIONS_ENABLED = booleanPreferencesKey("cron_notifications_enabled")
         private val KEY_CHAT_REPLIES_NOTIFICATIONS_ENABLED = booleanPreferencesKey("chat_replies_notifications_enabled")
         private val KEY_CHAT_APPROVALS_NOTIFICATIONS_ENABLED = booleanPreferencesKey("chat_approvals_notifications_enabled")
+        private val KEY_CHAT_BUBBLES_ENABLED = booleanPreferencesKey("chat_bubbles_enabled")
         private val KEY_ROUTINE_NOTIFICATION_MODE = stringPreferencesKey("routine_notification_mode")
         private val KEY_ROUTINE_APPROVALS_NOTIFICATIONS_ENABLED = booleanPreferencesKey("routine_approvals_notifications_enabled")
         private val KEY_ROUTINE_ALERT_OVERRIDES_JSON = stringPreferencesKey("routine_alert_overrides_json")
