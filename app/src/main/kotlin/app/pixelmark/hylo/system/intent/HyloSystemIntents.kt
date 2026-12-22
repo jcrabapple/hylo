@@ -10,11 +10,18 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import app.pixelmark.hylo.MainActivity
+import app.pixelmark.hylo.core.database.prefs.ChatDraftsRepository
 import app.pixelmark.hylo.system.notifications.HyloNotificationActionReceiver
 import app.pixelmark.hylo.ui.chat.HyloBubbleChatActivity
 import app.pixelmark.hylo.ui.navigation.TopLevelDestination
 import java.security.MessageDigest
 import java.security.SecureRandom
+
+enum class StartNewChatSource {
+    INTERNAL,
+    SHARE_SHEET,
+    PROCESS_TEXT,
+}
 
 sealed interface HyloSystemAction {
     data class OpenSession(
@@ -32,6 +39,8 @@ sealed interface HyloSystemAction {
         val droppedImageCount: Int = 0,
         val profileOverride: String? = null,
         val requiresConfirmation: Boolean = false,
+        val source: StartNewChatSource = StartNewChatSource.INTERNAL,
+        val textWasTruncated: Boolean = false,
     ) : HyloSystemAction
 
     data class SelectDestination(
@@ -84,6 +93,7 @@ object HyloSystemIntents {
     const val ACTION_NOTIFICATION_QUICK_REPLY: String = "app.pixelmark.hylo.action.NOTIFICATION_QUICK_REPLY"
 
     const val MAX_SHARED_TEXT_CHARS: Int = 16_000
+    const val MAX_SHARED_TEXT_UTF8_BYTES: Int = ChatDraftsRepository.MAX_DRAFT_BYTES
     const val MAX_SHARED_IMAGES: Int = 4
 
     const val EXTRA_MACHINE_ID: String = "app.pixelmark.hylo.extra.MACHINE_ID"
@@ -412,10 +422,13 @@ object HyloSystemIntents {
         return when (intent.action) {
             ACTION_NEW_CHAT -> {
                 if (!hasValidInternalToken(context, intent)) return null
+                val (clampedText, wasTruncated) = clampSharedTextUtf8(intent.getStringExtra(EXTRA_INITIAL_TEXT))
                 HyloSystemAction.StartNewChat(
-                    initialText = sanitizeSharedText(intent.getStringExtra(EXTRA_INITIAL_TEXT)),
+                    initialText = clampedText,
                     profileOverride = intent.getStringExtra(EXTRA_PROFILE_NAME)?.trim()?.takeIf { it.isNotBlank() },
                     requiresConfirmation = false,
+                    source = StartNewChatSource.INTERNAL,
+                    textWasTruncated = wasTruncated,
                 )
             }
 
@@ -499,6 +512,7 @@ object HyloSystemIntents {
 
             Intent.ACTION_SEND -> parseShareSendIntent(context, intent)
             Intent.ACTION_SEND_MULTIPLE -> parseShareMultipleIntent(context, intent)
+            Intent.ACTION_PROCESS_TEXT -> parseProcessTextIntent(intent)
             else -> null
         }
     }
@@ -514,6 +528,7 @@ object HyloSystemIntents {
             ACTION_OPEN_BOARD,
             Intent.ACTION_SEND,
             Intent.ACTION_SEND_MULTIPLE,
+            Intent.ACTION_PROCESS_TEXT,
             -> {
                 intent.action = null
                 intent.removeExtra(EXTRA_INTERNAL_TOKEN)
@@ -533,13 +548,28 @@ object HyloSystemIntents {
                 intent.removeExtra(Intent.EXTRA_TEXT)
                 intent.removeExtra(Intent.EXTRA_SUBJECT)
                 intent.removeExtra(Intent.EXTRA_STREAM)
+                intent.removeExtra(Intent.EXTRA_PROCESS_TEXT)
+                intent.removeExtra(Intent.EXTRA_PROCESS_TEXT_READONLY)
             }
         }
     }
 
+    private fun parseProcessTextIntent(intent: Intent): HyloSystemAction? {
+        // Always treat selected text as read-only even if EXTRA_PROCESS_TEXT_READONLY is false.
+        val rawText = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
+        val (clampedText, wasTruncated) = clampSharedTextUtf8(rawText)
+        if (clampedText == null) return null
+        return HyloSystemAction.StartNewChat(
+            initialText = clampedText,
+            requiresConfirmation = true,
+            source = StartNewChatSource.PROCESS_TEXT,
+            textWasTruncated = wasTruncated,
+        )
+    }
+
     @Suppress("DEPRECATION")
     private fun parseShareSendIntent(context: Context, intent: Intent): HyloSystemAction? {
-        val combinedText = combineSubjectAndBody(
+        val (combinedText, wasTruncated) = combineSubjectAndBodyWithTruncation(
             subject = intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString(),
             body = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString(),
         )
@@ -561,6 +591,8 @@ object HyloSystemIntents {
             initialText = combinedText,
             sharedImageUris = imageUris,
             requiresConfirmation = true,
+            source = StartNewChatSource.SHARE_SHEET,
+            textWasTruncated = wasTruncated,
         )
     }
 
@@ -573,7 +605,7 @@ object HyloSystemIntents {
         }.filter { isAllowedSharedImageUri(context, it, intent.type) }
         val cappedUris = validUris.take(MAX_SHARED_IMAGES)
         val droppedCount = (validUris.size - cappedUris.size).coerceAtLeast(0)
-        val combinedText = combineSubjectAndBody(
+        val (combinedText, wasTruncated) = combineSubjectAndBodyWithTruncation(
             subject = intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString(),
             body = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString(),
         )
@@ -583,6 +615,8 @@ object HyloSystemIntents {
             sharedImageUris = cappedUris,
             droppedImageCount = droppedCount,
             requiresConfirmation = true,
+            source = StartNewChatSource.SHARE_SHEET,
+            textWasTruncated = wasTruncated,
         )
     }
 
@@ -600,7 +634,10 @@ object HyloSystemIntents {
         }
     }
 
-    private fun combineSubjectAndBody(subject: String?, body: String?): String? {
+    private fun combineSubjectAndBodyWithTruncation(
+        subject: String?,
+        body: String?,
+    ): Pair<String?, Boolean> {
         val cleanSubject = subject?.trim().orEmpty()
         val cleanBody = body?.trim().orEmpty()
         val combined = when {
@@ -610,13 +647,29 @@ object HyloSystemIntents {
             cleanSubject.isNotBlank() -> cleanSubject
             else -> null
         }
-        return sanitizeSharedText(combined)
+        return clampSharedTextUtf8(combined)
     }
 
-    private fun sanitizeSharedText(raw: String?): String? = raw
-        ?.trim()
-        ?.takeIf { it.isNotBlank() }
-        ?.take(MAX_SHARED_TEXT_CHARS)
+    internal fun clampSharedTextUtf8(
+        raw: String?,
+        maxChars: Int = MAX_SHARED_TEXT_CHARS,
+        maxUtf8Bytes: Int = MAX_SHARED_TEXT_UTF8_BYTES,
+    ): Pair<String?, Boolean> {
+        val trimmed = raw?.trim()?.takeIf { it.isNotBlank() } ?: return null to false
+        val charCapped = if (trimmed.length > maxChars) {
+            val end = if (maxChars > 0 && Character.isHighSurrogate(trimmed[maxChars - 1])) {
+                maxChars - 1
+            } else {
+                maxChars
+            }
+            trimmed.substring(0, end)
+        } else {
+            trimmed
+        }
+        val clamped = ChatDraftsRepository.truncateUtf8Bytes(charCapped, maxUtf8Bytes)
+        if (clamped.isBlank()) return null to false
+        return clamped to (clamped.length < trimmed.length)
+    }
 }
 
 internal fun isSafeExternalContentUri(context: Context, uri: Uri): Boolean {

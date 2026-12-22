@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Hylo</string>
+    <string name="process_text_ask_hylo">Ask Hylo</string>
     <string name="qs_tile_new_chat_label">Hylo Chat</string>
     <string name="widget_quick_launcher_name">Hylo Quick Studio</string>
     <string name="widget_quick_launcher_desc">Start a new Hermes chat or jump straight to Agents, Routines, or Host.</string>
