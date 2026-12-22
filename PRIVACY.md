@@ -1,6 +1,6 @@
 # Privacy Policy for Hylo
 
-*Effective Date: 2026-12-19*  
+*Effective Date: 2026-12-22*  
 *Application ID: `app.pixelmark.hylo`*
 
 Hylo is an open-source native Android client for self-hosted and cloud **Hermes Agent** gateways. Your conversations, credentials, and host configurations belong strictly to you.
@@ -20,7 +20,7 @@ Hylo stores the following data solely on your Android device to operate the app:
 
 - **Encrypted Credentials:** Gateway bearer tokens, OAuth refresh tokens, and Nous Portal tokens are encrypted at rest inside the Android Keystore via AES-GCM.
 - **Local Cache (Room Database):** Paired gateway host metadata, agent profiles, synced conversation summaries/messages, pinned Living Board snapshots, and pending outbox items.
-- **App Preferences (DataStore):** Theme/palette, reading typography settings, notification preferences, and UI options.
+- **App Preferences, Drafts & Routine Templates (DataStore):** Theme/palette, reading typography settings, voice/TTS options, notification preferences, UI options, persisted per-chat drafts (dedicated `hylo_chat_drafts` store, max 50 entries / 16 KB UTF-8 each), and saved manual routine templates (dedicated `hylo_routine_templates` store, max 50 entries).
 - **Cloud Backup Excluded:** Android Auto Backup and device-to-device transfers are explicitly disabled (`android:allowBackup="false"`, `data_extraction_rules.xml`, and `full_backup_content.xml`) so local databases, preferences, and tokens are never uploaded to cloud backup services.
 
 ---

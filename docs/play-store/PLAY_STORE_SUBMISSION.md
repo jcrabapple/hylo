@@ -1,4 +1,4 @@
-# Hylo Play Store Submission Guide (`v1.9.5` / `versionCode 21`)
+# Hylo Play Store Submission Guide (`v1.10.0` / `versionCode 22`)
 
 *Package ID:* `app.pixelmark.hylo`  
 *Target SDK:* Android 16 (API 36), Min SDK: Android 10 (API 29), Compile SDK: Android 17 (API 37)<br>
@@ -42,20 +42,22 @@
 
   Key Features
   • Domain Teammates & Bot Mode: Switch effortlessly between Bot-First grouped conversations and Classic agent workspaces with direct teammate threads and routine inbox deliveries.
-  • Editorial Chat & Reading Craft: Distraction-free edge-to-edge Markdown, proportional heading typography, calm code & link styling, per-card code wrapping, CSV/TSV table copy, LaTeX math, collapsible reasoning traces, and customizable Reading & Typography settings with live preview.
+  • Editorial Chat & Reading Craft: Distraction-free edge-to-edge Markdown, proportional heading typography, calm code & link styling, per-card code wrapping, CSV/TSV table copy, LaTeX math, collapsible reasoning traces, persistent per-chat drafts, stall recovery with queued model switching, on-device Read Aloud (TTS), segmented voice dictation, and customizable Reading & Typography settings with live preview.
   • Interactive Workflows (GenUI & Browser Handoff): Render native inline Living Boards with charts, KPIs, and interactive checklists; step in with FLAG_SECURE-protected Live Browser control when an agent hits login or verification; approve commands with deterministic two-step guardrails.
-  • Routines, Triggers & Kanban: Manage scheduled cron jobs, event-driven triggers, draft workflow skills ("Teach Routine"), and native Kanban task boards.
+  • Routines, Triggers & Kanban: Manage scheduled cron jobs, event-driven triggers, draft workflow skills ("Teach Routine"), reusable "Save Task as Routine" variable templates, and native Kanban task boards.
   • Full Host Control Plane: Browse and edit workspace files, review Git diffs and branches, monitor subagents and background processes, inspect analytics and logs, and configure settings safely from your phone.
-  • Android 16 Native Integration: Promoted Live Updates notifications, per-routine alert controls, Quick Settings tile, Share Sheet target, and home-screen widgets.
+  • Android 16 Native Integration: Promoted Live Updates notifications, native Android Conversations Bubbles (Android 11+), per-routine alert controls, Quick Settings tile, Share Sheet target, and home-screen widgets.
 
   Privacy & Security First
   Hylo includes zero third-party analytics, ads, or trackers. Tokens are encrypted at rest in the Android Keystore, cloud backups of local data are disabled, and HTTPS/WSS is enforced by default (with explicit opt-in required for private LAN or Tailscale hosts).
   ```
-- **What's New (`v1.9.5` Release Notes):**
+- **What's New (`v1.10.0` Release Notes):**
   ```text
-  • Tapping New Chat now opens the composer immediately so you can start typing while the session connects in the background, preserving your draft and attachments when it attaches.
-  • Added loading indicators on the New Chat button and composer Send button while a new session is starting.
-  • Increased the new-session timeout from 15s to 30s so brief gateway disk-sync spikes do not fail session creation.
+  • Per-chat persistent drafts across app restarts and opt-in Resume last chat on cold start.
+  • Live model wait timer, 60s stall recovery with Try fallback / Switch model, and queued mid-turn model switching.
+  • Native Android Conversations Bubbles (Android 11+, opt-in in Notification settings).
+  • On-device Read Aloud (TTS) and segmented voice dictation with Pause/Resume/Undo/Lock.
+  • Save Task as Routine with secret scrubbing, fill-in-the-blank templates, and Cron prefill.
   ```
 
 ---

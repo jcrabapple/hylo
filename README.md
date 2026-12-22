@@ -10,7 +10,7 @@
 [![Compose M3E](https://img.shields.io/badge/Compose%20M3E-1.5.0-6750A4?logo=jetpackcompose&logoColor=white)](gradle/libs.versions.toml)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.3.20-7F52FF?logo=kotlin&logoColor=white)](gradle/libs.versions.toml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/Release-v1.9.5-purple)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/Release-v1.10.0-purple)](CHANGELOG.md)
 [![Privacy Policy](https://img.shields.io/badge/Privacy-PRIVACY.md-blue)](PRIVACY.md)
 
 </div>
@@ -68,6 +68,9 @@ Hylo ships as two distribution flavors from the same source tree:
   - Unified live + stored session roster with pinned threads, search, **Cron** / **Other profiles** / **Archived** pill filters, swipe-to-pin/archive gestures, and dual M3E FABs (**New chat** + **New chat with agent**).
   - Live WebSocket (`hermes-gateway-v1`) streaming with CommonMark Markdown tables/strikethrough, syntax-highlighted code blocks, inline and display LaTeX math blocks, HTTPS link preview cards, collapsible thinking traces, and grouped tool pills using wavy progress indicators.
   - Floating frosted composer dock with split send modes (**Send**, **Steer**, **Queue**, **Background**, `/btw`), per-chat model & centered reasoning-effort picker, image attachments, slash-command autocomplete, automatic session titling, Room-backed crash-durable submission outbox, and checkpoint/transcript rewind.
+  - Per-chat persistent drafts across app switches, rotation, and process death (dedicated DataStore with LRU bounds and cached/remote attachment survival), plus opt-in **Resume last chat** on cold start that never hijacks explicit deep links.
+  - Live elapsed wait-time indicator (`Waiting for model…`), `60s` stall recovery with one-tap **Try fallback** / **Switch model**, and client-side queued mid-turn model/effort switching that applies cleanly on `MessageComplete`.
+  - On-device **Read Aloud** (Android `TextToSpeech` with Markdown/code/URL/LaTeX sanitization and speech rate/voice controls under **Host > Config > App Settings > Chat**) and **segmented voice dictation** (`SpeechRecognizer` live dictation bar with Pause, Resume, Undo, Insert/Send, hold-to-talk slide-up lock, audio-focus pausing, and auto-stop of Read Aloud).
   - Bidirectional `server_requests` cards for command approvals (guarded by a 2-step arming control), structured clarifications, and `FLAG_SECURE` secret/vault sheets.
 - **Native Inline GenUI (`:core:genui`)**
   - Renders `::blocks{id="<8hex>"}` Living Boards directly inside the chat timeline alongside fullscreen expand views, Compose Canvas charts, KPI grids, interactive checklists synced to `/api/plugins/hermes-genui/blocks/*`, and formula simulation blocks.
@@ -75,9 +78,10 @@ Hylo ships as two distribution flavors from the same source tree:
   - Create, clone, rename, export, and customize Agent profiles, edit `SOUL.md`, assign per-agent default models and polygon shapes/HCT colors, coordinate Multi-Bot **Group Rooms** (`groups.*`), manage **Models & Routing** (MoA, fallback, auxiliary tasks, credential pools, account usage gauges), browse **Skills**, toggle **Toolsets**, inspect **Plugins**, and configure **MCP Servers**.
 - **Routines, Kanban & Host Control Plane**
   - Manage **Cron** jobs, **Blueprints**, **Inbox** runs, and native **Kanban** boards.
+  - **Save Task as Routine** from any active chat overflow menu: automatically scrubs secrets into protected `{{vault:...}}` / `{{ask_user:...}}` tokens, suggests blanks for concrete URLs/dates/paths, saves reusable `{{variable:default}}` manual templates (global up to 50 templates with **Edit first** / **Send now**), and offers one-tap **Schedule Cron** prefill directly into **Routines > Cron**.
   - Full remote host control across **Workspace** (Files editor, multipart upload, Git stage/diff/commit/push/PR/worktrees), **Runtime** (Subagents, Background Processes, Memory & Learning Graph), **Config** (App Settings, Android 16 System controls, searchable schema config menus, raw YAML, `.env` secrets), and **Ops** (Analytics, Live Logs, Doctor, Security Audit, Hermes Update).
 - **Android 16 Integration & Security**
-  - Promoted Android 16 **Live Updates** (`Notification.ProgressStyle`), high-priority approval alerts, Quick Settings tile, Android Share Sheet receiver (`text/plain` & `image/*`), and Material 3 Expressive Home Widgets (**Quick Launcher**, **Recent Chats**, **Teammates**, and **Living Brief**).
+  - Promoted Android 16 **Live Updates** (`Notification.ProgressStyle`), native **Android Conversations Bubbles** (`BubbleMetadata` on Android 11+, opt-in in **Host > Config > App Settings > Notifications** + **"Open as bubble"** in chat overflow, deep-linking to Android per-app bubble settings, zero `SYSTEM_ALERT_WINDOW`), high-priority approval alerts, Quick Settings tile, Android Share Sheet receiver (`text/plain` & `image/*`), and Material 3 Expressive Home Widgets (**Quick Launcher**, **Recent Chats**, **Teammates**, and **Living Brief**).
   - Hardware-backed Android Keystore AES-GCM token storage, RFC 8252 loopback PKCE broker + Deployment Session Token auth, singleflight token refresh, and a fail-closed cleartext policy (HTTPS everywhere; HTTP/WS allowed only after explicit opt-in and DNS resolution inside loopback, RFC1918, IPv6 ULA, or Tailscale CGNAT `100.64.0.0/10`).
 
 ---
@@ -90,7 +94,7 @@ Hylo ships as two distribution flavors from the same source tree:
 | `:core:protocol` | Canonical Hermes Gateway Webapp REST, JSON-RPC 2.0, and WebSocket models (`HyloJson`) |
 | `:core:designsystem` | `HyloExpressiveTheme`, MaterialKolor HCT palettes, `Google Sans Flex` & `JetBrains Mono` typography, spatial/effects `MotionScheme`, haptics, and quarantined `ExpressivePrimitives` |
 | `:core:security` | Android Keystore AES-GCM vault, RFC 8252 loopback PKCE server, and fail-closed `EndpointSecurityValidator` |
-| `:core:database` | Room persistence (`MachineEntity`, `AgentProfileEntity`, `SessionSummaryEntity`, `PendingSubmissionEntity`) and DataStore preferences |
+| `:core:database` | Room persistence (`MachineEntity`, `AgentProfileEntity`, `SessionSummaryEntity`, `PendingSubmissionEntity`) and dedicated DataStore stores for preferences, per-chat drafts, and saved routine templates |
 | `:core:network` | OkHttp stack with DNS-validated cleartext policy, singleflight token refresh, REST client, and multiplexed `/api/ws` `GatewaySessionEngine` |
 | `:core:genui` | Tolerant GenUI AST parser, formula evaluator, safety filter, Compose Canvas charts, and interactive Living Board host |
 

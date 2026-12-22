@@ -2,6 +2,37 @@
 
 All notable changes to Hylo are documented in this file.
 
+## [1.10.0] - 2026-12-22
+
+Major feature release delivering persistent drafts and resume-last-chat, stall recovery with queued model switching, native Android Conversations Bubbles, on-device Read Aloud and segmented voice dictation, reusable parameterized routine templates, and Android ICU regex compatibility fixes.
+
+### Added
+- **Per-Chat Persistent Drafts & Resume Last Chat (`B1`)**:
+  - Persisted composer text and eligible attachment metadata (uploaded `remoteAttachment` items and app-cache captures only; never expired external `content://` URIs) in a dedicated `hylo_chat_drafts` DataStore keyed by `(machineId, profileName, sessionId)` with 300 ms debouncing, immediate flush on pause/stop/session switch, 16 KB UTF-8 cap, and 50-entry LRU eviction.
+  - Added opt-in **Resume last chat** under **Host > Config > App Settings > Chat** (default ON) for cold launcher starts without hijacking explicit deep links or `FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY`, plus host-removal cleanup in `StudioDeckViewModel.removeMachine`.
+- **Wait-Time Indicator, Stall Recovery & Queued Model/Effort Switch (`B2`)**:
+  - Added a live tabular elapsed wait indicator (`Waiting for model… 14s`) from dispatch until first output, pausing/resetting during reasoning streaming, active tools, or pending `server_requests`.
+  - Surfaced **Try fallback** (from host `fallback_providers` or `fallbackModel`) and **Switch model** (opening `TwoStepModelEffortSheet` directly on Step 2) after `60s` stalled; explicit stall recovery interrupts and switches immediately.
+  - Queued mid-turn model/effort changes client-side while `isRunning == true` (`"Switches to <model> after this reply"`) and dispatched them once on `MessageComplete`, clearing on cancel/dismiss/session close.
+- **Native Android Conversations Bubbles (`B3`)**:
+  - Added `HyloBubbleChatActivity` (`exported="false"`, `allowEmbedded="true"`, token-validated via `EXTRA_INTERNAL_TOKEN`), `BubbleMetadata` notifications with `FLAG_MUTABLE` explicit intents, dynamic conversation shortcuts, `setAllowBubbles(true)` on chat reply notifications, and isolated foreground tracking so active bubbles never suppress alerts for other chats (zero `SYSTEM_ALERT_WINDOW`).
+  - Added opt-in **Enable chat bubbles** toggle and **Android bubble settings** deep link under **Host > Config > App Settings > Notifications**, plus **"Open as bubble"** in the active chat overflow menu on Android 11+ (with clean fallback to `MainActivity` on API 29 or when Bubbles are disabled).
+- **On-Device Read Aloud & Segmented Voice Dictation (`B4`)**:
+  - Added per-reply **Read Aloud** (Android `TextToSpeech`) with `SpeechMarkdownSanitizer` stripping fenced code blocks, tables, inline URLs, `::blocks{...}`, `MEDIA:` lines, Markdown punctuation, and LaTeX delimiters, plus **VOICE & READ ALOUD** rate (`0.75x`–`1.75x`) and auto-stop-on-dictation settings under **Host > Config > App Settings > Chat**.
+  - Added a segmented `SpeechRecognizer` dictation bar (Pause, Resume, Undo, Insert preserving existing draft, Send, Cancel, hold-to-talk slide-up lock across silence pauses, `AudioFocusRequest` pausing, graceful degradation when unavailable) and runtime-only `RECORD_AUDIO` + `<queries>` (`TTS_SERVICE`, `RecognitionService`).
+  - Updated `PRIVACY.md` and `docs/play-store/PLAY_STORE_SUBMISSION.md` disclosing optional user-initiated `RECORD_AUDIO`.
+- **Save Task as Routine with Variable Templates (`B5`)**:
+  - Added **"Save as routine"** to the active chat overflow menu, opening `SaveTaskAsRoutineSheet` with automatic secret scrubbing (`BrowserRecordRedactor` plus `password=`/`token=`/`user:pass@host`) into protected `{{vault:...}}` and `{{ask_user:...}}` tokens, suggested blanks for concrete URLs/dates/paths, and `{{variable:default}}` editing with escaped literal brace support.
+  - Added a dedicated `hylo_routine_templates` DataStore (global up to 50 templates, LRU eviction), **Saved Templates** list + `RunRoutineTemplateSheet` (**Edit first** / **Send now**) in **Routines > Cron**, and `pendingCronDraft` handoff prefilling **Schedule Cron** with name, scrubbed prompt, schedule, and target `@profile`.
+
+### Fixed
+- **Draft Survival & One UI Bubble Registration**:
+  - Prevented cold-start composer empty echoes and ViewModel teardown cancellation from wiping persisted drafts (`B1`).
+  - Enabled `setAllowBubbles(true)` on `CHANNEL_CHAT_REPLIES`, attached `BubbleMetadata` / conversation shortcut on API 30+ to break Samsung One UI's hidden-toggle deadlock, and deep-linked directly to `Settings.ACTION_APP_NOTIFICATION_BUBBLE_SETTINGS` (`B3`).
+- **Android ICU Regex Compatibility (`SpeechMarkdownSanitizer`, `RoutineTemplateEngine`, `BrowserRecordRedactor`)**:
+  - Escaped literal closing braces (`\}`) in regex patterns rejected by Android ART's ICU regex engine (`PatternNative.compileImpl`), fixing crashes when tapping **Read Aloud** and **Save as routine**, and added reflection-based ICU brace-safety regression tests across all three classes.
+  - Hardened `HyloLocalTtsController` init callbacks to post to the main handler after engine assignment and report `engine.speak(...)` failures cleanly.
+
 ## [1.9.5] - 2026-12-21
 
 Faster perceived startup when creating a new chat session, with instant composer transition, visible in-flight progress feedback, and extra timeout headroom during gateway `fsync` spikes.
