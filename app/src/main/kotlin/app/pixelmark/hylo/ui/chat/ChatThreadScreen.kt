@@ -1262,16 +1262,12 @@ fun ChatThreadScreen(
                         if (!opened) {
                             coroutineScope.launch {
                                 val result = snackbarHostState.showSnackbar(
-                                    message = "Enable chat bubbles in Android notification settings",
+                                    message = "Enable bubbles for Hylo in Android settings",
                                     actionLabel = "Settings",
                                     duration = SnackbarDuration.Short,
                                 )
                                 if (result == SnackbarResult.ActionPerformed) {
-                                    runCatching {
-                                        context.startActivity(
-                                            HyloLiveUpdateManager.buildAppNotificationsSettingsIntent(context),
-                                        )
-                                    }
+                                    HyloLiveUpdateManager.openAppBubbleSettings(context)
                                 }
                             }
                         }

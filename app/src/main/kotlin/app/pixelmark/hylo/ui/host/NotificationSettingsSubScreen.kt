@@ -121,10 +121,14 @@ internal fun NotificationSettingsSubScreen(
     var notificationsGranted by remember {
         mutableStateOf(HyloLiveUpdateManager.canPostNotifications(context))
     }
+    var bubbleStatusLabel by remember {
+        mutableStateOf(HyloLiveUpdateManager.bubblePreferenceStatusLabel(context))
+    }
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 notificationsGranted = HyloLiveUpdateManager.canPostNotifications(context)
+                bubbleStatusLabel = HyloLiveUpdateManager.bubblePreferenceStatusLabel(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -319,8 +323,8 @@ internal fun NotificationSettingsSubScreen(
                                 testTag = HostControlTestTags.NOTIF_CHAT_APPROVALS_SWITCH,
                             )
                         }
+                        val bubblesSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
                         HyloSegmentedCardItem {
-                            val bubblesSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
                             NotificationSwitchRow(
                                 categoryKey = "general",
                                 icon = Icons.Rounded.ChatBubbleOutline,
@@ -337,6 +341,21 @@ internal fun NotificationSettingsSubScreen(
                                 },
                                 testTag = HostControlTestTags.NOTIF_CHAT_BUBBLES_SWITCH,
                             )
+                        }
+                        if (bubblesSupported && preferences.chatBubblesEnabled) {
+                            HyloSegmentedCardItem {
+                                NotificationNavRow(
+                                    categoryKey = "general",
+                                    icon = Icons.Rounded.NotificationsActive,
+                                    title = "Android bubble settings",
+                                    subtitle = bubbleStatusLabel,
+                                    onClick = {
+                                        haptics(HyloHapticEvent.TICK)
+                                        HyloLiveUpdateManager.openAppBubbleSettings(context)
+                                    },
+                                    modifier = Modifier.testTag(HostControlTestTags.NOTIF_CHAT_BUBBLES_SYSTEM_ROW),
+                                )
+                            }
                         }
                     }
                 }
@@ -988,9 +1007,10 @@ private fun NotificationNavRow(
     title: String,
     subtitle: String,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clickable(role = Role.Button, onClick = onClick)
             .defaultMinSize(minHeight = 60.dp)

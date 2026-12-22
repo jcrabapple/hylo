@@ -269,6 +269,7 @@ class HyloLiveUpdateManager private constructor(
         ).apply {
             description = "Replies and side tasks from live active chats while Hylo is in the background."
             setShowBadge(true)
+            setAllowBubbles(true)
         }
 
         val approvalChannel = NotificationChannel(
@@ -949,7 +950,7 @@ class HyloLiveUpdateManager private constructor(
         if (isSessionVisibleInBubble(machineId, sessionId)) return
         ensureChannelsCreated()
         val notifId = completionNotificationId("reply:$machineId:$sessionId")
-        val notification = if (prefs.chatBubblesEnabled && areBubblesSupportedAndAllowed(context)) {
+        val notification = if (prefs.chatBubblesEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             buildBubbleChatNotification(
                 machineId = machineId,
                 profileName = profileName,
@@ -2278,6 +2279,7 @@ class HyloLiveUpdateManager private constructor(
             .setLongLabel(longLabel)
             .setIcon(avatarIcon)
             .setIntent(shortcutIntent)
+            .setCategories(setOf(SHORTCUT_CATEGORY_CONVERSATION))
             .setLongLived(true)
             .setPerson(person)
             .build()
@@ -2374,7 +2376,8 @@ class HyloLiveUpdateManager private constructor(
                     .build(),
             )
 
-        if (areBubblesSupportedAndAllowed(context, sdkInt = sdkInt, bubblesAllowedOverride = bubblesAllowedOverride)) {
+        val attachBubbleMetadata = sdkInt >= Build.VERSION_CODES.R && bubblesAllowedOverride != false
+        if (attachBubbleMetadata) {
             pushBubbleConversationShortcut(
                 machineId = machineId,
                 profileName = cleanProfile,
@@ -2414,9 +2417,11 @@ class HyloLiveUpdateManager private constructor(
         summary: String = "Chat ready in bubble",
     ): Boolean {
         if (machineId.isBlank() || sessionId.isBlank()) return false
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
         if (!canPostNotifications(context)) return false
-        if (!areBubblesSupportedAndAllowed(context)) return false
         ensureChannelsCreated()
+        val allowedBySystem = areBubblesSupportedAndAllowed(context)
+        val allowAllBubbles = areAllBubblesAllowed(context)
         val notifId = completionNotificationId("reply:$machineId:$sessionId")
         val notification = buildBubbleChatNotification(
             machineId = machineId,
@@ -2426,11 +2431,11 @@ class HyloLiveUpdateManager private constructor(
             summary = summary,
             model = model,
             notificationId = notifId,
-            autoExpandBubble = true,
-            suppressNotification = true,
+            autoExpandBubble = allowedBySystem,
+            suppressNotification = allowAllBubbles,
         )
         postNotificationSafely(notifId, notification)
-        return true
+        return allowedBySystem
     }
 
     internal fun buildStatusAlertNotification(
@@ -2550,6 +2555,7 @@ class HyloLiveUpdateManager private constructor(
         private const val MAX_NOTIFIED_RUN_KEYS: Int = 256
         private const val MAX_TRACKED_ROUTINE_SESSIONS: Int = 256
         internal const val MAX_BUBBLE_SHORTCUT_ID_LENGTH: Int = 120
+        private const val SHORTCUT_CATEGORY_CONVERSATION: String = "android.shortcut.conversation"
         private const val MAX_SHORTCUT_SHORT_LABEL_CHARS: Int = 40
         private const val MAX_SHORTCUT_LONG_LABEL_CHARS: Int = 80
         internal const val BUBBLE_DESIRED_HEIGHT_DP: Int = 600
@@ -2663,6 +2669,41 @@ class HyloLiveUpdateManager private constructor(
         private fun isBubblesAllowedApi30(nm: NotificationManager): Boolean =
             nm.areBubblesAllowed()
 
+        fun areAllBubblesAllowed(context: Context): Boolean {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
+            val nm = context.getSystemService(NotificationManager::class.java) ?: return false
+            return when {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+                    nm.bubblePreference == NotificationManager.BUBBLE_PREFERENCE_ALL
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ->
+                    isBubblesAllowedApi30(nm)
+                else -> false
+            }
+        }
+
+        fun bubblePreferenceStatusLabel(context: Context): String {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                return "Requires Android 11 or newer"
+            }
+            val nm = context.getSystemService(NotificationManager::class.java)
+                ?: return "Off in Android — tap to enable bubbles for Hylo"
+            return when {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> when (nm.bubblePreference) {
+                    NotificationManager.BUBBLE_PREFERENCE_ALL -> "All conversations can bubble"
+                    NotificationManager.BUBBLE_PREFERENCE_SELECTED -> "Selected conversations can bubble"
+                    else -> "Off in Android — tap to enable bubbles for Hylo"
+                }
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> {
+                    if (isBubblesAllowedApi30(nm)) {
+                        "Allowed in Android"
+                    } else {
+                        "Off in Android — tap to enable bubbles for Hylo"
+                    }
+                }
+                else -> "Requires Android 11 or newer"
+            }
+        }
+
         internal fun isRoutineSessionId(sessionId: String): Boolean {
             val lower = sessionId.trim().lowercase()
             return lower.startsWith("cron_") ||
@@ -2761,6 +2802,28 @@ class HyloLiveUpdateManager private constructor(
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
             }
+
+        fun buildAppBubbleSettingsIntent(context: Context): Intent {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                return buildAppNotificationsSettingsIntent(context)
+            }
+            return Intent(Settings.ACTION_APP_NOTIFICATION_BUBBLE_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                if (context !is Activity) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+        }
+
+        fun openAppBubbleSettings(context: Context) {
+            runCatching {
+                context.startActivity(buildAppBubbleSettingsIntent(context))
+            }.onFailure {
+                runCatching {
+                    context.startActivity(buildAppNotificationsSettingsIntent(context))
+                }
+            }
+        }
 
         fun buildPromotedNotificationsSettingsIntent(context: Context): Intent =
             if (Build.VERSION.SDK_INT >= 36) {

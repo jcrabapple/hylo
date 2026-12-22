@@ -9,6 +9,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.provider.Settings
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
@@ -406,6 +407,10 @@ class Phase2B3ChatBubblesTest {
                 runBlocking { prefsRepo.preferences.first().chatBubblesEnabled }
             }
             assertTrue(runBlocking { prefsRepo.preferences.first().chatBubblesEnabled })
+            composeTestRule.onNodeWithTag(HostControlTestTags.NOTIFICATIONS_SETTINGS_SCREEN)
+                .performScrollToNode(hasTestTag(HostControlTestTags.NOTIF_CHAT_BUBBLES_SYSTEM_ROW))
+            composeTestRule.onNodeWithTag(HostControlTestTags.NOTIF_CHAT_BUBBLES_SYSTEM_ROW)
+                .assertIsDisplayed()
         } finally {
             prefsScope.cancel()
         }
@@ -470,7 +475,45 @@ class Phase2B3ChatBubblesTest {
         composeTestRule.waitForIdle()
 
         assertEquals(1, calls.get())
-        composeTestRule.onNodeWithText("Enable chat bubbles in Android notification settings").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Enable bubbles for Hylo in Android settings").assertIsDisplayed()
         composeTestRule.onNodeWithText("Settings").assertIsDisplayed()
+    }
+
+    @Test
+    fun bubbleSettingsIntentAndDeadlockRegistration_workWhenSystemPreferenceIsNone() {
+        val intent = HyloLiveUpdateManager.buildAppBubbleSettingsIntent(context)
+        assertEquals(Settings.ACTION_APP_NOTIFICATION_BUBBLE_SETTINGS, intent.action)
+        assertEquals(context.packageName, intent.getStringExtra(Settings.EXTRA_APP_PACKAGE))
+
+        val nm = context.getSystemService(NotificationManager::class.java)
+        val shadowNm = Shadows.shadowOf(nm)
+        // Default Robolectric bubblePreference is BUBBLE_PREFERENCE_NONE (0).
+        assertEquals(NotificationManager.BUBBLE_PREFERENCE_NONE, nm.bubblePreference)
+
+        val opened = manager.openSessionAsBubble(
+            machineId = "m-1",
+            profileName = "coder",
+            sessionId = "sess-register",
+            title = "@coder · Register Bubble",
+            summary = "Ready to bubble",
+        )
+        assertFalse(
+            "openSessionAsBubble must return false while Android bubblePreference is NONE",
+            opened,
+        )
+
+        val channel = nm.getNotificationChannel(HyloLiveUpdateManager.CHANNEL_CHAT_REPLIES)
+        assertNotNull(channel)
+        assertTrue("Chat Replies channel must allow bubbles", channel.canBubble())
+
+        val notifId = HyloLiveUpdateManager.completionNotificationId("reply:m-1:sess-register")
+        val posted = shadowNm.getNotification(notifId)
+        assertNotNull("Must post valid bubble notification to register capability with Android", posted)
+        assertNotNull(posted!!.bubbleMetadata)
+        assertFalse(posted.bubbleMetadata!!.autoExpandBubble)
+        assertEquals(
+            HyloLiveUpdateManager.bubbleShortcutId("m-1", "coder", "sess-register"),
+            posted.shortcutId,
+        )
     }
 }
