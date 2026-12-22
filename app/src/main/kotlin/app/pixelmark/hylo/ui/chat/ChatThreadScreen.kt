@@ -332,6 +332,9 @@ fun ChatThreadScreen(
     onLoadModelOptions: () -> Unit = {},
     onRefreshModelOptions: () -> Unit = {},
     onSelectSessionModel: (modelId: String, providerSlug: String?) -> Unit = { _, _ -> },
+    onSelectSessionModelImmediate: (modelId: String, providerSlug: String?) -> Unit = { _, _ -> },
+    onTryFallbackModel: () -> Boolean = { false },
+    onClearPendingDeferredSwitch: () -> Unit = {},
     onSelectReasoningEffort: (String?) -> Unit = {},
     starredModels: List<String> = emptyList(),
     onToggleStarModel: (String) -> Unit = {},
@@ -426,6 +429,8 @@ fun ChatThreadScreen(
     var showUsageSheet by rememberSaveable { mutableStateOf(false) }
     var showCheckpointsSheet by rememberSaveable { mutableStateOf(false) }
     var showModelPickerSheet by rememberSaveable { mutableStateOf(false) }
+    var modelPickerInitialStep by rememberSaveable { mutableStateOf(false) }
+    var modelPickerImmediateOnSelect by rememberSaveable { mutableStateOf(false) }
     var showDisplaySettingsSheet by rememberSaveable(uiState.activeSessionId) { mutableStateOf(false) }
     var showAttachSheet by rememberSaveable { mutableStateOf(false) }
     var pendingCameraCapturePath by rememberSaveable { mutableStateOf<String?>(null) }
@@ -1241,6 +1246,8 @@ fun ChatThreadScreen(
                     onBack = onNavigateBack,
                     onOpenRename = { showRenameDialog = true },
                     onOpenModelPicker = {
+                        modelPickerInitialStep = false
+                        modelPickerImmediateOnSelect = false
                         showModelPickerSheet = true
                         onLoadModelOptions()
                     },
@@ -1502,6 +1509,40 @@ fun ChatThreadScreen(
                             )
                         },
                     )
+
+                    AnimatedVisibility(
+                        visible = uiState.isRunning && uiState.waitElapsedSeconds != null,
+                        enter = fadeIn(animationSpec = HyloMotion.effectsDefault()),
+                        exit = fadeOut(animationSpec = HyloMotion.effectsFast()),
+                    ) {
+                        val elapsedSeconds = uiState.waitElapsedSeconds ?: 0
+                        val fallbackCandidate = uiState.nextFallbackCandidate
+                        WaitAndStallStatusRail(
+                            elapsedSeconds = elapsedSeconds,
+                            isStalled = uiState.isTurnStalled,
+                            fallbackLabel = fallbackCandidate?.shortLabel,
+                            onTryFallback = { onTryFallbackModel() },
+                            onSwitchModel = {
+                                modelPickerInitialStep = true
+                                modelPickerImmediateOnSelect = true
+                                showModelPickerSheet = true
+                                onLoadModelOptions()
+                            },
+                        )
+                    }
+
+                    AnimatedVisibility(
+                        visible = uiState.pendingDeferredSwitch?.hasAny == true,
+                        enter = fadeIn(animationSpec = HyloMotion.effectsDefault()),
+                        exit = fadeOut(animationSpec = HyloMotion.effectsFast()),
+                    ) {
+                        uiState.pendingDeferredSwitch?.let { queued ->
+                            QueuedDeferredSwitchBanner(
+                                pending = queued,
+                                onDismiss = onClearPendingDeferredSwitch,
+                            )
+                        }
+                    }
 
                     if (uiState.queueHeld == true || (uiState.isRunning && uiState.pendingAdmissions.isNotEmpty())) {
                         QueuedAdmissionsStrip(
@@ -1849,24 +1890,42 @@ fun ChatThreadScreen(
             compactionCount = compactionCount,
             isLoading = uiState.isLoadingModels,
             isSwitching = uiState.isSwitchingModel,
+            initialOpenModelStep = modelPickerInitialStep,
+            pendingDeferredSwitch = uiState.pendingDeferredSwitch,
+            onDismissDeferredSwitch = onClearPendingDeferredSwitch,
             onRefresh = onRefreshModelOptions,
             onSelectModel = { modelId, providerSlug ->
+                val runImmediate = modelPickerImmediateOnSelect
+                modelPickerInitialStep = false
+                modelPickerImmediateOnSelect = false
                 showModelPickerSheet = false
-                onSelectSessionModel(modelId, providerSlug)
+                if (runImmediate) {
+                    onSelectSessionModelImmediate(modelId, providerSlug)
+                } else {
+                    onSelectSessionModel(modelId, providerSlug)
+                }
             },
             onSelectReasoningEffort = onSelectReasoningEffort,
             onToggleStarModel = onToggleStarModel,
             onOpenUsageDetails = {
+                modelPickerInitialStep = false
+                modelPickerImmediateOnSelect = false
                 showModelPickerSheet = false
                 showUsageSheet = true
                 onLoadContextBreakdown()
             },
             onSwitchAgent = {
+                modelPickerInitialStep = false
+                modelPickerImmediateOnSelect = false
                 showModelPickerSheet = false
                 onOpenAgentSwitcher()
             },
             onOpenRename = { showRenameDialog = true },
-            onDismiss = { showModelPickerSheet = false },
+            onDismiss = {
+                modelPickerInitialStep = false
+                modelPickerImmediateOnSelect = false
+                showModelPickerSheet = false
+            },
         )
     }
 
@@ -2013,6 +2072,9 @@ private fun semanticSuccessColor(colorScheme: ColorScheme): Color =
     }
 
 private fun resolveActiveRunStatusLabel(uiState: ChatThreadUiState): String {
+    uiState.waitElapsedSeconds?.let { elapsed ->
+        return "Waiting for model… ${elapsed}s"
+    }
     val activeTurn = uiState.timeline.lastOrNull {
         it is TimelineItem.AssistantTurn && it.isTurnStreaming
     } as? TimelineItem.AssistantTurn
@@ -2036,6 +2098,94 @@ private fun resolveActiveRunStatusLabel(uiState: ChatThreadUiState): String {
         }
     }
     return "Working…"
+}
+
+@Composable
+private fun WaitAndStallStatusRail(
+    elapsedSeconds: Int,
+    isStalled: Boolean,
+    fallbackLabel: String?,
+    onTryFallback: () -> Unit,
+    onSwitchModel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Surface(
+        shape = HyloShapeTokens.Medium,
+        color = colorScheme.surfaceContainerLow,
+        contentColor = colorScheme.onSurface,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isStalled) colorScheme.outline else hairlineBorderColor(colorScheme),
+        ),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag(ChatTestTags.CHAT_WAIT_STATUS_RAIL),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = if (isStalled) 8.dp else 6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                HyloLoadingIndicator(
+                    modifier = Modifier.size(14.dp),
+                    contentDescription = "Waiting for model",
+                )
+                Text(
+                    text = "Waiting for model… ${elapsedSeconds}s",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = if (isStalled) colorScheme.onSurface else secondaryMetaInk(colorScheme),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            if (isStalled) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (!fallbackLabel.isNullOrBlank()) {
+                        FilledTonalButton(
+                            onClick = onTryFallback,
+                            shape = HyloShapeTokens.Full,
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                .testTag(ChatTestTags.CHAT_STALL_FALLBACK_BUTTON),
+                        ) {
+                            Text(
+                                text = "Try fallback",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onSwitchModel,
+                        shape = HyloShapeTokens.Full,
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                            .testTag(ChatTestTags.CHAT_STALL_SWITCH_MODEL_BUTTON),
+                    ) {
+                        Text(
+                            text = "Switch model",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable

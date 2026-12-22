@@ -138,6 +138,9 @@ internal fun TwoStepModelEffortSheet(
     compactionCount: Int = 0,
     isLoading: Boolean,
     isSwitching: Boolean,
+    initialOpenModelStep: Boolean = false,
+    pendingDeferredSwitch: PendingDeferredSwitch? = null,
+    onDismissDeferredSwitch: () -> Unit = {},
     onRefresh: () -> Unit,
     onSelectModel: (modelId: String, providerSlug: String?) -> Unit,
     onSelectReasoningEffort: (String?) -> Unit,
@@ -152,7 +155,7 @@ internal fun TwoStepModelEffortSheet(
         enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
     )
     val calmerMotion = LocalHyloCalmerMotion.current
-    var choosingModel by rememberSaveable { mutableStateOf(false) }
+    var choosingModel by rememberSaveable(initialOpenModelStep) { mutableStateOf(initialOpenModelStep) }
 
     BackHandler(enabled = choosingModel) {
         choosingModel = false
@@ -202,6 +205,8 @@ internal fun TwoStepModelEffortSheet(
                     providers = providers,
                     usageSummary = usageSummary,
                     compactionCount = compactionCount,
+                    pendingDeferredSwitch = pendingDeferredSwitch,
+                    onDismissDeferredSwitch = onDismissDeferredSwitch,
                     onSelectReasoningEffort = onSelectReasoningEffort,
                     onOpenModelStep = { choosingModel = true },
                     onOpenUsageDetails = onOpenUsageDetails,
@@ -218,12 +223,63 @@ internal fun TwoStepModelEffortSheet(
                     starredModels = starredModels,
                     isLoading = isLoading,
                     isSwitching = isSwitching,
+                    pendingDeferredSwitch = pendingDeferredSwitch,
+                    onDismissDeferredSwitch = onDismissDeferredSwitch,
                     onBack = { choosingModel = false },
                     onRefresh = onRefresh,
                     onSelectModel = { modelId, providerSlug ->
                         onSelectModel(modelId, providerSlug)
                     },
                     onToggleStarModel = onToggleStarModel,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun QueuedDeferredSwitchBanner(
+    pending: PendingDeferredSwitch,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Surface(
+        shape = HyloShapeTokens.Medium,
+        color = colorScheme.secondaryContainer.copy(alpha = 0.72f),
+        contentColor = colorScheme.onSecondaryContainer,
+        border = BorderStroke(1.dp, colorScheme.secondary.copy(alpha = 0.25f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag(ChatTestTags.CHAT_QUEUED_SWITCH_CHIP),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "Switches to ${pending.summaryLabel} after this reply",
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .defaultMinSize(
+                        minWidth = HyloMotion.MinimumTouchTarget,
+                        minHeight = HyloMotion.MinimumTouchTarget,
+                    )
+                    .testTag(ChatTestTags.CHAT_QUEUED_SWITCH_DISMISS),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Cancel queued model switch",
+                    modifier = Modifier.size(16.dp),
                 )
             }
         }
@@ -247,6 +303,8 @@ private fun QuickEffortOverviewStep(
     providers: List<ModelOptionProvider>,
     usageSummary: ContextUsageSummary,
     compactionCount: Int,
+    pendingDeferredSwitch: PendingDeferredSwitch? = null,
+    onDismissDeferredSwitch: () -> Unit = {},
     onSelectReasoningEffort: (String?) -> Unit,
     onOpenModelStep: () -> Unit,
     onOpenUsageDetails: (() -> Unit)?,
@@ -283,6 +341,14 @@ private fun QuickEffortOverviewStep(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
     ) {
+        if (pendingDeferredSwitch?.hasAny == true) {
+            item(key = "effort_step_deferred_switch") {
+                QueuedDeferredSwitchBanner(
+                    pending = pendingDeferredSwitch,
+                    onDismiss = onDismissDeferredSwitch,
+                )
+            }
+        }
         if (profileName.isNotBlank() || !workspaceLocation.isNullOrBlank() || onSwitchAgent != null) {
             item(key = "effort_step_agent_header") {
                 Surface(
@@ -739,6 +805,8 @@ private fun ModelChooserStep(
     starredModels: List<String>,
     isLoading: Boolean,
     isSwitching: Boolean,
+    pendingDeferredSwitch: PendingDeferredSwitch? = null,
+    onDismissDeferredSwitch: () -> Unit = {},
     onBack: () -> Unit,
     onRefresh: () -> Unit,
     onSelectModel: (modelId: String, providerSlug: String?) -> Unit,
@@ -839,6 +907,13 @@ private fun ModelChooserStep(
                     color = sheetMetaInk(colorScheme),
                 )
             }
+        }
+
+        if (pendingDeferredSwitch?.hasAny == true) {
+            QueuedDeferredSwitchBanner(
+                pending = pendingDeferredSwitch,
+                onDismiss = onDismissDeferredSwitch,
+            )
         }
 
         OutlinedTextField(

@@ -113,6 +113,11 @@ object ChatTestTags {
     const val CHAT_PENDING_CAPSULE_PREFIX = "chat_pending_capsule_"
     const val CHAT_ASSISTANT_TURN_PREFIX = "chat_assistant_turn_"
     const val CHAT_STREAMING_RAIL_PREFIX = "chat_streaming_rail_"
+    const val CHAT_WAIT_STATUS_RAIL = "chat_wait_status_rail"
+    const val CHAT_STALL_FALLBACK_BUTTON = "chat_stall_fallback_button"
+    const val CHAT_STALL_SWITCH_MODEL_BUTTON = "chat_stall_switch_model_button"
+    const val CHAT_QUEUED_SWITCH_CHIP = "chat_queued_switch_chip"
+    const val CHAT_QUEUED_SWITCH_DISMISS = "chat_queued_switch_dismiss"
     const val CHAT_REASONING_TOGGLE_PREFIX = "chat_reasoning_toggle_"
     const val CHAT_TOOL_GROUP_PREFIX = "chat_tool_group_"
     const val CHAT_TOOL_RUNNING_PREVIEW_PREFIX = "chat_tool_running_preview_"
@@ -552,6 +557,10 @@ data class ChatThreadUiState(
     val isLoadingOlderTranscript: Boolean = false,
     val nextTranscriptCursor: String? = null,
     val isRunning: Boolean = false,
+    val waitElapsedSeconds: Int? = null,
+    val isTurnStalled: Boolean = false,
+    val fallbackCandidates: List<FallbackModelCandidate> = emptyList(),
+    val pendingDeferredSwitch: PendingDeferredSwitch? = null,
     val authorityEpoch: Long = 0L,
     val executionGeneration: Long = 0L,
     val queueHeld: Boolean? = null,
@@ -632,6 +641,19 @@ data class ChatThreadUiState(
     val modelShortLabel: String
         get() = modelLabel.substringAfterLast('/').ifBlank { "default" }
 
+    val nextFallbackCandidate: FallbackModelCandidate?
+        get() {
+            val currentFull = modelLabel.trim()
+            val currentShort = currentFull.substringAfterLast('/')
+            return fallbackCandidates.firstOrNull { candidate ->
+                val cid = candidate.modelId.trim()
+                val cShort = cid.substringAfterLast('/')
+                cid.isNotEmpty() &&
+                    !cid.equals(currentFull, ignoreCase = true) &&
+                    (currentShort.isEmpty() || !cShort.equals(currentShort, ignoreCase = true))
+            }
+        }
+
     val currentModelCapabilities: ModelCapabilities?
         get() {
             val normalizedModel = modelLabel.trim()
@@ -666,6 +688,37 @@ data class ChatThreadUiState(
             if (norm.isEmpty()) return null
             return ReasoningEffortLadder.badgeLabel(norm, reasoningEffortWire)
         }
+}
+
+@Immutable
+data class FallbackModelCandidate(
+    val modelId: String,
+    val providerSlug: String? = null,
+) {
+    val shortLabel: String
+        get() = modelId.substringAfterLast('/').ifBlank { modelId }
+}
+
+@Immutable
+data class PendingDeferredSwitch(
+    val modelId: String? = null,
+    val providerSlug: String? = null,
+    val reasoningEffort: String? = null,
+    val hasReasoningOverride: Boolean = false,
+) {
+    val hasAny: Boolean
+        get() = !modelId.isNullOrBlank() || hasReasoningOverride
+
+    val summaryLabel: String
+        get() = buildList {
+            modelId?.trim()?.takeIf { it.isNotEmpty() }?.let { raw ->
+                add(raw.substringAfterLast('/').ifBlank { raw })
+            }
+            if (hasReasoningOverride) {
+                val norm = ReasoningEffortLadder.normalizeForDisplay(reasoningEffort)
+                add(if (norm.isEmpty()) "Default thinking" else ReasoningEffortLadder.shortLabel(norm))
+            }
+        }.joinToString(" · ")
 }
 
 @Immutable

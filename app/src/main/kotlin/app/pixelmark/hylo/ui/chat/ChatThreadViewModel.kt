@@ -63,8 +63,10 @@ import app.pixelmark.hylo.core.network.ConnectionStatus
 import app.pixelmark.hylo.core.network.GatewaySessionEngine
 import app.pixelmark.hylo.core.network.HermesGatewayRestClient
 import app.pixelmark.hylo.core.network.PendingServerRequest
+import app.pixelmark.hylo.core.network.getGatewayConfig
 import app.pixelmark.hylo.core.network.sendRpc
 import app.pixelmark.hylo.core.network.uploadChatFile
+import app.pixelmark.hylo.ui.agents.AgentsStudioViewModel
 import app.pixelmark.hylo.core.protocol.ApprovalResult
 import app.pixelmark.hylo.core.protocol.AttachedImageResult
 import app.pixelmark.hylo.core.protocol.BrowserHandoffResult
@@ -168,6 +170,11 @@ private data class ActiveThreadWorkingState(
     val isLoadingOlderTranscript: Boolean = false,
     val nextTranscriptCursor: String? = null,
     val isRunning: Boolean = false,
+    val waitingStartedAtMs: Long? = null,
+    val waitElapsedSeconds: Int? = null,
+    val isTurnStalled: Boolean = false,
+    val fallbackCandidates: List<FallbackModelCandidate> = emptyList(),
+    val pendingDeferredSwitch: PendingDeferredSwitch? = null,
     val authorityEpoch: Long = 0L,
     val sessionRevision: Long = 0L,
     val executionGeneration: Long = 0L,
@@ -231,6 +238,8 @@ class ChatThreadViewModel internal constructor(
     private val preferencesRepository: HyloPreferencesRepository? = null,
     private val draftDebounceMs: Long = DEFAULT_DRAFT_DEBOUNCE_MS,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val waitStallThresholdSeconds: Int = DEFAULT_WAIT_STALL_THRESHOLD_SECONDS,
+    private val waitTickIntervalMs: Long = DEFAULT_WAIT_TICK_INTERVAL_MS,
 ) : ViewModel() {
 
     @Inject
@@ -277,6 +286,7 @@ class ChatThreadViewModel internal constructor(
     private var autoTitleJob: Job? = null
     private var slashCompleteJob: Job? = null
     private var draftPersistJob: Job? = null
+    private var waitTimerJob: Job? = null
     private val attachmentUploadJobs = ConcurrentHashMap<String, Job>()
     private val timelineRowRangesByKey = ConcurrentHashMap<String, LongRange>()
     private val attachmentEncodeSemaphore = Semaphore(1)
@@ -299,6 +309,8 @@ class ChatThreadViewModel internal constructor(
         regenerateJob?.cancel()
         autoTitleJob?.cancel()
         slashCompleteJob?.cancel()
+        waitTimerJob?.cancel()
+        waitTimerJob = null
         val abandonedPreviews = mutableSetOf<String>()
         workingState.update { state ->
             val remaining = state.draftAttachments.filterNot { att ->
@@ -464,6 +476,10 @@ class ChatThreadViewModel internal constructor(
             isLoadingOlderTranscript = work.isLoadingOlderTranscript,
             nextTranscriptCursor = work.nextTranscriptCursor,
             isRunning = work.isRunning,
+            waitElapsedSeconds = work.waitElapsedSeconds,
+            isTurnStalled = work.isTurnStalled,
+            fallbackCandidates = work.fallbackCandidates,
+            pendingDeferredSwitch = work.pendingDeferredSwitch,
             authorityEpoch = work.authorityEpoch,
             executionGeneration = work.executionGeneration,
             queueHeld = work.queueHeld,
@@ -846,6 +862,7 @@ class ChatThreadViewModel internal constructor(
         sessionScope.launch {
             restoreFailedSubmissionsForSession(machineId, profileName, sid)
         }
+        refreshFallbackCandidatesAsync(machineId, profileName, sid)
     }
 
     fun openExistingSession(
@@ -930,6 +947,7 @@ class ChatThreadViewModel internal constructor(
             restoreFailedSubmissionsForSession(machineId, profileName, sessionId)
             flushPendingOutboxForMachine(machineId)
         }
+        refreshFallbackCandidatesAsync(machineId, profileName, sessionId)
     }
 
     fun closeActiveSession() {
@@ -1390,6 +1408,16 @@ class ChatThreadViewModel internal constructor(
         val machineId = cur.machineId
         val sid = cur.activeSessionId ?: return
         if (machineId.isBlank()) return
+        clearWaitState()
+        workingState.update { state ->
+            if (state.machineId != machineId || state.activeSessionId != sid) return@update state
+            state.copy(
+                waitingStartedAtMs = null,
+                waitElapsedSeconds = null,
+                isTurnStalled = false,
+                pendingDeferredSwitch = null,
+            )
+        }
 
         viewModelScope.launch {
             try {
@@ -2460,14 +2488,21 @@ class ChatThreadViewModel internal constructor(
                     isQueuedOutcome -> false
                     else -> true
                 }
+                val startWaitingNow = !state.isRunning && nextRunning && !hasStreamingOutput(state.timeline)
                 state.copy(
                     isRunning = nextRunning,
+                    waitingStartedAtMs = if (startWaitingNow) state.waitingStartedAtMs ?: clockMs() else state.waitingStartedAtMs,
+                    waitElapsedSeconds = if (startWaitingNow) state.waitElapsedSeconds ?: 0 else state.waitElapsedSeconds,
+                    isTurnStalled = if (startWaitingNow) false else state.isTurnStalled,
                     authorityEpoch = result.authorityEpoch ?: state.authorityEpoch,
                     executionGeneration = result.executionGeneration ?: state.executionGeneration,
                     pendingAdmissions = nextAdmissions,
                     optimisticTurnAdmissionIds = nextOptimisticIds,
                     timeline = nextTimeline,
                 )
+            }
+            if (workingState.value.waitingStartedAtMs != null && workingState.value.isRunning) {
+                startWaitTimerIfNeeded()
             }
 
             // Delete from Room outbox AFTER workingState includes the admitted UserMessage so
@@ -2945,8 +2980,54 @@ class ChatThreadViewModel internal constructor(
             )
         }
 
+        val afterEventState = workingState.value
+        if (afterEventState.waitingStartedAtMs != null && afterEventState.isRunning) {
+            startWaitTimerIfNeeded()
+        } else if (waitTimerJob?.isActive == true &&
+            (afterEventState.waitingStartedAtMs == null || !afterEventState.isRunning)
+        ) {
+            waitTimerJob?.cancel()
+            waitTimerJob = null
+        }
+
         if (evt is GatewayEvent.MessageComplete) {
             maybeScheduleAutoSessionTitle(machineId = updatedState.machineId)
+            var deferredToApply: PendingDeferredSwitch? = null
+            val targetMachineId = updatedState.machineId
+            val targetProfile = updatedState.profileName
+            val targetSid = updatedState.activeSessionId
+            workingState.update { state ->
+                val queued = state.pendingDeferredSwitch
+                if (queued == null || !queued.hasAny || state.activeSessionId != targetSid) {
+                    state
+                } else {
+                    deferredToApply = queued
+                    state.copy(pendingDeferredSwitch = null)
+                }
+            }
+            val queued = deferredToApply
+            if (queued != null && !targetSid.isNullOrBlank() && targetMachineId.isNotBlank()) {
+                sessionScope.launch {
+                    queued.modelId?.trim()?.takeIf { it.isNotEmpty() }?.let { nextModel ->
+                        executeSessionModelSwitch(
+                            machineId = targetMachineId,
+                            profileName = targetProfile,
+                            sessionId = targetSid,
+                            trimmedModel = nextModel,
+                            providerSlug = queued.providerSlug,
+                            confirmToken = null,
+                        )
+                    }
+                    if (queued.hasReasoningOverride) {
+                        executeReasoningEffortSwitch(
+                            machineId = targetMachineId,
+                            profileName = targetProfile,
+                            sessionId = targetSid,
+                            wireEffort = queued.reasoningEffort,
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -3081,8 +3162,12 @@ class ChatThreadViewModel internal constructor(
                         else -> ids
                     }
                 }
+                val startWaiting = !hasStreamingOutput(nextTimeline)
                 state.copy(
                     isRunning = true,
+                    waitingStartedAtMs = if (startWaiting) state.waitingStartedAtMs ?: clockMs() else null,
+                    waitElapsedSeconds = if (startWaiting) state.waitElapsedSeconds ?: 0 else null,
+                    isTurnStalled = if (startWaiting) state.isTurnStalled else false,
                     statusCaption = null,
                     pendingAdmissions = cleanedAdmissions,
                     optimisticTurnAdmissionIds = nextOptimisticIds,
@@ -3093,6 +3178,7 @@ class ChatThreadViewModel internal constructor(
             is GatewayEvent.MessageDelta -> {
                 val payload = event.payload
                 val targetTurnId = payload.turnId?.takeIf { it.isNotBlank() }
+                val hasContent = !payload.text.isNullOrEmpty()
                 state.updateActiveStreamingTurn(preferredTurnId = targetTurnId) { turn ->
                     val segIdx = payload.segment ?: turn.currentProseSegmentIndex()
                     if (payload.text == null) {
@@ -3102,12 +3188,18 @@ class ChatThreadViewModel internal constructor(
                             isReasoningStreaming = false,
                         )
                     }
-                }.copy(isRunning = true)
+                }.copy(
+                    isRunning = true,
+                    waitingStartedAtMs = if (hasContent) null else state.waitingStartedAtMs,
+                    waitElapsedSeconds = if (hasContent) null else state.waitElapsedSeconds,
+                    isTurnStalled = if (hasContent) false else state.isTurnStalled,
+                )
             }
 
             is GatewayEvent.MessageInterim -> {
                 val payload = event.payload
                 val targetTurnId = payload.turnId?.takeIf { it.isNotBlank() }
+                val hasContent = payload.text.isNotEmpty()
                 state.updateActiveStreamingTurn(preferredTurnId = targetTurnId) { turn ->
                     val segIdx = payload.segment ?: turn.currentProseSegmentIndex()
                     val updated = if (!payload.alreadyStreamed && payload.text.isNotEmpty()) {
@@ -3116,25 +3208,42 @@ class ChatThreadViewModel internal constructor(
                         turn
                     }
                     updated.sealProseSegment(segIdx).copy(isReasoningStreaming = false)
-                }.copy(isRunning = true)
+                }.copy(
+                    isRunning = true,
+                    waitingStartedAtMs = if (hasContent) null else state.waitingStartedAtMs,
+                    waitElapsedSeconds = if (hasContent) null else state.waitElapsedSeconds,
+                    isTurnStalled = if (hasContent) false else state.isTurnStalled,
+                )
             }
 
             is GatewayEvent.ReasoningDelta -> {
+                val hasContent = event.payload.text.isNotEmpty()
                 state.updateActiveStreamingTurn { turn ->
                     turn.copy(
                         reasoning = turn.reasoning + event.payload.text,
                         isReasoningStreaming = true,
                     )
-                }.copy(isRunning = true)
+                }.copy(
+                    isRunning = true,
+                    waitingStartedAtMs = if (hasContent) null else state.waitingStartedAtMs,
+                    waitElapsedSeconds = if (hasContent) null else state.waitElapsedSeconds,
+                    isTurnStalled = if (hasContent) false else state.isTurnStalled,
+                )
             }
 
             is GatewayEvent.ThinkingDelta -> {
+                val hasContent = event.payload.text.isNotEmpty()
                 state.updateActiveStreamingTurn { turn ->
                     turn.copy(
                         reasoning = turn.reasoning + event.payload.text,
                         isReasoningStreaming = true,
                     )
-                }.copy(isRunning = true)
+                }.copy(
+                    isRunning = true,
+                    waitingStartedAtMs = if (hasContent) null else state.waitingStartedAtMs,
+                    waitElapsedSeconds = if (hasContent) null else state.waitElapsedSeconds,
+                    isTurnStalled = if (hasContent) false else state.isTurnStalled,
+                )
             }
 
             is GatewayEvent.ReasoningAvailable -> {
@@ -3163,7 +3272,12 @@ class ChatThreadViewModel internal constructor(
                         ),
                         matchGeneratingByName = true,
                     ).copy(isReasoningStreaming = false)
-                }.copy(isRunning = true)
+                }.copy(
+                    isRunning = true,
+                    waitingStartedAtMs = null,
+                    waitElapsedSeconds = null,
+                    isTurnStalled = false,
+                )
             }
 
             is GatewayEvent.ToolStart -> {
@@ -3197,7 +3311,12 @@ class ChatThreadViewModel internal constructor(
                         ),
                         matchGeneratingByName = true,
                     ).copy(isReasoningStreaming = false)
-                }.copy(isRunning = true)
+                }.copy(
+                    isRunning = true,
+                    waitingStartedAtMs = null,
+                    waitElapsedSeconds = null,
+                    isTurnStalled = false,
+                )
             }
 
             is GatewayEvent.ToolProgress -> {
@@ -3209,7 +3328,11 @@ class ChatThreadViewModel internal constructor(
                             outputPreview = p.message?.takeIf { it.isNotBlank() } ?: existing.outputPreview,
                         )
                     }
-                }
+                }.copy(
+                    waitingStartedAtMs = null,
+                    waitElapsedSeconds = null,
+                    isTurnStalled = false,
+                )
             }
 
             is GatewayEvent.ToolComplete -> {
@@ -3339,6 +3462,9 @@ class ChatThreadViewModel internal constructor(
 
                 baseState.copy(
                     isRunning = false,
+                    waitingStartedAtMs = null,
+                    waitElapsedSeconds = null,
+                    isTurnStalled = false,
                     usageSummary = updatedUsage,
                     statusCaption = null,
                     pendingAdmissions = filterDisplayableQueuedAdmissions(
@@ -3372,8 +3498,17 @@ class ChatThreadViewModel internal constructor(
                 } else {
                     state.usageSummary.contextPercent
                 }
+                val mergedFallbacks = p.fallbackModel?.trim()?.takeIf { it.isNotEmpty() }?.let { fm ->
+                    val existing = state.fallbackCandidates
+                    if (existing.any { it.modelId.equals(fm, ignoreCase = true) }) {
+                        existing
+                    } else {
+                        listOf(FallbackModelCandidate(modelId = fm)) + existing
+                    }
+                } ?: state.fallbackCandidates
                 state.copy(
                     modelLabel = nextModel,
+                    fallbackCandidates = mergedFallbacks,
                     usageSummary = ContextUsageSummary(
                         contextPercent = pct,
                         contextUsedTokens = usedCtx ?: state.usageSummary.contextUsedTokens,
@@ -3407,6 +3542,10 @@ class ChatThreadViewModel internal constructor(
             is GatewayEvent.Error -> {
                 state.copy(
                     isRunning = false,
+                    waitingStartedAtMs = null,
+                    waitElapsedSeconds = null,
+                    isTurnStalled = false,
+                    pendingDeferredSwitch = null,
                     optimisticTurnAdmissionIds = emptySet(),
                     statusNotice = event.payload.message.ifBlank { "Gateway error" },
                     statusNoticeIsError = true,
@@ -3914,6 +4053,7 @@ class ChatThreadViewModel internal constructor(
         val sid = cur.activeSessionId?.takeIf { it.isNotBlank() } ?: return
         val machineId = cur.machineId.takeIf { it.isNotBlank() } ?: return
         val profileName = cur.profileName.ifBlank { MachineEntity.DEFAULT_PROFILE_NAME }
+        refreshFallbackCandidatesAsync(machineId, profileName, sid)
 
         sessionScope.launch {
             workingState.update { it.copy(isLoadingModels = true) }
@@ -3966,6 +4106,7 @@ class ChatThreadViewModel internal constructor(
         modelId: String,
         providerSlug: String? = null,
         confirmToken: String? = null,
+        immediateBypass: Boolean = false,
     ) {
         val trimmedModel = modelId.trim()
         if (trimmedModel.isEmpty()) return
@@ -3973,95 +4114,214 @@ class ChatThreadViewModel internal constructor(
         val sid = cur.activeSessionId?.takeIf { it.isNotBlank() } ?: return
         val machineId = cur.machineId.takeIf { it.isNotBlank() } ?: return
         val profileName = cur.profileName.ifBlank { MachineEntity.DEFAULT_PROFILE_NAME }
+
+        if (cur.isRunning && !immediateBypass && confirmToken == null) {
+            workingState.update { state ->
+                if (state.activeSessionId != sid) return@update state
+                val matchesCurrent = trimmedModel.equals(state.modelLabel.trim(), ignoreCase = true) &&
+                    (providerSlug.isNullOrBlank() || providerSlug.equals(state.activeProviderSlug, ignoreCase = true))
+                val updated = if (matchesCurrent) {
+                    state.pendingDeferredSwitch?.copy(modelId = null, providerSlug = null)?.takeIf { it.hasAny }
+                } else {
+                    (state.pendingDeferredSwitch ?: PendingDeferredSwitch()).copy(
+                        modelId = trimmedModel,
+                        providerSlug = providerSlug?.takeIf { it.isNotBlank() },
+                    )
+                }
+                state.copy(pendingDeferredSwitch = updated)
+            }
+            return
+        }
+
+        sessionScope.launch {
+            executeSessionModelSwitch(
+                machineId = machineId,
+                profileName = profileName,
+                sessionId = sid,
+                trimmedModel = trimmedModel,
+                providerSlug = providerSlug,
+                confirmToken = confirmToken,
+            )
+        }
+    }
+
+    fun clearPendingDeferredSwitch() {
+        workingState.update {
+            if (it.pendingDeferredSwitch == null) it else it.copy(pendingDeferredSwitch = null)
+        }
+    }
+
+    fun tryFallbackModelNow(): Boolean {
+        val candidate = uiState.value.nextFallbackCandidate ?: return false
+        switchModelImmediatelyFromStall(
+            modelId = candidate.modelId,
+            providerSlug = candidate.providerSlug,
+        )
+        return true
+    }
+
+    fun switchModelImmediatelyFromStall(
+        modelId: String,
+        providerSlug: String? = null,
+    ) {
+        val trimmedModel = modelId.trim()
+        if (trimmedModel.isEmpty()) return
+        val cur = workingState.value
+        val sid = cur.activeSessionId?.takeIf { it.isNotBlank() } ?: return
+        val machineId = cur.machineId.takeIf { it.isNotBlank() } ?: return
+        val profileName = cur.profileName.ifBlank { MachineEntity.DEFAULT_PROFILE_NAME }
+
+        clearWaitState()
+        workingState.update { state ->
+            if (state.machineId != machineId || state.activeSessionId != sid) return@update state
+            state.copy(
+                waitingStartedAtMs = null,
+                waitElapsedSeconds = null,
+                isTurnStalled = false,
+                pendingDeferredSwitch = null,
+            )
+        }
+
+        sessionScope.launch {
+            try {
+                val params = SessionInterruptParams(
+                    sessionId = sid,
+                    executionGeneration = cur.executionGeneration.takeIf { it > 0L },
+                    holdQueue = true,
+                    profile = profileName,
+                )
+                try {
+                    gatewaySessionEngine.sendRpc<SessionInterruptParams, JsonElement>(
+                        machineId = machineId,
+                        method = GatewayMethods.SESSION_INTERRUPT,
+                        params = params,
+                    )
+                } catch (rpcEx: GatewaySessionEngine.GatewayRpcException) {
+                    if (rpcEx.rpcError.code == JsonRpcErrorCodes.INVALID_PARAMS) {
+                        gatewaySessionEngine.sendRpc<SessionInterruptParams, JsonElement>(
+                            machineId = machineId,
+                            method = GatewayMethods.SESSION_INTERRUPT,
+                            params = params.copy(holdQueue = null),
+                        )
+                    } else {
+                        throw rpcEx
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                // Continue with explicit model switch even if interrupt returned an error.
+            }
+            workingState.update { state ->
+                if (state.machineId != machineId || state.activeSessionId != sid) return@update state
+                state.copy(isRunning = false)
+            }
+            executeSessionModelSwitch(
+                machineId = machineId,
+                profileName = profileName,
+                sessionId = sid,
+                trimmedModel = trimmedModel,
+                providerSlug = providerSlug,
+                confirmToken = null,
+            )
+        }
+    }
+
+    private suspend fun executeSessionModelSwitch(
+        machineId: String,
+        profileName: String,
+        sessionId: String,
+        trimmedModel: String,
+        providerSlug: String?,
+        confirmToken: String?,
+    ) {
+        val cur = workingState.value
         val payload = buildModelMutationPayload(
             modelId = trimmedModel,
             providerSlug = providerSlug,
             confirmToken = confirmToken,
         )
 
-        sessionScope.launch {
-            workingState.update {
-                it.copy(
-                    isSwitchingModel = true,
-                    pendingExpensiveModelConfirmation = null,
-                    statusNotice = null,
-                )
-            }
-            try {
-                val res = sendModelMutationWithConflictRetry(
-                    machineId = machineId,
-                    profileName = profileName,
-                    sessionId = sid,
-                    initialRevision = cur.sessionRevision,
-                    initialGeneration = cur.executionGeneration,
-                    payload = payload,
-                )
-                if (res.status == "confirmation_required" || res.confirmRequired == true) {
-                    val targetModel = res.targetModel?.takeIf { it.isNotBlank() } ?: trimmedModel
-                    val targetProvider = res.targetProvider?.takeIf { it.isNotBlank() } ?: providerSlug
-                    val promptMsg = res.confirmMessage?.takeIf { it.isNotBlank() }
-                        ?: res.warning?.takeIf { it.isNotBlank() }
-                        ?: "Switch this chat to $targetModel?"
-                    workingState.update { state ->
-                        if (state.activeSessionId != sid) return@update state
-                        state.copy(
-                            sessionRevision = res.revision ?: state.sessionRevision,
-                            executionGeneration = res.executionGeneration ?: state.executionGeneration,
-                            isSwitchingModel = false,
-                            pendingExpensiveModelConfirmation = PendingModelSwitchConfirmation(
-                                modelId = targetModel,
-                                providerSlug = targetProvider,
-                                message = promptMsg,
-                                confirmToken = res.confirm?.takeIf { it.isNotBlank() },
-                            ),
-                        )
-                    }
-                    return@launch
-                }
-
-                val resolvedModel = res.model?.takeIf { it.isNotBlank() } ?: trimmedModel
-                val resolvedProvider = res.provider?.takeIf { it.isNotBlank() }
-                    ?: providerSlug?.takeIf { it.isNotBlank() }
-                val notice = when {
-                    !res.warning.isNullOrBlank() -> res.warning
-                    !res.note.isNullOrBlank() -> res.note
-                    res.status == "deferred" -> "Model set to $resolvedModel for the next turn."
-                    else -> null
-                }
-                val isErrorNotice = false
+        workingState.update {
+            it.copy(
+                isSwitchingModel = true,
+                pendingExpensiveModelConfirmation = null,
+                statusNotice = null,
+            )
+        }
+        try {
+            val res = sendModelMutationWithConflictRetry(
+                machineId = machineId,
+                profileName = profileName,
+                sessionId = sessionId,
+                initialRevision = cur.sessionRevision,
+                initialGeneration = cur.executionGeneration,
+                payload = payload,
+            )
+            if (res.status == "confirmation_required" || res.confirmRequired == true) {
+                val targetModel = res.targetModel?.takeIf { it.isNotBlank() } ?: trimmedModel
+                val targetProvider = res.targetProvider?.takeIf { it.isNotBlank() } ?: providerSlug
+                val promptMsg = res.confirmMessage?.takeIf { it.isNotBlank() }
+                    ?: res.warning?.takeIf { it.isNotBlank() }
+                    ?: "Switch this chat to $targetModel?"
                 workingState.update { state ->
-                    if (state.activeSessionId != sid) return@update state
+                    if (state.activeSessionId != sessionId) return@update state
                     state.copy(
                         sessionRevision = res.revision ?: state.sessionRevision,
                         executionGeneration = res.executionGeneration ?: state.executionGeneration,
-                        modelLabel = resolvedModel,
-                        activeProviderSlug = resolvedProvider ?: state.activeProviderSlug,
-                        reasoningEffort = res.effort?.let { ReasoningEffortLadder.normalizeForDisplay(it) }
-                            ?: state.reasoningEffort,
-                        usageSummary = state.usageSummary.copy(model = resolvedModel),
                         isSwitchingModel = false,
-                        statusNotice = notice,
-                        statusNoticeIsError = isErrorNotice,
+                        pendingExpensiveModelConfirmation = PendingModelSwitchConfirmation(
+                            modelId = targetModel,
+                            providerSlug = targetProvider,
+                            message = promptMsg,
+                            confirmToken = res.confirm?.takeIf { it.isNotBlank() },
+                        ),
                     )
                 }
-                val storedSid = cur.storedSessionId?.takeIf { it.isNotBlank() } ?: sid
-                sessionSummaryDao.updateModel(
-                    machineId = machineId,
-                    profileName = profileName,
-                    sessionId = storedSid,
-                    model = resolvedModel,
+                return
+            }
+
+            val resolvedModel = res.model?.takeIf { it.isNotBlank() } ?: trimmedModel
+            val resolvedProvider = res.provider?.takeIf { it.isNotBlank() }
+                ?: providerSlug?.takeIf { it.isNotBlank() }
+            val notice = when {
+                !res.warning.isNullOrBlank() -> res.warning
+                !res.note.isNullOrBlank() -> res.note
+                res.status == "deferred" -> "Model set to $resolvedModel for the next turn."
+                else -> null
+            }
+            workingState.update { state ->
+                if (state.activeSessionId != sessionId) return@update state
+                state.copy(
+                    sessionRevision = res.revision ?: state.sessionRevision,
+                    executionGeneration = res.executionGeneration ?: state.executionGeneration,
+                    modelLabel = resolvedModel,
+                    activeProviderSlug = resolvedProvider ?: state.activeProviderSlug,
+                    reasoningEffort = res.effort?.let { ReasoningEffortLadder.normalizeForDisplay(it) }
+                        ?: state.reasoningEffort,
+                    usageSummary = state.usageSummary.copy(model = resolvedModel),
+                    isSwitchingModel = false,
+                    statusNotice = notice,
+                    statusNoticeIsError = false,
                 )
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (err: Throwable) {
-                workingState.update { state ->
-                    if (state.activeSessionId != sid) return@update state
-                    state.copy(
-                        isSwitchingModel = false,
-                        statusNotice = err.message ?: "Unable to switch model",
-                        statusNoticeIsError = true,
-                    )
-                }
+            }
+            val storedSid = cur.storedSessionId?.takeIf { it.isNotBlank() } ?: sessionId
+            sessionSummaryDao.updateModel(
+                machineId = machineId,
+                profileName = profileName,
+                sessionId = storedSid,
+                model = resolvedModel,
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (err: Throwable) {
+            workingState.update { state ->
+                if (state.activeSessionId != sessionId) return@update state
+                state.copy(
+                    isSwitchingModel = false,
+                    statusNotice = err.message ?: "Unable to switch model",
+                    statusNoticeIsError = true,
+                )
             }
         }
     }
@@ -4071,7 +4331,10 @@ class ChatThreadViewModel internal constructor(
      * `session.mutate(operation = "reasoning", payload = {"effort": effort | null})`.
      * Passing `null` or `""` resets to the profile default. `"auto"` is never sent on the wire.
      */
-    fun selectReasoningEffort(effort: String?) {
+    fun selectReasoningEffort(
+        effort: String?,
+        immediateBypass: Boolean = false,
+    ) {
         val normalized = ReasoningEffortLadder.normalizeForDisplay(effort)
         if (normalized == "auto") {
             workingState.update {
@@ -4087,53 +4350,194 @@ class ChatThreadViewModel internal constructor(
         val sid = cur.activeSessionId?.takeIf { it.isNotBlank() } ?: return
         val machineId = cur.machineId.takeIf { it.isNotBlank() } ?: return
         val profileName = cur.profileName.ifBlank { MachineEntity.DEFAULT_PROFILE_NAME }
+
+        if (cur.isRunning && !immediateBypass) {
+            workingState.update { state ->
+                if (state.activeSessionId != sid) return@update state
+                val updated = (state.pendingDeferredSwitch ?: PendingDeferredSwitch()).copy(
+                    reasoningEffort = wireEffort,
+                    hasReasoningOverride = true,
+                )
+                state.copy(pendingDeferredSwitch = updated)
+            }
+            return
+        }
+
+        sessionScope.launch {
+            executeReasoningEffortSwitch(
+                machineId = machineId,
+                profileName = profileName,
+                sessionId = sid,
+                wireEffort = wireEffort,
+            )
+        }
+    }
+
+    private suspend fun executeReasoningEffortSwitch(
+        machineId: String,
+        profileName: String,
+        sessionId: String,
+        wireEffort: String?,
+    ) {
+        val cur = workingState.value
         val payload = JsonObject(
             mapOf("effort" to (wireEffort?.let(::JsonPrimitive) ?: JsonNull)),
         )
-
-        sessionScope.launch {
-            workingState.update { it.copy(isSwitchingReasoning = true, statusNotice = null) }
-            try {
-                val res = sendSessionMutationWithConflictRetry(
-                    machineId = machineId,
-                    profileName = profileName,
-                    sessionId = sid,
-                    operation = "reasoning",
-                    initialRevision = cur.sessionRevision,
-                    initialGeneration = cur.executionGeneration,
-                    payload = payload,
+        workingState.update { it.copy(isSwitchingReasoning = true, statusNotice = null) }
+        try {
+            val res = sendSessionMutationWithConflictRetry(
+                machineId = machineId,
+                profileName = profileName,
+                sessionId = sessionId,
+                operation = "reasoning",
+                initialRevision = cur.sessionRevision,
+                initialGeneration = cur.executionGeneration,
+                payload = payload,
+            )
+            val resolvedEffort = ReasoningEffortLadder.normalizeForDisplay(res.effort ?: wireEffort)
+            val notice = when {
+                !res.warning.isNullOrBlank() -> res.warning
+                !res.note.isNullOrBlank() -> res.note
+                res.status == "deferred" ->
+                    "Thinking set to ${ReasoningEffortLadder.shortLabel(resolvedEffort)} for the next turn."
+                else -> null
+            }
+            workingState.update { state ->
+                if (state.activeSessionId != sessionId) return@update state
+                state.copy(
+                    sessionRevision = res.revision ?: state.sessionRevision,
+                    executionGeneration = res.executionGeneration ?: state.executionGeneration,
+                    reasoningEffort = resolvedEffort,
+                    reasoningEffortWire = if (res.status == "deferred") state.reasoningEffortWire else "",
+                    isSwitchingReasoning = false,
+                    statusNotice = notice,
+                    statusNoticeIsError = false,
                 )
-                val resolvedEffort = ReasoningEffortLadder.normalizeForDisplay(res.effort ?: wireEffort)
-                val notice = when {
-                    !res.warning.isNullOrBlank() -> res.warning
-                    !res.note.isNullOrBlank() -> res.note
-                    res.status == "deferred" ->
-                        "Thinking set to ${ReasoningEffortLadder.shortLabel(resolvedEffort)} for the next turn."
-                    else -> null
-                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (err: Throwable) {
+            workingState.update { state ->
+                if (state.activeSessionId != sessionId) return@update state
+                state.copy(
+                    isSwitchingReasoning = false,
+                    statusNotice = err.message ?: "Unable to switch thinking level",
+                    statusNoticeIsError = true,
+                )
+            }
+        }
+    }
+
+    private fun hasStreamingOutput(timeline: List<TimelineItem>): Boolean {
+        val activeTurn = timeline.lastOrNull {
+            it is TimelineItem.AssistantTurn && it.isTurnStreaming
+        } as? TimelineItem.AssistantTurn ?: return false
+        if (activeTurn.isReasoningStreaming) return true
+        return activeTurn.parts.any { part ->
+            when (part) {
+                is AssistantTurnPart.ProseSegment -> part.rawText.isNotBlank()
+                is AssistantTurnPart.ToolGroup -> part.tools.any { it.isRunning }
+                is AssistantTurnPart.PluginBoard -> true
+            }
+        }
+    }
+
+    private fun clearWaitState() {
+        waitTimerJob?.cancel()
+        waitTimerJob = null
+    }
+
+    private fun startWaitTimerIfNeeded() {
+        if (waitTimerJob?.isActive == true) return
+        waitTimerJob = sessionScope.launch {
+            var lastTickMs = clockMs()
+            while (true) {
+                val interval = waitTickIntervalMs.coerceAtLeast(10L)
+                delay(interval)
+                val nowMs = clockMs()
+                val deltaMs = (nowMs - lastTickMs).coerceAtLeast(0L)
+                lastTickMs = nowMs
+
+                var shouldStop = false
                 workingState.update { state ->
-                    if (state.activeSessionId != sid) return@update state
+                    val startedAt = state.waitingStartedAtMs
+                    if (!state.isRunning || startedAt == null || hasStreamingOutput(state.timeline)) {
+                        shouldStop = true
+                        return@update if (startedAt != null || state.waitElapsedSeconds != null || state.isTurnStalled) {
+                            state.copy(
+                                waitingStartedAtMs = null,
+                                waitElapsedSeconds = null,
+                                isTurnStalled = false,
+                            )
+                        } else {
+                            state
+                        }
+                    }
+
+                    val hasPendingPromptForSession = gatewaySessionEngine.pendingServerRequests.value.any { req ->
+                        req.id !in state.dismissedRequestIds &&
+                            req.machineId == state.machineId &&
+                            (req.sessionId.isBlank() ||
+                                req.sessionId == state.activeSessionId ||
+                                req.sessionId == state.storedSessionId)
+                    }
+                    if (hasPendingPromptForSession) {
+                        // Pause stall detection while waiting on user action (Approval, Clarify, BrowserHandoff, Secret).
+                        return@update state.copy(
+                            waitingStartedAtMs = startedAt + deltaMs,
+                            isTurnStalled = false,
+                        )
+                    }
+
+                    val elapsedSec = ((nowMs - startedAt) / 1_000L).toInt().coerceAtLeast(0)
                     state.copy(
-                        sessionRevision = res.revision ?: state.sessionRevision,
-                        executionGeneration = res.executionGeneration ?: state.executionGeneration,
-                        reasoningEffort = resolvedEffort,
-                        reasoningEffortWire = if (res.status == "deferred") state.reasoningEffortWire else "",
-                        isSwitchingReasoning = false,
-                        statusNotice = notice,
-                        statusNoticeIsError = false,
+                        waitElapsedSeconds = elapsedSec,
+                        isTurnStalled = elapsedSec >= waitStallThresholdSeconds,
                     )
                 }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (err: Throwable) {
-                workingState.update { state ->
-                    if (state.activeSessionId != sid) return@update state
-                    state.copy(
-                        isSwitchingReasoning = false,
-                        statusNotice = err.message ?: "Unable to switch thinking level",
-                        statusNoticeIsError = true,
-                    )
+                if (shouldStop) {
+                    waitTimerJob = null
+                    break
                 }
+            }
+        }
+    }
+
+    private fun refreshFallbackCandidatesAsync(
+        machineId: String,
+        profileName: String,
+        sessionId: String,
+    ) {
+        val client = restClient ?: return
+        sessionScope.launch {
+            val machine = primaryMachineFlow.first()?.takeIf { it.machineId == machineId } ?: return@launch
+            val config = runCatching { client.getGatewayConfig(machine, profileName) }.getOrNull() ?: return@launch
+            val parsed = AgentsStudioViewModel.parseFallbackProviders(config)
+                .mapNotNull { entry ->
+                    val modelId = entry.model.trim()
+                    if (modelId.isEmpty()) {
+                        null
+                    } else {
+                        FallbackModelCandidate(
+                            modelId = modelId,
+                            providerSlug = entry.provider.trim().takeIf { it.isNotEmpty() },
+                        )
+                    }
+                }
+            if (parsed.isEmpty()) return@launch
+            workingState.update { state ->
+                if (state.machineId != machineId || state.activeSessionId != sessionId) {
+                    return@update state
+                }
+                val merged = buildList {
+                    addAll(state.fallbackCandidates)
+                    parsed.forEach { candidate ->
+                        if (none { it.modelId.equals(candidate.modelId, ignoreCase = true) }) {
+                            add(candidate)
+                        }
+                    }
+                }
+                state.copy(fallbackCandidates = merged)
             }
         }
     }
@@ -4958,6 +5362,8 @@ class ChatThreadViewModel internal constructor(
         const val DEFAULT_AUTO_TITLE_INITIAL_GRACE_MS: Long = 450L
         const val DEFAULT_AUTO_TITLE_PENDING_TIMEOUT_MS: Long = 8_000L
         const val DEFAULT_DRAFT_DEBOUNCE_MS: Long = 300L
+        const val DEFAULT_WAIT_STALL_THRESHOLD_SECONDS: Int = 60
+        const val DEFAULT_WAIT_TICK_INTERVAL_MS: Long = 1_000L
 
         internal fun extractSafeCachedLocalFilePath(previewUriString: String?): String? {
             val raw = previewUriString?.trim()?.takeIf { it.isNotEmpty() } ?: return null
