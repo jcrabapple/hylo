@@ -50,6 +50,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -234,32 +235,24 @@ fun MarkdownContent(
     val bodyFontFamily = resolveBodyFontFamily(readingTypography.fontFamily)
     val syntaxPalette = rememberHyloSyntaxPalette(MaterialTheme.colorScheme)
 
-    val (sealedPrefix, activeTail) = remember(markdown) {
-        splitMarkdownForIncrementalParse(markdown)
-    }
-    val shortSealedBlocks = remember(sealedPrefix) {
-        when {
-            sealedPrefix.isBlank() -> emptyList()
-            sealedPrefix.length <= 2_048 -> parseMarkdownBlocks(sealedPrefix)
-            else -> null
-        }
-    }
-    val parsedSealedState = remember { mutableStateOf<List<MdBlockNode>?>(null) }
-    LaunchedEffect(sealedPrefix) {
-        when {
-            sealedPrefix.isBlank() -> parsedSealedState.value = emptyList()
-            sealedPrefix.length > 2_048 -> {
-                parsedSealedState.value = withContext(Dispatchers.Default) {
-                    parseMarkdownBlocks(sealedPrefix)
-                }
-            }
-            else -> parsedSealedState.value = shortSealedBlocks.orEmpty()
-        }
-    }
-    val sealedBlocks = when {
-        sealedPrefix.isBlank() -> emptyList()
-        sealedPrefix.length <= 2_048 -> shortSealedBlocks.orEmpty()
-        else -> parsedSealedState.value.orEmpty()
+    val splitCursor = remember { IncrementalMarkdownSplitCursor() }
+    val splitStep = remember(markdown) { splitCursor.advance(markdown) }
+    val latestMarkdownState = rememberUpdatedState(markdown)
+
+    var sealedState by remember { mutableStateOf(SealedMarkdownParseState()) }
+    var tailState by remember { mutableStateOf(TailMarkdownParseState()) }
+
+    val isSealedValid = !splitStep.hasReferenceLinkDef &&
+        sealedState.generation == splitStep.generation &&
+        sealedState.parsedLength > 0 &&
+        sealedState.parsedLength <= markdown.length
+
+    val effectiveSealedBlocks = if (isSealedValid) sealedState.blocks else emptyList()
+    val effectiveParsedSealedLength = if (isSealedValid) sealedState.parsedLength else 0
+    val targetSealedLength = if (splitStep.hasReferenceLinkDef) 0 else splitStep.safeSplit
+
+    val activeTail = remember(markdown, effectiveParsedSealedLength) {
+        if (effectiveParsedSealedLength == 0) markdown else markdown.substring(effectiveParsedSealedLength)
     }
 
     val shortTailBlocks = remember(activeTail) {
@@ -269,28 +262,108 @@ fun MarkdownContent(
             else -> null
         }
     }
-    val parsedTailState = remember(sealedPrefix) { mutableStateOf<List<MdBlockNode>?>(null) }
-    LaunchedEffect(sealedPrefix, activeTail) {
-        when {
-            activeTail.isBlank() -> parsedTailState.value = emptyList()
-            activeTail.length > 256 -> {
-                parsedTailState.value = withContext(Dispatchers.Default) {
-                    parseMarkdownBlocks(activeTail)
-                }
+
+    LaunchedEffect(splitStep.generation, targetSealedLength, splitStep.hasReferenceLinkDef) {
+        if (splitStep.hasReferenceLinkDef) {
+            if (sealedState.parsedLength != 0 || sealedState.blocks.isNotEmpty() || sealedState.generation != splitStep.generation) {
+                sealedState = SealedMarkdownParseState(generation = splitStep.generation)
             }
-            else -> parsedTailState.value = shortTailBlocks.orEmpty()
+            return@LaunchedEffect
+        }
+
+        val currentSealed = if (
+            sealedState.generation == splitStep.generation &&
+            sealedState.parsedLength <= targetSealedLength
+        ) {
+            sealedState
+        } else {
+            SealedMarkdownParseState(generation = splitStep.generation).also {
+                sealedState = it
+            }
+        }
+
+        if (targetSealedLength > currentSealed.parsedLength) {
+            val snapshotMarkdown = latestMarkdownState.value
+            if (targetSealedLength > snapshotMarkdown.length) return@LaunchedEffect
+            val delta = snapshotMarkdown.substring(currentSealed.parsedLength, targetSealedLength)
+            val deltaBlocks = withContext(Dispatchers.Default) {
+                if (delta.isBlank()) emptyList() else parseMarkdownBlocks(delta)
+            }
+
+            val latestMarkdown = latestMarkdownState.value
+            if (
+                latestMarkdown.length < targetSealedLength ||
+                (latestMarkdown !== snapshotMarkdown &&
+                    !latestMarkdown.regionMatches(0, snapshotMarkdown, 0, targetSealedLength))
+            ) {
+                return@LaunchedEffect
+            }
+
+            val remainingTail = latestMarkdown.substring(targetSealedLength)
+            val parsedRemainingTail = if (remainingTail.length > 256) {
+                withContext(Dispatchers.Default) {
+                    parseMarkdownBlocks(remainingTail)
+                }
+            } else {
+                null
+            }
+
+            val combinedSealed = when {
+                currentSealed.blocks.isEmpty() -> deltaBlocks
+                deltaBlocks.isEmpty() -> currentSealed.blocks
+                else -> currentSealed.blocks + deltaBlocks
+            }
+            sealedState = SealedMarkdownParseState(
+                blocks = combinedSealed,
+                parsedLength = targetSealedLength,
+                generation = splitStep.generation,
+            )
+            if (parsedRemainingTail != null) {
+                tailState = TailMarkdownParseState(
+                    blocks = parsedRemainingTail,
+                    tail = remainingTail,
+                )
+            }
         }
     }
+
+    LaunchedEffect(effectiveParsedSealedLength, activeTail, targetSealedLength, splitStep.hasReferenceLinkDef) {
+        if (!splitStep.hasReferenceLinkDef && targetSealedLength > effectiveParsedSealedLength) {
+            return@LaunchedEffect
+        }
+        when {
+            activeTail.isBlank() -> {
+                if (tailState.tail.isNotEmpty() || tailState.blocks.isNotEmpty()) {
+                    tailState = TailMarkdownParseState()
+                }
+            }
+            activeTail.length > 256 -> {
+                if (tailState.tail != activeTail) {
+                    val parsed = withContext(Dispatchers.Default) {
+                        parseMarkdownBlocks(activeTail)
+                    }
+                    tailState = TailMarkdownParseState(blocks = parsed, tail = activeTail)
+                }
+            }
+            else -> {
+                tailState = TailMarkdownParseState(
+                    blocks = shortTailBlocks.orEmpty(),
+                    tail = activeTail,
+                )
+            }
+        }
+    }
+
     val tailBlocks = when {
         activeTail.isBlank() -> emptyList()
         activeTail.length <= 256 -> shortTailBlocks.orEmpty()
-        else -> parsedTailState.value.orEmpty()
+        else -> tailState.blocks
     }
-    val astBlocks = remember(sealedBlocks, tailBlocks) {
+    val astBlocks = remember(effectiveSealedBlocks, tailBlocks) {
         val raw = when {
-            sealedBlocks.isEmpty() -> tailBlocks
-            tailBlocks.isEmpty() -> sealedBlocks
-            else -> sealedBlocks + tailBlocks
+            effectiveSealedBlocks.isEmpty() -> tailBlocks
+            tailBlocks.isEmpty() -> effectiveSealedBlocks
+            else -> effectiveSealedBlocks + tailBlocks
         }
         groupConsecutiveImageBlocks(raw)
     }
@@ -449,86 +522,336 @@ private val sharedMarkdownParser: Parser by lazy {
 
 private val MATH_FENCE_LANGUAGES = setOf("math", "latex", "tex")
 
-private val REFERENCE_LINK_DEF_REGEX = Regex("(?m)^ {0,3}\\[[^\\]]+]:")
-private val CONTINUATION_MARKER_REGEX = Regex("^(?:[-*+]|\\d+[.)])(?:\\s|$).*")
+private const val INCREMENTAL_SPLIT_MIN_LENGTH = 400
 
-internal fun splitMarkdownForIncrementalParse(markdown: String): Pair<String, String> {
-    if (markdown.length < 400 || REFERENCE_LINK_DEF_REGEX.containsMatchIn(markdown)) {
-        return "" to markdown
-    }
+private data class SealedMarkdownParseState(
+    val blocks: List<MdBlockNode> = emptyList(),
+    val parsedLength: Int = 0,
+    val generation: Int = 0,
+)
+
+private data class TailMarkdownParseState(
+    val blocks: List<MdBlockNode> = emptyList(),
+    val tail: String = "",
+)
+
+internal data class IncrementalSplitStep(
+    val safeSplit: Int,
+    val hasReferenceLinkDef: Boolean,
+    val wasReset: Boolean,
+    val generation: Int,
+)
+
+/**
+ * Stateful line-oriented cursor that incrementally tracks top-level safe split boundaries across
+ * streaming Markdown appends in O(1) amortized work per token.
+ *
+ * Only complete `\n`-terminated lines advance [committedOffset] and mutable fence/math/blank state
+ * so an incomplete trailing line can never prematurely commit before its next token arrives.
+ */
+internal class IncrementalMarkdownSplitCursor {
+    var committedOffset: Int = 0
+        private set
     var inCodeFenceChar: Char? = null
-    var codeFenceLen = 0
-    var inMathBlock = false
-    var prevWasBlank = false
-    var candidateBlankEnd = -1
-    var lastSafeSplit = -1
-    var idx = 0
-    val len = markdown.length
+        private set
+    var codeFenceLen: Int = 0
+        private set
+    var inMathBlock: Boolean = false
+        private set
+    var prevWasBlank: Boolean = false
+        private set
+    var candidateBlankEnd: Int = -1
+        private set
+    var lastSafeSplit: Int = -1
+        private set
+    var hasReferenceLinkDef: Boolean = false
+        private set
+    var generation: Int = 0
+        private set
 
-    while (idx < len) {
-        val lineEnd = markdown.indexOf('\n', idx).let { if (it == -1) len else it + 1 }
-        val rawLine = markdown.substring(idx, lineEnd).trimEnd('\r', '\n')
-        val trimmed = rawLine.trim()
+    private var lastCommittedSource: String = ""
 
-        if (inCodeFenceChar != null) {
-            val fence = rawLine.trimStart()
-            var count = 0
-            while (count < fence.length && fence[count] == inCodeFenceChar) {
-                count++
+    fun reset() {
+        committedOffset = 0
+        inCodeFenceChar = null
+        codeFenceLen = 0
+        inMathBlock = false
+        prevWasBlank = false
+        candidateBlankEnd = -1
+        lastSafeSplit = -1
+        hasReferenceLinkDef = false
+        lastCommittedSource = ""
+        generation++
+    }
+
+    fun advance(
+        markdown: String,
+        finalizeTrailingLine: Boolean = false,
+    ): IncrementalSplitStep {
+        var wasReset = false
+        if (committedOffset > 0) {
+            val isMonotonicPrefix = markdown === lastCommittedSource ||
+                (markdown.length >= committedOffset &&
+                    markdown.regionMatches(0, lastCommittedSource, 0, committedOffset))
+            if (!isMonotonicPrefix) {
+                reset()
+                wasReset = true
             }
-            if (count >= codeFenceLen && fence.substring(count).isBlank()) {
+        }
+
+        val len = markdown.length
+        var idx = committedOffset
+        var advancedCommitted = false
+        while (idx < len) {
+            val nlIdx = markdown.indexOf('\n', idx)
+            if (nlIdx == -1) break
+            val lineEnd = nlIdx + 1
+            processLine(markdown, idx, lineEnd)
+            idx = lineEnd
+            advancedCommitted = true
+        }
+        if (advancedCommitted) {
+            committedOffset = idx
+            lastCommittedSource = markdown
+        }
+
+        val effectiveHasRef: Boolean
+        val effectiveLastSafeSplit: Int
+        if (idx < len) {
+            if (finalizeTrailingLine) {
+                processLine(markdown, idx, len)
+                effectiveHasRef = hasReferenceLinkDef
+                effectiveLastSafeSplit = lastSafeSplit
+            } else {
+                var rawEnd = len
+                while (rawEnd > idx && (markdown[rawEnd - 1] == '\n' || markdown[rawEnd - 1] == '\r')) {
+                    rawEnd--
+                }
+                val trailingRef = !hasReferenceLinkDef && isReferenceLinkDefLine(markdown, idx, rawEnd)
+                effectiveHasRef = hasReferenceLinkDef || trailingRef
+                effectiveLastSafeSplit = lastSafeSplit
+            }
+        } else {
+            effectiveHasRef = hasReferenceLinkDef
+            effectiveLastSafeSplit = lastSafeSplit
+        }
+
+        val safeSplit = if (
+            len < INCREMENTAL_SPLIT_MIN_LENGTH ||
+            effectiveHasRef ||
+            effectiveLastSafeSplit !in 1 until len
+        ) {
+            0
+        } else {
+            effectiveLastSafeSplit
+        }
+
+        return IncrementalSplitStep(
+            safeSplit = safeSplit,
+            hasReferenceLinkDef = effectiveHasRef,
+            wasReset = wasReset,
+            generation = generation,
+        )
+    }
+
+    private fun processLine(markdown: String, lineStart: Int, lineEnd: Int) {
+        var rawEnd = lineEnd
+        while (rawEnd > lineStart && (markdown[rawEnd - 1] == '\n' || markdown[rawEnd - 1] == '\r')) {
+            rawEnd--
+        }
+
+        if (hasReferenceLinkDef || isReferenceLinkDefLine(markdown, lineStart, rawEnd)) {
+            hasReferenceLinkDef = true
+            return
+        }
+
+        var contentStart = lineStart
+        while (contentStart < rawEnd && markdown[contentStart].isWhitespace()) {
+            contentStart++
+        }
+        val leadingSpaces = contentStart - lineStart
+
+        var contentEnd = rawEnd
+        while (contentEnd > contentStart && markdown[contentEnd - 1].isWhitespace()) {
+            contentEnd--
+        }
+
+        val activeFence = inCodeFenceChar
+        if (activeFence != null) {
+            var p = contentStart
+            while (p < contentEnd && markdown[p] == activeFence) {
+                p++
+            }
+            val count = p - contentStart
+            if (count >= codeFenceLen && p == contentEnd) {
                 inCodeFenceChar = null
                 codeFenceLen = 0
             }
             prevWasBlank = false
-        } else {
-            val leadingTrim = rawLine.trimStart()
-            val leadingSpaces = rawLine.length - leadingTrim.length
-            val fenceChar = leadingTrim.firstOrNull()?.takeIf { it == '`' || it == '~' }
-            val fenceRun = if (fenceChar != null && leadingSpaces <= 3) {
-                var c = 0
-                while (c < leadingTrim.length && leadingTrim[c] == fenceChar) c++
-                if (c >= 3 && (fenceChar == '~' || !leadingTrim.substring(c).contains('`'))) c else 0
+            return
+        }
+
+        val firstChar = if (contentStart < contentEnd) markdown[contentStart] else null
+        val fenceChar = if (firstChar == '`' || firstChar == '~') firstChar else null
+        val fenceRun = if (fenceChar != null && leadingSpaces <= 3) {
+            var p = contentStart
+            while (p < contentEnd && markdown[p] == fenceChar) {
+                p++
+            }
+            val c = p - contentStart
+            if (c >= 3) {
+                if (fenceChar == '~') {
+                    c
+                } else {
+                    var hasBacktick = false
+                    var q = p
+                    while (q < contentEnd) {
+                        if (markdown[q] == '`') {
+                            hasBacktick = true
+                            break
+                        }
+                        q++
+                    }
+                    if (!hasBacktick) c else 0
+                }
             } else {
                 0
             }
-            if (fenceRun >= 3) {
-                inCodeFenceChar = fenceChar
-                codeFenceLen = fenceRun
-                prevWasBlank = false
-            } else if (!inMathBlock && trimmed == "$$") {
-                inMathBlock = true
-                prevWasBlank = false
-            } else if (inMathBlock) {
-                if (trimmed == "$$" || (trimmed.endsWith("$$") && trimmed != "$$")) {
-                    inMathBlock = false
-                }
-                prevWasBlank = false
-            } else if (trimmed.isEmpty()) {
-                if (!prevWasBlank) {
-                    candidateBlankEnd = lineEnd
-                }
-                prevWasBlank = true
-            } else {
-                if (prevWasBlank && candidateBlankEnd > 0) {
-                    val isIndented = rawLine.startsWith("\t") || leadingSpaces >= 2
-                    val isContinuation = isIndented ||
-                        leadingTrim.startsWith(">") ||
-                        leadingTrim.startsWith("|") ||
-                        CONTINUATION_MARKER_REGEX.matches(leadingTrim)
-                    if (!isContinuation) {
-                        lastSafeSplit = candidateBlankEnd
-                    }
-                }
-                prevWasBlank = false
-                candidateBlankEnd = -1
-            }
+        } else {
+            0
         }
-        idx = lineEnd
-    }
 
-    return if (lastSafeSplit in 1 until len) {
-        markdown.substring(0, lastSafeSplit) to markdown.substring(lastSafeSplit)
+        if (fenceRun >= 3) {
+            inCodeFenceChar = fenceChar
+            codeFenceLen = fenceRun
+            prevWasBlank = false
+        } else if (!inMathBlock && isDoubleDollarExact(markdown, contentStart, contentEnd)) {
+            inMathBlock = true
+            prevWasBlank = false
+        } else if (inMathBlock) {
+            if (endsWithDoubleDollar(markdown, contentStart, contentEnd)) {
+                inMathBlock = false
+            }
+            prevWasBlank = false
+        } else if (contentStart == contentEnd) {
+            if (!prevWasBlank) {
+                candidateBlankEnd = lineEnd
+            }
+            prevWasBlank = true
+        } else {
+            if (prevWasBlank && candidateBlankEnd > 0) {
+                val isIndented = markdown[lineStart] == '\t' || leadingSpaces >= 2
+                val isContinuation = isIndented ||
+                    firstChar == '>' ||
+                    firstChar == '|' ||
+                    matchesContinuationMarker(markdown, contentStart, contentEnd)
+                if (!isContinuation) {
+                    lastSafeSplit = candidateBlankEnd
+                }
+            }
+            prevWasBlank = false
+            candidateBlankEnd = -1
+        }
+    }
+}
+
+private fun isReferenceLinkDefLine(markdown: String, lineStart: Int, rawEnd: Int): Boolean {
+    var p = lineStart
+    var spaces = 0
+    while (p < rawEnd && markdown[p] == ' ' && spaces < 3) {
+        p++
+        spaces++
+    }
+    if (p >= rawEnd || markdown[p] != '[') return false
+    p++
+    val labelStart = p
+    while (p < rawEnd && markdown[p] != ']') {
+        p++
+    }
+    return p > labelStart && p + 1 < rawEnd && markdown[p] == ']' && markdown[p + 1] == ':'
+}
+
+private fun isDoubleDollarExact(markdown: String, start: Int, end: Int): Boolean =
+    end - start == 2 && markdown[start] == '$' && markdown[start + 1] == '$'
+
+private fun endsWithDoubleDollar(markdown: String, start: Int, end: Int): Boolean =
+    end - start >= 2 && markdown[end - 2] == '$' && markdown[end - 1] == '$'
+
+private fun matchesContinuationMarker(markdown: String, start: Int, end: Int): Boolean {
+    if (start >= end) return false
+    val first = markdown[start]
+    if (first == '-' || first == '*' || first == '+') {
+        return start + 1 == end || markdown[start + 1].isWhitespace()
+    }
+    if (first in '0'..'9') {
+        var p = start + 1
+        while (p < end && markdown[p] in '0'..'9') {
+            p++
+        }
+        if (p < end && (markdown[p] == '.' || markdown[p] == ')')) {
+            return p + 1 == end || markdown[p + 1].isWhitespace()
+        }
+    }
+    return false
+}
+
+/**
+ * Synchronous incremental delta-parsing driver over [IncrementalMarkdownSplitCursor] that mirrors
+ * the sealed-delta + active-tail lifecycle used by [MarkdownContent], enabling deterministic
+ * token-by-token equivalence and linear-scaling tests.
+ */
+internal class IncrementalMarkdownDeltaParser(
+    private val blockParser: (String) -> List<MdBlockNode> = ::parseMarkdownBlocks,
+) {
+    val cursor = IncrementalMarkdownSplitCursor()
+    var sealedBlocks: List<MdBlockNode> = emptyList()
+        private set
+    var parsedSealedLength: Int = 0
+        private set
+    var totalSealedCharsParsed: Long = 0L
+        private set
+    var totalTailCharsParsed: Long = 0L
+        private set
+
+    fun update(markdown: String): List<MdBlockNode> {
+        val step = cursor.advance(markdown)
+        if (step.wasReset || step.hasReferenceLinkDef) {
+            sealedBlocks = emptyList()
+            parsedSealedLength = 0
+        }
+        val targetSealedLength = if (step.hasReferenceLinkDef) 0 else step.safeSplit
+        if (targetSealedLength > parsedSealedLength) {
+            val delta = markdown.substring(parsedSealedLength, targetSealedLength)
+            if (delta.isNotBlank()) {
+                totalSealedCharsParsed += delta.length
+                val deltaBlocks = blockParser(delta)
+                sealedBlocks = if (sealedBlocks.isEmpty()) deltaBlocks else sealedBlocks + deltaBlocks
+            }
+            parsedSealedLength = targetSealedLength
+        }
+        val activeTail = if (parsedSealedLength == 0) markdown else markdown.substring(parsedSealedLength)
+        val tailBlocks = if (activeTail.isBlank()) {
+            emptyList()
+        } else {
+            totalTailCharsParsed += activeTail.length
+            blockParser(activeTail)
+        }
+        val raw = when {
+            sealedBlocks.isEmpty() -> tailBlocks
+            tailBlocks.isEmpty() -> sealedBlocks
+            else -> sealedBlocks + tailBlocks
+        }
+        return groupConsecutiveImageBlocks(raw)
+    }
+}
+
+internal fun splitMarkdownForIncrementalParse(markdown: String): Pair<String, String> {
+    if (markdown.length < INCREMENTAL_SPLIT_MIN_LENGTH) {
+        return "" to markdown
+    }
+    val step = IncrementalMarkdownSplitCursor().advance(markdown, finalizeTrailingLine = true)
+    return if (step.safeSplit in 1 until markdown.length) {
+        markdown.substring(0, step.safeSplit) to markdown.substring(step.safeSplit)
     } else {
         "" to markdown
     }
