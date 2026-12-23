@@ -2,6 +2,20 @@
 
 All notable changes to Hylo are documented in this file.
 
+## [1.13.0] - 2026-12-23
+
+Feature release giving both user and agent messages full chat-screen width with unmistakable speaker differentiation, plus Material 3 Expressive theme-matched, WCAG-verified syntax highlighting across chat.
+
+### Added
+- **Full-Width Chat Layout & Unmistakable User vs. Agent Differentiation (`ChatThreadScreen`, `GroupRoomsStage`, `ChatSettingsSubScreen`)**:
+  - Removed narrow capsule, bubble, and column width caps (`84%` / `520dp` user capsules, `332dp` / `620dp` Bubbles-mode agent cards, and `720dp` / `744dp` timeline and composer caps) so both user and agent messages span the full chat width on phones and tablets in both **Standard** and **Bubbles** styles.
+  - Redesigned user and pending-outbox prompts as full-width `primaryContainer` / `onPrimaryContainer` tinted cards with asymmetric `6/16/16/6.dp` corners, an RTL-aware `3.5.dp` `primary` start-edge accent rail, a circular **You** speaker badge, inline **Steered** / status / star indicators, unified in-card attachments, and high-contrast structured prompts.
+  - Added a fixed-height agent speaker header row to every assistant turn with the active agent's M3E polygon `AgentPolygonBadge`, display name, and optional star indicator, paired with borderless full-width prose (**Standard**) or neutral full-width `surfaceContainer` cards (**Bubbles**).
+  - Brought multi-agent Group Rooms (`RoomEventCard`) and the Chat Settings style preview cards into full-width visual parity.
+- **Material Expressive Theme-Matched Syntax Highlighting (`HyloSyntaxPalette`, `MarkdownContent`)**:
+  - Added `HyloSyntaxPalette` in `:core:designsystem`, deriving harmonic HCT token colors from the active `ColorScheme` (Signature, Dynamic Wallpaper, and all 8 Agent Seeds across Light, Dark, and AMOLED) and solving HCT tones to guarantee WCAG contrast (`>= 5.0:1` for primary code tokens and inline code, `>= 4.8:1` for annotations, `>= 4.5:1` for comments and punctuation).
+  - Upgraded chat code blocks to a linear-time, language-aware highlighter supporting Kotlin/Java/JS/TS/C/C++/Rust/Go/Swift/Dart/CSS, Python/Bash/YAML/TOML/Nix/Ruby, SQL, JSON/JSONC, HTML/XML/SVG, and unified diffs, with non-color typographic cues (`SemiBold` keywords, `Medium` types, `Italic` comments) and theme-matched inline code pills.
+
 ## [1.12.0] - 2026-12-23
 
 Feature release adding native `manage_connections` approval cards so installing MCP servers, connecting or reconnecting hosted connectors, and enabling/authorizing apps can be reviewed and approved directly in Hylo instead of timing out at `deadline_at`.
