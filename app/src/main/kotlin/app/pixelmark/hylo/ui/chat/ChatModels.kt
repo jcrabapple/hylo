@@ -374,6 +374,29 @@ internal fun extractTimelineItemMarkdown(item: TimelineItem): String = when (ite
     is TimelineItem.CompactionDivider -> ""
 }
 
+internal fun computeTimelineItemBaseFingerprint(
+    item: TimelineItem,
+    digest: MessageDigest = MessageDigest.getInstance("SHA-256"),
+): String? {
+    val role = when (item) {
+        is TimelineItem.UserMessage -> "user"
+        is TimelineItem.AssistantTurn -> "assistant"
+        is TimelineItem.CompactionDivider -> return null
+    }
+    val markdown = extractTimelineItemMarkdown(item)
+    if (markdown.isEmpty()) return null
+    digest.reset()
+    val hashBytes = digest.digest("$role|$markdown".toByteArray(Charsets.UTF_8))
+    val hex16 = buildString(16) {
+        for (i in 0 until 8) {
+            val b = hashBytes[i].toInt() and 0xFF
+            append("0123456789abcdef"[b ushr 4])
+            append("0123456789abcdef"[b and 0x0F])
+        }
+    }
+    return "$role:$hex16"
+}
+
 /**
  * Deterministic content-fingerprint message IDs (`fp:<role>:<sha256_16>:<occ>`) that match
  * identically between live streaming turns (`turn_*`) and reloaded transcripts (`snap_*`/`tx_*`).
@@ -384,28 +407,95 @@ internal fun computeTimelineMessageIds(timeline: List<TimelineItem>): Map<String
     val counts = HashMap<String, Int>()
     val result = HashMap<String, String>(timeline.size)
     for (item in timeline) {
-        val role = when (item) {
-            is TimelineItem.UserMessage -> "user"
-            is TimelineItem.AssistantTurn -> "assistant"
-            is TimelineItem.CompactionDivider -> continue
-        }
-        val markdown = extractTimelineItemMarkdown(item)
-        if (markdown.isEmpty()) continue
-        digest.reset()
-        val hashBytes = digest.digest("$role|$markdown".toByteArray(Charsets.UTF_8))
-        val hex16 = buildString(16) {
-            for (i in 0 until 8) {
-                val b = hashBytes[i].toInt() and 0xFF
-                append("0123456789abcdef"[b ushr 4])
-                append("0123456789abcdef"[b and 0x0F])
-            }
-        }
-        val base = "$role:$hex16"
+        val base = computeTimelineItemBaseFingerprint(item, digest) ?: continue
         val occ = counts.getOrDefault(base, 0)
         counts[base] = occ + 1
         result[item.itemKey] = "fp:$base:$occ"
     }
     return result
+}
+
+/**
+ * Incrementally maintains deterministic `fp:<role>:<sha256_16>:<occ>` message IDs for a timeline.
+ *
+ * Unchanged items that keep the exact same immutable [TimelineItem] instance reference at a given
+ * `itemKey` reuse their cached base fingerprint without re-extracting markdown or running SHA-256.
+ * Occurrence suffixes (`<occ>`) are assigned in timeline order on each changed timeline so
+ * prepended transcript pages and duplicate messages match [computeTimelineMessageIds] identically,
+ * and keys no longer present in the timeline are evicted immediately.
+ */
+internal class TimelineMessageIdCache(
+    private val baseFingerprintComputer: ((TimelineItem) -> String?)? = null,
+) {
+    private class CacheEntry(
+        val item: TimelineItem,
+        val baseFingerprint: String?,
+        var lastOcc: Int = -1,
+        var lastMessageId: String? = null,
+    )
+
+    private val lock = Any()
+    private var entries: Map<String, CacheEntry> = emptyMap()
+    private var lastTimeline: List<TimelineItem>? = null
+    private var lastResult: Map<String, String> = emptyMap()
+    private var reusableDigest: MessageDigest? = null
+
+    fun resolve(timeline: List<TimelineItem>): Map<String, String> = synchronized(lock) {
+        if (timeline === lastTimeline) return lastResult
+        if (timeline.isEmpty()) {
+            entries = emptyMap()
+            lastTimeline = timeline
+            lastResult = emptyMap()
+            return emptyMap()
+        }
+        val prevEntries = entries
+        val capacity = ((timeline.size * 4) / 3 + 1).coerceAtLeast(16)
+        val nextEntries = HashMap<String, CacheEntry>(capacity)
+        val counts = HashMap<String, Int>(capacity)
+        val result = HashMap<String, String>(capacity)
+        for (item in timeline) {
+            if (item is TimelineItem.CompactionDivider) continue
+            val key = item.itemKey
+            val cached = prevEntries[key]
+            val entry = if (cached != null && cached.item === item) {
+                cached
+            } else {
+                CacheEntry(item = item, baseFingerprint = computeBase(item))
+            }
+            nextEntries[key] = entry
+            val base = entry.baseFingerprint ?: continue
+            val occ = counts.getOrDefault(base, 0)
+            counts[base] = occ + 1
+            val messageId = if (entry.lastOcc == occ && entry.lastMessageId != null) {
+                entry.lastMessageId!!
+            } else {
+                "fp:$base:$occ".also {
+                    entry.lastOcc = occ
+                    entry.lastMessageId = it
+                }
+            }
+            result[key] = messageId
+        }
+        entries = nextEntries
+        lastTimeline = timeline
+        lastResult = result
+        return result
+    }
+
+    fun clear() = synchronized(lock) {
+        entries = emptyMap()
+        lastTimeline = null
+        lastResult = emptyMap()
+    }
+
+    internal fun cachedEntryCountForTesting(): Int = synchronized(lock) { entries.size }
+
+    private fun computeBase(item: TimelineItem): String? {
+        val custom = baseFingerprintComputer
+        if (custom != null) return custom(item)
+        val digest = reusableDigest ?: MessageDigest.getInstance("SHA-256").also { reusableDigest = it }
+        return computeTimelineItemBaseFingerprint(item, digest)
+    }
 }
 
 @Immutable
@@ -654,6 +744,7 @@ data class ChatThreadUiState(
     val queueHeld: Boolean? = null,
     val pendingAdmissions: List<CanonicalPendingAdmission> = emptyList(),
     val timeline: List<TimelineItem> = emptyList(),
+    val messageIdsByItemKey: Map<String, String> = emptyMap(),
     val pendingOutbox: List<PendingSubmissionEntity> = emptyList(),
     val draftText: String = "",
     val draftAttachments: List<DraftImageAttachment> = emptyList(),
