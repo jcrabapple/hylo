@@ -129,6 +129,7 @@ object ChatTestTags {
     const val CHAT_EMPTY_STAGE = "chat_empty_stage"
     const val CHAT_STARTER_CARD_PREFIX = "chat_starter_card_"
     const val CHAT_ASSISTANT_HEADER_PREFIX = "chat_assistant_header_"
+    const val CHAT_USER_HEADER_PREFIX = "chat_user_header_"
     const val CHAT_LOAD_OLDER_TRANSCRIPT_BUTTON = "chat_load_older_transcript_button"
     const val CHAT_USER_CAPSULE_PREFIX = "chat_user_capsule_"
     const val CHAT_PENDING_CAPSULE_PREFIX = "chat_pending_capsule_"

@@ -6,12 +6,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -340,8 +342,8 @@ class ChatThreadRedesignTest {
         composeTestRule.onNodeWithTag(ChatTestTags.CHAT_EMPTY_STAGE).assertDoesNotExist()
         composeTestRule.onNodeWithTag(ChatTestTags.CHAT_BACK_BUTTON).assertDoesNotExist()
         composeTestRule.onNodeWithText("Steered").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_ASSISTANT_HEADER_PREFIX}t1").assertDoesNotExist()
-        composeTestRule.onNodeWithText("Iris").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_ASSISTANT_HEADER_PREFIX}t1").assertIsDisplayed()
+        composeTestRule.onAllNodesWithText("Iris").assertCountEquals(2)
         composeTestRule
             .onNodeWithTag(ChatTestTags.CHAT_PROVIDER_BADGE)
             .assertIsDisplayed()
@@ -433,7 +435,7 @@ class ChatThreadRedesignTest {
             }
         }
 
-        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_ASSISTANT_HEADER_PREFIX}t1").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_ASSISTANT_HEADER_PREFIX}t1").assertIsDisplayed()
         composeTestRule.onNodeWithText("Thinking...").assertIsDisplayed()
         composeTestRule.onNodeWithText("Running read_file").assertIsDisplayed()
         composeTestRule.onNodeWithText("0/1").assertIsDisplayed()

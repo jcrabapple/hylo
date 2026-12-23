@@ -59,6 +59,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -68,6 +71,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.pixelmark.hylo.core.database.prefs.ChatReadingTypography
 import app.pixelmark.hylo.core.database.prefs.ChatStyle
@@ -827,27 +831,47 @@ private fun ChatStylePreviewCard(
                         .padding(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
+                    val userPreviewShape = RoundedCornerShape(
+                        topStart = 3.dp,
+                        topEnd = 8.dp,
+                        bottomEnd = 8.dp,
+                        bottomStart = 3.dp,
+                    )
+                    val primaryAccent = colorScheme.primary
+                    Surface(
+                        shape = userPreviewShape,
+                        color = colorScheme.primaryContainer,
+                        contentColor = colorScheme.onPrimaryContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .drawWithContent {
+                                    drawContent()
+                                    val railPx = 2.5.dp.toPx()
+                                    val x = if (layoutDirection == LayoutDirection.Rtl) size.width - railPx else 0f
+                                    drawRect(
+                                        color = primaryAccent,
+                                        topLeft = Offset(x, 0f),
+                                        size = Size(railPx, size.height),
+                                    )
+                                },
+                        ) {
+                            Text(
+                                text = "You · Sounds good!",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 3.dp, bottom = 3.dp),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                     PreviewAssistantMessageLine(
                         text = "Your day is all planned.",
                         asBubble = showAssistantBubbles,
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                    ) {
-                        Surface(
-                            shape = HyloShapeTokens.Full,
-                            color = colorScheme.surfaceContainerHighest,
-                        ) {
-                            Text(
-                                text = "Sounds good!",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colorScheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                maxLines = 1,
-                            )
-                        }
-                    }
                     PreviewAssistantMessageLine(
                         text = "I'll take care of it.",
                         asBubble = showAssistantBubbles,
@@ -888,8 +912,9 @@ private fun PreviewAssistantMessageLine(
     val colorScheme = MaterialTheme.colorScheme
     if (asBubble) {
         Surface(
-            shape = HyloShapeTokens.Medium,
+            shape = HyloShapeTokens.Small,
             color = colorScheme.surfaceContainerLow,
+            modifier = Modifier.fillMaxWidth(),
         ) {
             Text(
                 text = text,
@@ -905,7 +930,9 @@ private fun PreviewAssistantMessageLine(
             text = text,
             style = MaterialTheme.typography.labelSmall,
             color = colorScheme.onSurface,
-            modifier = Modifier.padding(horizontal = 2.dp, vertical = 1.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 2.dp, vertical = 1.dp),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )

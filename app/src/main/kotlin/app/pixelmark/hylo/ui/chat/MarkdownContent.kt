@@ -113,6 +113,8 @@ import org.commonmark.node.ThematicBreak
 import org.commonmark.parser.Parser
 import app.pixelmark.hylo.core.database.prefs.ChatReadingTypography
 import app.pixelmark.hylo.core.database.prefs.ReadingFontFamily
+import app.pixelmark.hylo.core.designsystem.color.HyloSyntaxPalette
+import app.pixelmark.hylo.core.designsystem.color.rememberHyloSyntaxPalette
 import app.pixelmark.hylo.core.designsystem.component.ExtractedMarkdownMath
 import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator
 import app.pixelmark.hylo.core.designsystem.component.HyloMathBlockCard
@@ -124,6 +126,7 @@ import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
 import app.pixelmark.hylo.core.designsystem.type.HyloMonoFontFamily
 import app.pixelmark.hylo.core.genui.safety.GenUiSafetyFilter
 import org.commonmark.node.Text as CmText
+import java.util.Locale
 
 val LocalChatReadingTypography: ProvidableCompositionLocal<ChatReadingTypography> =
     compositionLocalOf { ChatReadingTypography.DEFAULT }
@@ -229,6 +232,7 @@ fun MarkdownContent(
 
     val metrics = remember(readingTypography) { resolveReadingMetrics(readingTypography) }
     val bodyFontFamily = resolveBodyFontFamily(readingTypography.fontFamily)
+    val syntaxPalette = rememberHyloSyntaxPalette(MaterialTheme.colorScheme)
 
     val (sealedPrefix, activeTail) = remember(markdown) {
         splitMarkdownForIncrementalParse(markdown)
@@ -303,6 +307,7 @@ fun MarkdownContent(
                     blockKey = "${keyPrefix}_$idx",
                     metrics = metrics,
                     bodyFontFamily = bodyFontFamily,
+                    syntaxPalette = syntaxPalette,
                     wrapCodeByDefault = readingTypography.wrapCodeLines,
                     linkPreviewsEnabled = linkPreviewsEnabled,
                     onOpenUrl = resolvedUrlOpener,
@@ -892,6 +897,7 @@ private fun MarkdownBlockView(
     blockKey: String,
     metrics: ResolvedReadingMetrics,
     bodyFontFamily: FontFamily?,
+    syntaxPalette: HyloSyntaxPalette,
     wrapCodeByDefault: Boolean,
     linkPreviewsEnabled: Boolean,
     onOpenUrl: (String) -> Unit,
@@ -900,8 +906,8 @@ private fun MarkdownBlockView(
     val proseLetterSpacing = if (metrics.letterSpacingEm > 0f) metrics.letterSpacingEm.em else 0.sp
     when (block) {
         is MdBlockNode.HeadingBlock -> {
-            val annotated = remember(block.inlines, colorScheme, metrics, onOpenUrl) {
-                buildInlineAnnotatedString(block.inlines, colorScheme, metrics, onOpenUrl)
+            val annotated = remember(block.inlines, colorScheme, syntaxPalette, metrics, onOpenUrl) {
+                buildInlineAnnotatedString(block.inlines, colorScheme, syntaxPalette, metrics, onOpenUrl)
             }
             Text(
                 text = annotated,
@@ -947,8 +953,8 @@ private fun MarkdownBlockView(
                     )
                 }
             } else {
-                val annotated = remember(block.inlines, colorScheme, metrics, onOpenUrl) {
-                    buildInlineAnnotatedString(block.inlines, colorScheme, metrics, onOpenUrl)
+                val annotated = remember(block.inlines, colorScheme, syntaxPalette, metrics, onOpenUrl) {
+                    buildInlineAnnotatedString(block.inlines, colorScheme, syntaxPalette, metrics, onOpenUrl)
                 }
                 Text(
                     text = annotated,
@@ -968,6 +974,7 @@ private fun MarkdownBlockView(
                 language = block.language,
                 code = block.code,
                 metrics = metrics,
+                syntaxPalette = syntaxPalette,
                 defaultWrapLines = wrapCodeByDefault,
                 copyTestTag = "${ChatTestTags.CHAT_CODE_COPY_PREFIX}$blockKey",
                 wrapTestTag = "${ChatTestTags.CHAT_CODE_WRAP_PREFIX}$blockKey",
@@ -1005,6 +1012,7 @@ private fun MarkdownBlockView(
                             blockKey = "${blockKey}_q$idx",
                             metrics = metrics,
                             bodyFontFamily = bodyFontFamily,
+                            syntaxPalette = syntaxPalette,
                             wrapCodeByDefault = wrapCodeByDefault,
                             linkPreviewsEnabled = linkPreviewsEnabled,
                             onOpenUrl = onOpenUrl,
@@ -1047,6 +1055,7 @@ private fun MarkdownBlockView(
                                     blockKey = "${blockKey}_li${idx}_$childIdx",
                                     metrics = metrics,
                                     bodyFontFamily = bodyFontFamily,
+                                    syntaxPalette = syntaxPalette,
                                     wrapCodeByDefault = wrapCodeByDefault,
                                     linkPreviewsEnabled = linkPreviewsEnabled,
                                     onOpenUrl = onOpenUrl,
@@ -1063,6 +1072,7 @@ private fun MarkdownBlockView(
                 table = block,
                 metrics = metrics,
                 bodyFontFamily = bodyFontFamily,
+                syntaxPalette = syntaxPalette,
                 copyTestTag = "${ChatTestTags.CHAT_TABLE_COPY_PREFIX}$blockKey",
                 onOpenUrl = onOpenUrl,
             )
@@ -1133,6 +1143,7 @@ private fun MarkdownFencedCodeCard(
     language: String,
     code: String,
     metrics: ResolvedReadingMetrics,
+    syntaxPalette: HyloSyntaxPalette,
     defaultWrapLines: Boolean,
     copyTestTag: String,
     wrapTestTag: String,
@@ -1149,19 +1160,19 @@ private fun MarkdownFencedCodeCard(
         }
     }
 
-    val highlightedState = remember(code, colorScheme) {
+    val highlightedState = remember(code, language, syntaxPalette) {
         mutableStateOf(
             if (code.length <= 512) {
-                syntaxHighlightCode(code = code, colorScheme = colorScheme)
+                syntaxHighlightCode(code = code, language = language, palette = syntaxPalette)
             } else {
                 AnnotatedString(code)
             },
         )
     }
-    LaunchedEffect(code, colorScheme) {
+    LaunchedEffect(code, language, syntaxPalette) {
         if (code.length > 512) {
             highlightedState.value = withContext(Dispatchers.Default) {
-                syntaxHighlightCode(code = code, colorScheme = colorScheme)
+                syntaxHighlightCode(code = code, language = language, palette = syntaxPalette)
             }
         }
     }
@@ -1312,6 +1323,7 @@ private fun MarkdownGfmTableCard(
     table: MdBlockNode.GfmTableBlock,
     metrics: ResolvedReadingMetrics,
     bodyFontFamily: FontFamily?,
+    syntaxPalette: HyloSyntaxPalette,
     copyTestTag: String,
     onOpenUrl: (String) -> Unit,
 ) {
@@ -1409,8 +1421,8 @@ private fun MarkdownGfmTableCard(
                         ) {
                             for (col in 0 until colCount) {
                                 val cellNodes = table.headers.getOrNull(col).orEmpty()
-                                val annotatedCell = remember(cellNodes, colorScheme, metrics, onOpenUrl) {
-                                    buildInlineAnnotatedString(cellNodes, colorScheme, metrics, onOpenUrl)
+                                val annotatedCell = remember(cellNodes, colorScheme, syntaxPalette, metrics, onOpenUrl) {
+                                    buildInlineAnnotatedString(cellNodes, colorScheme, syntaxPalette, metrics, onOpenUrl)
                                 }
                                 Text(
                                     text = annotatedCell,
@@ -1437,8 +1449,8 @@ private fun MarkdownGfmTableCard(
                         ) {
                             for (col in 0 until colCount) {
                                 val cellNodes = rowCells.getOrNull(col).orEmpty()
-                                val annotatedCell = remember(cellNodes, colorScheme, metrics, onOpenUrl) {
-                                    buildInlineAnnotatedString(cellNodes, colorScheme, metrics, onOpenUrl)
+                                val annotatedCell = remember(cellNodes, colorScheme, syntaxPalette, metrics, onOpenUrl) {
+                                    buildInlineAnnotatedString(cellNodes, colorScheme, syntaxPalette, metrics, onOpenUrl)
                                 }
                                 Text(
                                     text = annotatedCell,
@@ -1496,11 +1508,12 @@ internal fun insertSeparatorSoftBreaks(code: String): String {
 private fun buildInlineAnnotatedString(
     nodes: List<MdInlineNode>,
     colorScheme: ColorScheme,
+    syntaxPalette: HyloSyntaxPalette,
     metrics: ResolvedReadingMetrics,
     onOpenUrl: (String) -> Unit,
 ): AnnotatedString = buildAnnotatedString {
     val isDark = colorScheme.surface.luminance() < 0.5f
-    val inlineCodeInk = if (isDark) Color(0xFFD9B77E) else Color(0xFF8A5A00)
+    val inlineCodeInk = syntaxPalette.inlineCodeInk
     val linkInk = if (isDark) Color(0xFF8AB4F8) else Color(0xFF0B57D0)
     fun appendNodes(list: List<MdInlineNode>) {
         for (node in list) {
@@ -1520,17 +1533,12 @@ private fun buildInlineAnnotatedString(
                             append(softBroken)
                         }
                     } else {
-                        val subtleTint = if (isDark) {
-                            Color.White.copy(alpha = 0.06f)
-                        } else {
-                            colorScheme.onSurface.copy(alpha = 0.06f)
-                        }
                         withStyle(
                             SpanStyle(
                                 fontFamily = HyloMonoFontFamily,
                                 fontSize = metrics.inlineCodeSizeSp.sp,
                                 letterSpacing = 0.sp,
-                                background = subtleTint,
+                                background = syntaxPalette.inlineCodeBackground,
                                 color = inlineCodeInk,
                             ),
                         ) {
@@ -1601,47 +1609,569 @@ private fun buildInlineAnnotatedString(
     appendNodes(nodes)
 }
 
+private enum class SyntaxLanguageFamily {
+    DIFF,
+    MARKUP,
+    JSON,
+    SQL,
+    HASH_COMMENT,
+    C_STYLE,
+    GENERIC,
+}
+
+private fun classifySyntaxLanguage(language: String): SyntaxLanguageFamily =
+    when (language.trim().lowercase(Locale.ROOT)) {
+        "diff", "patch" -> SyntaxLanguageFamily.DIFF
+        "html", "htm", "xml", "svg", "xhtml" -> SyntaxLanguageFamily.MARKUP
+        "json", "jsonc", "json5" -> SyntaxLanguageFamily.JSON
+        "sql", "sqlite", "postgres", "postgresql", "mysql", "psql" -> SyntaxLanguageFamily.SQL
+        "py", "python", "sh", "bash", "zsh", "shell", "fish", "yaml", "yml", "toml",
+        "rb", "ruby", "nix", "dockerfile", "makefile", "ini", "conf", "env", "properties",
+        -> SyntaxLanguageFamily.HASH_COMMENT
+        "kt", "kotlin", "java", "js", "javascript", "ts", "typescript", "jsx", "tsx",
+        "c", "cpp", "cc", "cxx", "h", "hpp", "cs", "csharp", "go", "golang", "rs", "rust",
+        "swift", "dart", "scala", "css", "scss", "php",
+        -> SyntaxLanguageFamily.C_STYLE
+        else -> SyntaxLanguageFamily.GENERIC
+    }
+
+private val SHELL_LANGUAGES = setOf("sh", "bash", "zsh", "shell", "fish")
+private val YAML_LANGUAGES = setOf("yaml", "yml")
+private val TOML_LANGUAGES = setOf("toml")
+private val CSS_LANGUAGES = setOf("css", "scss")
+private val C_PREPROCESSOR_DIRECTIVES = setOf(
+    "include", "define", "ifdef", "ifndef", "endif", "else", "elif", "undef", "pragma", "error", "warning",
+)
+
 private val CODE_KEYWORDS = setOf(
-    "fun", "val", "var", "class", "object", "interface", "sealed", "data", "return",
-    "if", "else", "when", "for", "while", "try", "catch", "finally", "throw", "import",
-    "package", "private", "internal", "override", "suspend", "async", "await", "const",
-    "def", "from", "export", "function", "let", "true", "false", "null", "None", "True", "False",
+    // Kotlin / Java / Scala / Swift / Dart
+    "fun", "val", "var", "class", "object", "interface", "sealed", "data", "enum", "struct",
+    "record", "typealias", "extends", "implements", "with", "mixin", "extension", "protocol",
+    "package", "import", "export", "module", "namespace", "using", "public", "private",
+    "protected", "internal", "open", "abstract", "final", "static", "override", "companion",
+    "inline", "reified", "crossinline", "noinline", "suspend", "operator", "infix", "tailrec",
+    "lateinit", "by", "get", "set", "init", "constructor", "super", "this", "self", "it",
+    // Control flow
+    "return", "if", "else", "when", "match", "switch", "case", "default", "for", "in", "is",
+    "as", "while", "do", "break", "continue", "try", "catch", "finally", "throw", "throws",
+    "defer", "guard", "yield", "where", "out",
+    // JS / TS / Python / Rust / Go / Nix / Shell / Ruby
+    "async", "await", "const", "let", "function", "typeof", "instanceof", "new", "delete",
+    "void", "declare", "type", "def", "from", "lambda", "pass", "elif", "except", "raise",
+    "and", "or", "not", "global", "nonlocal", "assert", "fn", "pub", "mut", "ref", "impl",
+    "trait", "use", "mod", "crate", "unsafe", "move", "loop", "func", "go", "chan", "select",
+    "range", "map", "make", "then", "fi", "done", "esac", "local", "readonly", "unset",
+    "echo", "rec", "inherit", "end", "require", "begin", "rescue", "ensure", "elsif", "unless",
 )
 
-private val CODE_TOKEN_REGEX = Regex(
-    """(//[^\n]*|#[^\n]*)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|\b(\d+(?:\.\d+)?)\b|\b([A-Za-z_][A-Za-z0-9_]*)\b""",
+private val SQL_KEYWORDS = setOf(
+    "select", "from", "where", "join", "inner", "left", "right", "full", "outer", "cross",
+    "on", "as", "and", "or", "not", "in", "is", "like", "ilike", "between", "exists",
+    "group", "by", "having", "order", "asc", "desc", "limit", "offset", "distinct", "union",
+    "all", "insert", "into", "values", "update", "set", "delete", "create", "alter", "drop",
+    "table", "index", "view", "trigger", "primary", "key", "foreign", "references", "unique",
+    "default", "check", "constraint", "case", "when", "then", "else", "end", "begin",
+    "commit", "rollback", "transaction", "with", "returning", "coalesce", "count", "sum",
+    "avg", "min", "max", "cast",
 )
 
-private fun syntaxHighlightCode(
+private val CODE_CONSTANTS = setOf(
+    "true", "false", "null", "nil", "None", "True", "False", "undefined", "NaN", "Infinity",
+    "Unit", "Nothing",
+)
+
+private val CODE_PRIMITIVE_TYPES = setOf(
+    "int", "long", "short", "byte", "float", "double", "boolean", "bool", "char", "string",
+    "str", "bytes", "usize", "isize", "u8", "u16", "u32", "u64", "u128", "i8", "i16", "i32",
+    "i64", "i128", "f32", "f64", "int8", "int16", "int32", "int64", "uint", "uint8", "uint16",
+    "uint32", "uint64", "rune", "any", "unknown", "never", "number", "bigint", "symbol",
+    "dict", "list", "tuple", "set", "varchar", "text", "integer", "bigint", "real", "blob",
+)
+
+private fun isIdentStart(ch: Char): Boolean = ch.isLetter() || ch == '_'
+private fun isIdentPart(ch: Char): Boolean = ch.isLetterOrDigit() || ch == '_'
+private fun isHexDigit(ch: Char): Boolean = ch in '0'..'9' || ch in 'a'..'f' || ch in 'A'..'F'
+private fun isPunctuationChar(ch: Char): Boolean =
+    ch in "{}[]().,;:=>+-*/!?&|^~%<>"
+
+private fun AnnotatedString.Builder.styleRange(
+    start: Int,
+    end: Int,
+    color: Color,
+    fontWeight: FontWeight = FontWeight.Normal,
+    fontStyle: FontStyle = FontStyle.Normal,
+) {
+    if (end <= start) return
+    addStyle(
+        style = SpanStyle(
+            color = color,
+            fontWeight = fontWeight,
+            fontStyle = fontStyle,
+        ),
+        start = start,
+        end = end,
+    )
+}
+
+private fun scanLineEnd(code: String, start: Int): Int {
+    val nl = code.indexOf('\n', startIndex = start)
+    return if (nl == -1) code.length else nl
+}
+
+private fun scanQuotedString(
     code: String,
-    colorScheme: ColorScheme,
-): AnnotatedString = buildAnnotatedString {
-    append(code)
-    for (match in CODE_TOKEN_REGEX.findAll(code)) {
-        val range = match.range
-        val color: Color? = when {
-            match.groups[1] != null -> colorScheme.onSurfaceVariant // comment
-            match.groups[2] != null -> colorScheme.tertiary // string literal
-            match.groups[3] != null -> colorScheme.secondary // number
-            match.groups[4] != null -> {
-                val ident = match.groupValues[4]
+    start: Int,
+    quote: Char,
+    allowDoubleQuoteEscape: Boolean = false,
+): Int {
+    val n = code.length
+    var i = start + 1
+    while (i < n) {
+        val c = code[i]
+        if (c == '\\' && i + 1 < n) {
+            i += 2
+            continue
+        }
+        if (c == quote) {
+            if (allowDoubleQuoteEscape && i + 1 < n && code[i + 1] == quote) {
+                i += 2
+                continue
+            }
+            return i + 1
+        }
+        if (quote != '`' && c == '\n') {
+            return i
+        }
+        i++
+    }
+    return n
+}
+
+private fun scanTripleQuotedString(code: String, start: Int, quote: Char): Int {
+    val n = code.length
+    var i = start + 3
+    while (i < n) {
+        val c = code[i]
+        if (c == '\\' && i + 1 < n) {
+            i += 2
+            continue
+        }
+        if (c == quote && i + 2 < n && code[i + 1] == quote && code[i + 2] == quote) {
+            return i + 3
+        }
+        i++
+    }
+    return n
+}
+
+private fun scanBlockComment(code: String, start: Int): Int {
+    val closeIdx = code.indexOf("*/", startIndex = start + 2)
+    return if (closeIdx == -1) code.length else closeIdx + 2
+}
+
+private fun scanNumber(code: String, start: Int): Int {
+    val n = code.length
+    var i = start
+    if (code[i] == '0' && i + 1 < n && (code[i + 1] == 'x' || code[i + 1] == 'X')) {
+        i += 2
+        while (i < n && (isHexDigit(code[i]) || code[i] == '_')) i++
+        while (i < n && code[i] in "uUlL") i++
+        return i
+    }
+    if (code[i] == '0' && i + 1 < n && (code[i + 1] == 'b' || code[i + 1] == 'B')) {
+        i += 2
+        while (i < n && (code[i] == '0' || code[i] == '1' || code[i] == '_')) i++
+        while (i < n && code[i] in "uUlL") i++
+        return i
+    }
+    while (i < n && (code[i].isDigit() || code[i] == '_')) i++
+    if (i + 1 < n && code[i] == '.' && code[i + 1].isDigit()) {
+        i++
+        while (i < n && (code[i].isDigit() || code[i] == '_')) i++
+    }
+    if (i < n && (code[i] == 'e' || code[i] == 'E')) {
+        var j = i + 1
+        if (j < n && (code[j] == '+' || code[j] == '-')) j++
+        if (j < n && code[j].isDigit()) {
+            i = j
+            while (i < n && (code[i].isDigit() || code[i] == '_')) i++
+        }
+    }
+    while (i < n && code[i] in "fFdDlLuU") i++
+    return i
+}
+
+private fun isHashHexColor(code: String, hashIndex: Int): Boolean {
+    var i = hashIndex + 1
+    var hexLen = 0
+    while (i < code.length && isHexDigit(code[i])) {
+        hexLen++
+        i++
+    }
+    val endsCleanly = i >= code.length || !isIdentPart(code[i])
+    return endsCleanly && (hexLen == 3 || hexLen == 4 || hexLen == 6 || hexLen == 8)
+}
+
+private fun isAtLineStartOrListPrefix(code: String, start: Int, allowYamlList: Boolean): Boolean {
+    var j = start - 1
+    while (j >= 0 && (code[j] == ' ' || code[j] == '\t')) j--
+    if (j < 0 || code[j] == '\n') return true
+    if (allowYamlList && code[j] == '-' && start - j >= 2) {
+        var k = j - 1
+        while (k >= 0 && (code[k] == ' ' || code[k] == '\t')) k--
+        return k < 0 || code[k] == '\n'
+    }
+    return false
+}
+
+private fun nextHorizontalNonSpace(code: String, start: Int): Char? {
+    var j = start
+    while (j < code.length && (code[j] == ' ' || code[j] == '\t')) j++
+    return if (j < code.length) code[j] else null
+}
+
+private fun AnnotatedString.Builder.highlightDiff(code: String, palette: HyloSyntaxPalette) {
+    val n = code.length
+    var lineStart = 0
+    while (lineStart < n) {
+        val lineEnd = scanLineEnd(code, lineStart)
+        val first = code[lineStart]
+        when {
+            code.startsWith("@@", lineStart) -> {
+                styleRange(lineStart, lineEnd, palette.annotation, fontWeight = FontWeight.SemiBold)
+            }
+            code.startsWith("+++", lineStart) ||
+                code.startsWith("---", lineStart) ||
+                code.startsWith("diff ", lineStart) ||
+                code.startsWith("index ", lineStart) -> {
+                styleRange(lineStart, lineEnd, palette.comment)
+            }
+            first == '+' -> {
+                styleRange(lineStart, lineEnd, palette.diffAdded)
+            }
+            first == '-' -> {
+                styleRange(lineStart, lineEnd, palette.diffRemoved)
+            }
+        }
+        lineStart = if (lineEnd < n) lineEnd + 1 else n
+    }
+}
+
+private fun AnnotatedString.Builder.highlightMarkup(code: String, palette: HyloSyntaxPalette) {
+    val n = code.length
+    var i = 0
+    while (i < n) {
+        if (code.startsWith("<!--", i)) {
+            val closeIdx = code.indexOf("-->", startIndex = i + 4)
+            val end = if (closeIdx == -1) n else closeIdx + 3
+            styleRange(i, end, palette.comment, fontStyle = FontStyle.Italic)
+            i = end
+            continue
+        }
+        if (code[i] != '<') {
+            i++
+            continue
+        }
+        val bracketEnd = if (i + 1 < n && (code[i + 1] == '/' || code[i + 1] == '!' || code[i + 1] == '?')) {
+            i + 2
+        } else {
+            i + 1
+        }
+        if (bracketEnd < n && (code[bracketEnd].isLetter() || code[bracketEnd] == '_')) {
+            styleRange(i, bracketEnd, palette.punctuation)
+            i = bracketEnd
+            val nameStart = i
+            while (i < n && (isIdentPart(code[i]) || code[i] == '-' || code[i] == ':')) i++
+            styleRange(nameStart, i, palette.keyword, fontWeight = FontWeight.SemiBold)
+            while (i < n) {
+                val c = code[i]
                 when {
-                    ident in CODE_KEYWORDS -> colorScheme.primary
-                    ident.first().isUpperCase() -> colorScheme.secondary
-                    else -> null
+                    c == '>' -> {
+                        styleRange(i, i + 1, palette.punctuation)
+                        i++
+                        break
+                    }
+                    c == '/' && i + 1 < n && code[i + 1] == '>' -> {
+                        styleRange(i, i + 2, palette.punctuation)
+                        i += 2
+                        break
+                    }
+                    c == '"' || c == '\'' -> {
+                        val end = scanQuotedString(code, i, c)
+                        styleRange(i, end, palette.string)
+                        i = end
+                    }
+                    c == '=' -> {
+                        styleRange(i, i + 1, palette.punctuation)
+                        i++
+                    }
+                    isIdentStart(c) -> {
+                        val attrStart = i
+                        while (i < n && (isIdentPart(code[i]) || code[i] == '-' || code[i] == ':')) i++
+                        val afterAttr = nextHorizontalNonSpace(code, i)
+                        if (afterAttr == '=') {
+                            styleRange(attrStart, i, palette.annotation)
+                        }
+                    }
+                    else -> i++
                 }
             }
-            else -> null
+        } else {
+            i++
         }
-        if (color != null) {
-            addStyle(
-                style = SpanStyle(
-                    color = color,
-                    fontWeight = if (color == colorScheme.primary) FontWeight.Medium else FontWeight.Normal,
-                ),
-                start = range.first,
-                end = range.last + 1,
+    }
+}
+
+private fun AnnotatedString.Builder.highlightJson(code: String, palette: HyloSyntaxPalette) {
+    val n = code.length
+    var i = 0
+    while (i < n) {
+        val c = code[i]
+        when {
+            c == '/' && i + 1 < n && code[i + 1] == '/' -> {
+                val end = scanLineEnd(code, i)
+                styleRange(i, end, palette.comment, fontStyle = FontStyle.Italic)
+                i = end
+            }
+            c == '/' && i + 1 < n && code[i + 1] == '*' -> {
+                val end = scanBlockComment(code, i)
+                styleRange(i, end, palette.comment, fontStyle = FontStyle.Italic)
+                i = end
+            }
+            c == '"' || c == '\'' -> {
+                val end = scanQuotedString(code, i, c)
+                val isKey = c == '"' && nextHorizontalNonSpace(code, end) == ':'
+                styleRange(i, end, if (isKey) palette.annotation else palette.string)
+                i = end
+            }
+            c == '-' && i + 1 < n && code[i + 1].isDigit() -> {
+                val end = scanNumber(code, i + 1)
+                styleRange(i, end, palette.number)
+                i = end
+            }
+            c.isDigit() -> {
+                val end = scanNumber(code, i)
+                styleRange(i, end, palette.number)
+                i = end
+            }
+            isIdentStart(c) -> {
+                val start = i
+                while (i < n && isIdentPart(code[i])) i++
+                val word = code.substring(start, i)
+                if (word == "true" || word == "false" || word == "null") {
+                    styleRange(start, i, palette.number)
+                }
+            }
+            c in "{}[],:" -> {
+                styleRange(i, i + 1, palette.punctuation)
+                i++
+            }
+            else -> i++
+        }
+    }
+}
+
+internal fun syntaxHighlightCode(
+    code: String,
+    language: String = "",
+    palette: HyloSyntaxPalette,
+): AnnotatedString = buildAnnotatedString {
+    append(code)
+    if (code.isEmpty()) return@buildAnnotatedString
+
+    val lang = language.trim().lowercase(Locale.ROOT)
+    val family = classifySyntaxLanguage(lang)
+    when (family) {
+        SyntaxLanguageFamily.DIFF -> {
+            highlightDiff(code, palette)
+            return@buildAnnotatedString
+        }
+        SyntaxLanguageFamily.MARKUP -> {
+            highlightMarkup(code, palette)
+            return@buildAnnotatedString
+        }
+        SyntaxLanguageFamily.JSON -> {
+            highlightJson(code, palette)
+            return@buildAnnotatedString
+        }
+        else -> Unit
+    }
+
+    val isShell = lang in SHELL_LANGUAGES
+    val isYaml = lang in YAML_LANGUAGES
+    val isToml = lang in TOML_LANGUAGES
+    val isCss = lang in CSS_LANGUAGES
+    val allowSlashComments = family == SyntaxLanguageFamily.C_STYLE || family == SyntaxLanguageFamily.GENERIC
+    val allowBlockComments = family == SyntaxLanguageFamily.C_STYLE ||
+        family == SyntaxLanguageFamily.SQL ||
+        family == SyntaxLanguageFamily.GENERIC
+    val allowSqlLineComment = family == SyntaxLanguageFamily.SQL
+    val allowHashComment = family == SyntaxLanguageFamily.HASH_COMMENT || family == SyntaxLanguageFamily.GENERIC
+    val allowBacktickString = family != SyntaxLanguageFamily.SQL
+    val allowCPreprocessor = family == SyntaxLanguageFamily.C_STYLE && !isCss
+
+    val n = code.length
+    var i = 0
+    while (i < n) {
+        val c = code[i]
+        val prev = if (i > 0) code[i - 1] else '\n'
+
+        // Line & block comments
+        if (allowSlashComments && c == '/' && i + 1 < n && code[i + 1] == '/') {
+            val end = scanLineEnd(code, i)
+            styleRange(i, end, palette.comment, fontStyle = FontStyle.Italic)
+            i = end
+            continue
+        }
+        if (allowBlockComments && c == '/' && i + 1 < n && code[i + 1] == '*') {
+            val end = scanBlockComment(code, i)
+            styleRange(i, end, palette.comment, fontStyle = FontStyle.Italic)
+            i = end
+            continue
+        }
+        if (allowSqlLineComment && c == '-' && i + 1 < n && code[i + 1] == '-') {
+            val end = scanLineEnd(code, i)
+            styleRange(i, end, palette.comment, fontStyle = FontStyle.Italic)
+            i = end
+            continue
+        }
+        if (c == '#') {
+            if (allowCPreprocessor && isAtLineStartOrListPrefix(code, i, allowYamlList = false)) {
+                var j = i + 1
+                while (j < n && isIdentPart(code[j])) j++
+                val directive = code.substring(i + 1, j).lowercase(Locale.ROOT)
+                if (directive in C_PREPROCESSOR_DIRECTIVES) {
+                    styleRange(i, j, palette.annotation)
+                    i = j
+                    continue
+                }
+            }
+            val startsHashComment = when {
+                family == SyntaxLanguageFamily.HASH_COMMENT -> true
+                allowHashComment && (prev == '\n' || prev == ' ' || prev == '\t') && !isHashHexColor(code, i) -> true
+                else -> false
+            }
+            if (startsHashComment) {
+                val end = scanLineEnd(code, i)
+                styleRange(i, end, palette.comment, fontStyle = FontStyle.Italic)
+                i = end
+                continue
+            }
+        }
+
+        // Triple & single/double/backtick strings
+        if ((c == '"' || c == '\'') && i + 2 < n && code[i + 1] == c && code[i + 2] == c) {
+            val end = scanTripleQuotedString(code, i, c)
+            styleRange(i, end, palette.string)
+            i = end
+            continue
+        }
+        if (c == '"' || c == '\'' || (allowBacktickString && c == '`')) {
+            val end = scanQuotedString(
+                code = code,
+                start = i,
+                quote = c,
+                allowDoubleQuoteEscape = family == SyntaxLanguageFamily.SQL && c == '\'',
             )
+            styleRange(i, end, palette.string)
+            i = end
+            continue
         }
+
+        // Annotations / decorators
+        if (c == '@' && i + 1 < n && isIdentStart(code[i + 1])) {
+            var j = i + 2
+            while (j < n && isIdentPart(code[j])) j++
+            styleRange(i, j, palette.annotation)
+            i = j
+            continue
+        }
+
+        // Shell variables and CLI flags
+        if (isShell && c == '$' && i + 1 < n) {
+            if (code[i + 1] == '{') {
+                val close = code.indexOf('}', startIndex = i + 2)
+                val end = if (close == -1) i + 2 else close + 1
+                styleRange(i, end, palette.annotation)
+                i = end
+                continue
+            } else if (isIdentStart(code[i + 1]) || code[i + 1].isDigit()) {
+                var j = i + 2
+                while (j < n && isIdentPart(code[j])) j++
+                styleRange(i, j, palette.annotation)
+                i = j
+                continue
+            }
+        }
+        if (isShell && c == '-' && (prev == '\n' || prev == ' ' || prev == '\t') && i + 1 < n) {
+            if (code[i + 1] == '-' && i + 2 < n && isIdentStart(code[i + 2])) {
+                var j = i + 3
+                while (j < n && (isIdentPart(code[j]) || code[j] == '-')) j++
+                styleRange(i, j, palette.annotation)
+                i = j
+                continue
+            } else if (code[i + 1].isLetter()) {
+                var j = i + 2
+                while (j < n && (code[j].isLetterOrDigit())) j++
+                if (j >= n || code[j].isWhitespace() || code[j] == '=' || code[j] == ')') {
+                    styleRange(i, j, palette.annotation)
+                    i = j
+                    continue
+                }
+            }
+        }
+
+        // Numbers
+        if (c.isDigit()) {
+            val end = scanNumber(code, i)
+            styleRange(i, end, palette.number)
+            i = end
+            continue
+        }
+
+        // Identifiers (keys, keywords, constants, types, functions)
+        if (isIdentStart(c)) {
+            val start = i
+            val allowHyphenKey = (isYaml || isToml) && isAtLineStartOrListPrefix(code, start, allowYamlList = isYaml)
+            i++
+            while (i < n && (isIdentPart(code[i]) || (allowHyphenKey && code[i] == '-'))) i++
+            if (allowHyphenKey) {
+                val nextCh = nextHorizontalNonSpace(code, i)
+                val isKey = (isYaml && nextCh == ':') || (isToml && (nextCh == '=' || nextCh == ':'))
+                if (isKey) {
+                    styleRange(start, i, palette.annotation)
+                    continue
+                }
+            }
+            val ident = code.substring(start, i)
+            val isConstant = ident in CODE_CONSTANTS ||
+                (family == SyntaxLanguageFamily.SQL && ident.lowercase(Locale.ROOT) in setOf("null", "true", "false"))
+            val isKeyword = if (family == SyntaxLanguageFamily.SQL) {
+                ident.lowercase(Locale.ROOT) in SQL_KEYWORDS
+            } else {
+                ident in CODE_KEYWORDS
+            }
+            when {
+                isConstant -> {
+                    styleRange(start, i, palette.number)
+                }
+                isKeyword -> {
+                    styleRange(start, i, palette.keyword, fontWeight = FontWeight.SemiBold)
+                }
+                ident in CODE_PRIMITIVE_TYPES || (ident.first().isUpperCase() && ident.any { it.isLowerCase() }) -> {
+                    styleRange(start, i, palette.type, fontWeight = FontWeight.Medium)
+                }
+                nextHorizontalNonSpace(code, i) == '(' -> {
+                    styleRange(start, i, palette.function)
+                }
+            }
+            continue
+        }
+
+        // Structural punctuation
+        if (isPunctuationChar(c)) {
+            styleRange(i, i + 1, palette.punctuation)
+        }
+        i++
     }
 }

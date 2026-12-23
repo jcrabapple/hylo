@@ -3,8 +3,10 @@
 package app.pixelmark.hylo.ui.agents
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +22,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -48,6 +51,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
@@ -87,6 +91,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -94,6 +103,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -692,28 +702,89 @@ private fun RoomEventCard(
     val text = (event.payload["text"] as? JsonPrimitive)?.contentOrNull.orEmpty()
     when (event.kind) {
         "message.user" -> {
+            val colorScheme = MaterialTheme.colorScheme
+            val isDark = colorScheme.surface.luminance() < 0.5f
+            val cardShape = RoundedCornerShape(
+                topStart = 6.dp,
+                topEnd = 16.dp,
+                bottomEnd = 16.dp,
+                bottomStart = 6.dp,
+            )
+            val accentRailColor = colorScheme.primary
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.End,
+                horizontalAlignment = Alignment.Start,
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Surface(
-                    shape = HyloShapeTokens.LargeIncreased,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = cardShape,
+                    color = colorScheme.primaryContainer,
+                    contentColor = colorScheme.onPrimaryContainer,
+                    border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = if (isDark) 0.40f else 0.30f)),
                 ) {
-                    SelectionContainer {
-                        Text(
-                            text = text,
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .drawWithContent {
+                                drawContent()
+                                val railPx = 3.5.dp.toPx()
+                                val x = if (layoutDirection == LayoutDirection.Rtl) size.width - railPx else 0f
+                                drawRect(
+                                    color = accentRailColor,
+                                    topLeft = Offset(x, 0f),
+                                    size = Size(railPx, size.height),
+                                )
+                            },
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 14.dp, top = 10.dp, bottom = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 20.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .clip(CircleShape)
+                                        .background(colorScheme.primary),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Person,
+                                        contentDescription = null,
+                                        tint = colorScheme.onPrimary,
+                                        modifier = Modifier.size(12.dp),
+                                    )
+                                }
+                                Text(
+                                    text = "You",
+                                    style = MaterialTheme.typography.labelMediumEmphasized,
+                                    color = colorScheme.onPrimaryContainer,
+                                    maxLines = 1,
+                                )
+                            }
+                            SelectionContainer {
+                                Text(
+                                    text = text,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colorScheme.onPrimaryContainer,
+                                )
+                            }
+                        }
                     }
                 }
                 ChatLinkPreviewStrip(
                     text = text,
                     enabled = linkPreviewsEnabled,
-                    modifier = Modifier.widthIn(max = 320.dp),
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
         }
@@ -749,21 +820,16 @@ private fun RoomEventCard(
                 }
                 if (chatStyle == ChatStyle.BUBBLES) {
                     Surface(
-                        shape = RoundedCornerShape(
-                            topStart = 20.dp,
-                            topEnd = 20.dp,
-                            bottomStart = 4.dp,
-                            bottomEnd = 20.dp,
-                        ),
+                        shape = HyloShapeTokens.Large,
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                         contentColor = MaterialTheme.colorScheme.onSurface,
                         border = BorderStroke(
                             1.dp,
                             MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
                         ),
-                        modifier = Modifier.widthIn(max = 332.dp),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        SelectionContainer(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                        SelectionContainer(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
                             MarkdownContent(
                                 markdown = text,
                                 keyPrefix = "room_${event.eventId}_${event.seq}",
