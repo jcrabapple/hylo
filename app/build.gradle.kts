@@ -29,8 +29,8 @@ android {
         applicationId = "app.pixelmark.hylo"
         minSdk = 29
         targetSdk = 36
-        versionCode = 26
-        versionName = "1.13.0"
+        versionCode = 27
+        versionName = "1.13.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

@@ -2,6 +2,21 @@
 
 All notable changes to Hylo are documented in this file.
 
+## [1.13.1] - 2026-12-23
+
+Maintenance and performance release ensuring chats started from a bot's teammate chip appear immediately in that bot's chat list, alongside incremental streaming Markdown delta parsing and cached timeline message fingerprints.
+
+### Fixed
+- **Teammate-Chip Canonical Chat Visibility (`CanonicalTeammateCoordinator`, `ChatsHubViewModel`, `ChatModels`, `SessionSummaryDao`, `AgentsStudioViewModel`)**:
+  - Stopped filtering interactive 1-on-1 `"Bot Chat"` sessions out of each bot's chat list in `SessionCategoryClassifier.isBot` (while keeping external messaging/automated sources and `"Group:"` rooms hidden by default) and exempted each profile's `canonicalSessionId` from bot-category filtering across Classic Mode, Bot Mode, Bot Mode drill-down, and search.
+  - Persisted newly created and resolved canonical teammate threads immediately into Room (`SessionSummaryDao`), protected each profile's active `canonicalSessionId` from `mergeProfileSync` roster pruning before a lazy session appears in `session.list`, and cleared stale `canonicalSessionId` pointers on explicit session deletion.
+
+### Performance
+- **Incremental Streaming Markdown Splitting & Sealed Delta Parsing (`MarkdownContent`)** (`#3`):
+  - Added a stateful `IncrementalMarkdownSplitCursor` that scans only newly completed `\n`-terminated lines with zero-allocation index checks and parses only newly sealed Markdown deltas on `Dispatchers.Default`, with automatic full-reparse fallbacks for late reference-link definitions and non-monotonic edits or shrinks.
+- **Incremental Timeline Message Fingerprint Cache (`ChatModels`, `ChatThreadViewModel`, `ChatThreadScreen`)** (`#4`):
+  - Replaced per-delta full-timeline SHA-256 recomputation during composition with a thread-safe `TimelineMessageIdCache` in `ChatThreadViewModel` that reuses cached per-item base fingerprints for unchanged `TimelineItem` references while preserving exact `fp:<role>:<sha256_16>:<occ>` deterministic IDs.
+
 ## [1.13.0] - 2026-12-23
 
 Feature release giving both user and agent messages full chat-screen width with unmistakable speaker differentiation, plus Material 3 Expressive theme-matched, WCAG-verified syntax highlighting across chat.

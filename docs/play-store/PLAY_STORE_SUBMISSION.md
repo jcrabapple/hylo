@@ -1,4 +1,4 @@
-# Hylo Play Store Submission Guide (`v1.13.0` / `versionCode 26`)
+# Hylo Play Store Submission Guide (`v1.13.1` / `versionCode 27`)
 
 *Package ID:* `app.pixelmark.hylo`  
 *Target SDK:* Android 16 (API 36), Min SDK: Android 10 (API 29), Compile SDK: Android 17 (API 37)<br>
@@ -51,11 +51,11 @@
   Privacy & Security First
   Hylo includes zero third-party analytics, ads, or trackers. Tokens are encrypted at rest in the Android Keystore, cloud backups of local data are disabled, and HTTPS/WSS is enforced by default (with explicit opt-in required for private LAN or Tailscale hosts).
   ```
-- **What's New (`v1.13.0` Release Notes):**
+- **What's New (`v1.13.1` Release Notes):**
   ```text
-  • Full-width user and agent messages across phones, tablets, Group Rooms, and both Standard and Bubbles chat styles.
-  • Clear speaker distinction with tinted user prompt blocks, start-edge accent rail, circular "You" badge, and per-turn agent polygon headers.
-  • Material 3 Expressive theme-matched, WCAG-verified syntax highlighting and inline code styling across languages, Light/Dark/AMOLED themes, and all Agent palettes.
+  • Fixed a bug where chats started by tapping a bot's teammate chip did not appear in that bot's chat list in Classic Mode or Bot Mode.
+  • Added incremental Markdown cursor splitting and sealed delta parsing for smoother live streaming on long responses.
+  • Cached per-item timeline message fingerprints incrementally in ChatThreadViewModel to eliminate redundant streaming-frame hashing.
   ```
 
 ---
