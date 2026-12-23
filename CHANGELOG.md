@@ -2,6 +2,22 @@
 
 All notable changes to Hylo are documented in this file.
 
+## [1.12.0] - 2026-12-23
+
+Feature release adding native `manage_connections` approval cards so installing MCP servers, connecting or reconnecting hosted connectors, and enabling/authorizing apps can be reviewed and approved directly in Hylo instead of timing out at `deadline_at`.
+
+### Added
+- **Connection Operation Protocol & Engine (`ConnectionOperationModels`, `GatewayEvents`, `GatewaySessionEngine`)**:
+  - Added typed decoding for `connection.request` and `connection.update` events, `pending_connection` hydration on `session.resume` / `session.create`, and JSON-RPC responders for `connection.respond`, `connectors.operation.status`, and `connectors.operation.wake` with sibling-profile routing.
+  - Tracked open connection operations in `GatewaySessionEngine.pendingConnectionOperations` with monotonic `seq` gating (dropping stale frames and preventing settled operations from resurrecting) and redacted `env` values in `toString()`.
+- **Inline Connection Approval Cards (`ConnectionOperationCard`, `ServerRequestDeck`, `ChatThreadViewModel`, `ChatThreadScreen`, `HyloBubbleChatActivity`)**:
+  - Added an interactive M3E `ConnectionOperationCard` displaying each target's `kind`, `action`, `state`, description/error details, full MCP `launch.target` (`stdio` command line or `remote` URL), `env` names, `cwd`, and live countdown to `deadline_at`.
+  - Rendered ephemeral `required_env` fields (masked `OutlinedSecureTextField` with `WindowManager.LayoutParams.FLAG_SECURE` whenever any field has `secret == true`, wiped on submit/dispose and never saved to drafts), per-target **Approve**/**Try again** and **Skip**, OAuth `connect_url` **Authorize** with automatic `ON_RESUME` wake/refresh, and **Continue**/**Dismiss**.
+  - Paused turn stall detection while a connection approval card is waiting for user input.
+- **Needs Attention Banner & Tap-to-Open Notifications (`ChatsHubViewModel`, `HyloLiveUpdateManager`)**:
+  - Surfaced open connection operations in the Chats Hub **Needs Attention** banner (`CONNECTION` badge).
+  - Added private, strictly tap-to-open background alerts for `connection.request` (no notification quick-approve for MCP installs or credentials) that cancel automatically when settled or foregrounded.
+
 ## [1.11.1] - 2026-12-23
 
 Bugfix release fixing live synchronization between Android Conversation Bubbles, full-screen chats, and notification quick replies so messages sent from a bubbled chat appear immediately in the full chat.

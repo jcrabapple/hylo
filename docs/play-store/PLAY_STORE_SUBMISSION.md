@@ -1,4 +1,4 @@
-# Hylo Play Store Submission Guide (`v1.11.1` / `versionCode 24`)
+# Hylo Play Store Submission Guide (`v1.12.0` / `versionCode 25`)
 
 *Package ID:* `app.pixelmark.hylo`  
 *Target SDK:* Android 16 (API 36), Min SDK: Android 10 (API 29), Compile SDK: Android 17 (API 37)<br>
@@ -51,11 +51,11 @@
   Privacy & Security First
   Hylo includes zero third-party analytics, ads, or trackers. Tokens are encrypted at rest in the Android Keystore, cloud backups of local data are disabled, and HTTPS/WSS is enforced by default (with explicit opt-in required for private LAN or Tailscale hosts).
   ```
-- **What's New (`v1.11.1` Release Notes):**
+- **What's New (`v1.12.0` Release Notes):**
   ```text
-  • Fixed a bug where messages sent in an Android Conversation Bubble did not appear in the full-screen chat.
-  • Synced live prompts, steers, queued edits, /btw and /bg commands, history rewinds, and notification quick replies across full chat and bubble windows.
-  • Prevented duplicate outbox dispatch when reconnecting with both full chat and bubble open.
+  • Added native approval cards for Hermes manage_connections (MCP server installs, hosted connector OAuth authorizations, and plugin/skill approvals) with full stdio command/URL inspection, countdown timer, per-target Approve/Skip, and FLAG_SECURE masked secret env inputs.
+  • Surfaced pending connection approvals in the Chats Hub Needs Attention banner and private tap-to-open background notifications.
+  • Restores open connection approvals across reconnects and wakes hosted OAuth checks automatically when returning to Hylo.
   ```
 
 ---
