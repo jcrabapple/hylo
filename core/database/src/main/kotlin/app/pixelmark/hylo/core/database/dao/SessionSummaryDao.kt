@@ -234,6 +234,7 @@ interface SessionSummaryDao {
         profileName: String,
         pruneMissing: Boolean,
         maxRetainedUnpinned: Int = 500,
+        protectedSessionIds: Set<String> = emptySet(),
         transform: (Map<String, SessionSummaryEntity>) -> List<SessionSummaryEntity>,
     ) {
         val existingList = listForProfile(machineId, profileName, includeArchived = true)
@@ -246,7 +247,7 @@ interface SessionSummaryDao {
         val toDelete = HashSet<String>()
         if (pruneMissing && mapped.isNotEmpty()) {
             for (row in existingList) {
-                if (row.sessionId !in mappedById && !row.isPinned && !row.isRunning) {
+                if (row.sessionId !in mappedById && !row.isPinned && !row.isRunning && row.sessionId !in protectedSessionIds) {
                     toDelete.add(row.sessionId)
                 }
             }
@@ -256,12 +257,12 @@ interface SessionSummaryDao {
             for (row in existingList) {
                 if (row.sessionId in toDelete) continue
                 val effective = mappedById[row.sessionId] ?: row
-                if (!effective.isPinned && !effective.isRunning) {
+                if (!effective.isPinned && !effective.isRunning && effective.sessionId !in protectedSessionIds) {
                     retainedUnpinned.add(effective)
                 }
             }
             for (row in mapped) {
-                if (row.sessionId !in existingById && !row.isPinned && !row.isRunning) {
+                if (row.sessionId !in existingById && !row.isPinned && !row.isRunning && row.sessionId !in protectedSessionIds) {
                     retainedUnpinned.add(row)
                 }
             }

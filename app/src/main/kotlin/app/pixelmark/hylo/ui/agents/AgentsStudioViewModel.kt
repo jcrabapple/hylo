@@ -28,6 +28,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import app.pixelmark.hylo.core.database.dao.AgentProfileDao
 import app.pixelmark.hylo.core.database.dao.MachineDao
+import app.pixelmark.hylo.core.database.dao.SessionSummaryDao
 import app.pixelmark.hylo.core.database.entity.AgentIdentityDefaults
 import app.pixelmark.hylo.core.database.entity.AgentProfileEntity
 import app.pixelmark.hylo.core.database.entity.MachineEntity
@@ -260,6 +261,7 @@ class AgentsStudioViewModel private constructor(
     private val gatewaySessionEngine: GatewaySessionEngine,
     vaultHolder: StudioCredentialVaultHolder,
     private val pinnedBoardsManager: PinnedBoardsManager?,
+    private val sessionSummaryDao: SessionSummaryDao?,
 ) : ViewModel() {
 
     private val credentialVault: CredentialVault? = vaultHolder.vault
@@ -272,6 +274,7 @@ class AgentsStudioViewModel private constructor(
         gatewaySessionEngine: GatewaySessionEngine,
         credentialVault: CredentialVault,
         pinnedBoardsManager: PinnedBoardsManager,
+        sessionSummaryDao: SessionSummaryDao,
     ) : this(
         machineDao = machineDao,
         agentProfileDao = agentProfileDao,
@@ -279,6 +282,7 @@ class AgentsStudioViewModel private constructor(
         gatewaySessionEngine = gatewaySessionEngine,
         vaultHolder = StudioCredentialVaultHolder(credentialVault),
         pinnedBoardsManager = pinnedBoardsManager,
+        sessionSummaryDao = sessionSummaryDao,
     )
 
     internal constructor(
@@ -287,6 +291,7 @@ class AgentsStudioViewModel private constructor(
         restClient: HermesGatewayRestClient,
         gatewaySessionEngine: GatewaySessionEngine,
         pinnedBoardsManager: PinnedBoardsManager? = null,
+        sessionSummaryDao: SessionSummaryDao? = null,
     ) : this(
         machineDao = machineDao,
         agentProfileDao = agentProfileDao,
@@ -294,14 +299,24 @@ class AgentsStudioViewModel private constructor(
         gatewaySessionEngine = gatewaySessionEngine,
         vaultHolder = StudioCredentialVaultHolder(null),
         pinnedBoardsManager = pinnedBoardsManager,
+        sessionSummaryDao = sessionSummaryDao,
     )
 
     private val working = MutableStateFlow(StudioWorkingState())
-    private val teammateCoordinator = CanonicalTeammateCoordinator(
-        machineDao = machineDao,
-        agentProfileDao = agentProfileDao,
-        gatewaySessionEngine = gatewaySessionEngine,
-    )
+    private val teammateCoordinator = if (sessionSummaryDao != null) {
+        CanonicalTeammateCoordinator(
+            machineDao = machineDao,
+            agentProfileDao = agentProfileDao,
+            gatewaySessionEngine = gatewaySessionEngine,
+            sessionSummaryDao = sessionSummaryDao,
+        )
+    } else {
+        CanonicalTeammateCoordinator(
+            machineDao = machineDao,
+            agentProfileDao = agentProfileDao,
+            gatewaySessionEngine = gatewaySessionEngine,
+        )
+    }
     private val currentPrimaryMachine = AtomicReference<MachineEntity?>(null)
     private var mcpOAuthPollJob: Job? = null
     private var nousGatewayLoginJob: Job? = null

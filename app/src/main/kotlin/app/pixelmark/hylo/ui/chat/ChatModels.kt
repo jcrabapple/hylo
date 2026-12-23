@@ -918,7 +918,8 @@ data class PendingModelSwitchConfirmation(
 /**
  * Classifies cached [SessionSummaryEntity] rows so the Chats hub defaults strictly to interactive
  * user chats on the active profile while exposing explicit filter chips for cron runs and
- * bot/messaging/automated sessions.
+ * external/messaging/automated sessions. Interactive 1-on-1 "Bot Chat" / canonical teammate
+ * sessions remain visible in their bot's chat list while `"Group:"` rooms stay filtered out.
  */
 object SessionCategoryClassifier {
     private val BOT_AND_AUTOMATED_SOURCES: Set<String> = setOf(
@@ -977,9 +978,7 @@ object SessionCategoryClassifier {
         val normalizedSource = source?.trim()?.lowercase().orEmpty()
         if (normalizedSource in BOT_AND_AUTOMATED_SOURCES) return true
         val trimmedTitle = title.trim()
-        return trimmedTitle.equals("Bot Chat", ignoreCase = true) ||
-            trimmedTitle.startsWith("Bot Chat (", ignoreCase = true) ||
-            trimmedTitle.startsWith("Group:", ignoreCase = true)
+        return trimmedTitle.startsWith("Group:", ignoreCase = true)
     }
 }
 

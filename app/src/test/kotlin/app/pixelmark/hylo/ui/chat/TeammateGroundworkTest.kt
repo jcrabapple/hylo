@@ -1,6 +1,7 @@
 package app.pixelmark.hylo.ui.chat
 
 import android.content.Context
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
@@ -11,17 +12,19 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.JsonObject
 import okhttp3.OkHttpClient
 import okhttp3.Response
 import okhttp3.WebSocket
@@ -33,17 +36,22 @@ import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import app.pixelmark.hylo.core.database.HyloDatabase
 import app.pixelmark.hylo.core.database.entity.AgentIdentityDefaults
 import app.pixelmark.hylo.core.database.entity.AgentProfileEntity
 import app.pixelmark.hylo.core.database.entity.MachineEntity
+import app.pixelmark.hylo.core.database.entity.SessionSummaryEntity
+import app.pixelmark.hylo.core.database.prefs.AppExperienceMode
 import app.pixelmark.hylo.core.database.prefs.UserPreferences
 import app.pixelmark.hylo.core.designsystem.component.AgentShapeId
 import app.pixelmark.hylo.core.designsystem.theme.HyloExpressiveTheme
@@ -210,6 +218,7 @@ class TeammateGroundworkTest {
                 machineDao = database.machineDao(),
                 agentProfileDao = database.agentProfileDao(),
                 gatewaySessionEngine = engine,
+                sessionSummaryDao = database.sessionSummaryDao(),
             )
 
             // 1. Cached canonical session from handshake resolves without session.create
@@ -218,6 +227,7 @@ class TeammateGroundworkTest {
             val defaultTarget = coordinator.resolveOrCreateCanonicalThread(machineId, defaultProfile)
             assertEquals("sess-default-dm", defaultTarget.sessionId)
             assertFalse(observedMethods.contains(GatewayMethods.SESSION_CREATE))
+            assertNotNull(database.sessionSummaryDao().getSession(machineId, "default", "sess-default-dm"))
 
             // 2. Profile without canonical session creates one and caches it in Room
             val researchProfile = database.agentProfileDao().getProfile(machineId, "research")!!
@@ -228,7 +238,196 @@ class TeammateGroundworkTest {
                 "sess-research-new",
                 database.agentProfileDao().getProfile(machineId, "research")?.canonicalSessionId,
             )
+            val createdSummary = database.sessionSummaryDao().getSession(machineId, "research", "sess-research-new")
+            assertNotNull(createdSummary)
+            assertEquals("research", createdSummary?.profileName)
+            assertEquals("Research Desk", createdSummary?.title)
+            assertEquals("gui", createdSummary?.source)
         } finally {
+            engine.disconnect()
+            runCatching { server.shutdown() }
+        }
+    }
+
+    @Test
+    fun chatsHub_teammateChipChatAppearsInBotsChatListInClassicAndBotMode() {
+        val server = MockWebServer()
+        val sessionListMode = AtomicReference("empty")
+        val wsListener = object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                webSocket.send(
+                    """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"resumed_handshake":true}}}""",
+                )
+            }
+
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                webSocket.close(code, reason)
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                val frame = HyloJson.parseToJsonElement(text).jsonObject
+                val id = frame["id"]?.jsonPrimitive?.content ?: return
+                val method = frame["method"]?.jsonPrimitive?.content ?: return
+                val params = frame["params"]?.jsonObject ?: JsonObject(emptyMap())
+                when (method) {
+                    GatewayMethods.CLIENT_HELLO -> webSocket.send(
+                        """{"jsonrpc":"2.0","id":"$id","result":{"capabilities_result":{"server_requests":[]},"per_session_replay":[],"open_requests":[]}}""",
+                    )
+                    GatewayMethods.RUNTIME_DESCRIBE -> webSocket.send(
+                        """{"jsonrpc":"2.0","id":"$id","result":{"instance_id":"inst-tm-list","profile_id":"default","authority_epoch":1,"capabilities":["sessions-v1"]}}""",
+                    )
+                    GatewayMethods.PROFILES_LIST -> webSocket.send(
+                        """{"jsonrpc":"2.0","id":"$id","result":{"profiles":[{"name":"default","display_name":"Hermes","is_default":true},{"name":"research","display_name":"Research","is_default":false}]}}""",
+                    )
+                    GatewayMethods.SESSION_CREATE -> webSocket.send(
+                        """{"jsonrpc":"2.0","id":"$id","result":{"session_id":"sess-rt-live","stored_session_id":"sess-research-canon","info":{"title":"Bot Chat","model":"gemini-4-carbon","source":"gui"}}}""",
+                    )
+                    GatewayMethods.SESSION_LIST -> {
+                        val scope = params["scope"]?.jsonPrimitive?.content
+                        val profile = params["profile"]?.jsonPrimitive?.content
+                        val sessionsJson = if (scope == "stored" && profile == "research") {
+                            when (sessionListMode.get()) {
+                                "bot_source" -> """[{"id":"sess-research-canon","session_id":"sess-research-canon","title":"Bot Chat","source":"bot","last_active_at":1797300500.0,"message_count":2},{"id":"sess-discord-1","session_id":"sess-discord-1","title":"Discord Support Thread","source":"discord","last_active_at":1797300400.0,"message_count":3},{"id":"sess-group-1","session_id":"sess-group-1","title":"Group: Engineering","source":"gui","last_active_at":1797300300.0,"message_count":4}]"""
+                                else -> """[{"id":"sess-research-other","session_id":"sess-research-other","title":"Regular Research Chat","source":"gui","last_active_at":1797300100.0,"message_count":1}]"""
+                            }
+                        } else {
+                            "[]"
+                        }
+                        webSocket.send(
+                            """{"jsonrpc":"2.0","id":"$id","result":{"scope":"${scope ?: "stored"}","sessions":$sessionsJson}}""",
+                        )
+                    }
+                    GatewayMethods.SESSION_MUTATE -> {
+                        val sid = params["session_id"]?.jsonPrimitive?.content.orEmpty()
+                        webSocket.send(
+                            """{"jsonrpc":"2.0","id":"$id","result":{"session_id":"$sid","operation":"delete","status":"ok"}}""",
+                        )
+                    }
+                    GatewayMethods.INBOX_LIST -> webSocket.send(
+                        """{"jsonrpc":"2.0","id":"$id","result":{"items":[],"unread_count":0}}""",
+                    )
+                }
+            }
+        }
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                "/api/auth/ws-ticket" -> MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Content-Type", "application/json")
+                    .setBody("""{"ticket":"wst_teammate_list","ttl_seconds":30}""")
+                "/api/ws" -> MockResponse()
+                    .setHeader("Sec-WebSocket-Protocol", HERMES_GATEWAY_SUBPROTOCOL)
+                    .withWebSocketUpgrade(wsListener)
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+        server.start()
+        val machineId = "machine-tm-list"
+        val hubVm = ChatsHubViewModel(
+            machineDao = database.machineDao(),
+            agentProfileDao = database.agentProfileDao(),
+            sessionSummaryDao = database.sessionSummaryDao(),
+            gatewaySessionEngine = engine,
+            genUiLivingBoardRegistry = GenUiLivingBoardRegistry(),
+        )
+        val collectorJob = engineScope.launch { hubVm.uiState.collect {} }
+        fun awaitCondition(description: String, timeoutMs: Long = 5_000L, predicate: () -> Boolean) {
+            val deadline = System.currentTimeMillis() + timeoutMs
+            while (System.currentTimeMillis() < deadline) {
+                Shadows.shadowOf(Looper.getMainLooper()).idle()
+                if (predicate()) return
+                Thread.sleep(25L)
+            }
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            assertTrue("Timed out waiting for: $description", predicate())
+        }
+        try {
+            runBlocking {
+                vault.saveSessionToken(machineId = machineId, sessionToken = "tok-test")
+                database.machineDao().upsertAsPrimary(
+                    MachineEntity(
+                        machineId = machineId,
+                        displayName = "Test Host",
+                        baseUrl = server.url("").toString().trimEnd('/'),
+                        authKind = AuthKind.SESSION_TOKEN,
+                        authProviderName = "token",
+                        allowPrivateCleartext = true,
+                        activeProfileName = "default",
+                        isPrimary = true,
+                        createdAtEpochMs = 1_000L,
+                    ),
+                )
+            }
+            engine.connect(machineId)
+            awaitCondition("connected and profiles hydrated") {
+                engine.connectionState.value is ConnectionStatus.Connected &&
+                    hubVm.uiState.value.profiles.any { it.profileName == "research" }
+            }
+
+            // 1. Tapping teammate chip creates canonical "Bot Chat" and keeps it visible in Classic Mode
+            // even when session.list omits the freshly created 0-message session.
+            val researchProfile = runBlocking { database.agentProfileDao().getProfile(machineId, "research")!! }
+            val openedTarget = AtomicReference<TeammateThreadTarget?>(null)
+            hubVm.openTeammateThread(researchProfile) { openedTarget.set(it) }
+            awaitCondition("teammate thread created and visible in Classic Mode") {
+                openedTarget.get()?.sessionId == "sess-research-canon" &&
+                    hubVm.uiState.value.activeProfileName == "research" &&
+                    hubVm.uiState.value.sessions.any { it.sessionId == "sess-research-canon" && it.title == "Bot Chat" } &&
+                    hubVm.uiState.value.sessions.any { it.sessionId == "sess-research-other" }
+            }
+
+            // 2. Refresh roster returning canonical session with source="bot" + external/group sessions:
+            // canonical session stays visible; Discord & Group: rooms remain hidden by default.
+            sessionListMode.set("bot_source")
+            hubVm.refreshRoster()
+            awaitCondition("bot-source canonical stays visible while discord and group stay hidden") {
+                val ids = hubVm.uiState.value.sessions.map { it.sessionId }
+                "sess-research-canon" in ids &&
+                    "sess-discord-1" !in ids &&
+                    "sess-group-1" !in ids &&
+                    !hubVm.uiState.value.isLoading
+            }
+            val savedCanon = runBlocking {
+                database.sessionSummaryDao().getSession(machineId, "research", "sess-research-canon")
+            }
+            assertEquals("bot", savedCanon?.source)
+            assertEquals("Bot Chat", savedCanon?.title)
+
+            // 3. Visible in Bot Mode botGroups and Bot Mode drill-down
+            hubVm.setAppModeOverrideForTesting(AppExperienceMode.BOT_FIRST)
+            awaitCondition("canonical visible in Bot Mode botGroups") {
+                val researchGroup = hubVm.uiState.value.botGroups.firstOrNull { it.profile.profileName == "research" }
+                researchGroup != null &&
+                    researchGroup.recentSessions.any { it.sessionId == "sess-research-canon" } &&
+                    researchGroup.recentSessions.none { it.sessionId == "sess-discord-1" || it.sessionId == "sess-group-1" }
+            }
+
+            hubVm.focusBotSessions("research")
+            awaitCondition("canonical visible in Bot Mode drill-down") {
+                val ids = hubVm.uiState.value.sessions.map { it.sessionId }
+                "sess-research-canon" in ids &&
+                    "sess-discord-1" !in ids &&
+                    "sess-group-1" !in ids
+            }
+
+            // 4. Deleting the canonical session removes it from Room and clears canonicalSessionId
+            val deleted = AtomicReference<String?>(null)
+            hubVm.deleteSession("sess-research-canon", "research") { deleted.set(it) }
+            awaitCondition("canonical deleted and pointer cleared") {
+                deleted.get() == "sess-research-canon" &&
+                    runBlocking {
+                        database.sessionSummaryDao().getSession(machineId, "research", "sess-research-canon") == null &&
+                            database.agentProfileDao().getProfile(machineId, "research")?.canonicalSessionId == null
+                    }
+            }
+            assertNull(
+                runBlocking {
+                    database.agentProfileDao().getProfile(machineId, "research")?.canonicalSessionId
+                },
+            )
+        } finally {
+            collectorJob.cancel()
+            hubVm.viewModelScope.cancel()
             engine.disconnect()
             runCatching { server.shutdown() }
         }

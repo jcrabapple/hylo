@@ -191,6 +191,7 @@ class ChatsHubViewModel private constructor(
         machineDao = machineDao,
         agentProfileDao = agentProfileDao,
         gatewaySessionEngine = gatewaySessionEngine,
+        sessionSummaryDao = sessionSummaryDao,
     )
     private val primaryMachineFlow: StateFlow<MachineEntity?> = machineDao.observePrimaryMachine()
         .stateIn(
@@ -299,6 +300,11 @@ class ChatsHubViewModel private constructor(
         }
         val queryTrimmed = transient.searchQuery.trim()
         val focusedBot = transient.focusedBotProfile?.takeIf { appMode == AppExperienceMode.BOT_FIRST }
+        val canonicalSessionKeys = profiles.mapNotNullTo(HashSet()) { p ->
+            p.canonicalSessionId?.trim()?.takeIf { it.isNotEmpty() }?.let { sid ->
+                chatsSessionCompositeKey(p.profileName, sid)
+            }
+        }
         val categoryFiltered = allActiveSessions.filter { row ->
             val profileMatches = when {
                 focusedBot != null -> row.profileName == focusedBot
@@ -306,7 +312,9 @@ class ChatsHubViewModel private constructor(
                 else -> transient.showOtherProfiles || row.profileName == profileName
             }
             val cronAllowed = transient.showCronSessions || !SessionCategoryClassifier.isCron(row)
-            val botAllowed = (focusedBot == null && appMode == AppExperienceMode.CLASSIC && transient.showOtherProfiles) ||
+            val isCanonicalTeammate = chatsSessionCompositeKey(row.profileName, row.sessionId) in canonicalSessionKeys
+            val botAllowed = isCanonicalTeammate ||
+                (focusedBot == null && appMode == AppExperienceMode.CLASSIC && transient.showOtherProfiles) ||
                 !SessionCategoryClassifier.isBot(row)
             profileMatches && cronAllowed && botAllowed
         }
@@ -340,7 +348,9 @@ class ChatsHubViewModel private constructor(
                     else -> transient.showOtherProfiles || merged.profileName == profileName
                 }
                 val cronAllowed = transient.showCronSessions || !SessionCategoryClassifier.isCron(merged)
-                val botAllowed = (focusedBot == null && appMode == AppExperienceMode.CLASSIC && transient.showOtherProfiles) ||
+                val isCanonicalTeammate = chatsSessionCompositeKey(merged.profileName, merged.sessionId) in canonicalSessionKeys
+                val botAllowed = isCanonicalTeammate ||
+                    (focusedBot == null && appMode == AppExperienceMode.CLASSIC && transient.showOtherProfiles) ||
                     !SessionCategoryClassifier.isBot(merged)
                 val archiveMatches = merged.isArchived == transient.showArchivedSessions
                 if (profileMatches && cronAllowed && botAllowed && archiveMatches) merged else null
@@ -823,6 +833,7 @@ class ChatsHubViewModel private constructor(
                             val changeProfile = change.profile.ifBlank { profileName }
                             for (deletedId in change.deletedIds.orEmpty()) {
                                 sessionSummaryDao.deleteSession(machineId, changeProfile, deletedId)
+                                clearCanonicalSessionIfDeleted(machineId, changeProfile, deletedId)
                             }
                         }
                         if (gatewaySessionEngine.connectionState.value is ConnectionStatus.Connected) {
@@ -1329,6 +1340,7 @@ class ChatsHubViewModel private constructor(
                 for (sid in deletedIds) {
                     if (profileTargets.any { it.sessionId == sid }) {
                         sessionSummaryDao.deleteSession(machineId, profile, sid)
+                        clearCanonicalSessionIfDeleted(machineId, profile, sid)
                         gatewaySessionEngine.removeSessionCursor(machineId, sid)
                         genUiLivingBoardRegistry.clearSession(sid)
                     }
@@ -1752,6 +1764,7 @@ class ChatsHubViewModel private constructor(
                 profileName = profileName,
                 sessionId = sessionId,
             )
+            clearCanonicalSessionIfDeleted(machineId, profileName, sessionId)
             gatewaySessionEngine.removeSessionCursor(machineId, sessionId)
             genUiLivingBoardRegistry.clearSession(sessionId)
             transientState.update { it.copy(statusNotice = null) }
@@ -2152,10 +2165,15 @@ class ChatsHubViewModel private constructor(
         }
 
         val isFullRosterSync = query.isNullOrBlank() && cursor == null
+        val protectedCanonicalId = agentProfileDao.getProfile(machineId, profileName)
+            ?.canonicalSessionId
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
         sessionSummaryDao.mergeProfileSync(
             machineId = machineId,
             profileName = profileName,
             pruneMissing = isFullRosterSync,
+            protectedSessionIds = setOfNotNull(protectedCanonicalId),
         ) { existingById ->
             orderedIds.map { sid ->
                 mergeRowWithExisting(
@@ -2169,6 +2187,26 @@ class ChatsHubViewModel private constructor(
             }
         }
         return cursor
+    }
+
+    private suspend fun clearCanonicalSessionIfDeleted(
+        machineId: String,
+        profileName: String,
+        deletedSessionId: String,
+    ) {
+        if (deletedSessionId.isBlank()) return
+        val existingCanonical = agentProfileDao.getProfile(machineId, profileName)
+            ?.canonicalSessionId
+            ?.trim()
+        if (existingCanonical == deletedSessionId) {
+            agentProfileDao.updateCanonicalSession(
+                machineId = machineId,
+                profileName = profileName,
+                sessionId = null,
+                title = null,
+                lastActiveMs = null,
+            )
+        }
     }
 
     private fun mergeRowWithExisting(
