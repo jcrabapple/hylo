@@ -59,6 +59,17 @@ import app.pixelmark.hylo.core.protocol.ClarifyResult
 import app.pixelmark.hylo.core.protocol.ClientCapabilitiesParams
 import app.pixelmark.hylo.core.protocol.ClientCapabilitiesResult
 import app.pixelmark.hylo.core.protocol.ClientHelloParams
+import app.pixelmark.hylo.core.protocol.ConnectionAnswer
+import app.pixelmark.hylo.core.protocol.ConnectionDisplay
+import app.pixelmark.hylo.core.protocol.ConnectionOperationParams
+import app.pixelmark.hylo.core.protocol.ConnectionOperationStatus
+import app.pixelmark.hylo.core.protocol.ConnectionOperationTarget
+import app.pixelmark.hylo.core.protocol.ConnectionOwner
+import app.pixelmark.hylo.core.protocol.ConnectionRequestPayload
+import app.pixelmark.hylo.core.protocol.ConnectionRespondParams
+import app.pixelmark.hylo.core.protocol.ConnectionRespondResult
+import app.pixelmark.hylo.core.protocol.ConnectionUpdatePayload
+import app.pixelmark.hylo.core.protocol.ConnectionWakeResult
 import app.pixelmark.hylo.core.protocol.EmptyRpcParams
 import app.pixelmark.hylo.core.protocol.GatewayEvent
 import app.pixelmark.hylo.core.protocol.GatewayEventEnvelope
@@ -141,6 +152,49 @@ data class PendingServerRequest(
     val receivedAtEpochMs: Long,
     val transport: ServerRequestTransport = ServerRequestTransport.JsonRpcResponse,
 )
+
+/**
+ * Open `manage_connections` approval card tracked by [GatewaySessionEngine], keyed by `(machineId, opId)`
+ * and projected monotonically by server `seq` (`tui_gateway/contracts/connectors_operation.py`).
+ */
+data class PendingConnectionOperation(
+    val opId: String,
+    val machineId: String,
+    val sessionId: String,
+    val storedSessionId: String = "",
+    val profileName: String? = null,
+    val seq: Long,
+    val deadlineAtEpochSeconds: Double,
+    val timeoutSeconds: Double = 0.0,
+    val targets: List<ConnectionOperationTarget> = emptyList(),
+    val toolCallId: String? = null,
+    val display: ConnectionDisplay? = null,
+    val lastDetail: String? = null,
+    val receivedAtEpochMs: Long = 0L,
+) {
+    val hasSecretFields: Boolean
+        get() = targets.any { it.hasSecretEnvField }
+
+    val primaryTargetSummary: String
+        get() {
+            if (targets.isEmpty()) {
+                val suggested = display?.suggested.orEmpty()
+                return if (suggested.isNotEmpty()) {
+                    "Suggested: ${suggested.joinToString(", ")}"
+                } else {
+                    "Connection approval needed"
+                }
+            }
+            val first = targets.first()
+            val actionVerb = first.action.replaceFirstChar { it.uppercase() }
+            val prefix = "$actionVerb ${first.displayName}"
+            return if (targets.size > 1) {
+                "$prefix (+${targets.size - 1} more)"
+            } else {
+                prefix
+            }
+        }
+}
 
 /**
  * Canonical Hermes Gateway Webapp `/api/ws` (`hermes-gateway-v1`) multiplexed RPC, event catch-up,
@@ -252,6 +306,13 @@ class GatewaySessionEngine(
 
     private val _pendingServerRequests = MutableStateFlow<List<PendingServerRequest>>(emptyList())
     val pendingServerRequests: StateFlow<List<PendingServerRequest>> = _pendingServerRequests.asStateFlow()
+
+    private val _pendingConnectionOperations = MutableStateFlow<List<PendingConnectionOperation>>(emptyList())
+    val pendingConnectionOperations: StateFlow<List<PendingConnectionOperation>> =
+        _pendingConnectionOperations.asStateFlow()
+
+    private val connectionOpsLock = Any()
+    private val settledConnectionOpSeq = LinkedHashMap<String, Long>()
 
     private val _serverCapabilities = MutableStateFlow<Set<String>>(emptySet())
     val serverCapabilities: StateFlow<Set<String>> = _serverCapabilities.asStateFlow()
@@ -456,6 +517,12 @@ class GatewaySessionEngine(
                     resultElement = resultElement,
                     fallbackProfileName = params.profile,
                 )
+                hydratePendingConnectionFromJson(
+                    machineId = machineId,
+                    method = GatewayMethods.SESSION_EVENTS_SINCE,
+                    resultElement = resultElement,
+                    fallbackProfileName = params.profile,
+                )
                 val result = json.decodeFromJsonElement(CanonicalEventsResult.serializer(), resultElement)
                 applyEventsSinceOutcome(
                     machineId = machineId,
@@ -470,6 +537,7 @@ class GatewaySessionEngine(
             if (rpcEx.rpcError.message.contains("not_found", ignoreCase = true)) {
                 removeSessionCursor(machineId, sessionId)
                 pruneCanonicalControlRequestsForSession(machineId, sessionId)
+                pruneConnectionOperationsForSession(machineId, sessionId)
             }
             throw rpcEx
         }
@@ -637,6 +705,124 @@ class GatewaySessionEngine(
     )
 
     /**
+     * Submits a per-target approval/skip or `settled_by = "continue"` answer to an open
+     * `manage_connections` operation via `connection.respond` (`tui_gateway/methods_connectors.py`).
+     * Routes sibling profiles via optional `profile` matching `approval.respond` / `clarify.respond`.
+     */
+    suspend fun respondConnectionOperation(
+        machineId: String,
+        sessionId: String,
+        opId: String,
+        answer: ConnectionAnswer,
+        profile: String? = null,
+    ): ConnectionRespondResult {
+        val existing = _pendingConnectionOperations.value.firstOrNull {
+            it.machineId == machineId && it.opId == opId
+        }
+        val ownerSessionId = existing?.sessionId?.takeIf { it.isNotBlank() } ?: sessionId
+        val resolvedProfile = profile?.takeIf { it.isNotBlank() }
+            ?: existing?.profileName?.takeIf { it.isNotBlank() }
+            ?: ownerSessionId.takeIf { it.isNotBlank() }
+                ?.let { getSessionWatermark(machineId, it)?.profileName }
+                ?.takeIf { it.isNotBlank() }
+
+        val response = sendRpc(
+            machineId = machineId,
+            method = GatewayMethods.CONNECTION_RESPOND,
+            params = ConnectionRespondParams(
+                owner = ConnectionOwner.session(ownerSessionId),
+                opId = opId,
+                result = answer,
+                profile = resolvedProfile,
+            ),
+            paramsSerializer = ConnectionRespondParams.serializer(),
+            resultSerializer = ConnectionRespondResult.serializer(),
+        )
+        if (response.settled) {
+            markConnectionOperationSettled(
+                machineId = machineId,
+                opId = opId,
+                settledSeq = existing?.seq ?: 0L,
+            )
+        }
+        return response
+    }
+
+    /**
+     * Polls the authoritative snapshot for one open `manage_connections` operation via
+     * `connectors.operation.status` and merges it into [pendingConnectionOperations] using
+     * monotonic `seq` gating.
+     */
+    suspend fun getConnectionOperationStatus(
+        machineId: String,
+        sessionId: String,
+        opId: String,
+        profile: String? = null,
+    ): ConnectionOperationStatus {
+        val existing = _pendingConnectionOperations.value.firstOrNull {
+            it.machineId == machineId && it.opId == opId
+        }
+        val ownerSessionId = existing?.sessionId?.takeIf { it.isNotBlank() } ?: sessionId
+        val resolvedProfile = profile?.takeIf { it.isNotBlank() }
+            ?: existing?.profileName?.takeIf { it.isNotBlank() }
+            ?: ownerSessionId.takeIf { it.isNotBlank() }
+                ?.let { getSessionWatermark(machineId, it)?.profileName }
+                ?.takeIf { it.isNotBlank() }
+
+        val status = sendRpc(
+            machineId = machineId,
+            method = GatewayMethods.CONNECTORS_OPERATION_STATUS,
+            params = ConnectionOperationParams(
+                owner = ConnectionOwner.session(ownerSessionId),
+                opId = opId,
+                profile = resolvedProfile,
+            ),
+            paramsSerializer = ConnectionOperationParams.serializer(),
+            resultSerializer = ConnectionOperationStatus.serializer(),
+        )
+        applyConnectionStatusSnapshot(
+            machineId = machineId,
+            sessionId = ownerSessionId,
+            profileName = resolvedProfile,
+            status = status,
+        )
+        return status
+    }
+
+    /**
+     * Nudges the backend to re-read hosted connector accounts immediately after returning from an
+     * external OAuth/browser authorization flow (`connectors.operation.wake`).
+     */
+    suspend fun wakeConnectionOperation(
+        machineId: String,
+        sessionId: String,
+        opId: String,
+        profile: String? = null,
+    ): ConnectionWakeResult {
+        val existing = _pendingConnectionOperations.value.firstOrNull {
+            it.machineId == machineId && it.opId == opId
+        }
+        val ownerSessionId = existing?.sessionId?.takeIf { it.isNotBlank() } ?: sessionId
+        val resolvedProfile = profile?.takeIf { it.isNotBlank() }
+            ?: existing?.profileName?.takeIf { it.isNotBlank() }
+            ?: ownerSessionId.takeIf { it.isNotBlank() }
+                ?.let { getSessionWatermark(machineId, it)?.profileName }
+                ?.takeIf { it.isNotBlank() }
+
+        return sendRpc(
+            machineId = machineId,
+            method = GatewayMethods.CONNECTORS_OPERATION_WAKE,
+            params = ConnectionOperationParams(
+                owner = ConnectionOwner.session(ownerSessionId),
+                opId = opId,
+                profile = resolvedProfile,
+            ),
+            paramsSerializer = ConnectionOperationParams.serializer(),
+            resultSerializer = ConnectionWakeResult.serializer(),
+        )
+    }
+
+    /**
      * Sends a JSON-RPC error response for an open `server_request` (`W2-D8`) and removes it from [pendingServerRequests].
      */
     fun rejectServerRequest(
@@ -709,6 +895,7 @@ class GatewaySessionEngine(
             val previousMachine = _activeMachineId.value
             if (previousMachine != null && previousMachine != machineId) {
                 _pendingServerRequests.update { list -> list.filterNot { it.machineId == previousMachine } }
+                _pendingConnectionOperations.update { list -> list.filterNot { it.machineId == previousMachine } }
                 _serverCapabilities.value = emptySet()
             }
 
@@ -759,6 +946,10 @@ class GatewaySessionEngine(
             _activeMachineId.value = null
             connectedSessionRef.set(null)
             _pendingServerRequests.value = emptyList()
+            synchronized(connectionOpsLock) {
+                settledConnectionOpSeq.clear()
+                _pendingConnectionOperations.value = emptyList()
+            }
             _serverCapabilities.value = emptySet()
             inFlightReloadKeys.clear()
             closeActiveSocketQuietly(NORMAL_CLOSE_CODE, "client disconnect")
@@ -1365,6 +1556,208 @@ class GatewaySessionEngine(
         }
     }
 
+    private fun pruneConnectionOperationsForSession(
+        machineId: String,
+        sessionId: String,
+        alternateSessionId: String? = null,
+    ) {
+        if (machineId.isBlank()) return
+        val ids = setOfNotNull(
+            sessionId.takeIf { it.isNotBlank() },
+            alternateSessionId?.takeIf { it.isNotBlank() },
+        )
+        if (ids.isEmpty()) return
+        synchronized(connectionOpsLock) {
+            _pendingConnectionOperations.update { existing ->
+                existing.filterNot { op ->
+                    op.machineId == machineId &&
+                        (op.sessionId in ids || (op.storedSessionId.isNotBlank() && op.storedSessionId in ids))
+                }
+            }
+        }
+    }
+
+    private fun markConnectionOperationSettled(
+        machineId: String,
+        opId: String,
+        settledSeq: Long,
+    ) {
+        if (machineId.isBlank() || opId.isBlank()) return
+        val key = "$machineId\u0000$opId"
+        synchronized(connectionOpsLock) {
+            val prev = settledConnectionOpSeq[key]
+            if (prev == null || settledSeq >= prev) {
+                settledConnectionOpSeq[key] = settledSeq
+                while (settledConnectionOpSeq.size > MAX_ANSWERED_SERVER_REQUEST_IDS) {
+                    val oldestKey = settledConnectionOpSeq.keys.firstOrNull() ?: break
+                    settledConnectionOpSeq.remove(oldestKey)
+                }
+            }
+            _pendingConnectionOperations.update { existing ->
+                existing.filterNot { it.machineId == machineId && it.opId == opId }
+            }
+        }
+    }
+
+    private fun handleConnectionRequest(
+        machineId: String,
+        sessionId: String,
+        payload: ConnectionRequestPayload,
+        storedSessionId: String = "",
+        profileName: String? = null,
+    ) {
+        val opId = payload.opId.trim()
+        if (machineId.isBlank() || opId.isBlank()) return
+        val cleanSessionId = sessionId.trim()
+        val cleanStoredId = storedSessionId.trim()
+        val key = "$machineId\u0000$opId"
+        synchronized(connectionOpsLock) {
+            val settledSeq = settledConnectionOpSeq[key]
+            if (settledSeq != null && payload.seq <= settledSeq) {
+                return
+            }
+            val currentList = _pendingConnectionOperations.value
+            val existingIdx = currentList.indexOfFirst { it.machineId == machineId && it.opId == opId }
+            val existing = currentList.getOrNull(existingIdx)
+            if (existing != null && payload.seq <= existing.seq) {
+                return
+            }
+            val resolvedProfile = profileName?.takeIf { it.isNotBlank() }
+                ?: existing?.profileName?.takeIf { it.isNotBlank() }
+                ?: cleanSessionId.takeIf { it.isNotBlank() }
+                    ?.let { getSessionWatermark(machineId, it)?.profileName }
+                    ?.takeIf { it.isNotBlank() }
+            val next = PendingConnectionOperation(
+                opId = opId,
+                machineId = machineId,
+                sessionId = cleanSessionId.ifBlank { existing?.sessionId.orEmpty() },
+                storedSessionId = cleanStoredId.ifBlank { existing?.storedSessionId.orEmpty() },
+                profileName = resolvedProfile,
+                seq = payload.seq,
+                deadlineAtEpochSeconds = payload.deadlineAt,
+                timeoutSeconds = payload.timeoutSeconds.takeIf { it > 0.0 } ?: existing?.timeoutSeconds ?: 0.0,
+                targets = payload.targets,
+                toolCallId = payload.toolCallId ?: existing?.toolCallId,
+                display = payload.display ?: existing?.display,
+                lastDetail = existing?.lastDetail,
+                receivedAtEpochMs = existing?.receivedAtEpochMs ?: clockEpochMs(),
+            )
+            _pendingConnectionOperations.value = if (existingIdx >= 0) {
+                currentList.toMutableList().apply { this[existingIdx] = next }
+            } else {
+                // Only one open connection operation per session at a time; drop any older op for the same session.
+                val filtered = if (next.sessionId.isNotBlank()) {
+                    currentList.filterNot {
+                        it.machineId == machineId && it.sessionId == next.sessionId && it.opId != opId
+                    }
+                } else {
+                    currentList
+                }
+                filtered + next
+            }
+        }
+    }
+
+    private fun handleConnectionUpdate(
+        machineId: String,
+        envelopeSessionId: String,
+        payload: ConnectionUpdatePayload,
+    ) {
+        val opId = payload.opId.trim()
+        if (machineId.isBlank() || opId.isBlank()) return
+        val ownerSessionId = payload.owner.sessionId?.trim().orEmpty().ifBlank { envelopeSessionId.trim() }
+        val key = "$machineId\u0000$opId"
+        synchronized(connectionOpsLock) {
+            val settledSeq = settledConnectionOpSeq[key]
+            if (settledSeq != null && payload.seq <= settledSeq) {
+                return
+            }
+            val currentList = _pendingConnectionOperations.value
+            val existingIdx = currentList.indexOfFirst { it.machineId == machineId && it.opId == opId }
+            val existing = currentList.getOrNull(existingIdx)
+            if (existing != null && payload.seq <= existing.seq) {
+                return
+            }
+            if (payload.isSettled) {
+                settledConnectionOpSeq[key] = payload.seq
+                while (settledConnectionOpSeq.size > MAX_ANSWERED_SERVER_REQUEST_IDS) {
+                    val oldestKey = settledConnectionOpSeq.keys.firstOrNull() ?: break
+                    settledConnectionOpSeq.remove(oldestKey)
+                }
+                if (existingIdx >= 0) {
+                    _pendingConnectionOperations.value = currentList.filterNot {
+                        it.machineId == machineId && it.opId == opId
+                    }
+                }
+                return
+            }
+            // Account-owned operations without an active session card are ignored in chat cards unless already tracked.
+            if (!payload.owner.isSessionOwner && existing == null && ownerSessionId.isBlank()) {
+                return
+            }
+            val resolvedSessionId = ownerSessionId.ifBlank { existing?.sessionId.orEmpty() }
+            val resolvedProfile = existing?.profileName?.takeIf { it.isNotBlank() }
+                ?: resolvedSessionId.takeIf { it.isNotBlank() }
+                    ?.let { getSessionWatermark(machineId, it)?.profileName }
+                    ?.takeIf { it.isNotBlank() }
+            val next = PendingConnectionOperation(
+                opId = opId,
+                machineId = machineId,
+                sessionId = resolvedSessionId,
+                storedSessionId = existing?.storedSessionId.orEmpty(),
+                profileName = resolvedProfile,
+                seq = payload.seq,
+                deadlineAtEpochSeconds = payload.deadlineAt,
+                timeoutSeconds = existing?.timeoutSeconds ?: 0.0,
+                targets = payload.targets,
+                toolCallId = existing?.toolCallId,
+                display = existing?.display,
+                lastDetail = payload.detail?.takeIf { it.isNotBlank() } ?: existing?.lastDetail,
+                receivedAtEpochMs = existing?.receivedAtEpochMs ?: clockEpochMs(),
+            )
+            _pendingConnectionOperations.value = if (existingIdx >= 0) {
+                currentList.toMutableList().apply { this[existingIdx] = next }
+            } else {
+                currentList + next
+            }
+        }
+    }
+
+    private fun applyConnectionStatusSnapshot(
+        machineId: String,
+        sessionId: String,
+        profileName: String?,
+        status: ConnectionOperationStatus,
+    ) {
+        handleConnectionUpdate(
+            machineId = machineId,
+            envelopeSessionId = sessionId,
+            payload = ConnectionUpdatePayload(
+                opId = status.opId,
+                seq = status.seq,
+                deadlineAt = status.deadlineAt,
+                settled = status.settled,
+                settledAt = status.settledAt,
+                settledBy = status.settledBy,
+                targets = status.targets,
+                owner = ConnectionOwner.session(sessionId),
+            ),
+        )
+        if (!profileName.isNullOrBlank()) {
+            synchronized(connectionOpsLock) {
+                _pendingConnectionOperations.update { list ->
+                    list.map { op ->
+                        if (op.machineId == machineId && op.opId == status.opId && op.profileName.isNullOrBlank()) {
+                            op.copy(profileName = profileName)
+                        } else {
+                            op
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private fun applyClientHelloReplay(
         machineId: String,
         previousWatermarks: Map<String, ReplayWatermark>,
@@ -1398,6 +1791,7 @@ class GatewaySessionEngine(
             if (snapshot.error == "not_found") {
                 removeSessionCursor(machineId, snapshot.sessionId)
                 pruneCanonicalControlRequestsForSession(machineId, snapshot.sessionId)
+                pruneConnectionOperationsForSession(machineId, snapshot.sessionId)
                 continue
             }
             if (snapshot.error != null) {
@@ -1616,6 +2010,21 @@ class GatewaySessionEngine(
                         list.filterNot { it.machineId == machineId && it.id == settledId }
                     }
                 }
+            }
+            is GatewayEvent.ConnectionRequest -> {
+                handleConnectionRequest(
+                    machineId = machineId,
+                    sessionId = sessionId.orEmpty(),
+                    payload = filteredEvent.payload,
+                    profileName = sessionId?.let { getSessionWatermark(machineId, it)?.profileName },
+                )
+            }
+            is GatewayEvent.ConnectionUpdate -> {
+                handleConnectionUpdate(
+                    machineId = machineId,
+                    envelopeSessionId = sessionId.orEmpty(),
+                    payload = filteredEvent.payload,
+                )
             }
             else -> Unit
         }
@@ -1872,6 +2281,47 @@ class GatewaySessionEngine(
         }
     }
 
+    private fun hydratePendingConnectionFromJson(
+        machineId: String,
+        method: String,
+        resultElement: JsonElement,
+        fallbackProfileName: String? = null,
+    ) {
+        val resultObj = resultElement as? JsonObject ?: return
+        val runtimeSessionId = (resultObj["session_id"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+        val storedSessionId = (resultObj["stored_session_id"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+        val primarySessionId = runtimeSessionId.ifBlank { storedSessionId }
+        val pendingEl = resultObj["pending_connection"]
+        if (pendingEl == null || pendingEl is kotlinx.serialization.json.JsonNull) {
+            if (
+                (method == GatewayMethods.SESSION_RESUME || method == GatewayMethods.SESSION_CREATE) &&
+                primarySessionId.isNotBlank()
+            ) {
+                pruneConnectionOperationsForSession(
+                    machineId = machineId,
+                    sessionId = primarySessionId,
+                    alternateSessionId = storedSessionId.takeIf { it.isNotBlank() && it != primarySessionId },
+                )
+            }
+            return
+        }
+        val decoded = runCatching {
+            json.decodeFromJsonElement(ConnectionRequestPayload.serializer(), pendingEl)
+        }.getOrNull() ?: return
+        if (decoded.opId.isBlank()) return
+        val infoProfile = ((resultObj["info"] as? JsonObject)?.get("profile_name") as? JsonPrimitive)?.contentOrNull
+        val resolvedProfile = infoProfile?.takeIf { it.isNotBlank() }
+            ?: fallbackProfileName?.takeIf { it.isNotBlank() }
+            ?: primarySessionId.takeIf { it.isNotBlank() }?.let { getSessionWatermark(machineId, it)?.profileName }
+        handleConnectionRequest(
+            machineId = machineId,
+            sessionId = primarySessionId,
+            payload = decoded,
+            storedSessionId = storedSessionId,
+            profileName = resolvedProfile,
+        )
+    }
+
     private fun hydrateOpenRequestsFromJson(
         machineId: String,
         webSocket: WebSocket,
@@ -2025,6 +2475,12 @@ class GatewaySessionEngine(
             hydrateCanonicalPromptsFromJson(
                 machineId = machineId,
                 socketContext = socketContext,
+                resultElement = resultElement,
+                fallbackProfileName = requestProfile,
+            )
+            hydratePendingConnectionFromJson(
+                machineId = machineId,
+                method = method,
                 resultElement = resultElement,
                 fallbackProfileName = requestProfile,
             )

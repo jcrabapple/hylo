@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -35,9 +36,13 @@ import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Visibility
@@ -58,6 +63,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.compositionLocalOf
@@ -92,7 +98,9 @@ import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.motion.rememberHyloHaptics
 import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
 import app.pixelmark.hylo.core.designsystem.type.HyloMonoFontFamily
+import app.pixelmark.hylo.core.genui.safety.GenUiSafetyFilter
 import app.pixelmark.hylo.ui.common.EnforceWindowFlagSecure
+import app.pixelmark.hylo.core.network.PendingConnectionOperation
 import app.pixelmark.hylo.core.network.PendingServerRequest
 import app.pixelmark.hylo.core.protocol.ApprovalAccessLevel
 import app.pixelmark.hylo.core.protocol.ApprovalChoice
@@ -103,6 +111,14 @@ import app.pixelmark.hylo.core.protocol.BrowserHandoffRequestParams
 import app.pixelmark.hylo.core.protocol.ClarifyQuestion
 import app.pixelmark.hylo.core.protocol.ClarifyRequestParams
 import app.pixelmark.hylo.core.protocol.ClarifyResult
+import app.pixelmark.hylo.core.protocol.ConnectionAnswer
+import app.pixelmark.hylo.core.protocol.ConnectionAnswerStatus
+import app.pixelmark.hylo.core.protocol.ConnectionAnswerTarget
+import app.pixelmark.hylo.core.protocol.ConnectionOperationTarget
+import app.pixelmark.hylo.core.protocol.ConnectionSettleReasons
+import app.pixelmark.hylo.core.protocol.ConnectionTargetKinds
+import app.pixelmark.hylo.core.protocol.ConnectionTargetLaunchKinds
+import app.pixelmark.hylo.core.protocol.ConnectionTargetStates
 import app.pixelmark.hylo.core.protocol.ServerRequestPayload
 import app.pixelmark.hylo.core.protocol.ValueResult
 import app.pixelmark.hylo.core.protocol.VaultSaveLoginAnswer
@@ -117,12 +133,27 @@ fun ServerRequestDeck(
     onRespondApproval: (requestId: String, result: ApprovalResult) -> Unit,
     onRespondClarify: (requestId: String, result: ClarifyResult) -> Unit,
     modifier: Modifier = Modifier,
+    inlineConnectionOperations: List<PendingConnectionOperation> = emptyList(),
+    onRespondConnection: (opId: String, answer: ConnectionAnswer) -> Unit = { _, _ -> },
+    onWakeConnection: (opId: String) -> Unit = {},
     onTakeBrowserControl: (request: PendingServerRequest, params: BrowserHandoffRequestParams) -> Unit = { _, _ -> },
     onCancelBrowserHandoff: (requestId: String) -> Unit = {},
     profileName: String = "default",
 ) {
-    val frontRequest = inlineRequests.firstOrNull() ?: return
-    val totalCount = inlineRequests.size
+    val totalCount = inlineRequests.size + inlineConnectionOperations.size
+    val frontRequest = inlineRequests.firstOrNull()
+    if (frontRequest == null) {
+        val frontConnection = inlineConnectionOperations.firstOrNull() ?: return
+        ConnectionOperationCard(
+            operation = frontConnection,
+            queueIndex = 0,
+            queueTotal = totalCount,
+            onRespond = { answer -> onRespondConnection(frontConnection.opId, answer) },
+            onWakeAndRefresh = { onWakeConnection(frontConnection.opId) },
+            modifier = modifier.semantics { liveRegion = LiveRegionMode.Assertive },
+        )
+        return
+    }
 
     when (val payload = frontRequest.payload) {
         is ServerRequestPayload.Approval -> {
@@ -1455,6 +1486,660 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
+}
+
+/**
+ * Interactive M3E approval card for `manage_connections` operations (`connection.request` /
+ * `connection.update` / `connection.respond`).
+ *
+ * - Displays every target's `kind`, `action`, `state`, description/error details, OAuth `connect_url`,
+ *   and full MCP `launch` details (`stdio` command line or `remote` URL, env names, `cwd`).
+ * - Renders `required_env` fields ephemerally in memory (never saved to drafts/history), applying
+ *   `WindowManager.LayoutParams.FLAG_SECURE` whenever any secret field is present and wiping all
+ *   secret buffers on submit or dispose.
+ */
+@Composable
+fun ConnectionOperationCard(
+    operation: PendingConnectionOperation,
+    onRespond: (ConnectionAnswer) -> Unit,
+    onWakeAndRefresh: () -> Unit = {},
+    modifier: Modifier = Modifier,
+    queueIndex: Int = 0,
+    queueTotal: Int = 1,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val haptics = rememberHyloHaptics()
+    val urlOpener = LocalHyloUrlOpener.current
+
+    if (operation.hasSecretFields) {
+        val activityWindow = LocalContext.current.findActivity()?.window
+        EnforceWindowFlagSecure(activityWindow)
+    }
+
+    var remainingSeconds by remember(operation.opId, operation.deadlineAtEpochSeconds) {
+        mutableLongStateOf(
+            if (operation.deadlineAtEpochSeconds > 0.0) {
+                (operation.deadlineAtEpochSeconds.toLong() - (System.currentTimeMillis() / 1_000L))
+                    .coerceAtLeast(0L)
+            } else {
+                -1L
+            },
+        )
+    }
+
+    LaunchedEffect(operation.opId, operation.deadlineAtEpochSeconds) {
+        if (operation.deadlineAtEpochSeconds <= 0.0) return@LaunchedEffect
+        val deadlineEpochSec = operation.deadlineAtEpochSeconds.toLong()
+        while (true) {
+            val left = (deadlineEpochSec - (System.currentTimeMillis() / 1_000L)).coerceAtLeast(0L)
+            remainingSeconds = left
+            if (left <= 0L) break
+            delay(1_000L)
+        }
+    }
+
+    // Ephemeral in-memory maps keyed by "<targetName>\u0000<envName>". Never persisted to savedState/drafts.
+    val plainEnvValues = remember(operation.opId) { mutableStateMapOf<String, String>() }
+    val secretFieldStates = remember(operation.opId) { mutableStateMapOf<String, TextFieldState>() }
+    val secretVisibleFlags = remember(operation.opId) { mutableStateMapOf<String, Boolean>() }
+
+    fun clearTargetSecrets(targetName: String) {
+        val prefix = "$targetName\u0000"
+        secretFieldStates.entries
+            .filter { it.key.startsWith(prefix) }
+            .forEach { it.value.clearText() }
+        secretVisibleFlags.keys
+            .filter { it.startsWith(prefix) }
+            .forEach { secretVisibleFlags[it] = false }
+    }
+
+    fun clearAllSecrets() {
+        secretFieldStates.values.forEach { it.clearText() }
+        secretFieldStates.clear()
+        secretVisibleFlags.clear()
+        plainEnvValues.clear()
+    }
+
+    DisposableEffect(operation.opId) {
+        onDispose { clearAllSecrets() }
+    }
+
+    val primaryKind = operation.targets.firstOrNull()?.kind
+    val headerIcon = when (primaryKind) {
+        ConnectionTargetKinds.MCP -> Icons.Rounded.Terminal
+        ConnectionTargetKinds.CONNECTOR -> Icons.Rounded.Link
+        else -> Icons.Rounded.Extension
+    }
+    val headerTitle = if (operation.targets.isEmpty() && operation.display != null) {
+        "Connections"
+    } else {
+        "Connection approval"
+    }
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag(ChatTestTags.SERVER_REQ_CONNECTION_CARD),
+        shape = HyloShapeTokens.LargeIncreased,
+        color = colorScheme.surfaceContainerHigh,
+        contentColor = colorScheme.onSurface,
+        border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.45f)),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = headerIcon,
+                    contentDescription = null,
+                    tint = colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Text(
+                    text = headerTitle,
+                    style = MaterialTheme.typography.titleSmallEmphasized,
+                    color = colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                if (queueTotal > 1) {
+                    QueueCounterBadge(index = queueIndex, total = queueTotal)
+                }
+                if (remainingSeconds >= 0L) {
+                    val mins = remainingSeconds / 60L
+                    val secs = remainingSeconds % 60L
+                    Surface(
+                        shape = HyloShapeTokens.ExtraSmall,
+                        color = if (remainingSeconds <= 30L) {
+                            colorScheme.errorContainer
+                        } else {
+                            colorScheme.secondaryContainer
+                        },
+                        contentColor = if (remainingSeconds <= 30L) {
+                            colorScheme.onErrorContainer
+                        } else {
+                            colorScheme.onSecondaryContainer
+                        },
+                    ) {
+                        Text(
+                            text = String.format(java.util.Locale.US, "%d:%02d", mins, secs),
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+            }
+
+            if (operation.hasSecretFields) {
+                Surface(
+                    shape = HyloShapeTokens.ExtraSmall,
+                    color = colorScheme.surfaceContainerHighest,
+                ) {
+                    Text(
+                        text = "FLAG_SECURE · SECRETS NEVER LOGGED",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
+                        color = colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            }
+
+            if (operation.targets.isEmpty()) {
+                val suggested = operation.display?.suggested.orEmpty()
+                Text(
+                    text = if (suggested.isNotEmpty()) {
+                        "Suggested connections: ${suggested.joinToString(", ")}"
+                    } else {
+                        "Review connections and tap Continue when ready."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colorScheme.onSurfaceVariant,
+                )
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    operation.targets.forEach { target ->
+                        ConnectionTargetItemCard(
+                            opId = operation.opId,
+                            target = target,
+                            plainEnvValues = plainEnvValues,
+                            secretFieldStates = secretFieldStates,
+                            secretVisibleFlags = secretVisibleFlags,
+                            onApprove = { envMap ->
+                                haptics(HyloHapticEvent.CONFIRM)
+                                clearTargetSecrets(target.name)
+                                onRespond(
+                                    ConnectionAnswer(
+                                        targets = listOf(
+                                            ConnectionAnswerTarget(
+                                                name = target.name,
+                                                status = ConnectionAnswerStatus.APPROVED,
+                                                env = envMap.takeIf { it.isNotEmpty() },
+                                            ),
+                                        ),
+                                    ),
+                                )
+                            },
+                            onSkip = {
+                                haptics(HyloHapticEvent.REJECT)
+                                clearTargetSecrets(target.name)
+                                onRespond(
+                                    ConnectionAnswer(
+                                        targets = listOf(
+                                            ConnectionAnswerTarget(
+                                                name = target.name,
+                                                status = ConnectionAnswerStatus.SKIPPED,
+                                            ),
+                                        ),
+                                    ),
+                                )
+                            },
+                            onOpenConnectUrl = { rawUrl ->
+                                haptics(HyloHapticEvent.TAP)
+                                GenUiSafetyFilter.sanitizeHttpUrl(rawUrl)?.let { safeUrl ->
+                                    urlOpener?.invoke(safeUrl)
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+
+            val showRefresh = operation.targets.any {
+                !it.connectUrl.isNullOrBlank() || it.state == ConnectionTargetStates.INITIATED
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (showRefresh) {
+                    TextButton(
+                        onClick = {
+                            haptics(HyloHapticEvent.TICK)
+                            onWakeAndRefresh()
+                        },
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                            .testTag(ChatTestTags.CONNECTION_REFRESH_BUTTON),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Refresh", style = MaterialTheme.typography.labelLargeEmphasized)
+                    }
+                } else {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+
+                if (showRefresh) {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        haptics(HyloHapticEvent.TICK)
+                        clearAllSecrets()
+                        onRespond(
+                            ConnectionAnswer(
+                                targets = emptyList(),
+                                settledBy = ConnectionSettleReasons.CONTINUE,
+                            ),
+                        )
+                    },
+                    shape = HyloShapeTokens.Full,
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                        .testTag(ChatTestTags.CONNECTION_CONTINUE_BUTTON),
+                ) {
+                    Text(
+                        text = if (operation.targets.all { it.isResolvedState }) "Continue" else "Dismiss",
+                        style = MaterialTheme.typography.labelLargeEmphasized,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConnectionTargetItemCard(
+    opId: String,
+    target: ConnectionOperationTarget,
+    plainEnvValues: MutableMap<String, String>,
+    secretFieldStates: MutableMap<String, TextFieldState>,
+    secretVisibleFlags: MutableMap<String, Boolean>,
+    onApprove: (env: Map<String, String>) -> Unit,
+    onSkip: () -> Unit,
+    onOpenConnectUrl: (String) -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    var showFullLaunch by remember(opId, target.name) { mutableStateOf(false) }
+
+    val (stateBg, stateFg) = when (target.state) {
+        ConnectionTargetStates.CONNECTED -> colorScheme.primaryContainer to colorScheme.onPrimaryContainer
+        ConnectionTargetStates.INITIATED -> colorScheme.secondaryContainer to colorScheme.onSecondaryContainer
+        ConnectionTargetStates.FAILED,
+        ConnectionTargetStates.EXPIRED,
+        -> colorScheme.errorContainer to colorScheme.onErrorContainer
+        ConnectionTargetStates.SKIPPED -> colorScheme.surfaceContainerHighest to colorScheme.onSurfaceVariant
+        else -> colorScheme.tertiaryContainer to colorScheme.onTertiaryContainer
+    }
+
+    Surface(
+        shape = HyloShapeTokens.Medium,
+        color = colorScheme.surfaceContainer,
+        contentColor = colorScheme.onSurface,
+        border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.65f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("${ChatTestTags.CONNECTION_TARGET_ROW_PREFIX}${target.name}"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = target.displayName,
+                    style = MaterialTheme.typography.titleSmallEmphasized,
+                    color = colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                ConnectionChipBadge(
+                    label = target.kind.uppercase(),
+                    containerColor = colorScheme.surfaceContainerHighest,
+                    contentColor = colorScheme.onSurfaceVariant,
+                )
+                ConnectionChipBadge(
+                    label = target.action.uppercase(),
+                    containerColor = colorScheme.secondaryContainer,
+                    contentColor = colorScheme.onSecondaryContainer,
+                )
+                ConnectionChipBadge(
+                    label = target.state.replace('_', ' ').uppercase(),
+                    containerColor = stateBg,
+                    contentColor = stateFg,
+                )
+            }
+
+            target.description?.takeIf { it.isNotBlank() }?.let { desc ->
+                Text(
+                    text = desc,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colorScheme.onSurfaceVariant,
+                )
+            }
+
+            target.instructions?.takeIf { it.isNotBlank() }?.let { instr ->
+                Text(
+                    text = instr,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colorScheme.onSurfaceVariant,
+                )
+            }
+
+            target.discoveryError?.takeIf { it.isNotBlank() }?.let { discErr ->
+                Text(
+                    text = discErr,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colorScheme.error,
+                )
+            }
+
+            target.detail?.takeIf { it.isNotBlank() }?.let { detailText ->
+                Text(
+                    text = detailText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (target.state == ConnectionTargetStates.FAILED) {
+                        colorScheme.error
+                    } else {
+                        colorScheme.onSurfaceVariant
+                    },
+                )
+            }
+
+            target.launch?.let { launch ->
+                Surface(
+                    shape = HyloShapeTokens.Small,
+                    color = colorScheme.surfaceContainerLowest,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = if (launch.kind == ConnectionTargetLaunchKinds.REMOTE) {
+                                "REMOTE URL"
+                            } else {
+                                "STDIO COMMAND"
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
+                            color = colorScheme.primary,
+                        )
+                        Text(
+                            text = launch.target,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = HyloMonoFontFamily),
+                            color = colorScheme.onSurface,
+                            maxLines = if (showFullLaunch) Int.MAX_VALUE else 4,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (launch.target.lines().size > 4 || launch.target.length > 160) {
+                            TextButton(
+                                onClick = { showFullLaunch = !showFullLaunch },
+                                contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp),
+                                modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+                            ) {
+                                Text(
+                                    text = if (showFullLaunch) "Show less" else "Show full",
+                                    style = MaterialTheme.typography.labelSmallEmphasized,
+                                )
+                            }
+                        }
+                        if (!launch.cwd.isNullOrBlank()) {
+                            Text(
+                                text = "cwd: ${launch.cwd}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
+                                color = colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        val envNames = launch.env.orEmpty().filter { it.isNotBlank() }
+                        if (envNames.isNotEmpty()) {
+                            Text(
+                                text = "env: ${envNames.joinToString(", ")}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
+                                color = colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+
+            val envFields = target.requiredEnv.orEmpty()
+            if (envFields.isNotEmpty() && !target.isResolvedState) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    envFields.forEach { field ->
+                        val fieldKey = "${target.name}\u0000${field.name}"
+                        val labelText = if (field.required) "${field.name} *" else "${field.name} (optional)"
+                        if (field.secret) {
+                            val state = secretFieldStates.getOrPut(fieldKey) {
+                                TextFieldState(initialText = field.default)
+                            }
+                            val visible = secretVisibleFlags[fieldKey] == true
+                            OutlinedSecureTextField(
+                                state = state,
+                                label = { Text(labelText) },
+                                supportingText = field.prompt?.takeIf { it.isNotBlank() }?.let { promptText ->
+                                    { Text(promptText) }
+                                },
+                                textStyle = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = HyloMonoFontFamily,
+                                ),
+                                textObfuscationMode = if (visible) {
+                                    TextObfuscationMode.Visible
+                                } else {
+                                    TextObfuscationMode.Hidden
+                                },
+                                trailingIcon = {
+                                    IconButton(
+                                        onClick = { secretVisibleFlags[fieldKey] = !visible },
+                                        modifier = Modifier.defaultMinSize(
+                                            minWidth = HyloMotion.MinimumTouchTarget,
+                                            minHeight = HyloMotion.MinimumTouchTarget,
+                                        ),
+                                    ) {
+                                        Icon(
+                                            imageVector = if (visible) {
+                                                Icons.Rounded.VisibilityOff
+                                            } else {
+                                                Icons.Rounded.Visibility
+                                            },
+                                            contentDescription = if (visible) "Hide ${field.name}" else "Show ${field.name}",
+                                        )
+                                    }
+                                },
+                                keyboardOptions = KeyboardOptions(
+                                    capitalization = KeyboardCapitalization.None,
+                                    autoCorrectEnabled = false,
+                                    keyboardType = KeyboardType.Password,
+                                    imeAction = ImeAction.Next,
+                                ),
+                                shape = HyloShapeTokens.Small,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                    .testTag("${ChatTestTags.CONNECTION_ENV_INPUT_PREFIX}${target.name}_${field.name}"),
+                            )
+                        } else {
+                            val currentValue = plainEnvValues.getOrPut(fieldKey) { field.default }
+                            OutlinedTextField(
+                                value = currentValue,
+                                onValueChange = { plainEnvValues[fieldKey] = it },
+                                singleLine = true,
+                                label = { Text(labelText) },
+                                supportingText = field.prompt?.takeIf { it.isNotBlank() }?.let { promptText ->
+                                    { Text(promptText) }
+                                },
+                                textStyle = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = HyloMonoFontFamily,
+                                ),
+                                keyboardOptions = KeyboardOptions(
+                                    capitalization = KeyboardCapitalization.None,
+                                    autoCorrectEnabled = false,
+                                    imeAction = ImeAction.Next,
+                                ),
+                                shape = HyloShapeTokens.Small,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                    .testTag("${ChatTestTags.CONNECTION_ENV_INPUT_PREFIX}${target.name}_${field.name}"),
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (!target.isResolvedState) {
+                val missingRequiredEnv = envFields.any { field ->
+                    if (!field.required) return@any false
+                    val fieldKey = "${target.name}\u0000${field.name}"
+                    val current = if (field.secret) {
+                        secretFieldStates[fieldKey]?.text?.toString() ?: field.default
+                    } else {
+                        plainEnvValues[fieldKey] ?: field.default
+                    }
+                    current.isBlank()
+                }
+                val connectUrl = target.connectUrl?.takeIf { it.isNotBlank() }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (connectUrl != null) {
+                        FilledTonalButton(
+                            onClick = { onOpenConnectUrl(connectUrl) },
+                            shape = HyloShapeTokens.Full,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                .testTag("${ChatTestTags.CONNECTION_TARGET_OPEN_URL_PREFIX}${target.name}"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Authorize", style = MaterialTheme.typography.labelLargeEmphasized)
+                        }
+                    }
+
+                    if (target.supportsDirectApprove) {
+                        val approveLabel = if (
+                            target.state == ConnectionTargetStates.FAILED ||
+                            target.state == ConnectionTargetStates.EXPIRED
+                        ) {
+                            "Try again"
+                        } else {
+                            "Approve"
+                        }
+                        FilledTonalButton(
+                            onClick = {
+                                val collected = LinkedHashMap<String, String>()
+                                envFields.forEach { field ->
+                                    val fieldKey = "${target.name}\u0000${field.name}"
+                                    val value = if (field.secret) {
+                                        secretFieldStates[fieldKey]?.text?.toString() ?: field.default
+                                    } else {
+                                        plainEnvValues[fieldKey] ?: field.default
+                                    }
+                                    if (value.isNotEmpty()) {
+                                        collected[field.name] = value
+                                    }
+                                }
+                                onApprove(collected)
+                            },
+                            enabled = !missingRequiredEnv,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = colorScheme.primaryContainer,
+                                contentColor = colorScheme.onPrimaryContainer,
+                            ),
+                            shape = HyloShapeTokens.Full,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                .testTag("${ChatTestTags.CONNECTION_TARGET_APPROVE_PREFIX}${target.name}"),
+                        ) {
+                            Text(approveLabel, style = MaterialTheme.typography.labelLargeEmphasized)
+                        }
+                    }
+
+                    if (target.canSkip) {
+                        TextButton(
+                            onClick = onSkip,
+                            colors = ButtonDefaults.textButtonColors(
+                                contentColor = colorScheme.error,
+                            ),
+                            shape = HyloShapeTokens.Full,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                .testTag("${ChatTestTags.CONNECTION_TARGET_SKIP_PREFIX}${target.name}"),
+                        ) {
+                            Text("Skip", style = MaterialTheme.typography.labelLargeEmphasized)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConnectionChipBadge(
+    label: String,
+    containerColor: androidx.compose.ui.graphics.Color,
+    contentColor: androidx.compose.ui.graphics.Color,
+) {
+    Surface(
+        shape = HyloShapeTokens.ExtraSmall,
+        color = containerColor,
+        contentColor = contentColor,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
+            color = contentColor,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+        )
+    }
 }
 
 private const val DEFAULT_ALWAYS_ARM_TIMEOUT_MS: Long = 4_000L

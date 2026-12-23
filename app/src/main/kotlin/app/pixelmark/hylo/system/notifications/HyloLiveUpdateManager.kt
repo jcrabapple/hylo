@@ -47,6 +47,7 @@ import app.pixelmark.hylo.core.database.prefs.UserPreferences
 import app.pixelmark.hylo.core.network.ConnectionStatus
 import app.pixelmark.hylo.core.network.GatewaySessionEngine
 import app.pixelmark.hylo.core.network.HermesGatewayRestClient
+import app.pixelmark.hylo.core.network.PendingConnectionOperation
 import app.pixelmark.hylo.core.network.PendingServerRequest
 import app.pixelmark.hylo.core.network.ServerRequestTransport
 import app.pixelmark.hylo.core.network.di.GatewayEngineScope
@@ -233,6 +234,8 @@ class HyloLiveUpdateManager private constructor(
     private val preferencesRef = AtomicReference(UserPreferences())
     private var latestPendingRequests: List<PendingServerRequest> = emptyList()
     private val notifiedRequestIds = LinkedHashSet<String>()
+    private var latestPendingConnections: List<PendingConnectionOperation> = emptyList()
+    private val notifiedConnectionOpIds = LinkedHashSet<String>()
 
     private val routineLock = Any()
     private val routineSessionMetaById = ConcurrentHashMap<String, RoutineSessionMeta>()
@@ -365,6 +368,7 @@ class HyloLiveUpdateManager private constructor(
                             previous.routineApprovalsNotificationsEnabled != prefs.routineApprovalsNotificationsEnabled
                         ) {
                             syncApprovalAlerts(latestPendingRequests)
+                            syncConnectionAlerts(latestPendingConnections)
                         }
                     }
                 }
@@ -396,6 +400,11 @@ class HyloLiveUpdateManager private constructor(
                     syncApprovalAlerts(requests)
                 }
             }
+            launch {
+                gatewaySessionEngine.pendingConnectionOperations.collect { operations ->
+                    syncConnectionAlerts(operations)
+                }
+            }
         }
     }
 
@@ -416,6 +425,7 @@ class HyloLiveUpdateManager private constructor(
             visibleBubbleSessions.remove(key)
         }
         syncApprovalAlerts(latestPendingRequests)
+        syncConnectionAlerts(latestPendingConnections)
     }
 
     internal fun isSessionVisibleInBubble(
@@ -437,11 +447,21 @@ class HyloLiveUpdateManager private constructor(
                     notificationManager.cancel(approvalNotificationId(requestId))
                 }
                 notifiedRequestIds.clear()
+                notifiedConnectionOpIds.toList().forEach { opId ->
+                    notificationManager.cancel(connectionNotificationId(opId))
+                }
+                notifiedConnectionOpIds.clear()
             } else {
                 latestPendingRequests.forEach { req ->
                     if (req.id !in notifiedRequestIds && shouldPostApprovalAlert(req)) {
                         postApprovalAlert(req)
                         notifiedRequestIds.add(req.id)
+                    }
+                }
+                latestPendingConnections.forEach { op ->
+                    if (op.opId !in notifiedConnectionOpIds && shouldPostConnectionAlert(op)) {
+                        postConnectionAlert(op)
+                        notifiedConnectionOpIds.add(op.opId)
                     }
                 }
             }
@@ -1568,6 +1588,33 @@ class HyloLiveUpdateManager private constructor(
         }
     }
 
+    internal fun syncConnectionAlerts(pendingOperations: List<PendingConnectionOperation>) {
+        synchronized(approvalLock) {
+            latestPendingConnections = pendingOperations
+            val currentByOpId = pendingOperations.associateBy { it.opId }
+
+            val toCancel = notifiedConnectionOpIds.filter { opId ->
+                val op = currentByOpId[opId]
+                op == null || !shouldPostConnectionAlert(op)
+            }
+            toCancel.forEach { opId ->
+                notificationManager.cancel(connectionNotificationId(opId))
+                notifiedConnectionOpIds.remove(opId)
+            }
+
+            if (appInForeground.get()) {
+                return
+            }
+
+            pendingOperations.forEach { op ->
+                if (op.opId !in notifiedConnectionOpIds && shouldPostConnectionAlert(op)) {
+                    postConnectionAlert(op)
+                    notifiedConnectionOpIds.add(op.opId)
+                }
+            }
+        }
+    }
+
     /**
      * Reflects active `browser.handoff` server requests in in-flight Live Update progress
      * (`LiveTurnStage.BROWSER_HANDOFF`) and restores the prior stage once the handoff resolves.
@@ -1628,6 +1675,17 @@ class HyloLiveUpdateManager private constructor(
         if (isSessionVisibleInBubble(request.machineId, request.sessionId)) return false
         val prefs = preferencesRef.get()
         return if (isRoutineRequest(request)) {
+            prefs.routineApprovalsNotificationsEnabled
+        } else {
+            prefs.chatApprovalsNotificationsEnabled
+        }
+    }
+
+    private fun shouldPostConnectionAlert(operation: PendingConnectionOperation): Boolean {
+        val sid = operation.sessionId.ifBlank { operation.storedSessionId }
+        if (isSessionVisibleInBubble(operation.machineId, sid)) return false
+        val prefs = preferencesRef.get()
+        return if (isRoutineSession(sid)) {
             prefs.routineApprovalsNotificationsEnabled
         } else {
             prefs.chatApprovalsNotificationsEnabled
@@ -1880,6 +1938,86 @@ class HyloLiveUpdateManager private constructor(
         ensureChannelsCreated()
         val notification = buildApprovalNotification(request)
         postNotificationSafely(approvalNotificationId(request.id), notification)
+    }
+
+    fun postConnectionAlert(operation: PendingConnectionOperation) {
+        if (appInForeground.get() || !canPostNotifications(context)) return
+        if (!shouldPostConnectionAlert(operation)) return
+        ensureChannelsCreated()
+        val notification = buildConnectionNotification(operation)
+        postNotificationSafely(connectionNotificationId(operation.opId), notification)
+    }
+
+    /**
+     * Strictly tap-to-open alert for `connection.request` (no quick-approve actions, matching
+     * `Sudo`/`Secret`/`Vault*` since MCP installs and credentials require full in-app review).
+     */
+    internal fun buildConnectionNotification(operation: PendingConnectionOperation): Notification {
+        val sid = operation.sessionId.ifBlank { operation.storedSessionId }
+        val isRoutine = isRoutineSession(sid)
+        val routineMeta = routineSessionMetaById[sid]
+        val resolvedProfile = operation.profileName?.takeIf { it.isNotBlank() }
+            ?: sid.takeIf { it.isNotBlank() && operation.machineId.isNotBlank() }
+                ?.let { id ->
+                    gatewaySessionEngine.getSessionWatermark(operation.machineId, id)
+                        ?.profileName
+                        ?.takeIf { it.isNotBlank() }
+                }
+            ?: routineMeta?.profileName?.takeIf { it.isNotBlank() }
+            ?: primaryMachine?.activeProfileName?.ifBlank { "default" }
+            ?: "default"
+
+        val baseTitle = "Connection approval needed"
+        val title = when {
+            isRoutine && routineMeta != null && routineMeta.routineName.isNotBlank() ->
+                "@$resolvedProfile · ${routineMeta.routineName} — $baseTitle"
+            isRoutine -> "@$resolvedProfile · Routine — $baseTitle"
+            !resolvedProfile.equals("default", ignoreCase = true) ->
+                "@$resolvedProfile · $baseTitle"
+            else -> baseTitle
+        }
+        val body = if (operation.hasSecretFields) {
+            "Tap to review connection approval and securely enter credentials in Hylo."
+        } else {
+            "Tap to review in Hylo: ${operation.primaryTargetSummary.take(96)}"
+        }
+
+        val notifId = connectionNotificationId(operation.opId)
+        val channelId = if (isRoutine) CHANNEL_ROUTINE_APPROVALS else CHANNEL_APPROVALS
+        val groupKey = if (isRoutine) GROUP_ROUTINE_APPROVALS else GROUP_CHAT_APPROVALS
+        val tapIntent = HyloSystemIntents.openSessionIntent(
+            context = context,
+            machineId = operation.machineId,
+            profileName = resolvedProfile,
+            sessionId = sid,
+            title = title,
+        )
+        val contentIntent = HyloSystemIntents.activityPendingIntent(
+            context = context,
+            requestCode = notifId,
+            intent = tapIntent,
+        )
+
+        return NotificationCompat.Builder(context, channelId)
+            .setSmallIcon(R.drawable.ic_hylo_notification)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setGroup(groupKey)
+            .setOnlyAlertOnce(true)
+            .setAutoCancel(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(
+                buildPublicNotification(
+                    channelId = channelId,
+                    publicText = "Action required in Hylo",
+                    category = NotificationCompat.CATEGORY_MESSAGE,
+                ),
+            )
+            .setContentIntent(contentIntent)
+            .build()
     }
 
     private fun buildPublicNotification(
@@ -2491,6 +2629,7 @@ class HyloLiveUpdateManager private constructor(
     internal fun setPreferencesForTest(preferences: UserPreferences) {
         preferencesRef.set(preferences)
         syncApprovalAlerts(latestPendingRequests)
+        syncConnectionAlerts(latestPendingConnections)
     }
 
     internal fun setPrimaryMachineForTest(machine: MachineEntity?) {
@@ -2614,6 +2753,9 @@ class HyloLiveUpdateManager private constructor(
 
         fun approvalNotificationId(requestId: String): Int =
             APPROVAL_NOTIFICATION_BASE_ID + (requestId.hashCode() and 0x0FFF)
+
+        fun connectionNotificationId(opId: String): Int =
+            approvalNotificationId("conn:$opId")
 
         fun completionNotificationId(key: String): Int =
             COMPLETION_NOTIFICATION_BASE_ID + (key.hashCode() and 0x0FFF)

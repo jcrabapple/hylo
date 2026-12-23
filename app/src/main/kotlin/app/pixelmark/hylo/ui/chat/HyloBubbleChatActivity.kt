@@ -293,6 +293,8 @@ class HyloBubbleChatActivity : ComponentActivity() {
                         onRespondSecret = chatThreadViewModel::respondSecretValue,
                         onRejectSecret = chatThreadViewModel::rejectSecretRequest,
                         onRespondBrowserHandoff = chatThreadViewModel::respondBrowserHandoff,
+                        onRespondConnection = chatThreadViewModel::respondConnectionOperation,
+                        onWakeConnection = chatThreadViewModel::wakeAndRefreshConnectionOperation,
                         browserStreamClientFactory = chatThreadViewModel.browserStreamClientFactory,
                         onConsumeBrowserHandoffAutoOpen = chatThreadViewModel::consumeBrowserHandoffAutoOpen,
                         modifier = Modifier

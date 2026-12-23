@@ -88,6 +88,7 @@ import app.pixelmark.hylo.core.protocol.CanonicalSubmitParams
 import app.pixelmark.hylo.core.protocol.ClarifyResult
 import app.pixelmark.hylo.core.protocol.CompleteSlashParams
 import app.pixelmark.hylo.core.protocol.CompleteSlashResult
+import app.pixelmark.hylo.core.protocol.ConnectionAnswer
 import app.pixelmark.hylo.core.protocol.FileAttachParams
 import app.pixelmark.hylo.core.protocol.FileAttachResult
 import app.pixelmark.hylo.core.protocol.GatewayEvent
@@ -475,8 +476,11 @@ class ChatThreadViewModel internal constructor(
         workingState,
         combine(outboxForActiveSessionFlow, sessionFavoritesFlow) { outbox, favs -> outbox to favs },
         gatewaySessionEngine.connectionState,
-        gatewaySessionEngine.pendingServerRequests,
-    ) { (primaryMachine, profiles, quickPhrases), work, (outboxRows, sessionFavorites), connectionStatus, serverRequests ->
+        combine(
+            gatewaySessionEngine.pendingServerRequests,
+            gatewaySessionEngine.pendingConnectionOperations,
+        ) { serverRequests, connectionOps -> serverRequests to connectionOps },
+    ) { (primaryMachine, profiles, quickPhrases), work, (outboxRows, sessionFavorites), connectionStatus, (serverRequests, connectionOps) ->
         val resolvedMachineId = work.machineId.ifBlank { primaryMachine?.machineId.orEmpty() }
         val resolvedProfileName = work.profileName.ifBlank {
             primaryMachine?.activeProfileName?.ifBlank { MachineEntity.DEFAULT_PROFILE_NAME }
@@ -524,6 +528,19 @@ class ChatThreadViewModel internal constructor(
                 req.payload is ServerRequestPayload.VaultUnlock ||
                 req.payload is ServerRequestPayload.VaultSaveLogin
         }
+        val matchingConnections = if (activeSid.isNullOrBlank()) {
+            emptyList()
+        } else {
+            connectionOps.filter { op ->
+                op.machineId == resolvedMachineId && (
+                    op.sessionId.isBlank() ||
+                        op.sessionId == activeSid ||
+                        op.sessionId == storedSid ||
+                        (op.storedSessionId.isNotBlank() &&
+                            (op.storedSessionId == activeSid || op.storedSessionId == storedSid))
+                    )
+            }
+        }
 
         val timelineSubmissionIds = work.timeline
             .mapNotNull { (it as? TimelineItem.UserMessage)?.submissionId }
@@ -565,6 +582,7 @@ class ChatThreadViewModel internal constructor(
                 model = work.usageSummary.model.ifBlank { effectiveModel },
             ),
             inlineServerRequests = inlineRequests,
+            inlineConnectionOperations = matchingConnections,
             browserHandoffAutoOpen = work.browserHandoffAutoOpen,
             activeSecretRequest = firstSecretRequest,
             statusCaption = work.statusCaption,
@@ -2598,6 +2616,66 @@ class ChatThreadViewModel internal constructor(
             result = result,
             serializer = ClarifyResult.serializer(),
         )
+    }
+
+    fun respondConnectionOperation(
+        opId: String,
+        answer: ConnectionAnswer,
+    ) {
+        val cur = workingState.value
+        val machineId = cur.machineId.takeIf { it.isNotBlank() } ?: return
+        val sessionId = cur.activeSessionId?.takeIf { it.isNotBlank() }
+            ?: cur.storedSessionId?.takeIf { it.isNotBlank() }
+            ?: return
+        val profileName = cur.profileName
+        sessionScope.launch {
+            try {
+                gatewaySessionEngine.respondConnectionOperation(
+                    machineId = machineId,
+                    sessionId = sessionId,
+                    opId = opId,
+                    answer = answer,
+                    profile = profileName,
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
+                workingState.update { state ->
+                    if (!state.matchesSession(machineId, sessionId)) return@update state
+                    state.copy(
+                        statusNotice = err.message ?: "Could not submit connection response",
+                        statusNoticeIsError = true,
+                    )
+                }
+            }
+        }
+    }
+
+    fun wakeAndRefreshConnectionOperation(opId: String) {
+        val cur = workingState.value
+        val machineId = cur.machineId.takeIf { it.isNotBlank() } ?: return
+        val sessionId = cur.activeSessionId?.takeIf { it.isNotBlank() }
+            ?: cur.storedSessionId?.takeIf { it.isNotBlank() }
+            ?: return
+        val profileName = cur.profileName
+        sessionScope.launch {
+            runCatching {
+                gatewaySessionEngine.wakeConnectionOperation(
+                    machineId = machineId,
+                    sessionId = sessionId,
+                    opId = opId,
+                    profile = profileName,
+                )
+            }
+            runCatching {
+                gatewaySessionEngine.getConnectionOperationStatus(
+                    machineId = machineId,
+                    sessionId = sessionId,
+                    opId = opId,
+                    profile = profileName,
+                )
+            }
+        }
     }
 
     fun respondSecretValue(
@@ -5048,6 +5126,14 @@ class ChatThreadViewModel internal constructor(
                             (req.sessionId.isBlank() ||
                                 req.sessionId == state.activeSessionId ||
                                 req.sessionId == state.storedSessionId)
+                    } || gatewaySessionEngine.pendingConnectionOperations.value.any { op ->
+                        op.machineId == state.machineId &&
+                            (op.sessionId.isBlank() ||
+                                op.sessionId == state.activeSessionId ||
+                                op.sessionId == state.storedSessionId ||
+                                (op.storedSessionId.isNotBlank() &&
+                                    (op.storedSessionId == state.activeSessionId ||
+                                        op.storedSessionId == state.storedSessionId)))
                     }
                     if (hasPendingPromptForSession) {
                         // Pause stall detection while waiting on user action (Approval, Clarify, BrowserHandoff, Secret).

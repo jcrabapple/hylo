@@ -285,6 +285,7 @@ import app.pixelmark.hylo.core.protocol.BrowserHandoffRequestParams
 import app.pixelmark.hylo.core.protocol.BrowserHandoffResult
 import app.pixelmark.hylo.core.protocol.CanonicalPendingAdmission
 import app.pixelmark.hylo.core.protocol.ClarifyResult
+import app.pixelmark.hylo.core.protocol.ConnectionAnswer
 import app.pixelmark.hylo.core.protocol.InboxItem
 import app.pixelmark.hylo.core.protocol.ModelCapabilities
 import app.pixelmark.hylo.core.protocol.ModelOptionProvider
@@ -381,6 +382,8 @@ fun ChatThreadScreen(
     onMarkRoutineDeliveryRead: (sessionId: String) -> Unit = {},
     onMarkAllRoutineDeliveriesRead: () -> Unit = {},
     onRespondBrowserHandoff: (String, BrowserHandoffResult) -> Unit = { _, _ -> },
+    onRespondConnection: (String, ConnectionAnswer) -> Unit = { _, _ -> },
+    onWakeConnection: (String) -> Unit = {},
     browserStreamClientFactory: BrowserStreamClientFactory? = null,
     pinnedBoards: PinnedBoardsChatBindings? = null,
     onConsumeBrowserHandoffAutoOpen: () -> Unit = {},
@@ -417,6 +420,8 @@ fun ChatThreadScreen(
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
     val latestOnFlushDraft by rememberUpdatedState(onFlushDraft)
+    val latestConnectionOps by rememberUpdatedState(uiState.inlineConnectionOperations)
+    val latestOnWakeConnection by rememberUpdatedState(onWakeConnection)
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -462,6 +467,13 @@ fun ChatThreadScreen(
     }
     DisposableEffect(lifecycleOwner, ttsEngine, dictationEngine, ttsEngineOverride, dictationEngineOverride) {
         val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                latestConnectionOps
+                    .filter { op ->
+                        op.targets.any { !it.connectUrl.isNullOrBlank() || it.state == "initiated" }
+                    }
+                    .forEach { op -> latestOnWakeConnection(op.opId) }
+            }
             if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
                 latestOnFlushDraft()
             }
@@ -1723,8 +1735,11 @@ fun ChatThreadScreen(
 
                     ServerRequestDeck(
                         inlineRequests = uiState.inlineServerRequests,
+                        inlineConnectionOperations = uiState.inlineConnectionOperations,
                         onRespondApproval = onRespondApproval,
                         onRespondClarify = onRespondClarify,
+                        onRespondConnection = onRespondConnection,
+                        onWakeConnection = onWakeConnection,
                         profileName = uiState.profileName,
                         onTakeBrowserControl = { req, _ ->
                             activeBrowserHandoffId = req.id

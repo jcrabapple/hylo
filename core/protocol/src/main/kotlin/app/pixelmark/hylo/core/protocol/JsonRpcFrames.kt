@@ -62,6 +62,9 @@ object GatewayMethods {
     const val CLARIFY_RESPOND: String = "clarify.respond"
     const val CLARIFY_LOCK: String = "clarify.lock"
     const val REQUEST_ANSWER: String = "request.answer"
+    const val CONNECTION_RESPOND: String = "connection.respond"
+    const val CONNECTORS_OPERATION_STATUS: String = "connectors.operation.status"
+    const val CONNECTORS_OPERATION_WAKE: String = "connectors.operation.wake"
 
     const val MODEL_OPTIONS: String = "model.options"
     const val CONFIG_SET: String = "config.set"

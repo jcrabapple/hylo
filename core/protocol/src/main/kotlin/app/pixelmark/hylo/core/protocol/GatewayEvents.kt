@@ -553,6 +553,18 @@ sealed interface GatewayEvent {
         override val eventName: String = EVENT_CLARIFY_SETTLED
     }
 
+    data class ConnectionRequest(
+        val payload: ConnectionRequestPayload,
+    ) : GatewayEvent {
+        override val eventName: String = EVENT_CONNECTION_REQUEST
+    }
+
+    data class ConnectionUpdate(
+        val payload: ConnectionUpdatePayload,
+    ) : GatewayEvent {
+        override val eventName: String = EVENT_CONNECTION_UPDATE
+    }
+
     data class SessionsChanged(
         val payload: SessionsChangedPayload,
     ) : GatewayEvent {
@@ -653,6 +665,8 @@ sealed interface GatewayEvent {
         const val EVENT_APPROVAL_SETTLED: String = "approval.settled"
         const val EVENT_CLARIFY_REQUEST: String = "clarify.request"
         const val EVENT_CLARIFY_SETTLED: String = "clarify.settled"
+        const val EVENT_CONNECTION_REQUEST: String = "connection.request"
+        const val EVENT_CONNECTION_UPDATE: String = "connection.update"
         const val EVENT_SESSIONS_CHANGED: String = "sessions.changed"
         const val EVENT_GROUPS_CHANGED: String = "groups.changed"
         const val EVENT_CRON_CHANGED: String = "cron.changed"
@@ -745,6 +759,12 @@ fun decodeGatewayEvent(
             )
             GatewayEvent.EVENT_CLARIFY_SETTLED -> GatewayEvent.ClarifySettled(
                 payload = json.decodeFromJsonElement(CanonicalPromptSettledPayload.serializer(), effectivePayload),
+            )
+            GatewayEvent.EVENT_CONNECTION_REQUEST -> GatewayEvent.ConnectionRequest(
+                payload = json.decodeFromJsonElement(ConnectionRequestPayload.serializer(), effectivePayload),
+            )
+            GatewayEvent.EVENT_CONNECTION_UPDATE -> GatewayEvent.ConnectionUpdate(
+                payload = json.decodeFromJsonElement(ConnectionUpdatePayload.serializer(), effectivePayload),
             )
             GatewayEvent.EVENT_SESSIONS_CHANGED -> GatewayEvent.SessionsChanged(
                 payload = json.decodeFromJsonElement(SessionsChangedPayload.serializer(), effectivePayload),

@@ -12,6 +12,7 @@ import app.pixelmark.hylo.core.designsystem.component.AgentShapeId
 import java.security.MessageDigest
 import app.pixelmark.hylo.core.genui.state.GenUiGatewayTarget
 import app.pixelmark.hylo.core.network.ConnectionStatus
+import app.pixelmark.hylo.core.network.PendingConnectionOperation
 import app.pixelmark.hylo.core.network.PendingServerRequest
 import app.pixelmark.hylo.core.protocol.CanonicalAttachment
 import app.pixelmark.hylo.core.protocol.CanonicalPendingAdmission
@@ -244,6 +245,15 @@ object ChatTestTags {
     const val SERVER_REQ_BROWSER_HANDOFF_CARD = "server_req_browser_handoff_card"
     const val BROWSER_HANDOFF_TAKE_CONTROL_BUTTON = "browser_handoff_take_control_button"
     const val BROWSER_HANDOFF_CANCEL_BUTTON = "browser_handoff_cancel_button"
+
+    const val SERVER_REQ_CONNECTION_CARD = "server_req_connection_card"
+    const val CONNECTION_TARGET_ROW_PREFIX = "connection_target_row_"
+    const val CONNECTION_TARGET_APPROVE_PREFIX = "connection_target_approve_"
+    const val CONNECTION_TARGET_SKIP_PREFIX = "connection_target_skip_"
+    const val CONNECTION_TARGET_OPEN_URL_PREFIX = "connection_target_open_url_"
+    const val CONNECTION_ENV_INPUT_PREFIX = "connection_env_input_"
+    const val CONNECTION_CONTINUE_BUTTON = "connection_continue_button"
+    const val CONNECTION_REFRESH_BUTTON = "connection_refresh_button"
 
     const val LIVE_BROWSER_SHEET = "live_browser_sheet"
     const val LIVE_BROWSER_ORIGIN_BAR = "live_browser_origin_bar"
@@ -648,6 +658,7 @@ data class ChatThreadUiState(
     val draftAttachments: List<DraftImageAttachment> = emptyList(),
     val usageSummary: ContextUsageSummary = ContextUsageSummary(),
     val inlineServerRequests: List<PendingServerRequest> = emptyList(),
+    val inlineConnectionOperations: List<PendingConnectionOperation> = emptyList(),
     val browserHandoffAutoOpen: BrowserHandoffAutoOpen? = null,
     val activeSecretRequest: PendingServerRequest? = null,
     val statusCaption: String? = null,

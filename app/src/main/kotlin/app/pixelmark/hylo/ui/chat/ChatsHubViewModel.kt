@@ -44,6 +44,7 @@ import app.pixelmark.hylo.core.network.GatewayNetworkError
 import app.pixelmark.hylo.core.network.GatewayNetworkException
 import app.pixelmark.hylo.core.network.GatewaySessionEngine
 import app.pixelmark.hylo.core.network.HermesGatewayRestClient
+import app.pixelmark.hylo.core.network.PendingConnectionOperation
 import app.pixelmark.hylo.core.network.PendingServerRequest
 import app.pixelmark.hylo.core.network.bulkDeleteSessions
 import app.pixelmark.hylo.core.network.countEmptySessions
@@ -57,6 +58,7 @@ import app.pixelmark.hylo.core.protocol.CanonicalListParams
 import app.pixelmark.hylo.core.protocol.CanonicalListResult
 import app.pixelmark.hylo.core.protocol.CanonicalSessionListRow
 import app.pixelmark.hylo.core.protocol.CanonicalSnapshot
+import app.pixelmark.hylo.core.protocol.ConnectionTargetKinds
 import app.pixelmark.hylo.core.protocol.GatewayEvent
 import app.pixelmark.hylo.core.protocol.GatewayMethods
 import app.pixelmark.hylo.core.protocol.InboxListParams
@@ -276,8 +278,11 @@ class ChatsHubViewModel private constructor(
         profilesFlow,
         activeRosterFlow,
         transientState,
-        gatewaySessionEngine.pendingServerRequests,
-    ) { (primaryMachine, appMode), profiles, allActiveSessions, transient, pendingRequests ->
+        combine(
+            gatewaySessionEngine.pendingServerRequests,
+            gatewaySessionEngine.pendingConnectionOperations,
+        ) { reqs, conns -> reqs to conns },
+    ) { (primaryMachine, appMode), profiles, allActiveSessions, transient, (pendingRequests, pendingConnections) ->
         val profileName = primaryMachine?.activeProfileName
             ?.ifBlank { MachineEntity.DEFAULT_PROFILE_NAME }
             ?: MachineEntity.DEFAULT_PROFILE_NAME
@@ -358,6 +363,7 @@ class ChatsHubViewModel private constructor(
             machineId = primaryMachine?.machineId.orEmpty(),
             fallbackProfile = profileName,
             pendingRequests = pendingRequests,
+            pendingConnections = pendingConnections,
             sessions = allActiveSessions,
         )
 
@@ -2293,11 +2299,12 @@ private fun buildAttentionItems(
     machineId: String,
     fallbackProfile: String,
     pendingRequests: List<PendingServerRequest>,
+    pendingConnections: List<PendingConnectionOperation> = emptyList(),
     sessions: List<SessionSummaryEntity>,
 ): List<AttentionSessionItem> {
-    if (pendingRequests.isEmpty()) return emptyList()
+    if (pendingRequests.isEmpty() && pendingConnections.isEmpty()) return emptyList()
     val bySessionId = sessions.associateBy { it.sessionId }
-    return pendingRequests
+    val requestItems = pendingRequests
         .filter { req -> req.machineId.isBlank() || machineId.isBlank() || req.machineId == machineId }
         .mapNotNull { req ->
             val sid = req.sessionId.ifBlank { req.payload.sessionId }.trim()
@@ -2340,7 +2347,30 @@ private fun buildAttentionItems(
                 isHighRisk = highRisk,
             )
         }
-        .sortedByDescending { it.isHighRisk }
+    val connectionItems = pendingConnections
+        .filter { op -> op.machineId.isBlank() || machineId.isBlank() || op.machineId == machineId }
+        .mapNotNull { op ->
+            val sid = op.sessionId.ifBlank { op.storedSessionId }.trim()
+            if (sid.isEmpty()) return@mapNotNull null
+            val matched = bySessionId[sid]
+                ?: op.storedSessionId.takeIf { it.isNotBlank() }?.let { bySessionId[it] }
+            val profile = matched?.profileName?.ifBlank { null }
+                ?: op.profileName?.takeIf { it.isNotBlank() }
+                ?: fallbackProfile
+            val title = matched?.title?.ifBlank { null } ?: "Session ${sid.take(8)}"
+            val isElevated = op.hasSecretFields || op.targets.any { it.kind == ConnectionTargetKinds.MCP }
+            AttentionSessionItem(
+                requestId = "conn:${op.opId}",
+                machineId = op.machineId.ifBlank { machineId },
+                profileName = profile,
+                sessionId = sid,
+                title = title,
+                badgeLabel = "CONNECTION",
+                summary = op.primaryTargetSummary.take(96),
+                isHighRisk = isElevated,
+            )
+        }
+    return (requestItems + connectionItems).sortedByDescending { it.isHighRisk }
 }
 
 private data class RosterObserveConfig(

@@ -638,6 +638,8 @@ fun StudioDeckShell(
                 onRespondSecret = compactThreadVm::respondSecretValue,
                 onRejectSecret = compactThreadVm::rejectSecretRequest,
                 onRespondBrowserHandoff = compactThreadVm::respondBrowserHandoff,
+                onRespondConnection = compactThreadVm::respondConnectionOperation,
+                onWakeConnection = compactThreadVm::wakeAndRefreshConnectionOperation,
                 browserStreamClientFactory = compactThreadVm.browserStreamClientFactory,
                 pinnedBoards = rememberPinnedBoardsChatBindings(
                     chatsHubViewModel = chatsHubViewModel,
@@ -1552,6 +1554,8 @@ private fun StudioChatsHubWorkspace(
                                 onRespondSecret = chatThreadViewModel::respondSecretValue,
                                 onRejectSecret = chatThreadViewModel::rejectSecretRequest,
                                 onRespondBrowserHandoff = chatThreadViewModel::respondBrowserHandoff,
+                                onRespondConnection = chatThreadViewModel::respondConnectionOperation,
+                                onWakeConnection = chatThreadViewModel::wakeAndRefreshConnectionOperation,
                                 browserStreamClientFactory = chatThreadViewModel.browserStreamClientFactory,
                                 pinnedBoards = rememberPinnedBoardsChatBindings(
                                     chatsHubViewModel = chatsHubViewModel,

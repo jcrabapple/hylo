@@ -327,6 +327,7 @@ data class CanonicalSnapshot(
     val info: CanonicalSnapshotInfo = CanonicalSnapshotInfo(),
     @SerialName("todo_state") val todoState: TodoState? = null,
     @SerialName("open_requests") val openRequests: List<OpenRequestEntry>? = null,
+    @SerialName("pending_connection") val pendingConnection: ConnectionRequestPayload? = null,
 )
 
 // ── Session List, Create, Resume, Transcript & Mutations (`W2-D2`, `W2-D3`) ─────────────────────
