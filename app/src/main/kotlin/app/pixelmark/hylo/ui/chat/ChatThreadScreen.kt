@@ -542,9 +542,6 @@ fun ChatThreadScreen(
     var showQuickPhrasesSheet by rememberSaveable(uiState.activeSessionId) { mutableStateOf(false) }
     var showStarredMessagesSheet by rememberSaveable(uiState.activeSessionId) { mutableStateOf(false) }
     var showAttachSheet by rememberSaveable { mutableStateOf(false) }
-    val messageIdsByItemKey = remember(uiState.timeline) {
-        computeTimelineMessageIds(uiState.timeline)
-    }
     var pendingCameraCapturePath by rememberSaveable { mutableStateOf<String?>(null) }
     var editingQueuedAdmission by remember { mutableStateOf<CanonicalPendingAdmission?>(null) }
     var routineDeliveriesExpanded by rememberSaveable(uiState.activeSessionId) { mutableStateOf(false) }
@@ -781,12 +778,13 @@ fun ChatThreadScreen(
         uiState.pendingScrollToRowId,
         uiState.isLoadingTranscript,
         uiState.timeline,
+        uiState.messageIdsByItemKey,
     ) {
         val targetId = uiState.pendingScrollToMessageId
         val targetRowId = uiState.pendingScrollToRowId
         if ((targetId == null && targetRowId == null) || uiState.isLoadingTranscript) return@LaunchedEffect
         val targetIdx = uiState.timeline.indexOfFirst { item ->
-            (targetId != null && messageIdsByItemKey[item.itemKey] == targetId) ||
+            (targetId != null && uiState.messageIdsByItemKey[item.itemKey] == targetId) ||
                 (targetRowId != null && (item as? TimelineItem.UserMessage)?.rowId == targetRowId)
         }
         if (targetIdx >= 0) {
@@ -1302,7 +1300,7 @@ fun ChatThreadScreen(
                                             }
 
                                             is TimelineItem.UserMessage -> {
-                                                val itemMessageId = messageIdsByItemKey[item.itemKey]
+                                                val itemMessageId = uiState.messageIdsByItemKey[item.itemKey]
                                                 UserPromptCapsule(
                                                     item = item,
                                                     canRewind = !uiState.isRunning && item.rowId != null,
@@ -1319,7 +1317,7 @@ fun ChatThreadScreen(
                                             }
 
                                             is TimelineItem.AssistantTurn -> {
-                                                val itemMessageId = messageIdsByItemKey[item.itemKey]
+                                                val itemMessageId = uiState.messageIdsByItemKey[item.itemKey]
                                                 AssistantTurnBlock(
                                                     turn = item,
                                                     sessionId = uiState.activeSessionId.orEmpty(),
@@ -1413,13 +1411,13 @@ fun ChatThreadScreen(
                             uiState.timeline,
                             headerOffset,
                             uiState.starredMessageIds,
-                            messageIdsByItemKey,
+                            uiState.messageIdsByItemKey,
                         ) {
                             buildMinimapMarkers(
                                 timeline = uiState.timeline,
                                 headerOffset = headerOffset,
                                 starredMessageIds = uiState.starredMessageIds,
-                                messageIdsByItemKey = messageIdsByItemKey,
+                                messageIdsByItemKey = uiState.messageIdsByItemKey,
                             )
                         }
                         if (minimapMarkers.isNotEmpty()) {
@@ -2077,7 +2075,7 @@ fun ChatThreadScreen(
     }
 
     if (showStarredMessagesSheet) {
-        val loadedIds = remember(messageIdsByItemKey) { messageIdsByItemKey.values.toSet() }
+        val loadedIds = remember(uiState.messageIdsByItemKey) { uiState.messageIdsByItemKey.values.toSet() }
         StarredMessagesSheet(
             title = "Starred in chat",
             subtitle = if (uiState.sessionStarredMessages.isEmpty()) {
@@ -2090,7 +2088,7 @@ fun ChatThreadScreen(
             isMessageLoadedInCurrentThread = { record -> record.messageId in loadedIds },
             onJumpToMessage = { record ->
                 val targetIdx = uiState.timeline.indexOfFirst { item ->
-                    messageIdsByItemKey[item.itemKey] == record.messageId ||
+                    uiState.messageIdsByItemKey[item.itemKey] == record.messageId ||
                         (record.rowId != null && (item as? TimelineItem.UserMessage)?.rowId == record.rowId)
                 }
                 if (targetIdx >= 0) {

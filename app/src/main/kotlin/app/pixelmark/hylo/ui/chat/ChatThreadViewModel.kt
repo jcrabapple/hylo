@@ -326,6 +326,7 @@ class ChatThreadViewModel internal constructor(
     private var waitTimerJob: Job? = null
     private val attachmentUploadJobs = ConcurrentHashMap<String, Job>()
     private val timelineRowRangesByKey = ConcurrentHashMap<String, LongRange>()
+    private val messageIdCache = TimelineMessageIdCache()
     private val attachmentEncodeSemaphore = Semaphore(1)
     private val outboxRetryCounts = ConcurrentHashMap<String, Int>()
 
@@ -338,6 +339,7 @@ class ChatThreadViewModel internal constructor(
     private var sessionScope: CoroutineScope = CoroutineScope(viewModelScope.coroutineContext + sessionScopeJob)
 
     private fun resetSessionScope() {
+        messageIdCache.clear()
         sessionScopeJob.cancel()
         attachmentUploadJobs.values.forEach { it.cancel() }
         attachmentUploadJobs.clear()
@@ -545,6 +547,7 @@ class ChatThreadViewModel internal constructor(
         val timelineSubmissionIds = work.timeline
             .mapNotNull { (it as? TimelineItem.UserMessage)?.submissionId }
             .toSet()
+        val messageIdsByItemKey = messageIdCache.resolve(work.timeline)
 
         ChatThreadUiState(
             machineId = resolvedMachineId,
@@ -572,6 +575,7 @@ class ChatThreadViewModel internal constructor(
             queueHeld = work.queueHeld,
             pendingAdmissions = work.pendingAdmissions,
             timeline = work.timeline,
+            messageIdsByItemKey = messageIdsByItemKey,
             pendingOutbox = outboxRows.filter {
                 it.status == PendingSubmissionStatus.PENDING &&
                     it.submissionId !in timelineSubmissionIds
@@ -1337,7 +1341,7 @@ class ChatThreadViewModel internal constructor(
         val sid = canonicalDraftSessionId(cur.activeSessionId, cur.storedSessionId) ?: return
         if (machineId.isBlank()) return
         val item = cur.timeline.firstOrNull { it.itemKey == itemKey } ?: return
-        val messageId = computeTimelineMessageIds(cur.timeline)[itemKey] ?: return
+        val messageId = messageIdCache.resolve(cur.timeline)[itemKey] ?: return
         val markdown = extractTimelineItemMarkdown(item).takeIf { it.isNotBlank() } ?: return
         val role = when (item) {
             is TimelineItem.UserMessage -> "user"
