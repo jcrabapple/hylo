@@ -1,4 +1,4 @@
-# Hylo Play Store Submission Guide (`v1.11.0` / `versionCode 23`)
+# Hylo Play Store Submission Guide (`v1.11.1` / `versionCode 24`)
 
 *Package ID:* `app.pixelmark.hylo`  
 *Target SDK:* Android 16 (API 36), Min SDK: Android 10 (API 29), Compile SDK: Android 17 (API 37)<br>
@@ -51,12 +51,11 @@
   Privacy & Security First
   Hylo includes zero third-party analytics, ads, or trackers. Tokens are encrypted at rest in the Android Keystore, cloud backups of local data are disabled, and HTTPS/WSS is enforced by default (with explicit opt-in required for private LAN or Tailscale hosts).
   ```
-- **What's New (`v1.11.0` Release Notes):**
+- **What's New (`v1.11.1` Release Notes):**
   ```text
-  • "Ask Hylo" Android text-selection menu (read-only ACTION_PROCESS_TEXT with agent picker and draft flushing).
-  • Quick phrases and single-turn instruction cards accessible from +, send long-press, and Chat settings.
-  • Message-level favorites (Starred replies) with offline saved copies and jump-to-message from chat or Chats Hub.
-  • Conversation minimap jump rail for 10+ turn threads with starred indicators and scrub preview pill.
+  • Fixed a bug where messages sent in an Android Conversation Bubble did not appear in the full-screen chat.
+  • Synced live prompts, steers, queued edits, /btw and /bg commands, history rewinds, and notification quick replies across full chat and bubble windows.
+  • Prevented duplicate outbox dispatch when reconnecting with both full chat and bubble open.
   ```
 
 ---

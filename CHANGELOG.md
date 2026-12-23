@@ -2,6 +2,16 @@
 
 All notable changes to Hylo are documented in this file.
 
+## [1.11.1] - 2026-12-23
+
+Bugfix release fixing live synchronization between Android Conversation Bubbles, full-screen chats, and notification quick replies so messages sent from a bubbled chat appear immediately in the full chat.
+
+### Fixed
+- **Bubble-to-Full-Chat Message Synchronization (`ChatSessionSyncCoordinator`, `ChatThreadViewModel`, `HyloNotificationActionReceiver`)**:
+  - Added a process-wide `@Singleton` `ChatSessionSyncCoordinator` shared across `MainActivity`, `HyloBubbleChatActivity`, and `HyloNotificationActionReceiver` so user messages sent from a bubbled chat (or notification quick reply) immediately appear in the open full chat and vice versa, regardless of whether `prompt.submit` resolves before or after `message.start`.
+  - Synced live steers (`session.steer` and `prompt.steer_queued`), queued prompt edits (`prompt.replace_queued`), side-agent commands (`/btw` and `/bg`), and history-mutating actions (`undo`, `rewind`, `regenerate`, `compress`, and checkpoint restore) across sibling `ChatThreadViewModel` instances.
+  - Prevented duplicate outbox dispatch on reconnect when both full chat and bubble are open on the same session, and preserved recently admitted unpersisted tail messages across concurrent `session.transcript` reloads.
+
 ## [1.11.0] - 2026-12-22
 
 Workflow and navigation release adding the read-only "Ask Hylo" text-selection intent, quick phrases and single-turn instruction cards, message-level favorites with offline saved copies, and a conversation minimap jump rail for long threads.
