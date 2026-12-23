@@ -29,6 +29,8 @@ import app.pixelmark.hylo.core.protocol.GatewayMethods
 import app.pixelmark.hylo.core.protocol.PromptSubmitResult
 import app.pixelmark.hylo.core.protocol.ServerRequestPayload
 import app.pixelmark.hylo.system.intent.HyloSystemIntents
+import app.pixelmark.hylo.ui.chat.ChatSessionSyncCoordinator
+import app.pixelmark.hylo.ui.chat.InFlightPromptRecord
 import java.util.UUID
 import javax.inject.Inject
 
@@ -48,6 +50,9 @@ class HyloNotificationActionReceiver : BroadcastReceiver() {
 
     @Inject
     lateinit var pendingSubmissionDao: PendingSubmissionDao
+
+    @Inject
+    lateinit var chatSessionSyncCoordinator: ChatSessionSyncCoordinator
 
     internal var coldStartConnectTimeoutMs: Long = 4_500L
 
@@ -245,8 +250,21 @@ class HyloNotificationActionReceiver : BroadcastReceiver() {
                 ensureConnectedForColdStart(targetMachineId = machineId)
 
                 val submissionId = UUID.randomUUID().toString()
+                val syncRecord = InFlightPromptRecord(
+                    submissionId = submissionId,
+                    machineId = machineId,
+                    profileName = profileName,
+                    sessionId = sessionId,
+                    storedSessionId = sessionId,
+                    text = replyText,
+                    attachments = emptyList(),
+                    queued = false,
+                    createdAtEpochMs = System.currentTimeMillis(),
+                )
+                val syncRegistered = ::chatSessionSyncCoordinator.isInitialized &&
+                    chatSessionSyncCoordinator.tryBeginDispatch(syncRecord)
                 val sent = try {
-                    gatewaySessionEngine.sendRpc<CanonicalSubmitParams, PromptSubmitResult>(
+                    val result = gatewaySessionEngine.sendRpc<CanonicalSubmitParams, PromptSubmitResult>(
                         machineId = machineId,
                         method = GatewayMethods.PROMPT_SUBMIT,
                         params = CanonicalSubmitParams(
@@ -256,11 +274,23 @@ class HyloNotificationActionReceiver : BroadcastReceiver() {
                             submissionId = submissionId,
                         ),
                     )
+                    if (::chatSessionSyncCoordinator.isInitialized) {
+                        chatSessionSyncCoordinator.publishPromptAdmitted(
+                            originId = "notification_quick_reply",
+                            record = syncRecord,
+                            result = result,
+                            isQueuedOutcome = false,
+                        )
+                    }
                     true
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Throwable) {
                     false
+                } finally {
+                    if (syncRegistered) {
+                        chatSessionSyncCoordinator.finishDispatch(submissionId)
+                    }
                 }
                 if (sent) {
                     if (notificationId > 0) {

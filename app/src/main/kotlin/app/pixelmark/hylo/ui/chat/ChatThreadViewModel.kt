@@ -156,17 +156,6 @@ private data class SessionDraftKey(
     val sessionId: String,
 )
 
-private data class InFlightPromptRecord(
-    val submissionId: String,
-    val machineId: String,
-    val profileName: String,
-    val sessionId: String,
-    val text: String,
-    val attachments: List<CanonicalAttachment>,
-    val queued: Boolean,
-    val createdAtEpochMs: Long,
-)
-
 private data class ActiveThreadWorkingState(
     val machineId: String = "",
     val profileName: String = "default",
@@ -278,6 +267,7 @@ class ChatThreadViewModel internal constructor(
     private val draftPersistScope: CoroutineScope? = null,
     private val quickPhrasesRepository: QuickPhrasesRepository? = null,
     private val messageFavoritesRepository: MessageFavoritesRepository? = null,
+    private val sessionSyncCoordinator: ChatSessionSyncCoordinator = ChatSessionSyncCoordinator(),
 ) : ViewModel() {
 
     @Inject
@@ -297,6 +287,7 @@ class ChatThreadViewModel internal constructor(
         @GatewayEngineScope draftPersistScope: CoroutineScope,
         quickPhrasesRepository: QuickPhrasesRepository,
         messageFavoritesRepository: MessageFavoritesRepository,
+        sessionSyncCoordinator: ChatSessionSyncCoordinator,
     ) : this(
         machineDao = machineDao,
         agentProfileDao = agentProfileDao,
@@ -315,14 +306,15 @@ class ChatThreadViewModel internal constructor(
         draftPersistScope = draftPersistScope,
         quickPhrasesRepository = quickPhrasesRepository,
         messageFavoritesRepository = messageFavoritesRepository,
+        sessionSyncCoordinator = sessionSyncCoordinator,
     )
 
+    private val syncOriginId: String = UUID.randomUUID().toString()
     private val workingState = MutableStateFlow(ActiveThreadWorkingState())
     private val draftsBySession = ConcurrentHashMap<SessionDraftKey, String>()
     private val attachmentsBySession = ConcurrentHashMap<SessionDraftKey, List<DraftImageAttachment>>()
-    private val inFlightSubmissionIds: MutableSet<String> =
+    private val appliedSubmissionIds: MutableSet<String> =
         Collections.synchronizedSet(LinkedHashSet())
-    private val inFlightDispatchedPrompts = ConcurrentHashMap<String, InFlightPromptRecord>()
     private val syntheticIdCounter = AtomicLong(0L)
     private var attachJob: Job? = null
     private var olderTranscriptJob: Job? = null
@@ -637,6 +629,14 @@ class ChatThreadViewModel internal constructor(
             }
         }
 
+        // Sync user-sent prompts, steers, side-agent commands, and transcript mutations from sibling
+        // ViewModel instances (e.g., HyloBubbleChatActivity <-> MainActivity) and notification replies.
+        viewModelScope.launch {
+            sessionSyncCoordinator.events.collect { syncEvent ->
+                handleSessionSyncEvent(syncEvent)
+            }
+        }
+
         // Load routine deliveries whenever viewing a teammate's canonical DM thread.
         viewModelScope.launch {
             combine(
@@ -815,6 +815,7 @@ class ChatThreadViewModel internal constructor(
         if (machineId.isBlank()) return
         resetSessionScope()
         persistCurrentDraft()
+        appliedSubmissionIds.clear()
         timelineRowRangesByKey.clear()
         workingState.value = ActiveThreadWorkingState(
             machineId = machineId,
@@ -877,6 +878,7 @@ class ChatThreadViewModel internal constructor(
     ) {
         resetSessionScope()
         persistCurrentDraft()
+        appliedSubmissionIds.clear()
 
         val sid = snapshot.sessionId
         val key = SessionDraftKey(machineId, profileName, sid)
@@ -974,6 +976,7 @@ class ChatThreadViewModel internal constructor(
 
         resetSessionScope()
         persistCurrentDraft()
+        appliedSubmissionIds.clear()
 
         val key = SessionDraftKey(machineId, profileName, sessionId)
         val restoredDraft = draftsBySession[key].orEmpty()
@@ -1045,6 +1048,7 @@ class ChatThreadViewModel internal constructor(
     fun closeActiveSession() {
         resetSessionScope()
         persistCurrentDraft()
+        appliedSubmissionIds.clear()
         viewModelScope.launch {
             preferencesRepository?.clearLastActiveSession()
         }
@@ -1784,6 +1788,16 @@ class ChatThreadViewModel internal constructor(
                         ),
                     )
                 }
+                sessionSyncCoordinator.publishSteerMessageSent(
+                    originId = syncOriginId,
+                    machineId = machineId,
+                    profileName = profileName,
+                    sessionId = sid,
+                    storedSessionId = workingState.value.storedSessionId ?: cur.storedSessionId,
+                    text = steerText,
+                    authorityEpoch = result.authorityEpoch,
+                    executionGeneration = result.executionGeneration,
+                )
             } catch (cancelled: CancellationException) {
                 if (fromComposer) {
                     val draftKey = SessionDraftKey(machineId, profileName, sid)
@@ -1854,6 +1868,13 @@ class ChatThreadViewModel internal constructor(
                     ),
                 )
                 if (result.removed > 0) {
+                    sessionSyncCoordinator.publishTranscriptReloadRequested(
+                        originId = syncOriginId,
+                        machineId = cur.machineId,
+                        profileName = cur.profileName,
+                        sessionId = sid,
+                        storedSessionId = workingState.value.storedSessionId ?: cur.storedSessionId,
+                    )
                     reloadSessionSnapshotAndTranscript(
                         machineId = cur.machineId,
                         profileName = cur.profileName,
@@ -1912,6 +1933,13 @@ class ChatThreadViewModel internal constructor(
                         statusNoticeIsError = false,
                     )
                 }
+                sessionSyncCoordinator.publishTranscriptReloadRequested(
+                    originId = syncOriginId,
+                    machineId = machineId,
+                    profileName = cur.profileName,
+                    sessionId = sid,
+                    storedSessionId = workingState.value.storedSessionId ?: cur.storedSessionId,
+                )
                 reloadSessionSnapshotAndTranscript(
                     machineId = machineId,
                     profileName = cur.profileName,
@@ -1931,6 +1959,13 @@ class ChatThreadViewModel internal constructor(
                             params = SessionUndoParams(sessionId = sid, profile = cur.profileName),
                         )
                         if (result.removed > 0) {
+                            sessionSyncCoordinator.publishTranscriptReloadRequested(
+                                originId = syncOriginId,
+                                machineId = machineId,
+                                profileName = cur.profileName,
+                                sessionId = sid,
+                                storedSessionId = workingState.value.storedSessionId ?: cur.storedSessionId,
+                            )
                             reloadSessionSnapshotAndTranscript(machineId, cur.profileName, sid)
                         }
                     } catch (cancelled: CancellationException) {
@@ -1996,6 +2031,13 @@ class ChatThreadViewModel internal constructor(
                         executionGeneration = res.executionGeneration ?: state.executionGeneration,
                     )
                 }
+                sessionSyncCoordinator.publishTranscriptReloadRequested(
+                    originId = syncOriginId,
+                    machineId = machineId,
+                    profileName = profileName,
+                    sessionId = sid,
+                    storedSessionId = workingState.value.storedSessionId ?: cur.storedSessionId,
+                )
                 reloadSessionSnapshotAndTranscript(machineId, profileName, sid)
                 val postReload = workingState.value
                 val stillOnTargetSession = postReload.machineId == machineId &&
@@ -2039,9 +2081,11 @@ class ChatThreadViewModel internal constructor(
                         profile = profileName,
                     ),
                 )
+                var promotedTextForSync: String? = null
                 workingState.update { state ->
                     if (state.machineId != machineId || state.activeSessionId != sid) return@update state
                     val promoted = state.pendingAdmissions.firstOrNull { it.admissionId == admissionId }
+                    promotedTextForSync = promoted?.text?.takeIf { it.isNotBlank() }
                     val remaining = state.pendingAdmissions.filterNot { it.admissionId == admissionId }
                     val updatedTimeline = if (promoted != null && promoted.text.isNotBlank()) {
                         val settledTimeline = state.timeline.settleStreamingTurns()
@@ -2056,6 +2100,17 @@ class ChatThreadViewModel internal constructor(
                     state.copy(
                         pendingAdmissions = remaining,
                         timeline = updatedTimeline,
+                    )
+                }
+                promotedTextForSync?.let { promotedText ->
+                    sessionSyncCoordinator.publishSteerMessageSent(
+                        originId = syncOriginId,
+                        machineId = machineId,
+                        profileName = profileName,
+                        sessionId = sid,
+                        storedSessionId = workingState.value.storedSessionId ?: cur.storedSessionId,
+                        text = promotedText,
+                        promotedAdmissionId = admissionId,
                     )
                 }
             } catch (cancelled: CancellationException) {
@@ -2102,6 +2157,15 @@ class ChatThreadViewModel internal constructor(
                         },
                     )
                 }
+                sessionSyncCoordinator.publishQueuedAdmissionReplaced(
+                    originId = syncOriginId,
+                    machineId = machineId,
+                    profileName = profileName,
+                    sessionId = sid,
+                    storedSessionId = workingState.value.storedSessionId ?: cur.storedSessionId,
+                    admissionId = admissionId,
+                    updatedText = trimmed,
+                )
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
@@ -2612,25 +2676,32 @@ class ChatThreadViewModel internal constructor(
     }
 
     private suspend fun dispatchOutboxEntity(entity: PendingSubmissionEntity) {
-        if (!inFlightSubmissionIds.add(entity.submissionId)) {
-            return
-        }
         val decodedAttachments = runCatching {
             HyloJson.decodeFromString(
                 ListSerializer(CanonicalAttachment.serializer()),
                 entity.attachmentPathsJson,
             )
         }.getOrDefault(emptyList())
-        inFlightDispatchedPrompts[entity.submissionId] = InFlightPromptRecord(
+        val curSnapshot = workingState.value
+        val resolvedStoredSid = curSnapshot.storedSessionId?.takeIf {
+            it.isNotBlank() &&
+                curSnapshot.machineId == entity.machineId &&
+                (curSnapshot.activeSessionId == entity.sessionId || curSnapshot.storedSessionId == entity.sessionId)
+        }
+        val inFlightRecord = InFlightPromptRecord(
             submissionId = entity.submissionId,
             machineId = entity.machineId,
             profileName = entity.profileName,
             sessionId = entity.sessionId,
+            storedSessionId = resolvedStoredSid,
             text = entity.text,
             attachments = decodedAttachments,
             queued = entity.queued,
             createdAtEpochMs = entity.createdAtEpochMs,
         )
+        if (!sessionSyncCoordinator.tryBeginDispatch(inFlightRecord)) {
+            return
+        }
         try {
             val result = gatewaySessionEngine.sendRpc<CanonicalSubmitParams, PromptSubmitResult>(
                 machineId = entity.machineId,
@@ -2648,101 +2719,24 @@ class ChatThreadViewModel internal constructor(
 
             outboxRetryCounts.remove(entity.submissionId)
 
-            workingState.update { state ->
-                val resultSessionId = result.ref?.sessionId?.takeIf { it.isNotBlank() }
-                val matchesTarget = state.machineId == entity.machineId && (
-                    state.activeSessionId == entity.sessionId ||
-                        state.storedSessionId == entity.sessionId ||
-                        (resultSessionId != null && (state.activeSessionId == resultSessionId || state.storedSessionId == resultSessionId))
-                    )
-                if (!matchesTarget) {
-                    return@update state
-                }
-                val alreadyOnTimeline = state.timeline.any {
-                    it is TimelineItem.UserMessage && it.submissionId == entity.submissionId
-                }
-                val isQueuedOutcome = !alreadyOnTimeline && (
-                    entity.queued || (
-                        result.status == "queued" && (
-                            state.isRunning ||
-                                state.queueHeld == true ||
-                                state.pendingAdmissions.isNotEmpty()
-                            )
-                        )
-                    )
-                val effectiveAdmissionId = if (isQueuedOutcome) {
-                    result.admissionId?.takeIf { it.isNotBlank() } ?: "queued_${entity.submissionId}"
-                } else {
-                    null
-                }
-                val admittedNormalId = if (!isQueuedOutcome && !alreadyOnTimeline) {
-                    result.admissionId?.takeIf { it.isNotBlank() }
-                } else {
-                    null
-                }
-                val nextOptimisticIds = if (admittedNormalId != null) {
-                    state.optimisticTurnAdmissionIds + admittedNormalId
-                } else {
-                    state.optimisticTurnAdmissionIds
-                }
-                val nextAdmissions = if (isQueuedOutcome && effectiveAdmissionId != null) {
-                    val alreadyListed = state.pendingAdmissions.any { it.admissionId == effectiveAdmissionId }
-                    if (alreadyListed) {
-                        state.pendingAdmissions
-                    } else {
-                        state.pendingAdmissions + CanonicalPendingAdmission(
-                            admissionId = effectiveAdmissionId,
-                            ref = result.ref ?: CanonicalSessionRef(
-                                profileId = entity.profileName,
-                                sessionId = entity.sessionId,
-                            ),
-                            sequence = result.sequence ?: 0L,
-                            status = "queued",
-                            authorityEpoch = result.authorityEpoch ?: state.authorityEpoch,
-                            executionGeneration = result.executionGeneration,
-                            text = entity.text,
-                        )
-                    }
-                } else {
-                    state.pendingAdmissions
-                }
-
-                val nextTimeline = if (!isQueuedOutcome) {
-                    insertOrMergeAdmittedUserMessage(
-                        timeline = state.timeline,
-                        candidate = TimelineItem.UserMessage(
-                            itemKey = state.timeline.uniqueItemKey("user_${entity.submissionId}"),
-                            text = entity.text,
-                            attachments = decodedAttachments,
-                            rowId = result.userRowId,
-                            submissionId = entity.submissionId,
-                        ),
-                    )
-                } else {
-                    state.timeline
-                }
-
-                val nextRunning = when {
-                    state.isRunning -> true
-                    isQueuedOutcome -> false
-                    else -> true
-                }
-                val startWaitingNow = !state.isRunning && nextRunning && !hasStreamingOutput(state.timeline)
-                state.copy(
-                    isRunning = nextRunning,
-                    waitingStartedAtMs = if (startWaitingNow) state.waitingStartedAtMs ?: clockMs() else state.waitingStartedAtMs,
-                    waitElapsedSeconds = if (startWaitingNow) state.waitElapsedSeconds ?: 0 else state.waitElapsedSeconds,
-                    isTurnStalled = if (startWaitingNow) false else state.isTurnStalled,
-                    authorityEpoch = result.authorityEpoch ?: state.authorityEpoch,
-                    executionGeneration = result.executionGeneration ?: state.executionGeneration,
-                    pendingAdmissions = nextAdmissions,
-                    optimisticTurnAdmissionIds = nextOptimisticIds,
-                    timeline = nextTimeline,
-                )
-            }
-            if (workingState.value.waitingStartedAtMs != null && workingState.value.isRunning) {
-                startWaitTimerIfNeeded()
-            }
+            val isQueuedOutcome = applyAdmittedPromptResult(
+                machineId = entity.machineId,
+                profileName = entity.profileName,
+                sessionId = entity.sessionId,
+                storedSessionId = resolvedStoredSid,
+                submissionId = entity.submissionId,
+                text = entity.text,
+                attachments = decodedAttachments,
+                queued = entity.queued,
+                result = result,
+            )
+            sessionSyncCoordinator.publishPromptAdmitted(
+                originId = syncOriginId,
+                record = inFlightRecord,
+                result = result,
+                isQueuedOutcome = isQueuedOutcome,
+                nowEpochMs = clockMs(),
+            )
 
             // Delete from Room outbox AFTER workingState includes the admitted UserMessage so
             // uiState never emits an intermediate frame where pendingOutbox disappears before
@@ -2787,8 +2781,227 @@ class ChatThreadViewModel internal constructor(
                 errorMessage = err.message ?: "Prompt could not be sent. Returned to draft.",
             )
         } finally {
-            inFlightDispatchedPrompts.remove(entity.submissionId)
-            inFlightSubmissionIds.remove(entity.submissionId)
+            sessionSyncCoordinator.finishDispatch(entity.submissionId)
+        }
+    }
+
+    private fun applyAdmittedPromptResult(
+        machineId: String,
+        profileName: String,
+        sessionId: String,
+        storedSessionId: String?,
+        submissionId: String,
+        text: String,
+        attachments: List<CanonicalAttachment>,
+        queued: Boolean,
+        result: PromptSubmitResult,
+    ): Boolean {
+        var resolvedIsQueuedOutcome = queued
+        var matchedTargetSession = false
+        workingState.update { state ->
+            val resultSessionId = result.ref?.sessionId?.takeIf { it.isNotBlank() }
+            val candidateSessionIds = buildSet {
+                if (sessionId.isNotBlank()) add(sessionId)
+                storedSessionId?.takeIf { it.isNotBlank() }?.let { add(it) }
+                resultSessionId?.let { add(it) }
+            }
+            val matchesTarget = state.machineId == machineId && (
+                (!state.activeSessionId.isNullOrBlank() && state.activeSessionId in candidateSessionIds) ||
+                    (!state.storedSessionId.isNullOrBlank() && state.storedSessionId in candidateSessionIds)
+                )
+            if (!matchesTarget) {
+                return@update state
+            }
+            matchedTargetSession = true
+            val subIdxOnTimeline = state.timeline.indexOfLast {
+                it is TimelineItem.UserMessage && it.submissionId == submissionId
+            }
+            val alreadyOnTimeline = subIdxOnTimeline >= 0
+            val alreadyCompletedAfterUser = alreadyOnTimeline &&
+                state.timeline.drop(subIdxOnTimeline + 1).any {
+                    it is TimelineItem.AssistantTurn && !it.isTurnStreaming
+                }
+            val isQueuedOutcome = !alreadyOnTimeline && (
+                queued || (
+                    result.status == "queued" && (
+                        state.isRunning ||
+                            state.queueHeld == true ||
+                            state.pendingAdmissions.isNotEmpty()
+                        )
+                    )
+                )
+            resolvedIsQueuedOutcome = isQueuedOutcome
+            val effectiveAdmissionId = if (isQueuedOutcome) {
+                result.admissionId?.takeIf { it.isNotBlank() } ?: "queued_$submissionId"
+            } else {
+                null
+            }
+            val admittedNormalId = if (!isQueuedOutcome && !alreadyOnTimeline) {
+                result.admissionId?.takeIf { it.isNotBlank() }
+            } else {
+                null
+            }
+            val nextOptimisticIds = if (admittedNormalId != null) {
+                state.optimisticTurnAdmissionIds + admittedNormalId
+            } else {
+                state.optimisticTurnAdmissionIds
+            }
+            val nextAdmissions = if (isQueuedOutcome && effectiveAdmissionId != null) {
+                val alreadyListed = state.pendingAdmissions.any { it.admissionId == effectiveAdmissionId }
+                if (alreadyListed) {
+                    state.pendingAdmissions
+                } else {
+                    state.pendingAdmissions + CanonicalPendingAdmission(
+                        admissionId = effectiveAdmissionId,
+                        ref = result.ref ?: CanonicalSessionRef(
+                            profileId = profileName,
+                            sessionId = sessionId,
+                        ),
+                        sequence = result.sequence ?: 0L,
+                        status = "queued",
+                        authorityEpoch = result.authorityEpoch ?: state.authorityEpoch,
+                        executionGeneration = result.executionGeneration,
+                        text = text,
+                    )
+                }
+            } else {
+                state.pendingAdmissions
+            }
+
+            val nextTimeline = if (!isQueuedOutcome) {
+                insertOrMergeAdmittedUserMessage(
+                    timeline = state.timeline,
+                    candidate = TimelineItem.UserMessage(
+                        itemKey = state.timeline.uniqueItemKey("user_$submissionId"),
+                        text = text,
+                        attachments = attachments,
+                        rowId = result.userRowId,
+                        submissionId = submissionId,
+                    ),
+                )
+            } else {
+                state.timeline
+            }
+
+            val nextRunning = when {
+                state.isRunning -> true
+                isQueuedOutcome || alreadyCompletedAfterUser -> false
+                else -> true
+            }
+            val startWaitingNow = !state.isRunning && nextRunning && !hasStreamingOutput(state.timeline)
+            state.copy(
+                isRunning = nextRunning,
+                waitingStartedAtMs = if (startWaitingNow) state.waitingStartedAtMs ?: clockMs() else state.waitingStartedAtMs,
+                waitElapsedSeconds = if (startWaitingNow) state.waitElapsedSeconds ?: 0 else state.waitElapsedSeconds,
+                isTurnStalled = if (startWaitingNow) false else state.isTurnStalled,
+                authorityEpoch = result.authorityEpoch ?: state.authorityEpoch,
+                executionGeneration = result.executionGeneration ?: state.executionGeneration,
+                pendingAdmissions = nextAdmissions,
+                optimisticTurnAdmissionIds = nextOptimisticIds,
+                timeline = nextTimeline,
+            )
+        }
+        if (matchedTargetSession) {
+            appliedSubmissionIds.add(submissionId)
+        }
+        if (workingState.value.waitingStartedAtMs != null && workingState.value.isRunning) {
+            startWaitTimerIfNeeded()
+        }
+        return resolvedIsQueuedOutcome
+    }
+
+    private fun handleSessionSyncEvent(event: ChatSessionSyncEvent) {
+        if (event.originId == syncOriginId) return
+        val cur = workingState.value
+        if (!event.matchesSession(cur.machineId, cur.activeSessionId, cur.storedSessionId)) {
+            return
+        }
+        when (event) {
+            is ChatSessionSyncEvent.PromptAdmitted -> {
+                applyAdmittedPromptResult(
+                    machineId = event.machineId,
+                    profileName = event.profileName,
+                    sessionId = event.sessionId,
+                    storedSessionId = event.storedSessionId,
+                    submissionId = event.submissionId,
+                    text = event.text,
+                    attachments = event.attachments,
+                    queued = event.queued,
+                    result = event.result,
+                )
+            }
+
+            is ChatSessionSyncEvent.SteerMessageSent -> {
+                workingState.update { state ->
+                    if (!event.matchesSession(state.machineId, state.activeSessionId, state.storedSessionId)) {
+                        return@update state
+                    }
+                    val settledTimeline = state.timeline.settleStreamingTurns()
+                    val remainingAdmissions = if (!event.promotedAdmissionId.isNullOrBlank()) {
+                        state.pendingAdmissions.filterNot { it.admissionId == event.promotedAdmissionId }
+                    } else {
+                        state.pendingAdmissions
+                    }
+                    val itemKeyBase = event.promotedAdmissionId?.takeIf { it.isNotBlank() }
+                        ?.let { "steered_$it" }
+                        ?: "steer"
+                    state.copy(
+                        authorityEpoch = event.authorityEpoch ?: state.authorityEpoch,
+                        executionGeneration = event.executionGeneration ?: state.executionGeneration,
+                        pendingAdmissions = remainingAdmissions,
+                        timeline = settledTimeline + TimelineItem.UserMessage(
+                            itemKey = settledTimeline.uniqueItemKey(itemKeyBase),
+                            text = event.text,
+                            isSteer = true,
+                        ),
+                    )
+                }
+            }
+
+            is ChatSessionSyncEvent.QueuedAdmissionReplaced -> {
+                workingState.update { state ->
+                    if (!event.matchesSession(state.machineId, state.activeSessionId, state.storedSessionId)) {
+                        return@update state
+                    }
+                    state.copy(
+                        pendingAdmissions = state.pendingAdmissions.map { adm ->
+                            if (adm.admissionId == event.admissionId) {
+                                adm.copy(text = event.updatedText)
+                            } else {
+                                adm
+                            }
+                        },
+                    )
+                }
+            }
+
+            is ChatSessionSyncEvent.SideAgentPromptSent -> {
+                workingState.update { state ->
+                    if (!event.matchesSession(state.machineId, state.activeSessionId, state.storedSessionId)) {
+                        return@update state
+                    }
+                    val settledTimeline = state.timeline.settleStreamingTurns()
+                    state.copy(
+                        timeline = settledTimeline + TimelineItem.UserMessage(
+                            itemKey = settledTimeline.uniqueItemKey("side"),
+                            text = event.rawPrompt,
+                        ),
+                        statusCaption = event.statusCaption,
+                    )
+                }
+            }
+
+            is ChatSessionSyncEvent.TranscriptReloadRequested -> {
+                val targetSid = cur.activeSessionId ?: event.sessionId
+                val targetProfile = cur.profileName.ifBlank { event.profileName }
+                sessionScope.launch {
+                    reloadSessionSnapshotAndTranscript(
+                        machineId = cur.machineId,
+                        profileName = targetProfile,
+                        sessionId = targetSid,
+                    )
+                }
+            }
         }
     }
 
@@ -2974,11 +3187,53 @@ class ChatThreadViewModel internal constructor(
                     return@update cur
                 }
                 val isSessionRunning = transcript.running ?: cur.isRunning
-                val mergedTimeline = mergeTranscriptWithUnpersistedTail(
+                val recentAdmittedSubIds = sessionSyncCoordinator.recentAdmittedSubmissionIdsForSession(
+                    machineId = machineId,
+                    activeSessionId = resolvedRuntimeId,
+                    storedSessionId = resolvedStoredId,
+                    nowEpochMs = clockMs(),
+                )
+                var mergedTimeline = mergeTranscriptWithUnpersistedTail(
                     mappedItems = mappedPage.items,
                     currentTimeline = cur.timeline,
                     isSessionRunning = isSessionRunning,
+                    recentAdmittedSubmissionIds = recentAdmittedSubIds,
                 )
+                val mappedSubIds = mergedTimeline
+                    .mapNotNull { (it as? TimelineItem.UserMessage)?.submissionId }
+                    .toSet()
+                val mappedRowIds = mergedTimeline
+                    .mapNotNull { (it as? TimelineItem.UserMessage)?.rowId }
+                    .toSet()
+                val pendingFromCoordinator = sessionSyncCoordinator.findPendingPromptForSession(
+                    machineId = machineId,
+                    activeSessionId = resolvedRuntimeId,
+                    storedSessionId = resolvedStoredId,
+                    excludeSubmissionIds = mappedSubIds,
+                    excludeRowIds = mappedRowIds,
+                    includeRecentAdmitted = isSessionRunning || recentAdmittedSubIds.isNotEmpty(),
+                    nowEpochMs = clockMs(),
+                )
+                if (pendingFromCoordinator != null) {
+                    val lastUser = mergedTimeline.lastOrNull { it is TimelineItem.UserMessage } as? TimelineItem.UserMessage
+                    val alreadyAtTail = lastUser != null && (
+                        (pendingFromCoordinator.userRowId != null && lastUser.rowId == pendingFromCoordinator.userRowId) ||
+                            lastUser.text.trim() == pendingFromCoordinator.text.trim()
+                        )
+                    if (!alreadyAtTail) {
+                        mergedTimeline = insertOrMergeAdmittedUserMessage(
+                            timeline = mergedTimeline,
+                            candidate = TimelineItem.UserMessage(
+                                itemKey = mergedTimeline.uniqueItemKey("user_${pendingFromCoordinator.submissionId}"),
+                                text = pendingFromCoordinator.text,
+                                attachments = pendingFromCoordinator.attachments,
+                                rowId = pendingFromCoordinator.userRowId,
+                                submissionId = pendingFromCoordinator.submissionId,
+                            ),
+                        )
+                    }
+                    appliedSubmissionIds.add(pendingFromCoordinator.submissionId)
+                }
                 val keptKeys = mergedTimeline.mapTo(HashSet()) { it.itemKey }
                 timelineRowRangesByKey.keys.retainAll(keptKeys)
                 mappedPage.rowIdRangesByKey.forEach { (key, range) ->
@@ -3293,15 +3548,19 @@ class ChatThreadViewModel internal constructor(
                 val existingSubIds = state.timeline
                     .mapNotNull { (it as? TimelineItem.UserMessage)?.submissionId }
                     .toSet()
+                val existingRowIds = state.timeline
+                    .mapNotNull { (it as? TimelineItem.UserMessage)?.rowId }
+                    .toSet()
+                val excludedSubIds = existingSubIds + synchronized(appliedSubmissionIds) { appliedSubmissionIds.toSet() }
                 val matchingInFlight = if (promotedAdmission == null) {
-                    inFlightDispatchedPrompts.values
-                        .filter { rec ->
-                            rec.machineId == state.machineId &&
-                                !rec.queued &&
-                                (rec.sessionId == state.activeSessionId || rec.sessionId == state.storedSessionId) &&
-                                rec.submissionId !in existingSubIds
-                        }
-                        .minByOrNull { it.createdAtEpochMs }
+                    sessionSyncCoordinator.findPendingPromptForSession(
+                        machineId = state.machineId,
+                        activeSessionId = state.activeSessionId,
+                        storedSessionId = state.storedSessionId,
+                        excludeSubmissionIds = excludedSubIds,
+                        excludeRowIds = existingRowIds,
+                        nowEpochMs = clockMs(),
+                    )
                 } else {
                     null
                 }
@@ -3346,6 +3605,7 @@ class ChatThreadViewModel internal constructor(
                     (!startPromptText.isNullOrBlank() || startAttachments.isNotEmpty()) &&
                     !alreadyHasStartPrompt
                 ) {
+                    matchingInFlight?.submissionId?.let { appliedSubmissionIds.add(it) }
                     val userCandidate = TimelineItem.UserMessage(
                         itemKey = if (matchingInFlight != null) {
                             state.timeline.uniqueItemKey("user_${matchingInFlight.submissionId}")
@@ -3354,6 +3614,7 @@ class ChatThreadViewModel internal constructor(
                         },
                         text = startPromptText.orEmpty(),
                         attachments = startAttachments,
+                        rowId = matchingInFlight?.userRowId,
                         submissionId = matchingInFlight?.submissionId,
                     )
                     val lastItem = state.timeline.lastOrNull()
@@ -3363,6 +3624,7 @@ class ChatThreadViewModel internal constructor(
                         state.timeline + userCandidate
                     }
                 } else {
+                    matchingInFlight?.submissionId?.let { appliedSubmissionIds.add(it) }
                     state.timeline
                 }
 
@@ -4925,6 +5187,13 @@ class ChatThreadViewModel internal constructor(
                         statusNoticeIsError = false,
                     )
                 }
+                sessionSyncCoordinator.publishTranscriptReloadRequested(
+                    originId = syncOriginId,
+                    machineId = machineId,
+                    profileName = cur.profileName,
+                    sessionId = sid,
+                    storedSessionId = workingState.value.storedSessionId ?: cur.storedSessionId,
+                )
                 reloadSessionSnapshotAndTranscript(machineId, cur.profileName, sid)
                 loadContextBreakdown()
             } catch (cancelled: CancellationException) {
@@ -5126,6 +5395,13 @@ class ChatThreadViewModel internal constructor(
                     )
                 }
                 if (res.success) {
+                    sessionSyncCoordinator.publishTranscriptReloadRequested(
+                        originId = syncOriginId,
+                        machineId = machineId,
+                        profileName = cur.profileName,
+                        sessionId = sid,
+                        storedSessionId = workingState.value.storedSessionId ?: cur.storedSessionId,
+                    )
                     reloadSessionSnapshotAndTranscript(machineId, cur.profileName, sid)
                     loadCheckpoints()
                 }
@@ -5256,6 +5532,15 @@ class ChatThreadViewModel internal constructor(
                         statusCaption = label,
                     )
                 }
+                sessionSyncCoordinator.publishSideAgentPromptSent(
+                    originId = syncOriginId,
+                    machineId = machineId,
+                    profileName = profileName,
+                    sessionId = sessionId,
+                    storedSessionId = workingState.value.storedSessionId,
+                    rawPrompt = rawPrompt,
+                    statusCaption = label,
+                )
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
@@ -5819,6 +6104,7 @@ internal fun mergeTranscriptWithUnpersistedTail(
     mappedItems: List<TimelineItem>,
     currentTimeline: List<TimelineItem>,
     isSessionRunning: Boolean = false,
+    recentAdmittedSubmissionIds: Set<String> = emptySet(),
 ): List<TimelineItem> {
     val lastItem = currentTimeline.lastOrNull() ?: return mappedItems
     val existingRowIds = mappedItems.mapNotNull { (it as? TimelineItem.UserMessage)?.rowId }.toSet()
@@ -5827,7 +6113,9 @@ internal fun mergeTranscriptWithUnpersistedTail(
     fun unpersistedUserOrNull(item: TimelineItem?): TimelineItem.UserMessage? {
         val user = item as? TimelineItem.UserMessage ?: return null
         if (user.rowId != null && user.rowId in existingRowIds) return null
-        val isFreshLocal = user.rowId == null || (isSessionRunning && user.submissionId != null)
+        val isFreshLocal = user.rowId == null ||
+            (isSessionRunning && user.submissionId != null) ||
+            (user.submissionId != null && user.submissionId in recentAdmittedSubmissionIds)
         if (!isFreshLocal) return null
         val alreadyAtTranscriptTail = lastMappedUser != null &&
             ((user.rowId != null && user.rowId == lastMappedUser.rowId) ||
