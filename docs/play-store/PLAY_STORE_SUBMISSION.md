@@ -1,4 +1,4 @@
-# Hylo Play Store Submission Guide (`v1.18.0` / `versionCode 33`)
+# Hylo Play Store Submission Guide (`v1.18.1` / `versionCode 34`)
 
 *Package ID:* `app.pixelmark.hylo`  
 *Target SDK:* Android 16 (API 36), Min SDK: Android 10 (API 29), Compile SDK: Android 17 (API 37)<br>
@@ -51,11 +51,11 @@
   Privacy & Security First
   Hylo includes zero third-party analytics, ads, or trackers. Tokens are encrypted at rest in the Android Keystore, cloud backups of local data are disabled, and HTTPS/WSS is enforced by default (with explicit opt-in required for private LAN or Tailscale hosts).
   ```
-- **What's New (`v1.18.0` Release Notes):**
+- **What's New (`v1.18.1` Release Notes):**
   ```text
-  • Added a bounded local Room transcript cache (up to 30 recent sessions per host, zero secrets) so recently opened chats load immediately offline and refresh automatically when your gateway reconnects.
-  • Added a calm offline banner with 1-tap Refresh when viewing cached conversations, plus an explicit Retry screen instead of an empty chat view if an uncached conversation fails to load.
-  • Consolidated the Nous Portal device-code sign-in card across onboarding and Model Routing settings for consistent copy feedback and accessibility.
+  • Balanced and centered the Studio Deck top bar: moved the Chats mode-guide (?) button to the inner left and Settings to the inner right for cleaner visual symmetry across phone and tablet screens.
+  • Sped up Hermes Inbox syncing with batched Room database upserts, parallelized post-delta HTTP fetches, and off-main-thread system status refreshes.
+  • Migrated chat and tool copy actions to Compose's modern LocalClipboard API and cleaned up unused imports across the codebase.
   ```
 
 ---

@@ -2,6 +2,25 @@
 
 All notable changes to Hylo are documented in this file.
 
+## [1.18.1] - 2026-12-24
+
+UI polish and performance maintenance release balancing the Studio Deck top bar, batching Room inbox syncs and post-delta HTTP fetches, keeping inbox bindings and system status refreshes off the main thread, migrating chat clipboard copy actions to `LocalClipboard`, and removing unused Kotlin imports.
+
+### Changed
+- **Balanced & Centered Studio Deck Top Bar (`StudioDeckShell`, `StudioDeckShellTest`)**:
+  - Moved the Chats mode-guide (`?`) button to the inner left beside the gateway host icon and moved Settings to the inner right beside the agent polygon avatar, matching all four top-bar controls at `40.dp` visual size (`48.dp` touch targets) with symmetrical title centering across compact and expanded viewports.
+- **Chat Clipboard Migration (`ChatThreadScreen`, `ChatToolTimeline`, `ChatUxRefreshTest`)**:
+  - Migrated chat message and tool output copy actions to Compose's modern `LocalClipboard` API (`#10`).
+
+### Performance
+- **Batched Room Inbox Upserts & Parallel Delta Fetches (`HermesInboxDao`, `HermesInboxRepository`)**:
+  - Batched Room inbox upserts and parallelized post-delta HTTP fetches during inbox sync, backed by new repository, database, and sync benchmark tests (`#13`).
+- **Remembered Inbox Bindings & Off-Main-Thread System Status (`InboxBindings`, `MainActivity`, `NotificationSettingsSubScreen`)**:
+  - Memoized `InboxHubBindings` across recompositions and moved system notification/battery status refreshes off the main thread (`#12`).
+
+### Maintenance
+- **Unused Import Cleanup**: Removed unused Kotlin imports across 29 production files (`#11`).
+
 ## [1.18.0] - 2026-12-24
 
 Offline resilience and UI refactoring release adding a bounded Room v7 transcript cache with stale-while-revalidate hydration, an offline cached-conversation banner, an explicit error/retry state for uncached threads, and a shared `NousDeviceCodeCard` composable across onboarding and model routing.
