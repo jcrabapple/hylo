@@ -215,6 +215,7 @@ class HyloBubbleChatActivity : ComponentActivity() {
                         onSteerTurn = { chatThreadViewModel.steerTurn() },
                         onUndoLastTurn = chatThreadViewModel::undoLastTurn,
                         onLoadOlderTranscript = chatThreadViewModel::loadOlderTranscript,
+                        onRetryLoadTranscript = chatThreadViewModel::retryLoadTranscript,
                         onSteerQueuedAdmission = chatThreadViewModel::steerQueuedAdmission,
                         onReplaceQueuedAdmission = chatThreadViewModel::replaceQueuedAdmission,
                         onResumeHeldQueue = chatThreadViewModel::resumeHeldQueue,

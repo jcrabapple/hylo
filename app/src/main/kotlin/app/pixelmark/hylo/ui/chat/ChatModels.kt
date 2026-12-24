@@ -128,6 +128,9 @@ object ChatTestTags {
 
     const val CHAT_TIMELINE_LIST = "chat_timeline_list"
     const val CHAT_EMPTY_STAGE = "chat_empty_stage"
+    const val CHAT_OFFLINE_CACHE_BANNER = "chat_offline_cache_banner"
+    const val CHAT_TRANSCRIPT_ERROR_STATE = "chat_transcript_error_state"
+    const val CHAT_TRANSCRIPT_RETRY_BUTTON = "chat_transcript_retry_button"
     const val CHAT_STARTER_CARD_PREFIX = "chat_starter_card_"
     const val CHAT_ASSISTANT_HEADER_PREFIX = "chat_assistant_header_"
     const val CHAT_USER_HEADER_PREFIX = "chat_user_header_"
@@ -736,6 +739,9 @@ data class ChatThreadUiState(
     val connectionStatus: ConnectionStatus = ConnectionStatus.Disconnected,
     val isCreatingSession: Boolean = false,
     val isLoadingTranscript: Boolean = false,
+    val isShowingCachedTranscript: Boolean = false,
+    val cachedTranscriptUpdatedAtEpochMs: Long? = null,
+    val transcriptLoadError: String? = null,
     val isLoadingOlderTranscript: Boolean = false,
     val nextTranscriptCursor: String? = null,
     val isRunning: Boolean = false,

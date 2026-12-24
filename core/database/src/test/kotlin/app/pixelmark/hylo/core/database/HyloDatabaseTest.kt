@@ -27,12 +27,14 @@ import app.pixelmark.hylo.core.database.dao.AgentProfileDao
 import app.pixelmark.hylo.core.database.dao.MachineDao
 import app.pixelmark.hylo.core.database.dao.PendingSubmissionDao
 import app.pixelmark.hylo.core.database.dao.SessionSummaryDao
+import app.pixelmark.hylo.core.database.dao.SessionTranscriptCacheDao
 import app.pixelmark.hylo.core.database.entity.AgentIdentityDefaults
 import app.pixelmark.hylo.core.database.entity.AgentProfileEntity
 import app.pixelmark.hylo.core.database.entity.MachineEntity
 import app.pixelmark.hylo.core.database.entity.PendingSubmissionEntity
 import app.pixelmark.hylo.core.database.entity.PendingSubmissionStatus
 import app.pixelmark.hylo.core.database.entity.SessionSummaryEntity
+import app.pixelmark.hylo.core.database.entity.SessionTranscriptCacheEntity
 import app.pixelmark.hylo.core.database.prefs.AppExperienceMode
 import app.pixelmark.hylo.core.database.prefs.ChatDisplayOverrides
 import app.pixelmark.hylo.core.database.prefs.ChatStyle
@@ -48,6 +50,7 @@ import app.pixelmark.hylo.core.protocol.AuthKind
 import app.pixelmark.hylo.core.protocol.CanonicalSessionListRow
 import app.pixelmark.hylo.core.protocol.ProfileCanonicalSession
 import app.pixelmark.hylo.core.protocol.ProfileDescriptor
+import app.pixelmark.hylo.core.protocol.StoredTranscriptRow
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
@@ -61,6 +64,7 @@ class HyloDatabaseTest {
     private lateinit var agentProfileDao: AgentProfileDao
     private lateinit var sessionSummaryDao: SessionSummaryDao
     private lateinit var pendingSubmissionDao: PendingSubmissionDao
+    private lateinit var sessionTranscriptCacheDao: SessionTranscriptCacheDao
 
     @Before
     fun setUp() {
@@ -70,6 +74,7 @@ class HyloDatabaseTest {
         agentProfileDao = db.agentProfileDao()
         sessionSummaryDao = db.sessionSummaryDao()
         pendingSubmissionDao = db.pendingSubmissionDao()
+        sessionTranscriptCacheDao = db.sessionTranscriptCacheDao()
     }
 
     @After
@@ -84,6 +89,7 @@ class HyloDatabaseTest {
         val profileColumns = mutableSetOf<String>()
         val sessionSummaryColumns = mutableSetOf<String>()
         val pendingSubmissionColumns = mutableSetOf<String>()
+        val transcriptCacheColumns = mutableSetOf<String>()
 
         db.useReaderConnection { transactor ->
             transactor.usePrepared(
@@ -116,10 +122,21 @@ class HyloDatabaseTest {
                     pendingSubmissionColumns.add(stmt.getText(1))
                 }
             }
+            transactor.usePrepared("PRAGMA table_info(`session_transcript_cache`)") { stmt ->
+                while (stmt.step()) {
+                    transcriptCacheColumns.add(stmt.getText(1))
+                }
+            }
         }
 
         assertEquals(
-            setOf("machines", "agent_profiles", "session_summaries", "pending_submissions"),
+            setOf(
+                "machines",
+                "agent_profiles",
+                "session_summaries",
+                "pending_submissions",
+                "session_transcript_cache",
+            ),
             userTables,
         )
         assertEquals(
@@ -198,11 +215,27 @@ class HyloDatabaseTest {
             pendingSubmissionColumns,
         )
 
+        assertEquals(
+            setOf(
+                "machineId",
+                "profileName",
+                "sessionId",
+                "rowsJson",
+                "nextCursor",
+                "sessionTitle",
+                "modelLabel",
+                "cachedAtEpochMs",
+                "lastAccessedAtEpochMs",
+            ),
+            transcriptCacheColumns,
+        )
+
         val allColumnsLower = (
             machineColumns +
                 profileColumns +
                 sessionSummaryColumns +
-                pendingSubmissionColumns
+                pendingSubmissionColumns +
+                transcriptCacheColumns
             ).map { it.lowercase() }
         assertTrue(allColumnsLower.none { "token" in it || "secret" in it || "ticket" in it || "verifier" in it })
     }
@@ -611,6 +644,122 @@ class HyloDatabaseTest {
         } finally {
             migratedDb.close()
         }
+    }
+
+    @Test
+    fun migration5To6_addsSessionTranscriptCachePreservingExistingRowsAndCascadeDeletes() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbFile = File(tempFolder.newFolder("room-migration-v5"), "hylo-v5-upgrade.db")
+        val driver = HyloDatabase.defaultDriver()
+
+        driver.open(dbFile.absolutePath).use { conn ->
+            conn.execSQL("PRAGMA foreign_keys = ON")
+            conn.execSQL(
+                "CREATE TABLE IF NOT EXISTS `machines` (`machineId` TEXT NOT NULL, `displayName` TEXT NOT NULL, `baseUrl` TEXT NOT NULL, `authKind` TEXT NOT NULL, `authProviderName` TEXT NOT NULL, `allowPrivateCleartext` INTEGER NOT NULL, `activeProfileName` TEXT NOT NULL, `isPrimary` INTEGER NOT NULL, `lastConnectedAtEpochMs` INTEGER, `createdAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`machineId`))",
+            )
+            conn.execSQL(
+                "CREATE TABLE IF NOT EXISTS `agent_profiles` (`machineId` TEXT NOT NULL, `profileName` TEXT NOT NULL, `displayName` TEXT NOT NULL, `description` TEXT NOT NULL, `modelName` TEXT NOT NULL, `providerName` TEXT NOT NULL, `seedColorArgb` INTEGER NOT NULL, `shapeId` TEXT NOT NULL, `isActiveOnHost` INTEGER NOT NULL, `updatedAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`machineId`, `profileName`), FOREIGN KEY(`machineId`) REFERENCES `machines`(`machineId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+            )
+            conn.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_agent_profiles_machineId` ON `agent_profiles` (`machineId`)",
+            )
+            HyloDatabase.MIGRATION_1_2.migrate(conn)
+            HyloDatabase.MIGRATION_2_3.migrate(conn)
+            HyloDatabase.MIGRATION_3_4.migrate(conn)
+            HyloDatabase.MIGRATION_4_5.migrate(conn)
+            conn.execSQL("CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)")
+            conn.execSQL(
+                "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '9c5042e7d7ce75ae081bfd745cd4aa29')",
+            )
+            conn.execSQL(
+                "INSERT INTO `machines` VALUES ('machine-v5', 'Aurora V5', 'https://aurora.snakepit.us', 'NATIVE_PKCE', 'nous', 0, 'coder', 1, 1797400000000, 1797100000000)",
+            )
+            conn.execSQL(
+                "INSERT INTO `agent_profiles` (`machineId`, `profileName`, `displayName`, `description`, `modelName`, `providerName`, `seedColorArgb`, `shapeId`, `isActiveOnHost`, `updatedAtEpochMs`, `isPinned`, `isHidden`) " +
+                    "VALUES ('machine-v5', 'coder', 'Coder', 'Builder', 'gemini-4-carbon', 'google', ${AgentIdentityDefaults.PLUM_EDITORIAL_ARGB}, 'SUNNY', 1, 1797400000000, 1, 0)",
+            )
+            conn.execSQL(
+                "INSERT INTO `session_summaries` (`machineId`, `profileName`, `sessionId`, `title`, `preview`, `lastReply`, `model`, `source`, `gitBranch`, `cwd`, `messageCount`, `isRunning`, `isPinned`, `isArchived`, `lastActiveAtEpochMs`, `updatedAtEpochMs`, `workspace`, `lastReadAtEpochMs`) " +
+                    "VALUES ('machine-v5', 'coder', 'sess-v5-1', 'Existing V5 Chat', 'Hi', 'Hello', 'gemini-4-carbon', 'cli', 'main', '/repo', 4, 0, 1, 0, 1797400000000, 1797400000000, 'hylo', 1797400000000)",
+            )
+            conn.execSQL(
+                "INSERT INTO `pending_submissions` VALUES ('sub-v5-1', 'machine-v5', 'coder', 'sess-v5-1', 'Queued message', '[]', 0, 'PENDING', NULL, 1797400000000)",
+            )
+            conn.execSQL("PRAGMA user_version = 5")
+        }
+
+        val migratedDb = HyloDatabase.build(
+            context = context,
+            databaseName = dbFile.absolutePath,
+            driver = driver,
+        )
+        try {
+            assertNotNull("v5 machine must survive 5 -> 6 migration", migratedDb.machineDao().getMachineById("machine-v5"))
+            assertNotNull("v5 profile must survive 5 -> 6 migration", migratedDb.agentProfileDao().getProfile("machine-v5", "coder"))
+            assertNotNull("v5 session summary must survive 5 -> 6 migration", migratedDb.sessionSummaryDao().getSession("machine-v5", "coder", "sess-v5-1"))
+            assertNotNull("v5 pending submission must survive 5 -> 6 migration", migratedDb.pendingSubmissionDao().getById("sub-v5-1"))
+
+            val sampleRows = listOf(
+                StoredTranscriptRow(role = "user", text = "Hello offline", rowId = 1L),
+                StoredTranscriptRow(role = "assistant", text = "Cached response", rowId = 2L),
+            )
+            migratedDb.sessionTranscriptCacheDao().upsertAndEvict(
+                SessionTranscriptCacheEntity.fromRows(
+                    machineId = "machine-v5",
+                    profileName = "coder",
+                    sessionId = "sess-v5-1",
+                    rows = sampleRows,
+                    sessionTitle = "Existing V5 Chat",
+                    modelLabel = "gemini-4-carbon",
+                    cachedAtEpochMs = 1_797_400_500_000L,
+                ),
+            )
+
+            val cached = migratedDb.sessionTranscriptCacheDao().get("machine-v5", "coder", "sess-v5-1")
+            assertNotNull(cached)
+            assertEquals(2, cached!!.decodeRows().size)
+            assertEquals("Cached response", cached.decodeRows()[1].text)
+
+            // Deleting the parent machine must cascade-delete cached transcripts too
+            migratedDb.machineDao().deleteById("machine-v5")
+            assertEquals(0, migratedDb.sessionTranscriptCacheDao().countForMachine("machine-v5"))
+        } finally {
+            migratedDb.close()
+        }
+    }
+
+    @Test
+    fun sessionTranscriptCacheDao_evictsLeastRecentlyAccessedPerMachineAndUpdatesOnRead() = runTest {
+        machineDao.upsert(sampleMachine(id = "machine-a", name = "Machine A", isPrimary = true))
+        machineDao.upsert(sampleMachine(id = "machine-b", name = "Machine B", isPrimary = false))
+
+        fun entry(machineId: String, sessionId: String, ts: Long) = SessionTranscriptCacheEntity.fromRows(
+            machineId = machineId,
+            profileName = "default",
+            sessionId = sessionId,
+            rows = listOf(StoredTranscriptRow(role = "user", text = "Msg $sessionId", rowId = 1L)),
+            cachedAtEpochMs = ts,
+            lastAccessedAtEpochMs = ts,
+        )
+
+        // Insert 3 entries on machine-a and 1 entry on machine-b with cap = 3
+        sessionTranscriptCacheDao.upsertAndEvict(entry("machine-a", "s1", 100L), maxEntriesPerMachine = 3)
+        sessionTranscriptCacheDao.upsertAndEvict(entry("machine-a", "s2", 200L), maxEntriesPerMachine = 3)
+        sessionTranscriptCacheDao.upsertAndEvict(entry("machine-a", "s3", 300L), maxEntriesPerMachine = 3)
+        sessionTranscriptCacheDao.upsertAndEvict(entry("machine-b", "b1", 50L), maxEntriesPerMachine = 3)
+
+        // Touch s1 so s2 becomes the least recently accessed entry on machine-a
+        val touched = sessionTranscriptCacheDao.getAndTouch("machine-a", "default", "s1", accessedAtEpochMs = 400L)
+        assertNotNull(touched)
+        assertEquals(400L, touched!!.lastAccessedAtEpochMs)
+
+        // Insert s4 on machine-a -> should evict s2 (oldest access = 200L), keeping s1, s3, s4 and machine-b's b1
+        sessionTranscriptCacheDao.upsertAndEvict(entry("machine-a", "s4", 500L), maxEntriesPerMachine = 3)
+
+        val remainingA = sessionTranscriptCacheDao.listForMachine("machine-a").map { it.sessionId }
+        assertEquals(listOf("s4", "s1", "s3"), remainingA)
+        assertNull(sessionTranscriptCacheDao.get("machine-a", "default", "s2"))
+        assertNotNull("Eviction on machine-a must not affect machine-b", sessionTranscriptCacheDao.get("machine-b", "default", "b1"))
     }
 
     @Test

@@ -46,10 +46,12 @@ import app.pixelmark.hylo.core.database.dao.AgentProfileDao
 import app.pixelmark.hylo.core.database.dao.MachineDao
 import app.pixelmark.hylo.core.database.dao.PendingSubmissionDao
 import app.pixelmark.hylo.core.database.dao.SessionSummaryDao
+import app.pixelmark.hylo.core.database.dao.SessionTranscriptCacheDao
 import app.pixelmark.hylo.core.database.entity.AgentIdentityDefaults
 import app.pixelmark.hylo.core.database.entity.MachineEntity
 import app.pixelmark.hylo.core.database.entity.PendingSubmissionEntity
 import app.pixelmark.hylo.core.database.entity.PendingSubmissionStatus
+import app.pixelmark.hylo.core.database.entity.SessionTranscriptCacheEntity
 import app.pixelmark.hylo.core.database.prefs.ChatDraftsRepository
 import app.pixelmark.hylo.core.database.prefs.HyloPreferencesRepository
 import app.pixelmark.hylo.core.database.prefs.LastActiveSessionRecord
@@ -169,6 +171,9 @@ private data class ActiveThreadWorkingState(
     val modelLabel: String = "",
     val isCreatingSession: Boolean = false,
     val isLoadingTranscript: Boolean = false,
+    val isShowingCachedTranscript: Boolean = false,
+    val cachedTranscriptUpdatedAtEpochMs: Long? = null,
+    val transcriptLoadError: String? = null,
     val isLoadingOlderTranscript: Boolean = false,
     val nextTranscriptCursor: String? = null,
     val isRunning: Boolean = false,
@@ -271,6 +276,7 @@ class ChatThreadViewModel internal constructor(
     private val quickPhrasesRepository: QuickPhrasesRepository? = null,
     private val messageFavoritesRepository: MessageFavoritesRepository? = null,
     private val sessionSyncCoordinator: ChatSessionSyncCoordinator = ChatSessionSyncCoordinator(),
+    private val sessionTranscriptCacheDao: SessionTranscriptCacheDao? = null,
 ) : ViewModel() {
 
     @Inject
@@ -280,6 +286,7 @@ class ChatThreadViewModel internal constructor(
         agentProfileDao: AgentProfileDao,
         sessionSummaryDao: SessionSummaryDao,
         pendingSubmissionDao: PendingSubmissionDao,
+        sessionTranscriptCacheDao: SessionTranscriptCacheDao,
         gatewaySessionEngine: GatewaySessionEngine,
         genUiBoardRepository: GenUiBoardRepository,
         genUiLivingBoardRegistry: GenUiLivingBoardRegistry,
@@ -310,6 +317,7 @@ class ChatThreadViewModel internal constructor(
         quickPhrasesRepository = quickPhrasesRepository,
         messageFavoritesRepository = messageFavoritesRepository,
         sessionSyncCoordinator = sessionSyncCoordinator,
+        sessionTranscriptCacheDao = sessionTranscriptCacheDao,
     )
 
     private val syncOriginId: String = UUID.randomUUID().toString()
@@ -565,6 +573,9 @@ class ChatThreadViewModel internal constructor(
             connectionStatus = connectionStatus,
             isCreatingSession = work.isCreatingSession,
             isLoadingTranscript = work.isLoadingTranscript,
+            isShowingCachedTranscript = work.isShowingCachedTranscript,
+            cachedTranscriptUpdatedAtEpochMs = work.cachedTranscriptUpdatedAtEpochMs,
+            transcriptLoadError = work.transcriptLoadError,
             isLoadingOlderTranscript = work.isLoadingOlderTranscript,
             nextTranscriptCursor = work.nextTranscriptCursor,
             isRunning = work.isRunning,
@@ -789,7 +800,13 @@ class ChatThreadViewModel internal constructor(
                             } catch (_: Throwable) {
                                 // Fallback transcript reload below handles re-hydration.
                             }
-                            if (!status.usedClientHello || workingState.value.timeline.isEmpty()) {
+                            val latest = workingState.value
+                            if (
+                                !status.usedClientHello ||
+                                latest.timeline.isEmpty() ||
+                                latest.isShowingCachedTranscript ||
+                                latest.transcriptLoadError != null
+                            ) {
                                 reloadSessionSnapshotAndTranscript(
                                     machineId = status.machineId,
                                     profileName = cur.profileName,
@@ -992,7 +1009,8 @@ class ChatThreadViewModel internal constructor(
             cur.machineId == machineId &&
             cur.profileName == profileName &&
             cur.activeSessionId == sessionId &&
-            !cur.isLoadingTranscript
+            !cur.isLoadingTranscript &&
+            cur.transcriptLoadError == null
         ) {
             return
         }
@@ -1053,6 +1071,11 @@ class ChatThreadViewModel internal constructor(
                     return@launch
                 }
             }
+            hydrateCachedTranscriptIfAvailable(
+                machineId = machineId,
+                profileName = profileName,
+                sessionId = sessionId,
+            )
             reloadSessionSnapshotAndTranscript(
                 machineId = machineId,
                 profileName = profileName,
@@ -1066,6 +1089,31 @@ class ChatThreadViewModel internal constructor(
             flushPendingOutboxForMachine(machineId)
         }
         refreshFallbackCandidatesAsync(machineId, profileName, sessionId)
+    }
+
+    fun retryLoadTranscript() {
+        val cur = workingState.value
+        val machineId = cur.machineId
+        val sessionId = cur.activeSessionId
+        if (machineId.isBlank() || sessionId.isNullOrBlank()) return
+        workingState.update { state ->
+            if (state.machineId == machineId && state.activeSessionId == sessionId) {
+                state.copy(
+                    isLoadingTranscript = state.timeline.isEmpty(),
+                    transcriptLoadError = null,
+                )
+            } else {
+                state
+            }
+        }
+        attachJob?.cancel()
+        attachJob = sessionScope.launch {
+            reloadSessionSnapshotAndTranscript(
+                machineId = machineId,
+                profileName = cur.profileName,
+                sessionId = sessionId,
+            )
+        }
     }
 
     fun closeActiveSession() {
@@ -3298,6 +3346,111 @@ class ChatThreadViewModel internal constructor(
         return matchesActive || matchesStored
     }
 
+    private suspend fun hydrateCachedTranscriptIfAvailable(
+        machineId: String,
+        profileName: String,
+        sessionId: String,
+    ) {
+        val cacheDao = sessionTranscriptCacheDao ?: return
+        val cachedEntry = runCatching {
+            cacheDao.getAndTouch(
+                machineId = machineId,
+                profileName = profileName,
+                sessionId = sessionId,
+                accessedAtEpochMs = clockMs(),
+            )
+        }.getOrNull() ?: return
+        val cachedRows = cachedEntry.decodeRows()
+        if (cachedRows.isEmpty()) return
+        val normalizedRows = normalizeChronologicalOrder(cachedRows)
+        val mappedPage = mapStoredRowsToTimelineWithRanges(normalizedRows, keyPrefix = "cache")
+        if (mappedPage.items.isEmpty()) return
+
+        workingState.update { cur ->
+            if (
+                cur.machineId != machineId ||
+                cur.activeSessionId != sessionId ||
+                cur.timeline.isNotEmpty()
+            ) {
+                return@update cur
+            }
+            val keptKeys = mappedPage.items.mapTo(HashSet()) { it.itemKey }
+            timelineRowRangesByKey.keys.retainAll(keptKeys)
+            mappedPage.rowIdRangesByKey.forEach { (key, range) ->
+                if (key in keptKeys) timelineRowRangesByKey[key] = range
+            }
+            genUiLivingBoardRegistry.retainOccurrences(
+                sessionId = sessionId,
+                activeOccurrenceKeys = collectBoardOccurrenceKeys(mappedPage.items),
+            )
+            val cachedTitle = cachedEntry.sessionTitle
+            val resolvedTitle = if (cur.sessionTitle == "New chat" && !cachedTitle.isNullOrBlank()) {
+                SessionTitleGenerator.sanitizeTitle(cachedTitle).ifBlank { cur.sessionTitle }
+            } else {
+                cur.sessionTitle
+            }
+            val resolvedModel = cur.modelLabel.ifBlank { cachedEntry.modelLabel.orEmpty() }
+            cur.copy(
+                sessionTitle = resolvedTitle,
+                modelLabel = resolvedModel,
+                isLoadingTranscript = false,
+                isShowingCachedTranscript = true,
+                cachedTranscriptUpdatedAtEpochMs = cachedEntry.cachedAtEpochMs,
+                transcriptLoadError = null,
+                timeline = mappedPage.items,
+            )
+        }
+    }
+
+    private suspend fun persistTranscriptCache(
+        machineId: String,
+        profileName: String,
+        sessionId: String,
+        rows: List<StoredTranscriptRow>,
+        nextCursor: String?,
+    ) {
+        val cacheDao = sessionTranscriptCacheDao ?: return
+        if (rows.isEmpty()) {
+            runCatching {
+                cacheDao.deleteSession(
+                    machineId = machineId,
+                    profileName = profileName,
+                    sessionId = sessionId,
+                )
+            }
+            return
+        }
+        val nowMs = clockMs()
+        val cur = workingState.value
+        val titleToCache = cur.sessionTitle.takeIf { it.isNotBlank() && it != "New chat" }
+        val modelToCache = cur.modelLabel.takeIf { it.isNotBlank() }
+        runCatching {
+            cacheDao.upsertAndEvict(
+                entry = SessionTranscriptCacheEntity.fromRows(
+                    machineId = machineId,
+                    profileName = profileName,
+                    sessionId = sessionId,
+                    rows = rows,
+                    nextCursor = nextCursor,
+                    sessionTitle = titleToCache,
+                    modelLabel = modelToCache,
+                    cachedAtEpochMs = nowMs,
+                    lastAccessedAtEpochMs = nowMs,
+                ),
+            )
+        }
+    }
+
+    private fun mapTranscriptLoadErrorMessage(error: Throwable): String {
+        if (gatewaySessionEngine.connectionState.value !is ConnectionStatus.Connected) {
+            return "You're offline. Connect to your gateway and tap Retry to load this conversation."
+        }
+        return GatewayErrorMapper.map(
+            throwable = error,
+            fallbackMessage = "Couldn't load this conversation from the gateway. Tap Retry to try again.",
+        ).message
+    }
+
     private suspend fun reloadSessionSnapshotAndTranscript(
         machineId: String,
         profileName: String,
@@ -3355,6 +3508,13 @@ class ChatThreadViewModel internal constructor(
             )
             val normalizedRows = normalizeChronologicalOrder(transcript.rows)
             val mappedPage = mapStoredRowsToTimelineWithRanges(normalizedRows, keyPrefix = "tr")
+            persistTranscriptCache(
+                machineId = machineId,
+                profileName = profileName,
+                sessionId = resolvedStoredId,
+                rows = normalizedRows,
+                nextCursor = transcript.nextCursor,
+            )
 
             workingState.update { cur ->
                 if (cur.machineId != machineId || (cur.activeSessionId != sessionId && cur.activeSessionId != resolvedRuntimeId)) {
@@ -3421,6 +3581,9 @@ class ChatThreadViewModel internal constructor(
                     activeSessionId = resolvedRuntimeId,
                     storedSessionId = resolvedStoredId,
                     isLoadingTranscript = false,
+                    isShowingCachedTranscript = false,
+                    cachedTranscriptUpdatedAtEpochMs = null,
+                    transcriptLoadError = null,
                     isRunning = transcript.running ?: cur.isRunning,
                     timeline = mergedTimeline,
                     nextTranscriptCursor = transcript.nextCursor?.takeIf { it.isNotBlank() },
@@ -3431,20 +3594,49 @@ class ChatThreadViewModel internal constructor(
         } catch (rpcEx: GatewaySessionEngine.GatewayRpcException) {
             transcriptRpcFailed = true
             if (isAutoResume && resumeRpcFailed) {
+                runCatching {
+                    sessionTranscriptCacheDao?.deleteSession(machineId, profileName, sessionId)
+                }
                 closeAutoResumedSessionSilently(machineId, profileName, sessionId)
                 return
             }
+            val errorMessage = mapTranscriptLoadErrorMessage(rpcEx)
             workingState.update { cur ->
                 if (cur.machineId == machineId && (cur.activeSessionId == sessionId || cur.activeSessionId == resolvedRuntimeId)) {
-                    cur.copy(isLoadingTranscript = false)
+                    if (cur.timeline.isNotEmpty()) {
+                        cur.copy(
+                            isLoadingTranscript = false,
+                            transcriptLoadError = null,
+                        )
+                    } else {
+                        cur.copy(
+                            isLoadingTranscript = false,
+                            isShowingCachedTranscript = false,
+                            cachedTranscriptUpdatedAtEpochMs = null,
+                            transcriptLoadError = errorMessage,
+                        )
+                    }
                 } else {
                     cur
                 }
             }
-        } catch (_: Throwable) {
+        } catch (error: Throwable) {
+            val errorMessage = mapTranscriptLoadErrorMessage(error)
             workingState.update { cur ->
                 if (cur.machineId == machineId && (cur.activeSessionId == sessionId || cur.activeSessionId == resolvedRuntimeId)) {
-                    cur.copy(isLoadingTranscript = false)
+                    if (cur.timeline.isNotEmpty()) {
+                        cur.copy(
+                            isLoadingTranscript = false,
+                            transcriptLoadError = null,
+                        )
+                    } else {
+                        cur.copy(
+                            isLoadingTranscript = false,
+                            isShowingCachedTranscript = false,
+                            cachedTranscriptUpdatedAtEpochMs = null,
+                            transcriptLoadError = errorMessage,
+                        )
+                    }
                 } else {
                     cur
                 }
