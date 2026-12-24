@@ -275,4 +275,47 @@ class ChatsHubLegacySessionListTest {
         }
         assertNull(hubVm.uiState.value.statusNotice)
     }
+
+    @Test
+    fun chatsHub_clearsErrorNoticeWhenPrimaryMachineChanges() {
+        val hubVm = ChatsHubViewModel(
+            machineDao = database.machineDao(),
+            agentProfileDao = database.agentProfileDao(),
+            sessionSummaryDao = database.sessionSummaryDao(),
+            gatewaySessionEngine = sessionEngine,
+            genUiLivingBoardRegistry = GenUiLivingBoardRegistry(),
+            restClient = restClient,
+        ).also(viewModelsToClear::add)
+
+        composeTestRule.setContent {
+            HyloExpressiveTheme {
+                hubVm.uiState.collectAsStateWithLifecycle().value
+            }
+        }
+
+        waitUntil { hubVm.uiState.value.machineId == "m-legacy" }
+
+        // Trigger a failure notice while disconnected on m-legacy
+        hubVm.deleteSession(sessionId = "s-fail", profileName = "default")
+        waitUntil { hubVm.uiState.value.notice != null }
+
+        // Switch primary machine -> stale error notice must be cleared immediately
+        runBlocking {
+            database.machineDao().upsertAsPrimary(
+                MachineEntity(
+                    machineId = "m-second",
+                    displayName = "Second Host",
+                    baseUrl = "http://127.0.0.1:${server.port}",
+                    authKind = AuthKind.SESSION_TOKEN,
+                    authProviderName = "",
+                    allowPrivateCleartext = true,
+                    activeProfileName = "default",
+                    isPrimary = true,
+                    createdAtEpochMs = 2_000L,
+                ),
+            )
+        }
+        waitUntil { hubVm.uiState.value.machineId == "m-second" && hubVm.uiState.value.notice == null }
+        assertNull(hubVm.uiState.value.notice)
+    }
 }

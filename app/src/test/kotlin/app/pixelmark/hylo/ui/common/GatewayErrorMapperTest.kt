@@ -231,4 +231,84 @@ class GatewayErrorMapperTest {
         assertFalse(details.contains("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9"))
         assertFalse(details.contains("SecretClass.leak"))
     }
+
+    @Test
+    fun redactsAllSecretFormatsTracebacksAndSanitizesRawMessages() {
+        val cases = listOf(
+            """{"api_key": "sk-proj-secret1234567890"}""" to "sk-proj-secret1234567890",
+            """token="my_quoted_secret" password='hunter2'""" to "my_quoted_secret",
+            """password='hunter2'""" to "hunter2",
+            "https://admin:SuperSecretPass@host:8443/api" to "SuperSecretPass",
+            "client_secret=cs_123 id_token=id_456 auth_token=at_789 x_api_key=xk_000 ws_ticket=wt_111 db_password=pw_222 signing_secret=ss_333" to "cs_123",
+            "https://example.com/cb?code=oauth_code_99&sig=hmac_sig_88&key=my_qkey_77&pwd=my_pwd_66" to "oauth_code_99",
+            "ghp_0123456789abcdef0123456789abcdef" to "ghp_0123456789abcdef0123456789abcdef",
+            "AKIAIOSFODNN7EXAMPLE" to "AKIAIOSFODNN7EXAMPLE",
+            "AIzaSyDummyKeyValue1234567890abcdef" to "AIzaSyDummyKeyValue1234567890abcdef",
+            "xoxb-1234567890-abcdef" to "xoxb-1234567890-abcdef",
+            "-----BEGIN RSA PRIVATE KEY----- MIIEowIBAAKCAQEA -----END RSA PRIVATE KEY-----" to "MIIEowIBAAKCAQEA",
+            "Authorization: Token super_secret_123" to "super_secret_123",
+            "Authorization: AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/2026, Signature=deadbeef123456" to "deadbeef123456",
+            "Cookie: a=1; session_id=cookie_secret_99" to "cookie_secret_99",
+            "Boom at app.pixelmark.hylo.Foo.bar(Foo.kt:12) Caused by: java.lang.RuntimeException: hidden" to "Foo.bar",
+            "Traceback (most recent call last):\n  File \"/home/dev/app.py\", line 42, in run\nValueError: secret" to "/home/dev/app.py",
+        )
+        for ((input, secret) in cases) {
+            val sanitized = GatewayErrorMapper.sanitizeTechnicalDetail(input).orEmpty()
+            assertFalse("Secret '$secret' leaked from input: $input -> $sanitized", sanitized.contains(secret))
+        }
+
+        // Additional substring checks for multi-secret lines
+        val multiUnderscore = GatewayErrorMapper.sanitizeTechnicalDetail(
+            "client_secret=cs_123 id_token=id_456 auth_token=at_789 db_password=pw_222",
+        ).orEmpty()
+        assertFalse(multiUnderscore.contains("id_456"))
+        assertFalse(multiUnderscore.contains("at_789"))
+        assertFalse(multiUnderscore.contains("pw_222"))
+
+        val queryParams = GatewayErrorMapper.sanitizeTechnicalDetail(
+            "https://example.com/cb?code=oauth_code_99&sig=hmac_sig_88&key=my_qkey_77&pwd=my_pwd_66",
+        ).orEmpty()
+        assertFalse(queryParams.contains("hmac_sig_88"))
+        assertFalse(queryParams.contains("my_qkey_77"))
+        assertFalse(queryParams.contains("my_pwd_66"))
+
+        val rawLeak = GatewayErrorMapper.mapRawErrorMessage(
+            raw = "MCP failed: sk-proj-secret1234567890",
+            fallbackMessage = "MCP test failed.",
+            recoveryAction = HubRecoveryAction.RETRY,
+            retryAction = {},
+        )
+        assertEquals("MCP test failed.", rawLeak.message)
+        assertFalse(rawLeak.technicalDetails.orEmpty().contains("sk-proj-secret1234567890"))
+        assertEquals(HubRecoveryAction.RETRY, rawLeak.recoveryAction)
+
+        // Upstream tool unauthorized message does NOT trigger gateway reauth
+        val toolUnauth = GatewayErrorMapper.map(
+            GatewaySessionEngine.GatewayRpcException(
+                method = "mcp.test",
+                rpcError = JsonRpcError(-32000, "MCP tool unauthorized"),
+            ),
+        )
+        assertEquals(HubRecoveryAction.NONE, toolUnauth.recoveryAction)
+
+        // Deterministic config rejection does NOT expose Retry even when retryAction is passed
+        val badEndpoint = GatewayErrorMapper.map(
+            GatewayNetworkException(
+                GatewayNetworkError.EndpointRejected(
+                    reason = EndpointRejectionReason.INVALID_SYNTAX,
+                    message = "Bad URL",
+                ),
+            ),
+            retryAction = {},
+        )
+        assertEquals(HubRecoveryAction.NONE, badEndpoint.recoveryAction)
+
+        // Wrapped SocketTimeoutException unwraps properly
+        val wrappedTimeout = GatewayErrorMapper.map(
+            RuntimeException("Wrapper", SocketTimeoutException("read timed out")),
+            retryAction = {},
+        )
+        assertEquals(HubRecoveryAction.RETRY, wrappedTimeout.recoveryAction)
+        assertTrue(wrappedTimeout.technicalDetails?.contains("timed out", ignoreCase = true) == true)
+    }
 }

@@ -22,13 +22,69 @@ object GatewayErrorMapper {
 
     private const val MAX_DETAIL_LENGTH = 220
 
-    private val bearerRegex = Regex("""(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]+""")
-    private val headerSecretRegex = Regex(
-        """(?i)\b(authorization|proxy-authorization|cookie|set-cookie|x-api-key|api[-_]?key|access[-_]?token|refresh[-_]?token|session[-_]?token|token|secret|password)\s*[:=]\s*[^\s,;'"}\]]+""",
+    private val pemKeyRegex = Regex(
+        """-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----(?:[\s\S]*?-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY-----)?""",
     )
-    private val jwtRegex = Regex("""\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b""")
-    private val stackFrameRegex = Regex("""(?m)^\s*(at\s+[A-Za-z0-9_.$]+\(.*\)|Caused by:.*)$""")
+    private val pythonTracebackRegex = Regex("""Traceback \(most recent call last\):[\s\S]*""")
+    private val pythonFileLineRegex = Regex("""File "[^"\r\n]+", line \d+[^\r\n]*""")
+    private val multilineStackFrameRegex = Regex(
+        """(?m)^[ \t]*(?:at[ \t]+[A-Za-z0-9_.$]+\([^)\r\n]*\)|Caused by:[^\r\n]*)$""",
+    )
+    private val inlineStackFrameRegex = Regex(
+        """(?<![A-Za-z0-9_])at[ \t]+[A-Za-z0-9_.$]+\([^)\r\n]*\)""",
+    )
+    private val inlineCausedByRegex = Regex("""\bCaused by:[^\r\n]*""")
+    private val urlUserinfoRegex = Regex("""(?i)\b(https?|wss?)://[^/\s@]+@""")
+    private val fullAuthHeaderRegex = Regex(
+        """(?i)\b(authorization|proxy-authorization)\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\r\n;}\]]+)""",
+    )
+    private val fullCookieHeaderRegex = Regex(
+        """(?i)\b(cookie|set-cookie)\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\r\n}\]]+)""",
+    )
+    private val authSchemeRegex = Regex("""(?i)\b(bearer|basic|token|digest)\s+[A-Za-z0-9._~+/=-]+""")
+    private val secretKeyValueRegex = Regex(
+        """(?i)(?<![A-Za-z0-9])("?(?:[a-z0-9]+[-_])*(?:x[-_]api[-_]key|api[-_]?key|apikey|access[-_]?token|id[-_]?token|auth[-_]?token|refresh[-_]?token|session[-_]?token|client[-_]?secret|signing[-_]?secret|webhook[-_]?secret|ws[-_]?ticket|token|secret|password|passwd|pwd|passcode|credential|private[-_]?key|session[-_]?id|sid|sig|signature|code|key)"?)\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;'"}\]]+)""",
+    )
+    private val knownSecretTokenRegexes = listOf(
+        Regex("""\bsk-[A-Za-z0-9_-]{12,}\b"""),
+        Regex("""\bsk_live_[A-Za-z0-9_-]{12,}\b"""),
+        Regex("""\bAIza[0-9A-Za-z_-]{20,}\b"""),
+        Regex("""\bxox[baprs]-[A-Za-z0-9-]{10,}\b"""),
+        Regex("""\bglpat-[A-Za-z0-9_-]{12,}\b"""),
+        Regex("""\bhf_[A-Za-z0-9]{12,}\b"""),
+        Regex("""\bnpm_[A-Za-z0-9]{12,}\b"""),
+        Regex("""\bwhsec_[A-Za-z0-9_-]{12,}\b"""),
+        Regex("""\bgh[pousr]_[A-Za-z0-9_]{16,}\b"""),
+        Regex("""\bgithub_pat_[A-Za-z0-9_]{16,}\b"""),
+        Regex("""\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"""),
+        Regex("""\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]+)?\b"""),
+    )
     private val whitespaceRegex = Regex("""\s+""")
+
+    fun mapRawErrorMessage(
+        raw: String?,
+        fallbackMessage: String,
+        recoveryAction: HubRecoveryAction = HubRecoveryAction.NONE,
+        retryAction: (() -> Unit)? = null,
+    ): HubNotice {
+        val safeDetail = sanitizeTechnicalDetail(raw)
+        val userMessage = if (isUserReadableDomainMessage(safeDetail)) {
+            safeDetail!!
+        } else {
+            fallbackMessage
+        }
+        val effectiveRecovery = if (recoveryAction == HubRecoveryAction.RETRY && retryAction == null) {
+            HubRecoveryAction.NONE
+        } else {
+            recoveryAction
+        }
+        return HubNotice.error(
+            message = userMessage,
+            technicalDetails = safeDetail?.takeIf { it != userMessage },
+            recoveryAction = effectiveRecovery,
+            retryAction = if (effectiveRecovery == HubRecoveryAction.RETRY) retryAction else null,
+        )
+    }
 
     fun map(
         throwable: Throwable,
@@ -187,7 +243,12 @@ object GatewayErrorMapper {
         }
 
         val lowerMsg = exception.rpcError.message.lowercase()
-        if (code == 401 || lowerMsg.contains("unauthorized") || lowerMsg.contains("session expired")) {
+        val isGatewaySessionExpired = code == 401 ||
+            lowerMsg.contains("session expired") ||
+            lowerMsg.contains("unauthorized session") ||
+            lowerMsg.contains("invalid session token") ||
+            lowerMsg == "unauthorized"
+        if (isGatewaySessionExpired) {
             return HubNotice.error(
                 message = "Your gateway session expired. Sign in again to continue.",
                 technicalDetails = details,
@@ -285,7 +346,7 @@ object GatewayErrorMapper {
 
     private fun mapEndpointRejection(
         reason: EndpointRejectionReason,
-        retryAction: (() -> Unit)?,
+        @Suppress("UNUSED_PARAMETER") retryAction: (() -> Unit)?,
     ): HubNotice {
         val message = when (reason) {
             EndpointRejectionReason.BLANK_URL ->
@@ -307,13 +368,12 @@ object GatewayErrorMapper {
         }
         val recovery = when (reason) {
             EndpointRejectionReason.DNS_RESOLUTION_FAILED -> HubRecoveryAction.RECONNECT
-            else -> if (retryAction != null) HubRecoveryAction.RETRY else HubRecoveryAction.NONE
+            else -> HubRecoveryAction.NONE
         }
         return HubNotice.error(
             message = message,
             technicalDetails = "Endpoint rejected (${reason.name})",
             recoveryAction = recovery,
-            retryAction = if (recovery == HubRecoveryAction.RETRY) retryAction else null,
         )
     }
 
@@ -354,6 +414,7 @@ object GatewayErrorMapper {
 
     private fun unwrapKnownException(throwable: Throwable): Throwable {
         var current: Throwable? = throwable
+        var fallbackKnown: Throwable? = null
         var depth = 0
         while (current != null && depth < 5) {
             if (current is GatewayNetworkException ||
@@ -362,24 +423,46 @@ object GatewayErrorMapper {
             ) {
                 return current
             }
+            if (fallbackKnown == null && (
+                    current is SocketTimeoutException ||
+                        current is TimeoutCancellationException ||
+                        current is UnknownHostException ||
+                        current is SSLException ||
+                        current is ConnectException ||
+                        current is SerializationException
+                    )
+            ) {
+                fallbackKnown = current
+            }
             current = current.cause
             depth++
         }
-        return throwable
+        return fallbackKnown ?: throwable
     }
 
     internal fun sanitizeTechnicalDetail(raw: String?): String? {
         if (raw.isNullOrBlank()) return null
-        val withoutStack = stackFrameRegex.replace(raw, "")
-        val firstLine = withoutStack.lineSequence()
+        val withoutBlocks = raw
+            .let { pemKeyRegex.replace(it, "[redacted-private-key]") }
+            .let { pythonTracebackRegex.replace(it, "") }
+            .let { multilineStackFrameRegex.replace(it, "") }
+            .let { pythonFileLineRegex.replace(it, "") }
+        val firstLine = withoutBlocks.lineSequence()
             .map { it.trim() }
             .firstOrNull { it.isNotEmpty() }
             ?: return null
-        val redacted = firstLine
-            .let { bearerRegex.replace(it, "$1 [redacted]") }
-            .let { headerSecretRegex.replace(it, "$1=[redacted]") }
-            .let { jwtRegex.replace(it, "[redacted-jwt]") }
-            .let { whitespaceRegex.replace(it, " ").trim() }
+        var redacted = firstLine
+            .let { inlineCausedByRegex.replace(it, "") }
+            .let { inlineStackFrameRegex.replace(it, "") }
+            .let { urlUserinfoRegex.replace(it, "$1://[redacted]@") }
+            .let { fullAuthHeaderRegex.replace(it, "$1: [redacted]") }
+            .let { fullCookieHeaderRegex.replace(it, "$1: [redacted]") }
+            .let { authSchemeRegex.replace(it, "$1 [redacted]") }
+            .let { secretKeyValueRegex.replace(it, "$1=[redacted]") }
+        for (tokenRegex in knownSecretTokenRegexes) {
+            redacted = tokenRegex.replace(redacted, "[redacted-secret]")
+        }
+        redacted = whitespaceRegex.replace(redacted, " ").trim()
         if (redacted.isEmpty()) return null
         return if (redacted.length > MAX_DETAIL_LENGTH) {
             redacted.take(MAX_DETAIL_LENGTH - 1).trimEnd() + "…"
@@ -392,6 +475,8 @@ object GatewayErrorMapper {
         if (detail.isNullOrBlank() || detail.length !in 3..140) return false
         val lower = detail.lowercase()
         if (lower.contains("[redacted") ||
+            lower.contains("-----begin") ||
+            lower.contains("traceback") ||
             lower.contains("exception") ||
             lower.contains("throwable") ||
             lower.contains("error:") ||
@@ -401,6 +486,10 @@ object GatewayErrorMapper {
             lower.contains("https://") ||
             lower.contains("ws://") ||
             lower.contains("wss://") ||
+            lower.contains("/home/") ||
+            lower.contains("/users/") ||
+            lower.contains("/data/") ||
+            lower.contains("/var/") ||
             detail.contains('{') ||
             detail.contains('}') ||
             detail.contains("::") ||

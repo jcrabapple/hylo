@@ -22,6 +22,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
+import app.pixelmark.hylo.MainActivity
 import app.pixelmark.hylo.core.database.prefs.ChatDisplayOverrides
 import app.pixelmark.hylo.core.database.prefs.HyloPreferencesRepository
 import app.pixelmark.hylo.core.database.prefs.PaletteSourceMode
@@ -286,6 +287,18 @@ class HyloBubbleChatActivity : ComponentActivity() {
                         onExportMarkdown = chatThreadViewModel::exportSessionMarkdown,
                         onConsumeExportedMarkdown = chatThreadViewModel::consumeExportedMarkdown,
                         onDismissStatusNotice = chatThreadViewModel::dismissStatusNotice,
+                        onReconnect = {
+                            gatewaySessionEngine.connect(
+                                machineId = chatThreadState.machineId.ifBlank { launchArgs.machineId },
+                                force = true,
+                            )
+                        },
+                        onSignInAgain = {
+                            startActivity(
+                                Intent(this@HyloBubbleChatActivity, MainActivity::class.java)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                            )
+                        },
                         onConfirmExpensiveModelSwitch = chatThreadViewModel::confirmPendingExpensiveModelSwitch,
                         onDismissExpensiveModelSwitch = chatThreadViewModel::dismissPendingExpensiveModelSwitch,
                         onRespondApproval = chatThreadViewModel::respondApproval,

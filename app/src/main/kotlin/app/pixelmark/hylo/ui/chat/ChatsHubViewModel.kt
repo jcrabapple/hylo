@@ -542,6 +542,7 @@ class ChatsHubViewModel private constructor(
                             remoteSearchResults = emptyList(),
                             remoteSearchSnippets = emptyMap(),
                             unreadInboxCountByProfile = emptyMap(),
+                            notice = null,
                         )
                     }
                 }
@@ -1451,6 +1452,7 @@ class ChatsHubViewModel private constructor(
             else -> emptyList()
         }
         manualRefreshJob?.cancel()
+        transientState.update { it.copy(notice = it.notice?.takeUnless { n -> n.isError }) }
         manualRefreshJob = viewModelScope.launch {
             fetchAndMergeRoster(
                 machineId = current.machineId,
@@ -1468,7 +1470,7 @@ class ChatsHubViewModel private constructor(
         if (current.machineId.isBlank() || current.isLoadingOlder) return
 
         viewModelScope.launch {
-            transientState.update { it.copy(isLoadingOlder = true) }
+            transientState.update { it.copy(isLoadingOlder = true, notice = it.notice?.takeUnless { n -> n.isError }) }
             try {
                 val page = listSessionsWithLegacyFallback(
                     machineId = current.machineId,
@@ -1580,6 +1582,7 @@ class ChatsHubViewModel private constructor(
         if (machineId.isBlank() || sessionId.isBlank()) return
         val actionPast = if (archived) "Archived" else "Restored"
         viewModelScope.launch {
+            transientState.update { it.copy(notice = it.notice?.takeUnless { n -> n.isError }) }
             sessionSummaryDao.setArchived(
                 machineId = machineId,
                 profileName = profileName,
@@ -1621,7 +1624,7 @@ class ChatsHubViewModel private constructor(
                                     throwable = legacyErr,
                                     fallbackMessage = "$actionPast locally, but host sync failed.",
                                     retryAction = {
-                                        archiveSessionById(sessionId, profileName, machineId, archived, onArchived)
+                                        archiveSessionById(sessionId, profileName, machineId, archived, onArchived = null)
                                     },
                                 ),
                             )
@@ -1634,7 +1637,7 @@ class ChatsHubViewModel private constructor(
                                 throwable = rpcEx,
                                 fallbackMessage = "$actionPast locally, but host sync failed.",
                                 retryAction = {
-                                    archiveSessionById(sessionId, profileName, machineId, archived, onArchived)
+                                    archiveSessionById(sessionId, profileName, machineId, archived, onArchived = null)
                                 },
                             ),
                         )
@@ -1647,7 +1650,7 @@ class ChatsHubViewModel private constructor(
                             throwable = err,
                             fallbackMessage = "$actionPast locally, but host sync failed.",
                             retryAction = {
-                                archiveSessionById(sessionId, profileName, machineId, archived, onArchived)
+                                archiveSessionById(sessionId, profileName, machineId, archived, onArchived = null)
                             },
                         ),
                     )
@@ -1666,6 +1669,7 @@ class ChatsHubViewModel private constructor(
         if (machineId.isBlank() || sessionId.isBlank() || trimmed.isEmpty()) return
 
         viewModelScope.launch {
+            transientState.update { it.copy(notice = it.notice?.takeUnless { n -> n.isError }) }
             sessionSummaryDao.updateTitle(
                 machineId = machineId,
                 profileName = profileName,
@@ -1759,6 +1763,7 @@ class ChatsHubViewModel private constructor(
         if (machineId.isBlank() || sessionId.isBlank()) return
 
         viewModelScope.launch {
+            transientState.update { it.copy(notice = it.notice?.takeUnless { n -> n.isError }) }
             var remoteDeleteSucceeded = false
             var errorNotice: HubNotice? = null
             try {
@@ -1800,7 +1805,7 @@ class ChatsHubViewModel private constructor(
                                 GatewayErrorMapper.map(
                                     throwable = legacyErr,
                                     fallbackMessage = "Unable to delete session. Please try again.",
-                                    retryAction = { deleteSession(sessionId, profileName) },
+                                    retryAction = { deleteSession(sessionId, profileName, onDeleted) },
                                 )
                             }
                         }

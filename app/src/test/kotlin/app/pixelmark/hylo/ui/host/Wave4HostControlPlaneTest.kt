@@ -829,4 +829,27 @@ class Wave4HostControlPlaneTest {
         viewModel.clearRevealedEnvValues()
         assertTrue(viewModel.uiState.value.revealedEnvValues.isEmpty())
     }
+
+    @Test
+    fun uploadDocumentUri_localValidationFailurePreservesMessageWithoutRetry() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val viewModel = HostControlViewModel(
+            machineDao = database.machineDao(),
+            restClient = restClient,
+            gatewaySessionEngine = sessionEngine,
+        )
+        composeTestRule.setContent {
+            HyloExpressiveTheme {
+                viewModel.uiState.collectAsStateWithLifecycle().value
+            }
+        }
+        waitUntil { viewModel.uiState.value.machine?.machineId == "m-host" }
+        waitUntil { viewModel.uiState.value.currentPath.isNotBlank() }
+
+        viewModel.uploadDocumentUriToWorkspace(context, Uri.parse("content://invalid.provider/..%2Fsecret.txt"))
+        waitUntil { viewModel.uiState.value.notice != null }
+        val notice = viewModel.uiState.value.notice!!
+        assertEquals("Invalid upload filename.", notice.message)
+        assertEquals(app.pixelmark.hylo.ui.common.HubRecoveryAction.NONE, notice.recoveryAction)
+    }
 }

@@ -82,6 +82,7 @@ fun HubNoticeBanner(
     onRetryFallback: (() -> Unit)? = null,
     dismissContentDescription: String = "Dismiss notice",
 ) {
+    if (notice.message.isBlank()) return
     val actionCallback: (() -> Unit)? = when (notice.recoveryAction) {
         HubRecoveryAction.NONE -> null
         HubRecoveryAction.RETRY -> notice.retryAction ?: onRetryFallback

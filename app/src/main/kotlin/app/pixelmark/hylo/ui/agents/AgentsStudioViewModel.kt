@@ -2045,7 +2045,8 @@ class AgentsStudioViewModel private constructor(
         viewModelScope.launch {
             val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
-            runCatching {
+            working.update(epoch) { it.copy(notice = it.notice?.takeUnless { n -> n.isError }) }
+            runCatchingNonCancellation {
                 gatewaySessionEngine.sendRpc<GroupsStopParams, GroupsStopResult>(
                     machineId = machine.machineId,
                     method = GatewayMethods.GROUPS_STOP,
@@ -2076,7 +2077,8 @@ class AgentsStudioViewModel private constructor(
         viewModelScope.launch {
             val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
-            runCatching {
+            working.update(epoch) { it.copy(notice = it.notice?.takeUnless { n -> n.isError }) }
+            runCatchingNonCancellation {
                 gatewaySessionEngine.sendRpc<GroupsContinueParams, JsonElement>(
                     machineId = machine.machineId,
                     method = GatewayMethods.GROUPS_CONTINUE,
@@ -2146,7 +2148,8 @@ class AgentsStudioViewModel private constructor(
         viewModelScope.launch {
             val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
-            runCatching {
+            working.update(epoch) { it.copy(notice = it.notice?.takeUnless { n -> n.isError }) }
+            runCatchingNonCancellation {
                 gatewaySessionEngine.sendRpc<GroupsRetryParams, JsonElement>(
                     machineId = machine.machineId,
                     method = GatewayMethods.GROUPS_RETRY,
@@ -2178,7 +2181,8 @@ class AgentsStudioViewModel private constructor(
         viewModelScope.launch {
             val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
-            runCatching {
+            working.update(epoch) { it.copy(notice = it.notice?.takeUnless { n -> n.isError }) }
+            runCatchingNonCancellation {
                 gatewaySessionEngine.sendRpc<GroupsDiscardParams, JsonElement>(
                     machineId = machine.machineId,
                     method = GatewayMethods.GROUPS_DISCARD,
@@ -2927,7 +2931,6 @@ class AgentsStudioViewModel private constructor(
                         notice = GatewayErrorMapper.map(
                             throwable = err,
                             fallbackMessage = "Failed to add credential.",
-                            retryAction = { addCredentialPoolKey(provider, apiKey, label) },
                         ),
                     )
                 }
@@ -3140,7 +3143,8 @@ class AgentsStudioViewModel private constructor(
             val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
             val profile = activeProfileSlug(machine)
-            runCatching {
+            working.update(epoch) { it.copy(notice = it.notice?.takeUnless { n -> n.isError }) }
+            runCatchingNonCancellation {
                 restClient.lockSkill(machine, profile, skillName, locked)
                 working.update(epoch) { state ->
                     state.copy(
@@ -3703,9 +3707,6 @@ class AgentsStudioViewModel private constructor(
                         notice = GatewayErrorMapper.map(
                             throwable = err,
                             fallbackMessage = "Failed to add MCP server.",
-                            retryAction = {
-                                addMcpServer(name, isHttp, urlOrCommand, argsText, authMode, bearerToken)
-                            },
                         ),
                     )
                 }
@@ -3782,6 +3783,7 @@ class AgentsStudioViewModel private constructor(
             val profile = activeProfileSlug(machine)
             working.update(epoch) { state ->
                 state.copy(
+                    notice = state.notice?.takeUnless { n -> n.isError },
                     mcpServers = state.mcpServers.map {
                         if (it.name == serverName) it.copy(isTesting = true, lastTestError = null) else it
                     },
@@ -3789,6 +3791,16 @@ class AgentsStudioViewModel private constructor(
             }
             try {
                 val res = restClient.testMcpServer(machine, profile, serverName, refresh = true)
+                val failedNotice = if (res.ok) {
+                    null
+                } else {
+                    GatewayErrorMapper.mapRawErrorMessage(
+                        raw = res.error?.let { "$serverName test failed: $it" },
+                        fallbackMessage = "$serverName test failed: unreachable",
+                        recoveryAction = HubRecoveryAction.RETRY,
+                        retryAction = { testMcpServer(serverName) },
+                    )
+                }
                 working.update(epoch) { state ->
                     state.copy(
                         mcpServers = state.mcpServers.map {
@@ -3796,7 +3808,7 @@ class AgentsStudioViewModel private constructor(
                                 it.copy(
                                     isTesting = false,
                                     lastTestTools = if (res.ok) res.tools else null,
-                                    lastTestError = if (!res.ok) res.error ?: "Connection failed" else null,
+                                    lastTestError = failedNotice?.message,
                                 )
                             } else {
                                 it
@@ -3805,11 +3817,7 @@ class AgentsStudioViewModel private constructor(
                         notice = if (res.ok) {
                             HubNotice.info("$serverName ready (${res.tools.size} tools)")
                         } else {
-                            HubNotice.error(
-                                message = "$serverName test failed: ${res.error ?: "unreachable"}",
-                                recoveryAction = HubRecoveryAction.RETRY,
-                                retryAction = { testMcpServer(serverName) },
-                            )
+                            failedNotice
                         },
                     )
                 }
@@ -3937,7 +3945,10 @@ class AgentsStudioViewModel private constructor(
                     working.update(epoch) {
                         it.copy(
                             activeMcpOAuthFlow = null,
-                            notice = HubNotice.error(poll.error ?: "MCP OAuth ${poll.status}"),
+                            notice = GatewayErrorMapper.mapRawErrorMessage(
+                                raw = poll.error,
+                                fallbackMessage = "MCP OAuth ${poll.status}",
+                            ),
                         )
                     }
                     return@launch

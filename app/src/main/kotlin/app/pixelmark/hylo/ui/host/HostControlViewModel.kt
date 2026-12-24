@@ -120,7 +120,10 @@ import app.pixelmark.hylo.core.protocol.SubagentSteerResult
 import app.pixelmark.hylo.core.protocol.SubagentTailResult
 import app.pixelmark.hylo.ui.common.GatewayErrorMapper
 import app.pixelmark.hylo.ui.common.HubNotice
+import app.pixelmark.hylo.ui.common.HubRecoveryAction
 import javax.inject.Inject
+
+private class LocalUploadValidationException(message: String) : IOException(message)
 
 @HiltViewModel
 class HostControlViewModel private constructor(
@@ -687,9 +690,10 @@ class HostControlViewModel private constructor(
                     }?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment ?: "upload.bin"
                     val hasTraversalSegment = rawFileName.split('/', '\\').any { it == ".." }
                     val fileName = if (hasTraversalSegment) {
-                        throw IOException("Invalid upload filename.")
+                        throw LocalUploadValidationException("Invalid upload filename.")
                     } else {
-                        sanitizeWorkspaceEntryName(rawFileName) ?: throw IOException("Invalid upload filename.")
+                        sanitizeWorkspaceEntryName(rawFileName)
+                            ?: throw LocalUploadValidationException("Invalid upload filename.")
                     }
                     val resolvedMime = resolver.getType(uri) ?: "application/octet-stream"
                     val sizeFromQuery = resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
@@ -706,7 +710,7 @@ class HostControlViewModel private constructor(
                     }
                     val maxBytes = 25L * 1024L * 1024L
                     if (length > maxBytes) {
-                        throw IOException("Selected file exceeds 25 MB upload limit.")
+                        throw LocalUploadValidationException("Selected file exceeds 25 MB upload limit.")
                     }
                     Triple(fileName, resolvedMime, length)
                 }
@@ -720,7 +724,7 @@ class HostControlViewModel private constructor(
                     maxBytes = 25L * 1024L * 1024L,
                     streamProvider = {
                         appContext.contentResolver.openInputStream(uri)
-                            ?: throw IOException("Unable to open selected file.")
+                            ?: throw LocalUploadValidationException("Unable to open selected file.")
                     },
                 )
                 _state.update(epoch) {
@@ -738,6 +742,16 @@ class HostControlViewModel private constructor(
                 refreshWorkspaceFiles(machine, pathOverride = _state.value.currentPath)
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (validation: LocalUploadValidationException) {
+                _state.update(epoch) {
+                    it.copy(
+                        isBusy = false,
+                        notice = HubNotice.error(
+                            message = validation.message ?: "File upload failed.",
+                            recoveryAction = HubRecoveryAction.NONE,
+                        ),
+                    )
+                }
             } catch (err: Throwable) {
                 _state.update(epoch) {
                     it.copy(
@@ -745,7 +759,7 @@ class HostControlViewModel private constructor(
                         notice = GatewayErrorMapper.map(
                             throwable = err,
                             fallbackMessage = "File upload failed.",
-                            retryAction = { uploadDocumentUriToWorkspace(context, uri) },
+                            retryAction = { uploadDocumentUriToWorkspace(appContext, uri) },
                         ),
                     )
                 }
@@ -795,7 +809,6 @@ class HostControlViewModel private constructor(
                         notice = GatewayErrorMapper.map(
                             throwable = err,
                             fallbackMessage = "File upload failed.",
-                            retryAction = { uploadFileToWorkspace(fileName, bytes, mimeType) },
                         ),
                     )
                 }
@@ -2139,7 +2152,6 @@ class HostControlViewModel private constructor(
                         notice = GatewayErrorMapper.map(
                             throwable = err,
                             fallbackMessage = "Could not save secret.",
-                            retryAction = { saveEnvSecret(key, value, onComplete) },
                         ),
                     )
                 }
@@ -2398,8 +2410,10 @@ class HostControlViewModel private constructor(
                     _state.update(epoch) {
                         it.copy(
                             isBusy = false,
-                            notice = HubNotice.error(
-                                message = started.message ?: started.error ?: "Update could not start.",
+                            notice = GatewayErrorMapper.mapRawErrorMessage(
+                                raw = started.message ?: started.error,
+                                fallbackMessage = "Update could not start.",
+                                recoveryAction = HubRecoveryAction.RETRY,
                                 retryAction = { applyHermesUpdate() },
                             ),
                         )

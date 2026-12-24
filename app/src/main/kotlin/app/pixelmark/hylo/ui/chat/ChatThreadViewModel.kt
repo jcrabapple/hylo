@@ -1790,9 +1790,15 @@ class ChatThreadViewModel internal constructor(
                     draftText = "",
                     draftAttachments = remainingAttachments,
                     armedInstruction = null,
+                    notice = state.notice?.takeUnless { n -> n.isError },
                 )
             }
             consumedPreviews.forEach(cameraCaptureCleanup)
+        } else {
+            workingState.update { state ->
+                if (state.machineId != machineId || state.activeSessionId != sid) return@update state
+                state.copy(notice = state.notice?.takeUnless { n -> n.isError })
+            }
         }
 
         sessionScope.launch {
@@ -1814,6 +1820,13 @@ class ChatThreadViewModel internal constructor(
                     state.copy(
                         authorityEpoch = result.authorityEpoch ?: state.authorityEpoch,
                         executionGeneration = result.executionGeneration ?: state.executionGeneration,
+                        draftText = if (!fromComposer && state.draftText == steerText) {
+                            draftsBySession.remove(SessionDraftKey(machineId, profileName, sid))
+                            ""
+                        } else {
+                            state.draftText
+                        },
+                        notice = state.notice?.takeUnless { n -> n.isError },
                         timeline = settledTimeline + TimelineItem.UserMessage(
                             itemKey = steerItemKey,
                             text = steerText,
@@ -1850,29 +1863,27 @@ class ChatThreadViewModel internal constructor(
                 }
                 throw cancelled
             } catch (err: Throwable) {
-                if (fromComposer) {
-                    val draftKey = SessionDraftKey(machineId, profileName, sid)
-                    workingState.update { state ->
-                        if (state.machineId != machineId || state.activeSessionId != sid) {
-                            if (draftsBySession[draftKey].isNullOrBlank()) {
-                                draftsBySession[draftKey] = steerText
-                            }
-                            return@update state
-                        }
-                        val mapped = GatewayErrorMapper.map(
-                            throwable = err,
-                            fallbackMessage = "Failed to steer turn. Please try again.",
-                            retryAction = { steerTurn(steerText) },
-                        )
-                        if (state.draftText.isBlank()) {
+                val draftKey = SessionDraftKey(machineId, profileName, sid)
+                val mapped = GatewayErrorMapper.map(
+                    throwable = err,
+                    fallbackMessage = "Failed to steer turn. Please try again.",
+                    retryAction = { steerTurn(steerText) },
+                )
+                workingState.update { state ->
+                    if (state.machineId != machineId || state.activeSessionId != sid) {
+                        if (fromComposer && draftsBySession[draftKey].isNullOrBlank()) {
                             draftsBySession[draftKey] = steerText
-                            state.copy(
-                                draftText = steerText,
-                                notice = mapped,
-                            )
-                        } else {
-                            state.copy(notice = mapped)
                         }
+                        return@update state
+                    }
+                    if (fromComposer && state.draftText.isBlank()) {
+                        draftsBySession[draftKey] = steerText
+                        state.copy(
+                            draftText = steerText,
+                            notice = mapped,
+                        )
+                    } else {
+                        state.copy(notice = mapped)
                     }
                 }
             }
@@ -4224,8 +4235,9 @@ class ChatThreadViewModel internal constructor(
                     isTurnStalled = false,
                     pendingDeferredSwitch = null,
                     optimisticTurnAdmissionIds = emptySet(),
-                    notice = HubNotice.error(
-                        message = event.payload.message.ifBlank { "Gateway error" },
+                    notice = GatewayErrorMapper.mapRawErrorMessage(
+                        raw = event.payload.message,
+                        fallbackMessage = "Gateway error",
                         recoveryAction = HubRecoveryAction.RECONNECT,
                     ),
                 )

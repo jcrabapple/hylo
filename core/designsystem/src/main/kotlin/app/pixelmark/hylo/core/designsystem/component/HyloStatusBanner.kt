@@ -1,6 +1,15 @@
 package app.pixelmark.hylo.core.designsystem.component
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -12,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -32,15 +42,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
+import app.pixelmark.hylo.core.designsystem.motion.LocalHyloCalmerMotion
 import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
 
 enum class HyloStatusBannerTone {
@@ -95,8 +105,8 @@ fun HyloStatusBanner(
     val hasAction = !actionLabel.isNullOrBlank() && onAction != null
     var detailsExpanded by rememberSaveable(message, cleanDetails) { mutableStateOf(false) }
     var copiedDetails by rememberSaveable(message, cleanDetails) { mutableStateOf(false) }
-    @Suppress("DEPRECATION")
-    val clipboardManager = LocalClipboardManager.current
+    val context = LocalContext.current
+    val calmerMotion = LocalHyloCalmerMotion.current
 
     Surface(
         modifier = modifier
@@ -175,6 +185,10 @@ fun HyloStatusBanner(
                         } else {
                             FilledTonalButton(
                                 onClick = onAction,
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.secondary,
+                                    contentColor = MaterialTheme.colorScheme.onSecondary,
+                                ),
                                 modifier = Modifier
                                     .defaultMinSize(
                                         minWidth = HyloMotion.MinimumTouchTarget,
@@ -224,7 +238,21 @@ fun HyloStatusBanner(
             }
 
             if (cleanDetails != null) {
-                AnimatedVisibility(visible = detailsExpanded) {
+                AnimatedVisibility(
+                    visible = detailsExpanded,
+                    enter = if (calmerMotion) {
+                        EnterTransition.None
+                    } else {
+                        expandVertically(animationSpec = HyloMotion.spatialDefault()) +
+                            fadeIn(animationSpec = HyloMotion.effectsFast())
+                    },
+                    exit = if (calmerMotion) {
+                        ExitTransition.None
+                    } else {
+                        shrinkVertically(animationSpec = HyloMotion.spatialDefault()) +
+                            fadeOut(animationSpec = HyloMotion.effectsFast())
+                    },
+                ) {
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -251,7 +279,8 @@ fun HyloStatusBanner(
                             }
                             IconButton(
                                 onClick = {
-                                    clipboardManager.setText(AnnotatedString(cleanDetails))
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    clipboard?.setPrimaryClip(ClipData.newPlainText("Technical details", cleanDetails))
                                     copiedDetails = true
                                 },
                                 modifier = Modifier
@@ -262,7 +291,11 @@ fun HyloStatusBanner(
                                     .testTag(HyloStatusBannerTestTags.DETAILS_COPY_BUTTON),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.ContentCopy,
+                                    imageVector = if (copiedDetails) {
+                                        Icons.Rounded.Check
+                                    } else {
+                                        Icons.Rounded.ContentCopy
+                                    },
                                     contentDescription = if (copiedDetails) {
                                         "Copied technical details"
                                     } else {
