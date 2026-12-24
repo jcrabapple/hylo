@@ -706,7 +706,10 @@ class OnboardingViewModel private constructor(
                             current.copy(
                                 isAuthenticating = false,
                                 activeAuthProvider = null,
-                                statusNotice = formatOAuthErrorNotice(callback),
+                                statusNotice = OnboardingStatusNotice(
+                                    message = formatOAuthErrorNotice(callback),
+                                    isRetryable = true,
+                                ),
                             )
                         }
                     }
@@ -719,16 +722,24 @@ class OnboardingViewModel private constructor(
                     current.copy(
                         isAuthenticating = false,
                         activeAuthProvider = null,
-                        statusNotice = SIGN_IN_CANCELLED_COPY,
+                        statusNotice = OnboardingStatusNotice(
+                            message = SIGN_IN_CANCELLED_COPY,
+                            isRetryable = true,
+                        ),
                     )
                 }
             } catch (_: LoopbackPkceClosedException) {
-                _uiState.update { current ->
-                    current.copy(
-                        isAuthenticating = false,
-                        activeAuthProvider = null,
-                        statusNotice = SIGN_IN_CANCELLED_COPY,
-                    )
+                if (activePkceSession === pkceSession) {
+                    _uiState.update { current ->
+                        current.copy(
+                            isAuthenticating = false,
+                            activeAuthProvider = null,
+                            statusNotice = OnboardingStatusNotice(
+                                message = SIGN_IN_CANCELLED_COPY,
+                                isRetryable = false,
+                            ),
+                        )
+                    }
                 }
             } catch (failure: Throwable) {
                 _uiState.update { current ->
@@ -928,14 +939,21 @@ class OnboardingViewModel private constructor(
     private fun cancelActivePkceInternal(showNotice: Boolean) {
         val session = activePkceSession
         activePkceSession = null
-        session?.close()
         activePkceJob?.cancel()
         activePkceJob = null
+        session?.close()
         _uiState.update { current ->
             current.copy(
                 isAuthenticating = false,
                 activeAuthProvider = null,
-                statusNotice = if (showNotice) SIGN_IN_CANCELLED_COPY else current.statusNotice,
+                statusNotice = if (showNotice) {
+                    OnboardingStatusNotice(
+                        message = SIGN_IN_CANCELLED_COPY,
+                        isRetryable = false,
+                    )
+                } else {
+                    current.statusNotice
+                },
             )
         }
     }

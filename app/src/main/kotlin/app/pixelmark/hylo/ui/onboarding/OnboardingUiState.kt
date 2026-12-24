@@ -86,6 +86,12 @@ fun AuthProviderDescriptor.toOnboardingPresentation(): OnboardingProviderPresent
     }
 }
 
+@Immutable
+data class OnboardingStatusNotice(
+    val message: String,
+    val isRetryable: Boolean = false,
+)
+
 /**
  * Immutable UI state for Gateway Onboarding & Re-authentication (`D7`, `D8`, `D9`, `D11`, `D12`).
  *
@@ -107,7 +113,7 @@ data class OnboardingUiState(
     val sessionTokenInput: String = "",
     val sessionTokenVisible: Boolean = false,
     val sessionTokenError: String? = null,
-    val statusNotice: String? = null,
+    val statusNotice: OnboardingStatusNotice? = null,
     val lastAttemptedProvider: AuthProviderDescriptor? = null,
     val completedMachineId: String? = null,
     val nousPortal: NousPortalOnboardingState = NousPortalOnboardingState(),

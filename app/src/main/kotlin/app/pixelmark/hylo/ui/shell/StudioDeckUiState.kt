@@ -40,6 +40,10 @@ object StudioDeckTestTags {
     const val HOST_APPEARANCE_ROW = "host_appearance_row"
     const val HOST_ADD_MACHINE_ROW = "host_add_machine_row"
     const val MACHINE_SHEET_NOUS_PORTAL_BUTTON = "machine_sheet_nous_portal_button"
+    const val POST_CONNECTION_PERMISSION_PROMPT = "post_connection_permission_prompt"
+    const val PERMISSION_PROMPT_BATTERY_BUTTON = "permission_prompt_battery_button"
+    const val PERMISSION_PROMPT_NOTIFICATIONS_BUTTON = "permission_prompt_notifications_button"
+    const val PERMISSION_PROMPT_DISMISS_BUTTON = "permission_prompt_dismiss_button"
 }
 
 sealed interface OnboardingOverlayRequest {

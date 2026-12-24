@@ -656,6 +656,9 @@ class OnboardingScreenTest {
         composeTestRule
             .onNodeWithText(OnboardingViewModel.SIGN_IN_CANCELLED_COPY)
             .assertIsDisplayed()
+        composeTestRule
+            .onNodeWithText("Retry")
+            .assertDoesNotExist()
 
         // Verify the loopback socket was actually closed and zero machines were saved
         val closedRedirect = capturedRedirectUri.get()!!
@@ -738,6 +741,7 @@ class OnboardingScreenTest {
                     .isNotEmpty()
         }
         composeTestRule.onNodeWithText("Sign-in declined: access_denied").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Retry").assertIsDisplayed()
         composeTestRule.onNodeWithText(OnboardingViewModel.SIGN_IN_CANCELLED_COPY).assertDoesNotExist()
     }
 
@@ -788,53 +792,88 @@ class OnboardingScreenTest {
     }
 
     @Test
-    fun batteryOptimizationCard_showsStrongRecommendationAndUpdatesOnResume() {
+    fun onboardingScreen_hidesPermissionCardsAcrossFirstRunAddMachineAndReconnectFlows() {
         val context = ApplicationProvider.getApplicationContext<Context>()
+        val application = context as android.app.Application
         val powerManager = context.getSystemService(PowerManager::class.java)
         Shadows.shadowOf(powerManager).setIgnoringBatteryOptimizations(context.packageName, false)
+        Shadows.shadowOf(application).denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
 
         val viewModel = buildViewModel()
+        val showBackState = androidx.compose.runtime.mutableStateOf(false)
         composeTestRule.setContent {
             HyloExpressiveTheme(animatePaletteTransition = false) {
                 OnboardingScreen(
                     viewModel = viewModel,
                     onOnboardingComplete = {},
+                    onNavigateBack = if (showBackState.value) ({}) else null,
                 )
             }
         }
         composeTestRule.waitForIdle()
 
-        composeTestRule
-            .onNodeWithTag(OnboardingTestTags.BATTERY_OPTIMIZATION_CARD)
-            .performScrollTo()
-            .assertIsDisplayed()
-        composeTestRule.onNodeWithText("Strongly recommended").assertIsDisplayed()
-        composeTestRule
-            .onNodeWithTag(OnboardingTestTags.BATTERY_OPTIMIZATION_BUTTON)
-            .performScrollTo()
-            .assertIsDisplayed()
-            .assertHasClickAction()
-            .assertWidthIsAtLeast(48.dp)
-            .assertHeightIsAtLeast(48.dp)
+        // First-run onboarding
+        composeTestRule.onNodeWithTag(OnboardingTestTags.BATTERY_OPTIMIZATION_CARD).assertDoesNotExist()
+        composeTestRule.onNodeWithTag(OnboardingTestTags.NOTIFICATION_PERMISSION_CARD).assertDoesNotExist()
 
-        // Simulate returning from system battery settings with unrestricted usage enabled
-        Shadows.shadowOf(powerManager).setIgnoringBatteryOptimizations(context.packageName, true)
-        composeTestRule.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)
-        composeTestRule.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        // Add-machine overlay flow
+        composeTestRule.runOnIdle { showBackState.value = true }
         composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Add machine").assertIsDisplayed()
+        composeTestRule.onNodeWithTag(OnboardingTestTags.BATTERY_OPTIMIZATION_CARD).assertDoesNotExist()
+        composeTestRule.onNodeWithTag(OnboardingTestTags.NOTIFICATION_PERMISSION_CARD).assertDoesNotExist()
 
-        composeTestRule
-            .onNodeWithTag(OnboardingTestTags.BATTERY_OPTIMIZATION_CARD)
-            .performScrollTo()
-            .assertIsDisplayed()
-        composeTestRule.onNodeWithText("Battery optimization disabled").assertIsDisplayed()
-        composeTestRule.onNodeWithTag(OnboardingTestTags.BATTERY_OPTIMIZATION_BUTTON).assertDoesNotExist()
+        // Reconnect flow
+        val existing = app.pixelmark.hylo.core.database.entity.MachineEntity(
+            machineId = "machine-reauth-2",
+            displayName = "Aurora",
+            baseUrl = "https://hermes.snakepit.us",
+            authKind = AuthKind.NATIVE_PKCE,
+            authProviderName = "nous",
+            allowPrivateCleartext = false,
+            activeProfileName = "default",
+            isPrimary = true,
+            createdAtEpochMs = 1_000L,
+        )
+        composeTestRule.runOnIdle { viewModel.configureForMachine(existing) }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Reconnect gateway").assertIsDisplayed()
+        composeTestRule.onNodeWithTag(OnboardingTestTags.BATTERY_OPTIMIZATION_CARD).assertDoesNotExist()
+        composeTestRule.onNodeWithTag(OnboardingTestTags.NOTIFICATION_PERMISSION_CARD).assertDoesNotExist()
     }
 
     @Test
-    fun notificationPermissionCard_showsWhenDeniedOnApi33PlusAndHidesOnResumeAfterGrant() {
-        val app = ApplicationProvider.getApplicationContext<Context>() as android.app.Application
-        Shadows.shadowOf(app).denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+    fun probingHostOnCompactViewport_autoScrollsProbeErrorAndAuthSectionIntoView() {
+        val statusCodeRef = AtomicReference(500)
+        val server = MockWebServer().apply {
+            dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    return when (request.path?.substringBefore('?')) {
+                        "/api/status" -> {
+                            if (statusCodeRef.get() == 200) {
+                                MockResponse()
+                                    .setResponseCode(200)
+                                    .setHeader("Content-Type", "application/json")
+                                    .setBody("""{"version":"0.9.4","gateway_running":true,"gateway_state":"ready","auth_required":true}""")
+                            } else {
+                                MockResponse()
+                                    .setResponseCode(500)
+                                    .setHeader("Content-Type", "application/json")
+                                    .setBody("""{"error":"gateway_unreachable"}""")
+                            }
+                        }
+                        "/api/auth/providers" -> MockResponse()
+                            .setResponseCode(200)
+                            .setHeader("Content-Type", "application/json")
+                            .setBody("""{"providers":[{"name":"nous","display_name":"Nous","supports_password":false}]}""")
+                        else -> MockResponse().setResponseCode(404)
+                    }
+                }
+            }
+            start(InetAddress.getByName("127.0.0.1"), 0)
+        }
+        mockWebServer = server
+        val baseUrl = "http://127.0.0.1:${server.port}"
 
         val viewModel = buildViewModel()
         composeTestRule.setContent {
@@ -847,23 +886,29 @@ class OnboardingScreenTest {
         }
         composeTestRule.waitForIdle()
 
-        composeTestRule
-            .onNodeWithTag(OnboardingTestTags.NOTIFICATION_PERMISSION_CARD)
-            .performScrollTo()
-            .assertIsDisplayed()
-        composeTestRule
-            .onNodeWithTag(OnboardingTestTags.NOTIFICATION_PERMISSION_BUTTON)
-            .performScrollTo()
-            .assertIsDisplayed()
-            .assertHasClickAction()
-            .assertWidthIsAtLeast(48.dp)
-            .assertHeightIsAtLeast(48.dp)
+        composeTestRule.onNodeWithTag(OnboardingTestTags.ADVANCED_NETWORK_TOGGLE).performScrollTo().performClick()
+        composeTestRule.onNodeWithTag(OnboardingTestTags.ALLOW_CLEARTEXT_SWITCH).performScrollTo().performClick()
+        composeTestRule.onNodeWithTag(OnboardingTestTags.URL_INPUT).performScrollTo().performTextInput(baseUrl)
+        composeTestRule.onNodeWithTag(OnboardingTestTags.CHECK_HOST_BUTTON).performScrollTo().performClick()
 
-        Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
-        composeTestRule.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)
-        composeTestRule.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
-        composeTestRule.waitForIdle()
+        awaitMainLooperCondition(description = { viewModel.uiState.value.toString() }) {
+            viewModel.uiState.value.probeError != null && !viewModel.uiState.value.isProbing
+        }
 
-        composeTestRule.onNodeWithTag(OnboardingTestTags.NOTIFICATION_PERMISSION_CARD).assertDoesNotExist()
+        // Probe error is rendered directly below GatewayEndpointFormCard and scrolled into view without manual scrolling
+        composeTestRule.onNodeWithTag(OnboardingTestTags.PROBE_ERROR_CARD).assertIsDisplayed()
+
+        // Now succeed and verify ProbedAuthSection is scrolled into view without manual scrolling
+        statusCodeRef.set(200)
+        composeTestRule.onNodeWithTag(OnboardingTestTags.CHECK_HOST_BUTTON).performClick()
+
+        awaitMainLooperCondition(description = { viewModel.uiState.value.toString() }) {
+            viewModel.uiState.value.probedHost != null && !viewModel.uiState.value.isProbing
+        }
+
+        composeTestRule.onNodeWithText("Sign-in methods").assertIsDisplayed()
+        composeTestRule
+            .onNodeWithTag("${OnboardingTestTags.PROVIDER_CARD_PREFIX}nous")
+            .assertIsDisplayed()
     }
 }

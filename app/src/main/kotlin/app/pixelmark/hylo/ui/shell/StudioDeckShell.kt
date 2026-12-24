@@ -2,10 +2,15 @@
 
 package app.pixelmark.hylo.ui.shell
 
+import android.Manifest
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
@@ -18,6 +23,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -46,7 +52,10 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BatteryAlert
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -105,6 +114,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.window.core.layout.WindowSizeClass
 import kotlinx.coroutines.CancellationException
@@ -138,6 +150,7 @@ import app.pixelmark.hylo.core.designsystem.type.HyloMonoFontFamily
 import app.pixelmark.hylo.core.genui.safety.GenUiSafetyFilter
 import app.pixelmark.hylo.core.network.ConnectionStatus
 import app.pixelmark.hylo.core.protocol.AuthKind
+import app.pixelmark.hylo.system.notifications.HyloLiveUpdateManager
 import app.pixelmark.hylo.ui.agents.AgentsStudioScreen
 import app.pixelmark.hylo.ui.agents.AgentsStudioUiState
 import app.pixelmark.hylo.ui.agents.AgentsStudioViewModel
@@ -228,6 +241,7 @@ fun StudioDeckShell(
         title: String,
         model: String,
     ) -> Boolean = { _, _, _, _, _ -> false },
+    onDismissPermissionPrompt: () -> Unit = {},
 ) {
     val adaptiveInfo = currentWindowAdaptiveInfoV2()
     val useWideRail = adaptiveInfo.windowSizeClass.isWidthAtLeastBreakpoint(
@@ -273,6 +287,55 @@ fun StudioDeckShell(
     var isModeGuideOpen by remember { mutableStateOf(false) }
     val calmerMotion = LocalHyloCalmerMotion.current
     val spotlightMenuState = remember { HyloSpotlightMenuState() }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isIgnoringBatteryOptimizations by remember(context) {
+        mutableStateOf(HyloLiveUpdateManager.isIgnoringBatteryOptimizations(context))
+    }
+    var notificationsGranted by remember(context) {
+        mutableStateOf(HyloLiveUpdateManager.canPostNotifications(context))
+    }
+    var permissionPromptDismissedLocally by remember { mutableStateOf(false) }
+    val notificationsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        notificationsGranted = granted || HyloLiveUpdateManager.canPostNotifications(context)
+    }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                isIgnoringBatteryOptimizations =
+                    HyloLiveUpdateManager.isIgnoringBatteryOptimizations(context)
+                notificationsGranted =
+                    HyloLiveUpdateManager.canPostNotifications(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val needsBatteryOptimization = !isIgnoringBatteryOptimizations
+    val needsNotificationPermission =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notificationsGranted
+    val showPostConnectionPermissionPrompt =
+        uiState.hasPairedMachine &&
+            uiState.preferences.postConnectionPermissionPromptPending &&
+            !uiState.preferences.postConnectionPermissionPromptDismissed &&
+            !permissionPromptDismissedLocally &&
+            (needsBatteryOptimization || needsNotificationPermission)
+    val onRequestNotificationsPermission: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            notificationsPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+    val onOpenBatteryOptimizationSettings: () -> Unit = {
+        HyloLiveUpdateManager.openBatteryOptimizationSettings(context)
+    }
+    val handleDismissPermissionPrompt: () -> Unit = {
+        permissionPromptDismissedLocally = true
+        onDismissPermissionPrompt()
+    }
 
     val activeThreadVm = chatThreadViewModel
     val compactHasActiveSession = if (
@@ -464,6 +527,12 @@ fun StudioDeckShell(
                     starredMessages = starredMessages,
                     onUnstarMessage = onUnstarMessage,
                     onOpenAsBubble = onOpenAsBubble,
+                    showPostConnectionPermissionPrompt = showPostConnectionPermissionPrompt,
+                    needsBatteryOptimization = needsBatteryOptimization,
+                    needsNotificationPermission = needsNotificationPermission,
+                    onRequestNotificationsPermission = onRequestNotificationsPermission,
+                    onOpenBatteryOptimizationSettings = onOpenBatteryOptimizationSettings,
+                    onDismissPermissionPrompt = handleDismissPermissionPrompt,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight(),
@@ -728,6 +797,12 @@ fun StudioDeckShell(
                     starredMessages = starredMessages,
                     onUnstarMessage = onUnstarMessage,
                     onOpenAsBubble = onOpenAsBubble,
+                    showPostConnectionPermissionPrompt = showPostConnectionPermissionPrompt,
+                    needsBatteryOptimization = needsBatteryOptimization,
+                    needsNotificationPermission = needsNotificationPermission,
+                    onRequestNotificationsPermission = onRequestNotificationsPermission,
+                    onOpenBatteryOptimizationSettings = onOpenBatteryOptimizationSettings,
+                    onDismissPermissionPrompt = handleDismissPermissionPrompt,
                     modifier = Modifier
                         .fillMaxSize()
                         .hyloBackdropSource(
@@ -899,6 +974,12 @@ private fun StudioMainWorkspace(
         title: String,
         model: String,
     ) -> Boolean = { _, _, _, _, _ -> false },
+    showPostConnectionPermissionPrompt: Boolean = false,
+    needsBatteryOptimization: Boolean = false,
+    needsNotificationPermission: Boolean = false,
+    onRequestNotificationsPermission: () -> Unit = {},
+    onOpenBatteryOptimizationSettings: () -> Unit = {},
+    onDismissPermissionPrompt: () -> Unit = {},
 ) {
     Column(
         modifier = modifier
@@ -952,6 +1033,32 @@ private fun StudioMainWorkspace(
                 status = lastBannerStatus,
                 onReconnect = onReconnect,
                 onSignInAgain = { onRequestReauth(uiState.primaryMachine) },
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            )
+        }
+
+        val calmerMotion = LocalHyloCalmerMotion.current
+        AnimatedVisibility(
+            visible = !hideCompactChromeForRoom && showPostConnectionPermissionPrompt,
+            enter = if (calmerMotion) {
+                EnterTransition.None
+            } else {
+                expandVertically(animationSpec = HyloMotion.spatialDefault()) +
+                    fadeIn(animationSpec = HyloMotion.effectsFast())
+            },
+            exit = if (calmerMotion) {
+                ExitTransition.None
+            } else {
+                shrinkVertically(animationSpec = HyloMotion.spatialDefault()) +
+                    fadeOut(animationSpec = HyloMotion.effectsFast())
+            },
+        ) {
+            PostConnectionPermissionPromptBanner(
+                needsBatteryOptimization = needsBatteryOptimization,
+                needsNotificationPermission = needsNotificationPermission,
+                onRequestNotificationsPermission = onRequestNotificationsPermission,
+                onOpenBatteryOptimizationSettings = onOpenBatteryOptimizationSettings,
+                onDismiss = onDismissPermissionPrompt,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
             )
         }
@@ -2054,6 +2161,115 @@ private fun InlineConnectionStatusBanner(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PostConnectionPermissionPromptBanner(
+    needsBatteryOptimization: Boolean,
+    needsNotificationPermission: Boolean,
+    onRequestNotificationsPermission: () -> Unit,
+    onOpenBatteryOptimizationSettings: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val subtitleText = when {
+        needsNotificationPermission && needsBatteryOptimization -> "Alerts & battery"
+        needsNotificationPermission -> "Enable live alerts"
+        else -> "Unrestricted battery"
+    }
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag(StudioDeckTestTags.POST_CONNECTION_PERMISSION_PROMPT),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                imageVector = if (needsNotificationPermission) {
+                    Icons.Rounded.NotificationsActive
+                } else {
+                    Icons.Rounded.BatteryAlert
+                },
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Background setup",
+                    style = MaterialTheme.typography.labelLargeEmphasized,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitleText,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (needsNotificationPermission) {
+                TextButton(
+                    onClick = onRequestNotificationsPermission,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    modifier = Modifier
+                        .defaultMinSize(
+                            minWidth = HyloMotion.MinimumTouchTarget,
+                            minHeight = HyloMotion.MinimumTouchTarget,
+                        )
+                        .testTag(StudioDeckTestTags.PERMISSION_PROMPT_NOTIFICATIONS_BUTTON),
+                ) {
+                    Text(
+                        text = "Alerts",
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (needsBatteryOptimization) {
+                TextButton(
+                    onClick = onOpenBatteryOptimizationSettings,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    modifier = Modifier
+                        .defaultMinSize(
+                            minWidth = HyloMotion.MinimumTouchTarget,
+                            minHeight = HyloMotion.MinimumTouchTarget,
+                        )
+                        .testTag(StudioDeckTestTags.PERMISSION_PROMPT_BATTERY_BUTTON),
+                ) {
+                    Text(
+                        text = "Battery",
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .defaultMinSize(
+                        minWidth = HyloMotion.MinimumTouchTarget,
+                        minHeight = HyloMotion.MinimumTouchTarget,
+                    )
+                    .testTag(StudioDeckTestTags.PERMISSION_PROMPT_DISMISS_BUTTON),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Dismiss setup prompt",
+                )
             }
         }
     }

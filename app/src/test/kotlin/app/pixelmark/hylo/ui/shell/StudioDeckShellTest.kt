@@ -1,9 +1,11 @@
 package app.pixelmark.hylo.ui.shell
 
+import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Looper
+import android.os.PowerManager
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
@@ -951,5 +953,188 @@ class StudioDeckShellTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_AVATAR).assertIsDisplayed()
         composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_MODE_GUIDE_BUTTON).assertDoesNotExist()
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w360dp-h800dp")
+    fun postConnectionPermissionPrompt_showsWhenMissingUpdatesOnResumeAndPersistsDismissal() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val app = context as Application
+        val powerManager = context.getSystemService(PowerManager::class.java)
+        Shadows.shadowOf(powerManager).setIgnoringBatteryOptimizations(context.packageName, false)
+        Shadows.shadowOf(app).denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+
+        val machine = runBlocking { seedPrimaryMachineAndAgents() }
+        val connectionFlow = MutableStateFlow<ConnectionStatus>(
+            ConnectionStatus.Connected(machineId = machine.machineId),
+        )
+        val viewModel = StudioDeckViewModel(
+            machineDao = database.machineDao(),
+            agentProfileDao = database.agentProfileDao(),
+            preferencesRepository = preferencesRepository,
+            connectionStateFlow = connectionFlow,
+            connectAction = {},
+            reconnectAction = {},
+        )
+
+        composeTestRule.setContent {
+            val state by viewModel.uiState.collectAsStateWithLifecycle()
+            HyloExpressiveTheme(
+                darkTheme = false,
+                paletteSource = state.resolvedPaletteSource,
+                amoledBlack = state.preferences.amoledDark,
+                calmerMotion = state.preferences.calmerMotion,
+                animatePaletteTransition = false,
+            ) {
+                StudioDeckShell(
+                    uiState = state,
+                    onSelectDestination = viewModel::selectDestination,
+                    onSelectAgentProfile = viewModel::selectAgentProfile,
+                    onOpenAgentSwitcher = viewModel::openAgentSwitcher,
+                    onDismissAgentSwitcher = viewModel::dismissAgentSwitcher,
+                    onOpenAppearanceSheet = viewModel::openAppearanceSheet,
+                    onDismissAppearanceSheet = viewModel::dismissAppearanceSheet,
+                    onOpenMachineSheet = viewModel::openMachineDiagnosticsSheet,
+                    onDismissMachineSheet = viewModel::dismissMachineDiagnosticsSheet,
+                    onSelectPrimaryMachine = viewModel::switchPrimaryMachine,
+                    onThemeModeChange = viewModel::setThemeMode,
+                    onPaletteSourceChange = viewModel::setPaletteSource,
+                    onAmoledDarkChange = viewModel::setAmoledDark,
+                    onCalmerMotionChange = viewModel::setCalmerMotion,
+                    onLinkPreviewsChange = viewModel::setLinkPreviewsEnabled,
+                    onReconnect = viewModel::reconnect,
+                    onRequestReauth = {},
+                    onRequestAddMachine = {},
+                    onDismissPermissionPrompt = viewModel::dismissPostConnectionPermissionPrompt,
+                )
+            }
+        }
+
+        awaitMainLooper { viewModel.uiState.value.primaryMachine != null }
+
+        // Pre-seeded paired machine does not show the prompt until onboarding completes
+        composeTestRule.onNodeWithTag(StudioDeckTestTags.POST_CONNECTION_PERMISSION_PROMPT).assertDoesNotExist()
+
+        viewModel.onOnboardingComplete()
+        awaitMainLooper { viewModel.uiState.value.preferences.postConnectionPermissionPromptPending }
+
+        composeTestRule.onNodeWithTag(StudioDeckTestTags.POST_CONNECTION_PERMISSION_PROMPT).assertIsDisplayed()
+        composeTestRule
+            .onNodeWithTag(StudioDeckTestTags.PERMISSION_PROMPT_NOTIFICATIONS_BUTTON)
+            .assertIsDisplayed()
+            .assertHasClickAction()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+        composeTestRule
+            .onNodeWithTag(StudioDeckTestTags.PERMISSION_PROMPT_BATTERY_BUTTON)
+            .assertIsDisplayed()
+            .assertHasClickAction()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+        composeTestRule
+            .onNodeWithTag(StudioDeckTestTags.PERMISSION_PROMPT_DISMISS_BUTTON)
+            .assertIsDisplayed()
+            .assertHasClickAction()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+
+        // Grant POST_NOTIFICATIONS and resume -> notifications CTA disappears while battery CTA remains
+        Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        composeTestRule.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)
+        composeTestRule.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag(StudioDeckTestTags.POST_CONNECTION_PERMISSION_PROMPT).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(StudioDeckTestTags.PERMISSION_PROMPT_NOTIFICATIONS_BUTTON).assertDoesNotExist()
+        composeTestRule.onNodeWithTag(StudioDeckTestTags.PERMISSION_PROMPT_BATTERY_BUTTON).assertIsDisplayed()
+
+        // Dismissing persists the preference and leaves hubs accessible
+        composeTestRule.onNodeWithTag(StudioDeckTestTags.PERMISSION_PROMPT_DISMISS_BUTTON).performClick()
+        awaitMainLooper { viewModel.uiState.value.preferences.postConnectionPermissionPromptDismissed }
+
+        composeTestRule.onNodeWithTag(StudioDeckTestTags.POST_CONNECTION_PERMISSION_PROMPT).assertDoesNotExist()
+
+        // Subsequent onboarding completion (e.g., adding another machine) does not re-show dismissed prompt
+        viewModel.onOnboardingComplete()
+        composeTestRule.waitForIdle()
+        assertFalse(viewModel.uiState.value.preferences.postConnectionPermissionPromptPending)
+        composeTestRule.onNodeWithTag(StudioDeckTestTags.POST_CONNECTION_PERMISSION_PROMPT).assertDoesNotExist()
+
+        composeTestRule
+            .onNodeWithTag("${StudioDeckTestTags.NAV_ITEM_PREFIX}${TopLevelDestination.AGENTS.name}")
+            .performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("2 profiles synced").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w360dp-h800dp")
+    fun postConnectionPermissionPrompt_hidesAutomaticallyWhenPermissionsGrantedOnResume() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val app = context as Application
+        val powerManager = context.getSystemService(PowerManager::class.java)
+        Shadows.shadowOf(powerManager).setIgnoringBatteryOptimizations(context.packageName, false)
+        Shadows.shadowOf(app).denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+
+        val machine = runBlocking { seedPrimaryMachineAndAgents() }
+        val connectionFlow = MutableStateFlow<ConnectionStatus>(
+            ConnectionStatus.Connected(machineId = machine.machineId),
+        )
+        val viewModel = StudioDeckViewModel(
+            machineDao = database.machineDao(),
+            agentProfileDao = database.agentProfileDao(),
+            preferencesRepository = preferencesRepository,
+            connectionStateFlow = connectionFlow,
+            connectAction = {},
+            reconnectAction = {},
+        )
+
+        composeTestRule.setContent {
+            val state by viewModel.uiState.collectAsStateWithLifecycle()
+            HyloExpressiveTheme(
+                darkTheme = false,
+                paletteSource = state.resolvedPaletteSource,
+                amoledBlack = state.preferences.amoledDark,
+                calmerMotion = state.preferences.calmerMotion,
+                animatePaletteTransition = false,
+            ) {
+                StudioDeckShell(
+                    uiState = state,
+                    onSelectDestination = viewModel::selectDestination,
+                    onSelectAgentProfile = viewModel::selectAgentProfile,
+                    onOpenAgentSwitcher = viewModel::openAgentSwitcher,
+                    onDismissAgentSwitcher = viewModel::dismissAgentSwitcher,
+                    onOpenAppearanceSheet = viewModel::openAppearanceSheet,
+                    onDismissAppearanceSheet = viewModel::dismissAppearanceSheet,
+                    onOpenMachineSheet = viewModel::openMachineDiagnosticsSheet,
+                    onDismissMachineSheet = viewModel::dismissMachineDiagnosticsSheet,
+                    onSelectPrimaryMachine = viewModel::switchPrimaryMachine,
+                    onThemeModeChange = viewModel::setThemeMode,
+                    onPaletteSourceChange = viewModel::setPaletteSource,
+                    onAmoledDarkChange = viewModel::setAmoledDark,
+                    onCalmerMotionChange = viewModel::setCalmerMotion,
+                    onLinkPreviewsChange = viewModel::setLinkPreviewsEnabled,
+                    onReconnect = viewModel::reconnect,
+                    onRequestReauth = {},
+                    onRequestAddMachine = {},
+                    onDismissPermissionPrompt = viewModel::dismissPostConnectionPermissionPrompt,
+                )
+            }
+        }
+
+        awaitMainLooper { viewModel.uiState.value.primaryMachine != null }
+        viewModel.onOnboardingComplete()
+        awaitMainLooper { viewModel.uiState.value.preferences.postConnectionPermissionPromptPending }
+        composeTestRule.onNodeWithTag(StudioDeckTestTags.POST_CONNECTION_PERMISSION_PROMPT).assertIsDisplayed()
+
+        // Grant both permissions and resume -> prompt hides without needing dismissal
+        Shadows.shadowOf(powerManager).setIgnoringBatteryOptimizations(context.packageName, true)
+        Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        composeTestRule.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)
+        composeTestRule.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag(StudioDeckTestTags.POST_CONNECTION_PERMISSION_PROMPT).assertDoesNotExist()
+        assertFalse(viewModel.uiState.value.preferences.postConnectionPermissionPromptDismissed)
     }
 }
