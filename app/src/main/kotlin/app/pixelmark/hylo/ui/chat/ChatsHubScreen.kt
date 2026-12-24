@@ -57,6 +57,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Schedule
@@ -205,6 +206,10 @@ fun ChatsHubScreen(
     starredMessages: List<StarredMessageRecord> = emptyList(),
     onOpenStarredMessage: (StarredMessageRecord) -> Unit = {},
     onUnstarMessage: (StarredMessageRecord) -> Unit = {},
+    unreadInboxCount: Int = 0,
+    latestUnreadInboxTitle: String? = null,
+    latestUnreadInboxAttention: Boolean = false,
+    onOpenInbox: () -> Unit = {},
 ) {
     val containerColor = if (isTwoPaneBench) {
         MaterialTheme.colorScheme.surfaceContainerLow
@@ -288,6 +293,10 @@ fun ChatsHubScreen(
                 onOpenToday = onOpenTodaySheet,
                 starredCount = starredMessages.size,
                 onOpenStarred = { showStarredSheet = true },
+                unreadInboxCount = unreadInboxCount,
+                latestUnreadInboxTitle = latestUnreadInboxTitle,
+                latestUnreadInboxAttention = latestUnreadInboxAttention,
+                onOpenInbox = onOpenInbox,
             )
         } else {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -346,6 +355,16 @@ fun ChatsHubScreen(
                     onOpenStarred = { showStarredSheet = true },
                     modifier = Modifier.padding(bottom = 4.dp),
                 )
+
+                if (unreadInboxCount > 0 && !uiState.isSelectionMode && uiState.searchQuery.isBlank()) {
+                    ChatsUnreadInboxStrip(
+                        unreadCount = unreadInboxCount,
+                        latestTitle = latestUnreadInboxTitle,
+                        hasAttention = latestUnreadInboxAttention,
+                        onOpenInbox = onOpenInbox,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                }
 
                 uiState.notice?.let { notice ->
                     HubNoticeBanner(
@@ -818,6 +837,75 @@ fun TwoPaneEmptyChatStage(
                     textAlign = TextAlign.Center,
                 )
             }
+        }
+    }
+}
+
+@Composable
+internal fun ChatsUnreadInboxStrip(
+    unreadCount: Int,
+    latestTitle: String?,
+    hasAttention: Boolean,
+    onOpenInbox: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val haptics = rememberHyloHaptics()
+    val containerColor = if (hasAttention) {
+        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f)
+    } else {
+        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
+    }
+    val contentColor = if (hasAttention) {
+        MaterialTheme.colorScheme.onErrorContainer
+    } else {
+        MaterialTheme.colorScheme.onSecondaryContainer
+    }
+    Surface(
+        onClick = {
+            haptics(HyloHapticEvent.TICK)
+            onOpenInbox()
+        },
+        shape = HyloShapeTokens.Large,
+        color = containerColor,
+        contentColor = contentColor,
+        modifier = modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+            .testTag("chats_unread_inbox_strip"),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Inbox,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (unreadCount == 1) "1 unread in Inbox" else "$unreadCount unread in Inbox",
+                    style = MaterialTheme.typography.labelLargeEmphasized,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (!latestTitle.isNullOrBlank()) {
+                    Text(
+                        text = latestTitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = contentColor.copy(alpha = 0.85f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Text(
+                text = "Open",
+                style = MaterialTheme.typography.labelMediumEmphasized,
+            )
         }
     }
 }

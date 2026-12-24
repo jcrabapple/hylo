@@ -48,3 +48,43 @@ fun openSafeHyloUrl(
         context.startActivity(viewIntent)
     }
 }
+
+/**
+ * Builds a strict [Intent.ACTION_SENDTO] `mailto:` intent populated exclusively with sanitized
+ * recipient, subject, and body extras. Never permits arbitrary URI schemes.
+ */
+fun buildEmailDraftIntent(draft: EmailDraftPayload): Intent? {
+    val safe = sanitizeEmailDraftPayload(draft) ?: return null
+    return Intent(Intent.ACTION_SENDTO).apply {
+        data = "mailto:".toUri()
+        if (safe.to.isNotEmpty()) {
+            putExtra(Intent.EXTRA_EMAIL, safe.to.toTypedArray())
+        }
+        if (safe.cc.isNotEmpty()) {
+            putExtra(Intent.EXTRA_CC, safe.cc.toTypedArray())
+        }
+        if (safe.subject.isNotEmpty()) {
+            putExtra(Intent.EXTRA_SUBJECT, safe.subject)
+        }
+        if (safe.body.isNotEmpty()) {
+            putExtra(Intent.EXTRA_TEXT, safe.body)
+        }
+    }
+}
+
+/**
+ * Launches the user's Mail app with a pre-filled draft via [Intent.ACTION_SENDTO] (`mailto:`).
+ * Returns `true` if the activity handoff was dispatched cleanly.
+ */
+fun openEmailDraftIntent(
+    context: Context,
+    draft: EmailDraftPayload,
+): Boolean {
+    val intent = buildEmailDraftIntent(draft) ?: return false
+    if (context !is Activity) {
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    return runCatching {
+        context.startActivity(intent)
+    }.isSuccess
+}

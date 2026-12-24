@@ -1,0 +1,1439 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 6,
+    "identityHash": "bd96a2c74c2467b18b01ec8c6f47015e",
+    "entities": [
+      {
+        "tableName": "machines",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`machineId` TEXT NOT NULL, `displayName` TEXT NOT NULL, `baseUrl` TEXT NOT NULL, `authKind` TEXT NOT NULL, `authProviderName` TEXT NOT NULL, `allowPrivateCleartext` INTEGER NOT NULL, `activeProfileName` TEXT NOT NULL, `isPrimary` INTEGER NOT NULL, `lastConnectedAtEpochMs` INTEGER, `createdAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`machineId`))",
+        "fields": [
+          {
+            "fieldPath": "machineId",
+            "columnName": "machineId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "displayName",
+            "columnName": "displayName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "baseUrl",
+            "columnName": "baseUrl",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "authKind",
+            "columnName": "authKind",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "authProviderName",
+            "columnName": "authProviderName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "allowPrivateCleartext",
+            "columnName": "allowPrivateCleartext",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "activeProfileName",
+            "columnName": "activeProfileName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isPrimary",
+            "columnName": "isPrimary",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastConnectedAtEpochMs",
+            "columnName": "lastConnectedAtEpochMs",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "createdAtEpochMs",
+            "columnName": "createdAtEpochMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "machineId"
+          ]
+        }
+      },
+      {
+        "tableName": "agent_profiles",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`machineId` TEXT NOT NULL, `profileName` TEXT NOT NULL, `displayName` TEXT NOT NULL, `description` TEXT NOT NULL, `modelName` TEXT NOT NULL, `providerName` TEXT NOT NULL, `seedColorArgb` INTEGER NOT NULL, `shapeId` TEXT NOT NULL, `isActiveOnHost` INTEGER NOT NULL, `updatedAtEpochMs` INTEGER NOT NULL, `canonicalSessionId` TEXT, `canonicalSessionTitle` TEXT, `canonicalSessionLastActiveMs` INTEGER, `botTitle` TEXT, `pinnedBoardId` TEXT, `isPinned` INTEGER NOT NULL, `isHidden` INTEGER NOT NULL, PRIMARY KEY(`machineId`, `profileName`), FOREIGN KEY(`machineId`) REFERENCES `machines`(`machineId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "machineId",
+            "columnName": "machineId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "profileName",
+            "columnName": "profileName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "displayName",
+            "columnName": "displayName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "description",
+            "columnName": "description",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "modelName",
+            "columnName": "modelName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "providerName",
+            "columnName": "providerName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "seedColorArgb",
+            "columnName": "seedColorArgb",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "shapeId",
+            "columnName": "shapeId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isActiveOnHost",
+            "columnName": "isActiveOnHost",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAtEpochMs",
+            "columnName": "updatedAtEpochMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "canonicalSessionId",
+            "columnName": "canonicalSessionId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "canonicalSessionTitle",
+            "columnName": "canonicalSessionTitle",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "canonicalSessionLastActiveMs",
+            "columnName": "canonicalSessionLastActiveMs",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "botTitle",
+            "columnName": "botTitle",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "pinnedBoardId",
+            "columnName": "pinnedBoardId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "isPinned",
+            "columnName": "isPinned",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isHidden",
+            "columnName": "isHidden",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "machineId",
+            "profileName"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_agent_profiles_machineId",
+            "unique": false,
+            "columnNames": [
+              "machineId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_agent_profiles_machineId` ON `${TABLE_NAME}` (`machineId`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "machines",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "machineId"
+            ],
+            "referencedColumns": [
+              "machineId"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "session_summaries",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`machineId` TEXT NOT NULL, `profileName` TEXT NOT NULL, `sessionId` TEXT NOT NULL, `title` TEXT NOT NULL, `preview` TEXT NOT NULL, `lastReply` TEXT NOT NULL, `model` TEXT NOT NULL, `source` TEXT, `gitBranch` TEXT, `cwd` TEXT, `messageCount` INTEGER NOT NULL, `isRunning` INTEGER NOT NULL, `isPinned` INTEGER NOT NULL, `isArchived` INTEGER NOT NULL, `lastActiveAtEpochMs` INTEGER NOT NULL, `updatedAtEpochMs` INTEGER NOT NULL, `workspace` TEXT, `lastReadAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`machineId`, `profileName`, `sessionId`), FOREIGN KEY(`machineId`) REFERENCES `machines`(`machineId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "machineId",
+            "columnName": "machineId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "profileName",
+            "columnName": "profileName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sessionId",
+            "columnName": "sessionId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "title",
+            "columnName": "title",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "preview",
+            "columnName": "preview",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastReply",
+            "columnName": "lastReply",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "model",
+            "columnName": "model",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "source",
+            "columnName": "source",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "gitBranch",
+            "columnName": "gitBranch",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "cwd",
+            "columnName": "cwd",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "messageCount",
+            "columnName": "messageCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isRunning",
+            "columnName": "isRunning",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isPinned",
+            "columnName": "isPinned",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isArchived",
+            "columnName": "isArchived",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastActiveAtEpochMs",
+            "columnName": "lastActiveAtEpochMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAtEpochMs",
+            "columnName": "updatedAtEpochMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "workspace",
+            "columnName": "workspace",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "lastReadAtEpochMs",
+            "columnName": "lastReadAtEpochMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "machineId",
+            "profileName",
+            "sessionId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_session_summaries_machineId",
+            "unique": false,
+            "columnNames": [
+              "machineId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_session_summaries_machineId` ON `${TABLE_NAME}` (`machineId`)"
+          },
+          {
+            "name": "index_session_summaries_machineId_profileName_isArchived",
+            "unique": false,
+            "columnNames": [
+              "machineId",
+              "profileName",
+              "isArchived"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_session_summaries_machineId_profileName_isArchived` ON `${TABLE_NAME}` (`machineId`, `profileName`, `isArchived`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "machines",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "machineId"
+            ],
+            "referencedColumns": [
+              "machineId"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "pending_submissions",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`submissionId` TEXT NOT NULL, `machineId` TEXT NOT NULL, `profileName` TEXT NOT NULL, `sessionId` TEXT NOT NULL, `text` TEXT NOT NULL, `attachmentPathsJson` TEXT NOT NULL, `queued` INTEGER NOT NULL, `status` TEXT NOT NULL, `admissionId` TEXT, `createdAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`submissionId`), FOREIGN KEY(`machineId`) REFERENCES `machines`(`machineId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "submissionId",
+            "columnName": "submissionId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "machineId",
+            "columnName": "machineId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "profileName",
+            "columnName": "profileName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sessionId",
+            "columnName": "sessionId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "text",
+            "columnName": "text",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "attachmentPathsJson",
+            "columnName": "attachmentPathsJson",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "queued",
+            "columnName": "queued",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "status",
+            "columnName": "status",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "admissionId",
+            "columnName": "admissionId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "createdAtEpochMs",
+            "columnName": "createdAtEpochMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "submissionId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_pending_submissions_machineId",
+            "unique": false,
+            "columnNames": [
+              "machineId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_pending_submissions_machineId` ON `${TABLE_NAME}` (`machineId`)"
+          },
+          {
+            "name": "index_pending_submissions_machineId_profileName_sessionId",
+            "unique": false,
+            "columnNames": [
+              "machineId",
+              "profileName",
+              "sessionId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_pending_submissions_machineId_profileName_sessionId` ON `${TABLE_NAME}` (`machineId`, `profileName`, `sessionId`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "machines",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "machineId"
+            ],
+            "referencedColumns": [
+              "machineId"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "inbox_servers",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`machineId` TEXT NOT NULL, `serverUrl` TEXT NOT NULL, `deviceId` TEXT NOT NULL, `deviceName` TEXT NOT NULL, `allowInsecureLanHttp` INTEGER NOT NULL, `hasCfAccess` INTEGER NOT NULL, `lastSyncRev` INTEGER NOT NULL, `rulesVersion` INTEGER NOT NULL, `lastSyncedAtEpochMs` INTEGER NOT NULL, `lastSyncError` TEXT, `pushEnabled` INTEGER NOT NULL, `pushCryptoMode` TEXT NOT NULL, `pushDistributor` TEXT, `muteAllUntilEpochSec` REAL, `dndHard` INTEGER NOT NULL, `quietBreakthrough` TEXT NOT NULL, `heldQuietCount` INTEGER NOT NULL, `heldDigestCount` INTEGER NOT NULL, `nextDigestAtEpochSec` REAL, PRIMARY KEY(`machineId`), FOREIGN KEY(`machineId`) REFERENCES `machines`(`machineId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "machineId",
+            "columnName": "machineId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "serverUrl",
+            "columnName": "serverUrl",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "deviceId",
+            "columnName": "deviceId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "deviceName",
+            "columnName": "deviceName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "allowInsecureLanHttp",
+            "columnName": "allowInsecureLanHttp",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "hasCfAccess",
+            "columnName": "hasCfAccess",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastSyncRev",
+            "columnName": "lastSyncRev",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "rulesVersion",
+            "columnName": "rulesVersion",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastSyncedAtEpochMs",
+            "columnName": "lastSyncedAtEpochMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastSyncError",
+            "columnName": "lastSyncError",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "pushEnabled",
+            "columnName": "pushEnabled",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "pushCryptoMode",
+            "columnName": "pushCryptoMode",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "pushDistributor",
+            "columnName": "pushDistributor",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "muteAllUntilEpochSec",
+            "columnName": "muteAllUntilEpochSec",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "dndHard",
+            "columnName": "dndHard",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "quietBreakthrough",
+            "columnName": "quietBreakthrough",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "heldQuietCount",
+            "columnName": "heldQuietCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "heldDigestCount",
+            "columnName": "heldDigestCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "nextDigestAtEpochSec",
+            "columnName": "nextDigestAtEpochSec",
+            "affinity": "REAL"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "machineId"
+          ]
+        },
+        "foreignKeys": [
+          {
+            "table": "machines",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "machineId"
+            ],
+            "referencedColumns": [
+              "machineId"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "inbox_items",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`localId` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `machineId` TEXT NOT NULL, `remoteId` INTEGER NOT NULL, `source` TEXT NOT NULL, `sourceRef` TEXT NOT NULL, `lane` TEXT NOT NULL, `category` TEXT NOT NULL, `title` TEXT NOT NULL, `summary` TEXT NOT NULL, `body` TEXT, `bodyContentType` TEXT NOT NULL, `status` TEXT NOT NULL, `attention` INTEGER NOT NULL, `noise` INTEGER NOT NULL, `groupKey` TEXT NOT NULL, `groupLabel` TEXT NOT NULL, `profileName` TEXT NOT NULL, `tsEpochSec` REAL NOT NULL, `read` INTEGER NOT NULL, `starred` INTEGER NOT NULL, `archived` INTEGER NOT NULL, `snoozedUntilEpochSec` REAL, `model` TEXT, `costUsd` REAL, `tokensIn` INTEGER, `tokensOut` INTEGER, `diffJson` TEXT, `extraJson` TEXT NOT NULL, `rev` INTEGER NOT NULL, `touchAtEpochSec` REAL NOT NULL, `hasFullBody` INTEGER NOT NULL, FOREIGN KEY(`machineId`) REFERENCES `machines`(`machineId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "localId",
+            "columnName": "localId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "machineId",
+            "columnName": "machineId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "remoteId",
+            "columnName": "remoteId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "source",
+            "columnName": "source",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sourceRef",
+            "columnName": "sourceRef",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lane",
+            "columnName": "lane",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "category",
+            "columnName": "category",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "title",
+            "columnName": "title",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "summary",
+            "columnName": "summary",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "body",
+            "columnName": "body",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "bodyContentType",
+            "columnName": "bodyContentType",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "status",
+            "columnName": "status",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "attention",
+            "columnName": "attention",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "noise",
+            "columnName": "noise",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "groupKey",
+            "columnName": "groupKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "groupLabel",
+            "columnName": "groupLabel",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "profileName",
+            "columnName": "profileName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "tsEpochSec",
+            "columnName": "tsEpochSec",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "read",
+            "columnName": "read",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "starred",
+            "columnName": "starred",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "archived",
+            "columnName": "archived",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "snoozedUntilEpochSec",
+            "columnName": "snoozedUntilEpochSec",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "model",
+            "columnName": "model",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "costUsd",
+            "columnName": "costUsd",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "tokensIn",
+            "columnName": "tokensIn",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "tokensOut",
+            "columnName": "tokensOut",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "diffJson",
+            "columnName": "diffJson",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "extraJson",
+            "columnName": "extraJson",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "rev",
+            "columnName": "rev",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "touchAtEpochSec",
+            "columnName": "touchAtEpochSec",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "hasFullBody",
+            "columnName": "hasFullBody",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "localId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_inbox_items_machineId_remoteId",
+            "unique": true,
+            "columnNames": [
+              "machineId",
+              "remoteId"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_inbox_items_machineId_remoteId` ON `${TABLE_NAME}` (`machineId`, `remoteId`)"
+          },
+          {
+            "name": "index_inbox_items_machineId_lane_archived_tsEpochSec",
+            "unique": false,
+            "columnNames": [
+              "machineId",
+              "lane",
+              "archived",
+              "tsEpochSec"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_inbox_items_machineId_lane_archived_tsEpochSec` ON `${TABLE_NAME}` (`machineId`, `lane`, `archived`, `tsEpochSec`)"
+          },
+          {
+            "name": "index_inbox_items_machineId_category_archived_tsEpochSec",
+            "unique": false,
+            "columnNames": [
+              "machineId",
+              "category",
+              "archived",
+              "tsEpochSec"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_inbox_items_machineId_category_archived_tsEpochSec` ON `${TABLE_NAME}` (`machineId`, `category`, `archived`, `tsEpochSec`)"
+          },
+          {
+            "name": "index_inbox_items_machineId_rev",
+            "unique": false,
+            "columnNames": [
+              "machineId",
+              "rev"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_inbox_items_machineId_rev` ON `${TABLE_NAME}` (`machineId`, `rev`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "machines",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "machineId"
+            ],
+            "referencedColumns": [
+              "machineId"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "inbox_items_fts",
+        "createSql": "CREATE VIRTUAL TABLE IF NOT EXISTS `${TABLE_NAME}` USING FTS4(`title` TEXT NOT NULL, `summary` TEXT NOT NULL, `body` TEXT, `groupLabel` TEXT NOT NULL, `profileName` TEXT NOT NULL, `source` TEXT NOT NULL, content=`inbox_items`)",
+        "fields": [
+          {
+            "fieldPath": "title",
+            "columnName": "title",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "summary",
+            "columnName": "summary",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "body",
+            "columnName": "body",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "groupLabel",
+            "columnName": "groupLabel",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "profileName",
+            "columnName": "profileName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "source",
+            "columnName": "source",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "rowid"
+          ]
+        },
+        "ftsVersion": "FTS4",
+        "ftsOptions": {
+          "tokenizer": "simple",
+          "tokenizerArgs": [],
+          "contentTable": "inbox_items",
+          "languageIdColumnName": "",
+          "matchInfo": "FTS4",
+          "notIndexedColumns": [],
+          "prefixSizes": [],
+          "preferredOrder": "ASC"
+        },
+        "contentSyncTriggers": [
+          "CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_inbox_items_fts_BEFORE_UPDATE BEFORE UPDATE ON `inbox_items` BEGIN DELETE FROM `inbox_items_fts` WHERE `docid`=OLD.`rowid`; END",
+          "CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_inbox_items_fts_BEFORE_DELETE BEFORE DELETE ON `inbox_items` BEGIN DELETE FROM `inbox_items_fts` WHERE `docid`=OLD.`rowid`; END",
+          "CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_inbox_items_fts_AFTER_UPDATE AFTER UPDATE ON `inbox_items` BEGIN INSERT INTO `inbox_items_fts`(`docid`, `title`, `summary`, `body`, `groupLabel`, `profileName`, `source`) VALUES (NEW.`rowid`, NEW.`title`, NEW.`summary`, NEW.`body`, NEW.`groupLabel`, NEW.`profileName`, NEW.`source`); END",
+          "CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_inbox_items_fts_AFTER_INSERT AFTER INSERT ON `inbox_items` BEGIN INSERT INTO `inbox_items_fts`(`docid`, `title`, `summary`, `body`, `groupLabel`, `profileName`, `source`) VALUES (NEW.`rowid`, NEW.`title`, NEW.`summary`, NEW.`body`, NEW.`groupLabel`, NEW.`profileName`, NEW.`source`); END"
+        ]
+      },
+      {
+        "tableName": "inbox_job_rules",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`machineId` TEXT NOT NULL, `profileName` TEXT NOT NULL, `jobId` TEXT NOT NULL, `jobName` TEXT NOT NULL, `scheduleDisplay` TEXT NOT NULL, `deliverDisplay` TEXT NOT NULL, `inferredClass` TEXT NOT NULL, `classOverride` TEXT, `classReason` TEXT NOT NULL, `classConfidence` TEXT NOT NULL, `mode` TEXT NOT NULL, `mutedUntilEpochSec` REAL, `alwaysPushFailures` INTEGER NOT NULL, `collapseRepeatAlerts` INTEGER NOT NULL, `excludeNoise` INTEGER NOT NULL, `runs24h` INTEGER NOT NULL, `failed24h` INTEGER NOT NULL, `cost30dUsd` REAL, `lastStatus` TEXT, `failureStreak` INTEGER NOT NULL, `updatedAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`machineId`, `profileName`, `jobId`), FOREIGN KEY(`machineId`) REFERENCES `machines`(`machineId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "machineId",
+            "columnName": "machineId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "profileName",
+            "columnName": "profileName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "jobId",
+            "columnName": "jobId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "jobName",
+            "columnName": "jobName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "scheduleDisplay",
+            "columnName": "scheduleDisplay",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "deliverDisplay",
+            "columnName": "deliverDisplay",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "inferredClass",
+            "columnName": "inferredClass",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "classOverride",
+            "columnName": "classOverride",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "classReason",
+            "columnName": "classReason",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "classConfidence",
+            "columnName": "classConfidence",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "mode",
+            "columnName": "mode",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "mutedUntilEpochSec",
+            "columnName": "mutedUntilEpochSec",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "alwaysPushFailures",
+            "columnName": "alwaysPushFailures",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "collapseRepeatAlerts",
+            "columnName": "collapseRepeatAlerts",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "excludeNoise",
+            "columnName": "excludeNoise",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "runs24h",
+            "columnName": "runs24h",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "failed24h",
+            "columnName": "failed24h",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "cost30dUsd",
+            "columnName": "cost30dUsd",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "lastStatus",
+            "columnName": "lastStatus",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "failureStreak",
+            "columnName": "failureStreak",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAtEpochMs",
+            "columnName": "updatedAtEpochMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "machineId",
+            "profileName",
+            "jobId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_inbox_job_rules_machineId",
+            "unique": false,
+            "columnNames": [
+              "machineId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_inbox_job_rules_machineId` ON `${TABLE_NAME}` (`machineId`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "machines",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "machineId"
+            ],
+            "referencedColumns": [
+              "machineId"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "inbox_schedules",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`machineId` TEXT NOT NULL, `scheduleId` INTEGER NOT NULL, `kind` TEXT NOT NULL, `label` TEXT NOT NULL, `enabled` INTEGER NOT NULL, `startMinute` INTEGER NOT NULL, `endMinute` INTEGER, `weekdayMask` INTEGER NOT NULL, `timezone` TEXT NOT NULL, `slotMinute` INTEGER, PRIMARY KEY(`machineId`, `scheduleId`), FOREIGN KEY(`machineId`) REFERENCES `machines`(`machineId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "machineId",
+            "columnName": "machineId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "scheduleId",
+            "columnName": "scheduleId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "kind",
+            "columnName": "kind",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "label",
+            "columnName": "label",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "enabled",
+            "columnName": "enabled",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "startMinute",
+            "columnName": "startMinute",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "endMinute",
+            "columnName": "endMinute",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "weekdayMask",
+            "columnName": "weekdayMask",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "timezone",
+            "columnName": "timezone",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "slotMinute",
+            "columnName": "slotMinute",
+            "affinity": "INTEGER"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "machineId",
+            "scheduleId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_inbox_schedules_machineId",
+            "unique": false,
+            "columnNames": [
+              "machineId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_inbox_schedules_machineId` ON `${TABLE_NAME}` (`machineId`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "machines",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "machineId"
+            ],
+            "referencedColumns": [
+              "machineId"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "inbox_notification_events",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`machineId` TEXT NOT NULL, `eventId` INTEGER NOT NULL, `itemId` INTEGER, `profileName` TEXT, `jobId` TEXT, `jobLabel` TEXT NOT NULL, `title` TEXT NOT NULL, `channel` TEXT NOT NULL, `decision` TEXT NOT NULL, `reason` TEXT NOT NULL, `createdAtEpochSec` REAL NOT NULL, PRIMARY KEY(`machineId`, `eventId`), FOREIGN KEY(`machineId`) REFERENCES `machines`(`machineId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "machineId",
+            "columnName": "machineId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "eventId",
+            "columnName": "eventId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "itemId",
+            "columnName": "itemId",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "profileName",
+            "columnName": "profileName",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "jobId",
+            "columnName": "jobId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "jobLabel",
+            "columnName": "jobLabel",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "title",
+            "columnName": "title",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "channel",
+            "columnName": "channel",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "decision",
+            "columnName": "decision",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "reason",
+            "columnName": "reason",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAtEpochSec",
+            "columnName": "createdAtEpochSec",
+            "affinity": "REAL",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "machineId",
+            "eventId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_inbox_notification_events_machineId_createdAtEpochSec",
+            "unique": false,
+            "columnNames": [
+              "machineId",
+              "createdAtEpochSec"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_inbox_notification_events_machineId_createdAtEpochSec` ON `${TABLE_NAME}` (`machineId`, `createdAtEpochSec`)"
+          },
+          {
+            "name": "index_inbox_notification_events_machineId_itemId",
+            "unique": false,
+            "columnNames": [
+              "machineId",
+              "itemId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_inbox_notification_events_machineId_itemId` ON `${TABLE_NAME}` (`machineId`, `itemId`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "machines",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "machineId"
+            ],
+            "referencedColumns": [
+              "machineId"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "inbox_pending_mutations",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`mutationId` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `machineId` TEXT NOT NULL, `remoteItemId` INTEGER, `kind` TEXT NOT NULL, `payloadJson` TEXT NOT NULL, `createdAtEpochMs` INTEGER NOT NULL, `attemptCount` INTEGER NOT NULL, `lastError` TEXT, FOREIGN KEY(`machineId`) REFERENCES `machines`(`machineId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "mutationId",
+            "columnName": "mutationId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "machineId",
+            "columnName": "machineId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "remoteItemId",
+            "columnName": "remoteItemId",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "kind",
+            "columnName": "kind",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "payloadJson",
+            "columnName": "payloadJson",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAtEpochMs",
+            "columnName": "createdAtEpochMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "attemptCount",
+            "columnName": "attemptCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastError",
+            "columnName": "lastError",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "mutationId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_inbox_pending_mutations_machineId_createdAtEpochMs",
+            "unique": false,
+            "columnNames": [
+              "machineId",
+              "createdAtEpochMs"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_inbox_pending_mutations_machineId_createdAtEpochMs` ON `${TABLE_NAME}` (`machineId`, `createdAtEpochMs`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "machines",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "machineId"
+            ],
+            "referencedColumns": [
+              "machineId"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "inbox_seen_deliveries",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`machineId` TEXT NOT NULL, `dedupKey` TEXT NOT NULL, `seenAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`machineId`, `dedupKey`), FOREIGN KEY(`machineId`) REFERENCES `machines`(`machineId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "machineId",
+            "columnName": "machineId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "dedupKey",
+            "columnName": "dedupKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "seenAtEpochMs",
+            "columnName": "seenAtEpochMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "machineId",
+            "dedupKey"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_inbox_seen_deliveries_machineId",
+            "unique": false,
+            "columnNames": [
+              "machineId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_inbox_seen_deliveries_machineId` ON `${TABLE_NAME}` (`machineId`)"
+          },
+          {
+            "name": "index_inbox_seen_deliveries_seenAtEpochMs",
+            "unique": false,
+            "columnNames": [
+              "seenAtEpochMs"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_inbox_seen_deliveries_seenAtEpochMs` ON `${TABLE_NAME}` (`seenAtEpochMs`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "machines",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "machineId"
+            ],
+            "referencedColumns": [
+              "machineId"
+            ]
+          }
+        ]
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'bd96a2c74c2467b18b01ec8c6f47015e')"
+    ]
+  }
+}

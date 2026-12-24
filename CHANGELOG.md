@@ -2,6 +2,53 @@
 
 All notable changes to Hylo are documented in this file.
 
+## [1.16.0] - 2026-12-24
+
+Major feature release integrating native **Hermes Inbox** (v2.7+ parity) directly into Hylo per connected host, complete with a sandboxed HTML/Markdown digest reader, offline Room v6 + FTS4 caching, a full Notification Control Plane with 5 Android notification channels and per-job rules, unread inbox surfacing in Chats, 1-tap routine failure investigation, and flavor-isolated FOSS UnifiedPush (`ntfy`) RFC 8291 E2EE delivery.
+
+### Added
+- **Per-Host Hermes Inbox Foundation (`:core:security`, `:core:database`, `:core:network`)**:
+  - Added per-machine Keystore storage (`HermesInboxVaultCredentials`) for inbox device tokens, optional Cloudflare Access service tokens, and P-256/HMAC push keys with automatic cascade purge on machine removal.
+  - Upgraded Room database to v6 (`MIGRATION_5_6`) with 8 per-machine cascade-deleted tables including `@Fts4` full-text search (`inbox_items_fts`), offline mutation outbox, job rules, schedules, notification audit log, and delivery dedup.
+  - Added `HermesInboxApiClient`, `HermesInboxSseClient`, `InboxTailscaleSecurityPolicy` (HTTPS-by-default with post-DNS RFC1918/Tailscale CGNAT guard and HTTPS-only `CF-Access` headers), and pure-JCA RFC 8291 `aes128gcm` + 49B HMAC wake-tickle crypto (`WebPushCrypto`).
+- **Hermes Inbox Workspace, Sandboxed Reader & Pairing (`HermesInboxWorkspace`, `InboxItemReaderScreen`, `SafeHtmlAndDarkModeAdapter`, `InboxPairingSheet`, `HermesInboxRepository`, `HermesInboxViewModel`)**:
+  - Added `Inbox | Digests | Activity` lanes with instant offline FTS4 search, swipe-to-Read and swipe-to-Archive, 2-pane `>= 840dp` tablet/foldable split reading, graceful unpaired fallback to Gateway routine runs, and `hermesinbox://pair` deep-link + paste pairing.
+  - Added a sandboxed zero-JS, zero-cookie, network-blocked HTML/Markdown reader with strict HTML/CSS/URI sanitization, luminance-aware dark-mode adaptation, `Light Paper` and `Raw Source` toggles, collapsible `What Changed` run diff card, token/cost strip, snooze menu, and 1-tap `Discuss in Chat` / `Investigate Failure`.
+- **Notification Control Plane & Per-Job Rules (`InboxNotificationChannels`, `NotificationControlPlanePane`, `JobRuleBottomSheet`, `NotificationSettingsSubScreen`)**:
+  - Registered 5 dedicated Android notification channels (`inbox_critical`, `inbox_results`, `inbox_digests`, `inbox_alerts`, `inbox_silent`) with live OS blocked-channel detection and one-tap channel settings links.
+  - Added Quick Mute (`1h` / `4h` / `Until 8 AM` / `Resume`), a 24h `Canvas` Quiet Hours & Digest timeline with preset/weekday editor, Breakthrough (`Critical` / `Failures` / `None`) and Hard DND controls, `Deliver Now`, Delivery Audit Log, and per-job class override + temporary mute sheets.
+- **FOSS UnifiedPush E2EE & Shade Actions (`InboxPushTransport`, `InboxNotificationActionReceiver`, `FossUnifiedPushTransport`, `PlayInboxPushTransport`)**:
+  - Added `evt-<id>` deduplicated private notifications with constant-time signed 3-button shade actions (`Mark Read`, `Archive`, `Snooze 1h`, `Mute 4h`) that persist offline-first and flush via `WorkManager`.
+  - Added zero-dependency UnifiedPush (`ntfy`) broadcast transport with RFC 8291 `aes128gcm` E2EE and HMAC wake-tickle support strictly in the `foss` flavor while keeping the `play` flavor strictly SSE + `WorkManager` only.
+- **Chats & Routines Deep Integration (`ChatsHubScreen`, `BotModeChatsContent`, `RoutinesHubScreen`, `CronRoutinesPane`, `StudioDeckShell`, `MainActivity`)**:
+  - Added a compact unread inbox strip in Chats (Classic and Bot Mode) jumping directly to `Routines → Inbox`, plus 1-tap `Investigate in chat` on failed routine cards and per-job rule routing from routine alert buttons.
+
+## [1.15.0] - 2026-12-24
+
+UX polish and ergonomics release streamlining the Routines workspace (including adaptive 2-pane and 3-pane wide-screen layouts), adding stacked Markdown tables, link long-press actions, Email Draft handoff cards, full-screen Reading Mode, slide-to-capture composer gestures, on-demand full tool output loading, hardware keyboard shortcuts, and redacted diagnostic ZIP export.
+
+### Added
+- **Markdown Ergonomics & Email Draft Handoff Cards (`MarkdownContent`, `EmailDraftCard`, `ChatUrlOpener`)**:
+  - Added a **Stacked / Table** layout toggle on GFM Markdown tables so wide tables can be read cleanly as stacked key-value cards on phones.
+  - Added a long-press / secondary-click link options menu (**Open link**, **Copy URL**, **Copy link text**) plus safe `mailto:` link support without weakening `http://`/`https://` web URL filtering.
+  - Added native M3E **Email Draft** cards for `email` / `email-draft` / `mailto` fenced blocks and `mailto:` links with one-tap `ACTION_SENDTO` mail-app handoff and clipboard copy.
+- **Full-Screen Reading Mode, Slide-to-Capture & Hardware Keyboard Shortcuts (`ChatThreadScreen`, `ComposerCaptureGesture`, `ComposerKeyboardFix`, `StudioDeckShell`)**:
+  - Added draft-preserving **Reading mode** (`BackHandler` + floating `Exit reading` pill) to hide chat chrome while reading long responses.
+  - Added long-press `+` vertical slide-to-capture (`Camera`, `Photos`, `Files`, slide sideways to cancel) and numbered sequence badges (`1`, `2`, `3`) on multi-attachment thumbnails.
+  - Added hardware keyboard shortcuts: `Ctrl+Enter` / `Cmd+Enter` to send, `Ctrl+.` / `Cmd+.` to toggle Reading Mode, and `Ctrl+B` / `Cmd+B` to toggle the wide navigation rail.
+- **On-Demand Full Tool Output & Full Viewer (`ChatModels`, `ChatToolTimeline`, `ChatThreadViewModel`, `ChatThreadScreen`, `StudioDeckShell`, `HyloBubbleChatActivity`)**:
+  - Propagated `rowId` and server truncation state onto `ToolCallItem` and added non-destructive on-demand `loadFullToolOutput` via `session.transcript`.
+  - Capped long inline tool outputs with an **Open full view** trigger launching `FullToolOutputSheet` with line-wrap toggle and copy controls.
+- **Wide-Screen 2-Pane & 3-Pane Routines Workspace (`RoutinesWideWorkspace`, `CronRoutinesPane`)**:
+  - Added responsive 2-pane (`>= 840dp`) and 3-pane (`>= 1120dp`) Routines layouts displaying the routine list, full selectable details, and run history / trigger deliveries side-by-side.
+- **Redacted Diagnostic ZIP Export (`DiagnosticLogExporter`, `AboutHyloSubScreen`)**:
+  - Added a **Diagnostic logs** export flow in **Settings > About Hylo** with a pre-share privacy disclosure sheet, bundling app/device metadata and 256 KB UTF-8–clamped app-scoped logcat scrubbed via multi-pass secret/header/URL-userinfo/PEM/prompt redaction and `GatewayErrorMapper`.
+
+### Changed
+- **Streamlined Routines Screen (`CronRoutinesPane`, `EventTriggersSheet`)**:
+  - Collapsed six stacked header/filter rows into a compact live-count header, borderless tonal `RoutinesSearchPill`, and a single unified tonal filter rail (scope, `Profiles ▾` dropdown with per-profile counts, and status filters), wrapped in `PullToRefreshBox` with tight M3E `3.dp` grouped card seams.
+  - Upgraded `CronJobCard` and `EventTriggerCard` with structured schedule chips, `AgentPolygonBadge` profile indicators, humanized delivery targets (e.g. `Inbox: Digest`), capitalized status pills with dots, quiet silent-alert icon buttons, and borderless tonal actions.
+
 ## [1.14.0] - 2026-12-24
 
 Feature and hardening release adding a dedicated local `AppSettingsScreen` with a persistent top-bar entry, introducing shared `HyloStatusBanner` and centralized `GatewayErrorMapper` recovery UX across workspace hubs, and deferring optional permission prompts until after gateway connection.

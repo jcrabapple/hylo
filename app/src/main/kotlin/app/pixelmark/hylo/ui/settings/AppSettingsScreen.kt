@@ -117,6 +117,7 @@ import app.pixelmark.hylo.ui.host.ChatSettingsAction
 import app.pixelmark.hylo.ui.host.HostControlTestTags
 import app.pixelmark.hylo.ui.host.NotificationSettingsAction
 import app.pixelmark.hylo.ui.host.SystemReliabilityAction
+import app.pixelmark.hylo.ui.inbox.InboxHubBindings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -155,6 +156,7 @@ fun AppSettingsScreen(
     initialSubScreen: AppSettingsSubScreen? = null,
     activeSubScreen: AppSettingsSubScreen? = null,
     onSelectSubScreen: ((AppSettingsSubScreen?) -> Unit)? = null,
+    inboxBindings: InboxHubBindings? = null,
 ) {
     val haptics = rememberHyloHaptics()
     val context = LocalContext.current
@@ -306,6 +308,7 @@ fun AppSettingsScreen(
                         calmerMotion = calmerMotion,
                         categoryBackEdge = categoryBackEdge,
                         categoryBackProgress = categoryBackProgress,
+                        inboxBindings = inboxBindings,
                     )
                 }
 

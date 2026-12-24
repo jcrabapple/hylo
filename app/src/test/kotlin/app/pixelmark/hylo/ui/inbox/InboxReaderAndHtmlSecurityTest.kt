@@ -1,0 +1,388 @@
+package app.pixelmark.hylo.ui.inbox
+
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
+import app.pixelmark.hylo.core.database.entity.InboxItemEntity
+import app.pixelmark.hylo.core.database.entity.InboxServerEntity
+import app.pixelmark.hylo.core.designsystem.theme.HyloExpressiveTheme
+import app.pixelmark.hylo.core.network.inbox.HermesInboxJson
+import app.pixelmark.hylo.core.network.inbox.InboxDiffDto
+import app.pixelmark.hylo.core.network.inbox.InboxDiffHunkDto
+import app.pixelmark.hylo.core.protocol.InboxItem
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w1000dp-h900dp")
+class InboxReaderAndHtmlSecurityTest {
+
+    @get:Rule
+    val composeTestRule = createAndroidComposeRule<ComponentActivity>()
+
+    // ── SafeHtmlSanitizer Tests ──────────────────────────────────────────────────────────────────
+
+    @Test
+    fun safeHtmlSanitizer_stripsDangerousTagsHandlersSchemesAndExternalCss_whilePreservingSafeMarkup() {
+        val hostileHtml = """
+            <!DOCTYPE html>
+            <html>
+            <head>
+              <meta http-equiv="refresh" content="0;url=https://evil.test" />
+              <link rel="stylesheet" href="https://evil.test/track.css" />
+              <style>
+                @import url("https://evil.test/imported.css");
+                body { color: #1a1a1a; background-image: url("https://evil.test/pixel.png"); width: expression(alert(1)); }
+                table { border-collapse: collapse; }
+              </style>
+            </head>
+            <body onload="stealCookies()">
+              <script>alert('xss')</script>
+              <iframe src="https://evil.test/frame"></iframe>
+              <object data="https://evil.test/obj"></object>
+              <embed src="https://evil.test/emb" />
+              <form action="https://evil.test/phish"><input name="x" /></form>
+              <table class="digest">
+                <tr>
+                  <td>
+                    <a href="javascript:alert(1)" onclick="bad()">JS link</a>
+                    <a href="hermesinbox://pair?url=https://evil.test&code=hp_1">Pair hijack</a>
+                    <a href="hylo://pair?token=secret">Hylo hijack</a>
+                    <a href="data:text/html,<script>x</script>">Data html</a>
+                    <a href="https://news.ycombinator.com/item?id=42">Safe HN story</a>
+                  </td>
+                </tr>
+              </table>
+            </body>
+            </html>
+        """.trimIndent()
+
+        val clean = SafeHtmlSanitizer.sanitize(hostileHtml)
+
+        assertFalse(clean.contains("<script", ignoreCase = true))
+        assertFalse(clean.contains("alert('xss')", ignoreCase = true))
+        assertFalse(clean.contains("<iframe", ignoreCase = true))
+        assertFalse(clean.contains("<object", ignoreCase = true))
+        assertFalse(clean.contains("<embed", ignoreCase = true))
+        assertFalse(clean.contains("<form", ignoreCase = true))
+        assertFalse(clean.contains("<meta", ignoreCase = true))
+        assertFalse(clean.contains("<link", ignoreCase = true))
+        assertFalse(clean.contains("onload=", ignoreCase = true))
+        assertFalse(clean.contains("onclick=", ignoreCase = true))
+        assertFalse(clean.contains("javascript:", ignoreCase = true))
+        assertFalse(clean.contains("hermesinbox:", ignoreCase = true))
+        assertFalse(clean.contains("hylo:", ignoreCase = true))
+        assertFalse(clean.contains("data:text/html", ignoreCase = true))
+        assertFalse(clean.contains("@import", ignoreCase = true))
+        assertFalse(clean.contains("url(\"https://evil.test/pixel.png\")", ignoreCase = true))
+        assertFalse(clean.contains("expression(", ignoreCase = true))
+
+        // Safe styling, tables, and https:// links preserved
+        assertTrue(clean.contains("<style>", ignoreCase = true))
+        assertTrue(clean.contains("border-collapse: collapse", ignoreCase = true))
+        assertTrue(clean.contains("<table class=\"digest\">", ignoreCase = true))
+        assertTrue(clean.contains("href=\"https://news.ycombinator.com/item?id=42\""))
+    }
+
+    // ── DarkModeHtmlAdapter Tests ────────────────────────────────────────────────────────────────
+
+    @Test
+    fun darkModeHtmlAdapter_adaptsLightAuthoredNeutralColors_preservesBrandOrange_andSkipsAlreadyDark() {
+        val lightDigest = """
+            <html>
+            <head>
+              <style>
+                body { background-color: #ffffff; color: #1a1a1a; }
+                .brand-bar { background: #ff6600; border-left: 3px solid #ff6600; color: #ff6600; }
+              </style>
+            </head>
+            <body style="background:#ffffff; color:#1a1a1a;">
+              <div class="brand-bar" style="border-top: 2px solid #ff6600;">Hacker News Digest</div>
+            </body>
+            </html>
+        """.trimIndent()
+
+        val adapted = DarkModeHtmlAdapter.adapt(lightDigest)
+
+        // Neutral dark text & white background remapped to high-contrast dark theme tokens
+        assertFalse(adapted.contains("#1a1a1a", ignoreCase = true))
+        assertFalse(adapted.contains("#ffffff", ignoreCase = true))
+        assertTrue(adapted.contains("#EAECEF", ignoreCase = true))
+        assertTrue(adapted.contains("#12151E", ignoreCase = true))
+
+        // Saturated brand orange #ff6600 preserved intact
+        assertTrue(adapted.contains("#ff6600", ignoreCase = true))
+
+        // Already dark-authored HTML using prefers-color-scheme: dark is left untouched
+        val darkAuthored = """
+            <html>
+            <head>
+              <style>
+                @media (prefers-color-scheme: dark) { body { background: #0d1117; color: #c9d1d9; } }
+                .card { background: #ffffff; color: #1a1a1a; }
+              </style>
+            </head>
+            <body><div class="card">Keep as authored</div></body>
+            </html>
+        """.trimIndent()
+
+        assertEquals(darkAuthored, DarkModeHtmlAdapter.adapt(darkAuthored))
+    }
+
+    // ── InboxItemReaderScreen UI Tests ───────────────────────────────────────────────────────────
+
+    @Test
+    fun inboxItemReaderScreen_normalItemShowsDiscussInChat_diffCard_and48dpTouchTargets() {
+        val diffJson = HermesInboxJson.encodeToString(
+            InboxDiffDto.serializer(),
+            InboxDiffDto(
+                addedN = 3,
+                removedN = 1,
+                hunks = listOf(
+                    InboxDiffHunkDto(
+                        before = listOf("status: healthy"),
+                        removed = listOf("latency_ms: 420"),
+                        added = listOf("latency_ms: 185", "cache_hit: 98.4%", "region: us-east"),
+                        after = listOf("checks: 12/12"),
+                    ),
+                ),
+            ),
+        )
+        val item = InboxItemEntity(
+            machineId = "m-1",
+            remoteId = 101L,
+            source = "cron",
+            lane = InboxItemEntity.LANE_RESULTS,
+            category = "morning_brief",
+            title = "Morning Infrastructure Brief",
+            summary = "All services healthy with improved cache hit rate.",
+            body = "## Summary\n\nAll 12 services are green.",
+            bodyContentType = InboxItemEntity.BODY_TYPE_MARKDOWN,
+            status = "ok",
+            attention = false,
+            profileName = "ops",
+            tsEpochSec = 1_766_563_200.0,
+            costUsd = 0.012,
+            tokensIn = 1800L,
+            tokensOut = 640L,
+            diffJson = diffJson,
+            hasFullBody = true,
+        )
+
+        var discussed = false
+        var starred = false
+
+        composeTestRule.setContent {
+            HyloExpressiveTheme {
+                InboxItemReaderScreen(
+                    item = item,
+                    showBackButton = true,
+                    notificationProvenance = "Pushed · immediate",
+                    onToggleStar = { starred = true },
+                    onDiscussInChat = { discussed = true },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag(InboxReaderTestTags.READER_ROOT).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Morning Infrastructure Brief").assertIsDisplayed()
+        composeTestRule.onNodeWithText("@ops").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Discuss in Chat").assertIsDisplayed()
+
+        // Diff card renders +3 / -1 and expands on click
+        composeTestRule.onNodeWithTag(InboxReaderTestTags.READER_DIFF_CARD).assertIsDisplayed()
+        composeTestRule.onNodeWithText("+3").assertIsDisplayed()
+        composeTestRule.onNodeWithText("-1").assertIsDisplayed()
+        composeTestRule.onNodeWithText("What Changed").performClick()
+        composeTestRule.onNodeWithText("+ latency_ms: 185").assertIsDisplayed()
+
+        // Touch target >= 48.dp checks
+        composeTestRule
+            .onNodeWithTag(InboxReaderTestTags.READER_DISCUSS_BUTTON)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeTestRule
+            .onNodeWithTag(InboxReaderTestTags.READER_STAR_BUTTON)
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeTestRule
+            .onNodeWithTag(InboxReaderTestTags.READER_SNOOZE_BUTTON)
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+        composeTestRule
+            .onNodeWithTag(InboxReaderTestTags.READER_ARCHIVE_BUTTON)
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+
+        assertTrue(discussed)
+        assertTrue(starred)
+    }
+
+    @Test
+    fun inboxItemReaderScreen_attentionOrFailedItemShowsInvestigateFailureLabel() {
+        val failedItem = InboxItemEntity(
+            machineId = "m-1",
+            remoteId = 202L,
+            source = "cron",
+            lane = InboxItemEntity.LANE_RESULTS,
+            title = "Nightly Backup Verification",
+            summary = "Snapshot checksum mismatch on volume-2.",
+            body = "Backup verification failed with exit code 2.",
+            bodyContentType = InboxItemEntity.BODY_TYPE_MARKDOWN,
+            status = "failed",
+            attention = true,
+            profileName = "sre",
+            tsEpochSec = 1_766_563_200.0,
+            hasFullBody = true,
+        )
+
+        composeTestRule.setContent {
+            HyloExpressiveTheme {
+                InboxItemReaderScreen(
+                    item = failedItem,
+                    showBackButton = false,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithText("Investigate Failure").assertIsDisplayed()
+        composeTestRule
+            .onNodeWithTag(InboxReaderTestTags.READER_DISCUSS_BUTTON)
+            .assertHeightIsAtLeast(48.dp)
+    }
+
+    // ── InboxPairingSheet UI Tests ───────────────────────────────────────────────────────────────
+
+    @Test
+    fun inboxPairingSheet_autoParsesPairingUriAndHas48dpSubmitButton() {
+        var submitted: InboxPairingSubmission? = null
+
+        composeTestRule.setContent {
+            HyloExpressiveTheme {
+                InboxPairingSheet(
+                    onDismiss = {},
+                    onSubmit = { submitted = it },
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag(InboxPairingTestTags.PAIRING_SHEET).assertIsDisplayed()
+        composeTestRule
+            .onNodeWithTag(InboxPairingTestTags.PAIRING_URI_OR_URL_INPUT)
+            .performTextInput("hermesinbox://pair?url=https%3A%2F%2Finbox.example.com&code=hp_secret42")
+
+        composeTestRule.waitForIdle()
+
+        composeTestRule
+            .onNodeWithTag(InboxPairingTestTags.PAIRING_SUBMIT_BUTTON)
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+
+        val result = submitted
+        assertNotNull(result)
+        assertEquals("https://inbox.example.com", result?.serverUrl)
+        assertEquals("hp_secret42", result?.pairCode)
+        assertFalse(result?.allowInsecureLanHttp ?: true)
+    }
+
+    // ── HermesInboxWorkspace UI Tests ────────────────────────────────────────────────────────────
+
+    @Test
+    fun hermesInboxWorkspace_unpairedShowsBannerAndFallbackItems_pairedWideShowsTwoPane() {
+        val fallbackItem = InboxItem(
+            sessionId = "sess-gw-1",
+            jobId = "job-1",
+            jobName = "Gateway Digest",
+            preview = "Fallback delivery preview",
+            unread = true,
+        )
+
+        var pairingClicked = false
+
+        composeTestRule.setContent {
+            HyloExpressiveTheme {
+                HermesInboxWorkspace(
+                    state = HermesInboxWorkspaceState(
+                        server = null,
+                        fallbackGatewayItems = listOf(fallbackItem),
+                    ),
+                    onOpenPairing = { pairingClicked = true },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag(InboxWorkspaceTestTags.WORKSPACE_ROOT).assertIsDisplayed()
+        composeTestRule
+            .onNodeWithTag(InboxWorkspaceTestTags.PAIR_BANNER_BUTTON)
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeTestRule.onNodeWithText("Gateway Digest").assertIsDisplayed()
+        assertTrue(pairingClicked)
+    }
+
+    @Test
+    fun hermesInboxWorkspace_pairedWideScreenRendersTwoPaneWithLiveReader() {
+        val item = InboxItemEntity(
+            machineId = "m-1",
+            remoteId = 303L,
+            source = "cron",
+            lane = InboxItemEntity.LANE_RESULTS,
+            title = "Weekly Metrics Rollup",
+            summary = "Latency dropped 18% week over week.",
+            body = "Detailed weekly metrics body.",
+            bodyContentType = InboxItemEntity.BODY_TYPE_MARKDOWN,
+            profileName = "analytics",
+            tsEpochSec = 1_766_563_200.0,
+            hasFullBody = true,
+        )
+        val server = InboxServerEntity(
+            machineId = "m-1",
+            serverUrl = "https://inbox.example.com",
+            deviceId = "dev-1",
+            deviceName = "Pixel",
+        )
+
+        composeTestRule.setContent {
+            HyloExpressiveTheme {
+                HermesInboxWorkspace(
+                    state = HermesInboxWorkspaceState(
+                        server = server,
+                        items = listOf(item),
+                        inboxUnreadCount = 1,
+                    ),
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag(InboxWorkspaceTestTags.WIDE_TWO_PANE).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("${InboxWorkspaceTestTags.ITEM_CARD_PREFIX}303").assertIsDisplayed()
+        composeTestRule.onNodeWithTag(InboxReaderTestTags.READER_ROOT).assertIsDisplayed()
+        composeTestRule
+            .onNodeWithTag(InboxWorkspaceTestTags.OPEN_RULES_BUTTON)
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+    }
+}

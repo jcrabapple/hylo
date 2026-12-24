@@ -1,4 +1,4 @@
-# Hylo Play Store Submission Guide (`v1.14.0` / `versionCode 28`)
+# Hylo Play Store Submission Guide (`v1.16.0` / `versionCode 30`)
 
 *Package ID:* `app.pixelmark.hylo`  
 *Target SDK:* Android 16 (API 36), Min SDK: Android 10 (API 29), Compile SDK: Android 17 (API 37)<br>
@@ -51,11 +51,11 @@
   Privacy & Security First
   Hylo includes zero third-party analytics, ads, or trackers. Tokens are encrypted at rest in the Android Keystore, cloud backups of local data are disabled, and HTTPS/WSS is enforced by default (with explicit opt-in required for private LAN or Tailscale hosts).
   ```
-- **What's New (`v1.14.0` Release Notes):**
+- **What's New (`v1.16.0` Release Notes):**
   ```text
-  • Added a dedicated App Settings screen accessible directly from the persistent top bar, while preserving Bot Mode agent switching across Agents, Routines, and Host.
-  • Added a shared status banner and centralized error mapper for clearer, redacted recovery messages across workspace hubs and settings.
-  • Deferred notification and battery permission prompts until after gateway connection and prioritized onboarding probe results.
+  • Integrated native Hermes Inbox directly into Hylo (per connected host) with Inbox, Digests, and Activity lanes, offline FTS4 full-text search, swipe-to-Read/Archive, and 2-pane wide-screen reading.
+  • Added a sandboxed zero-JS HTML/Markdown digest reader with luminance-aware dark mode, Light Paper & Raw Source toggles, collapsible "What Changed" run diffs, snooze controls, and 1-tap "Discuss in Chat" / "Investigate Failure".
+  • Added a full Notification Control Plane with 5 Android channels, OS blocked-channel detection, Quick Mute (1h / 4h / Until 8 AM), visual 24h Quiet Hours & Digest windows, breakthrough & Hard DND rules, per-job rules, Delivery Audit Log, and unread inbox surfacing in Chats.
   ```
 
 ---

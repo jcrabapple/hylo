@@ -27,8 +27,10 @@ import app.pixelmark.hylo.core.protocol.GatewayMethods
 import app.pixelmark.hylo.core.protocol.InboxListParams
 import app.pixelmark.hylo.core.protocol.InboxListResult
 import app.pixelmark.hylo.system.notifications.HyloLiveUpdateManager
+import app.pixelmark.hylo.system.notifications.InboxSyncTrigger
 import app.pixelmark.hylo.system.widget.HyloWidgetUpdater
 import app.pixelmark.hylo.system.widget.WidgetInboxCache
+import app.pixelmark.hylo.ui.inbox.HermesInboxRepository
 
 /**
  * Hilt entry point used by [HyloBackgroundSyncWorker].
@@ -51,6 +53,12 @@ interface HyloBackgroundSyncEntryPoint {
 @InstallIn(SingletonComponent::class)
 internal interface HyloForegroundStateEntryPoint {
     fun liveUpdateManager(): HyloLiveUpdateManager
+}
+
+@EntryPoint
+@InstallIn(SingletonComponent::class)
+internal interface HyloInboxSyncEntryPoint {
+    fun hermesInboxRepository(): HermesInboxRepository
 }
 
 /**
@@ -95,8 +103,29 @@ class HyloBackgroundSyncWorker(
             ?: return Result.success()
         if (machine.baseUrl.isBlank()) return Result.success()
 
+        val isExplicitInboxFlush = tags.contains(InboxSyncTrigger.TAG_MUTATION_FLUSH) ||
+            tags.contains(InboxSyncTrigger.TAG_DELTA_SYNC)
+
         val prefs = runCatching { entryPoint.preferencesRepository().preferences.first() }.getOrNull()
             ?: return Result.success()
+
+        // Best-effort Hermes Inbox reconciliation & offline outbox flush (always runs for explicit
+        // shade-action flushes / push tickles, and during periodic background sync when paired).
+        if (isExplicitInboxFlush || prefs.backgroundPeriodicSyncEnabled) {
+            runCatching {
+                val inboxRepo = EntryPointAccessors.fromApplication(
+                    applicationContext.applicationContext,
+                    HyloInboxSyncEntryPoint::class.java,
+                ).hermesInboxRepository()
+                withTimeoutOrNull(12_000L) {
+                    inboxRepo.syncNow(
+                        machineId = machine.machineId,
+                        includeRulesAndEvents = !tags.contains(InboxSyncTrigger.TAG_MUTATION_FLUSH),
+                    )
+                }
+            }
+        }
+
         if (!prefs.backgroundPeriodicSyncEnabled) return Result.success()
 
         val profiles = runCatching {

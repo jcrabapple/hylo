@@ -144,6 +144,10 @@ internal fun BotModeChatsContent(
     onOpenToday: () -> Unit = {},
     starredCount: Int = 0,
     onOpenStarred: () -> Unit = {},
+    unreadInboxCount: Int = 0,
+    latestUnreadInboxTitle: String? = null,
+    latestUnreadInboxAttention: Boolean = false,
+    onOpenInbox: () -> Unit = {},
     onReconnect: () -> Unit = {},
     onSignInAgain: () -> Unit = {},
 ) {
@@ -279,6 +283,16 @@ internal fun BotModeChatsContent(
                         )
                     }
                 }
+            }
+
+            if (unreadInboxCount > 0 && uiState.searchQuery.isBlank()) {
+                ChatsUnreadInboxStrip(
+                    unreadCount = unreadInboxCount,
+                    latestTitle = latestUnreadInboxTitle,
+                    hasAttention = latestUnreadInboxAttention,
+                    onOpenInbox = onOpenInbox,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
             }
 
             val notice = uiState.notice

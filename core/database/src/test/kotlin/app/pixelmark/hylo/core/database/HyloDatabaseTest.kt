@@ -90,7 +90,8 @@ class HyloDatabaseTest {
                 "SELECT name FROM sqlite_master WHERE type = 'table' " +
                     "AND name NOT LIKE 'sqlite_%' " +
                     "AND name NOT LIKE 'room_%' " +
-                    "AND name NOT LIKE 'android_%'",
+                    "AND name NOT LIKE 'android_%' " +
+                    "AND name NOT LIKE '%_fts_%'",
             ) { stmt ->
                 while (stmt.step()) {
                     userTables.add(stmt.getText(0))
@@ -119,7 +120,20 @@ class HyloDatabaseTest {
         }
 
         assertEquals(
-            setOf("machines", "agent_profiles", "session_summaries", "pending_submissions"),
+            setOf(
+                "machines",
+                "agent_profiles",
+                "session_summaries",
+                "pending_submissions",
+                "inbox_servers",
+                "inbox_items",
+                "inbox_items_fts",
+                "inbox_job_rules",
+                "inbox_schedules",
+                "inbox_notification_events",
+                "inbox_pending_mutations",
+                "inbox_seen_deliveries",
+            ),
             userTables,
         )
         assertEquals(

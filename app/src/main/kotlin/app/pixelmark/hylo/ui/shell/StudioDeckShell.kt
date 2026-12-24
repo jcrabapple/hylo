@@ -107,6 +107,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -167,6 +174,8 @@ import app.pixelmark.hylo.ui.chat.ChatThreadViewModel
 import app.pixelmark.hylo.ui.chat.ChatsHubScreen
 import app.pixelmark.hylo.ui.chat.ChatsHubUiState
 import app.pixelmark.hylo.ui.chat.ChatsHubViewModel
+import app.pixelmark.hylo.ui.chat.ComposerKeyShortcut
+import app.pixelmark.hylo.ui.chat.classifyComposerKeyShortcut
 import app.pixelmark.hylo.ui.chat.GatewayMediaScope
 import app.pixelmark.hylo.ui.chat.LocalChatReadingTypography
 import app.pixelmark.hylo.ui.chat.LocalGatewayMediaScope
@@ -184,8 +193,10 @@ import app.pixelmark.hylo.ui.host.HostControlScreen
 import app.pixelmark.hylo.ui.host.HostControlViewModel
 import app.pixelmark.hylo.ui.host.NotificationSettingsAction
 import app.pixelmark.hylo.ui.host.SystemReliabilityAction
+import app.pixelmark.hylo.ui.inbox.InboxHubBindings
 import app.pixelmark.hylo.ui.navigation.TopLevelDestination
 import app.pixelmark.hylo.ui.routines.RoutinesHubScreen
+import app.pixelmark.hylo.ui.routines.RoutinesHubTab
 import app.pixelmark.hylo.ui.routines.RoutinesViewModel
 import app.pixelmark.hylo.ui.settings.AppSettingsScreen
 import app.pixelmark.hylo.ui.settings.AppSettingsSubScreen
@@ -237,6 +248,7 @@ fun StudioDeckShell(
     agentsStudioViewModel: AgentsStudioViewModel? = null,
     routinesViewModel: RoutinesViewModel? = null,
     hostControlViewModel: HostControlViewModel? = null,
+    inboxBindings: InboxHubBindings? = null,
     onLaunchExternalUrl: ((String) -> Unit)? = null,
     onRemoveMachine: ((String) -> Unit)? = null,
     quickPhrases: List<QuickPhrase> = emptyList(),
@@ -446,7 +458,31 @@ fun StudioDeckShell(
         val isRailExpanded = railState.targetValue == WideNavigationRailValue.Expanded
 
         Surface(
-            modifier = modifier.fillMaxSize(),
+            modifier = modifier
+                .fillMaxSize()
+                .onPreviewKeyEvent { event ->
+                    if (
+                        classifyComposerKeyShortcut(
+                            key = event.key,
+                            type = event.type,
+                            isCtrlPressed = event.isCtrlPressed,
+                            isMetaPressed = event.isMetaPressed,
+                            isShiftPressed = event.isShiftPressed,
+                            isAltPressed = event.isAltPressed,
+                        ) == ComposerKeyShortcut.TOGGLE_SIDEBAR
+                    ) {
+                        coroutineScope.launch {
+                            if (railState.targetValue == WideNavigationRailValue.Expanded) {
+                                railState.collapse()
+                            } else {
+                                railState.expand()
+                            }
+                        }
+                        true
+                    } else {
+                        false
+                    }
+                },
             color = MaterialTheme.colorScheme.surface,
             contentColor = MaterialTheme.colorScheme.onSurface,
         ) {
@@ -590,6 +626,7 @@ fun StudioDeckShell(
                             onDismissError = onClearSettingsError,
                             activeSubScreen = uiState.settingsSubScreen,
                             onSelectSubScreen = onSelectSettingsSubScreen,
+                            inboxBindings = inboxBindings,
                             modifier = Modifier
                                 .widthIn(max = 800.dp)
                                 .fillMaxSize(),
@@ -605,6 +642,7 @@ fun StudioDeckShell(
                     agentsStudioViewModel = agentsStudioViewModel,
                     routinesViewModel = routinesViewModel,
                     hostControlViewModel = hostControlViewModel,
+                    inboxBindings = inboxBindings,
                     onOpenBotChat = onOpenBotChatFromStudio,
                     onLaunchExternalUrl = effectiveLaunchUrl,
                     outerHorizontalPadding = 24.dp,
@@ -613,6 +651,10 @@ fun StudioDeckShell(
                     onOpenAgentSwitcher = onOpenAgentSwitcher,
                     onOpenAppearanceSheet = onOpenAppearanceSheet,
                     onOpenSettings = onOpenSettings,
+                    onOpenNotificationSettings = {
+                        onOpenSettings()
+                        onSelectSettingsSubScreen?.invoke(AppSettingsSubScreen.NOTIFICATIONS)
+                    },
                     onOpenModeGuide = { isModeGuideOpen = true },
                     onReconnect = onReconnect,
                     onRequestReauth = onRequestReauth,
@@ -676,6 +718,7 @@ fun StudioDeckShell(
                 onDismissError = onClearSettingsError,
                 activeSubScreen = uiState.settingsSubScreen,
                 onSelectSubScreen = onSelectSettingsSubScreen,
+                inboxBindings = inboxBindings,
                 modifier = Modifier
                     .fillMaxSize()
                     .windowInsetsPadding(WindowInsets.statusBars)
@@ -842,6 +885,7 @@ fun StudioDeckShell(
                 onRestoreCheckpoint = compactThreadVm::restoreCheckpoint,
                 onExportMarkdown = compactThreadVm::exportSessionMarkdown,
                 onConsumeExportedMarkdown = compactThreadVm::consumeExportedMarkdown,
+                onLoadFullToolOutput = compactThreadVm::loadFullToolOutput,
                 onDismissStatusNotice = compactThreadVm::dismissStatusNotice,
                 onReconnect = onReconnect,
                 onSignInAgain = { onRequestReauth(uiState.primaryMachine) },
@@ -917,6 +961,7 @@ fun StudioDeckShell(
                     agentsStudioViewModel = agentsStudioViewModel,
                     routinesViewModel = routinesViewModel,
                     hostControlViewModel = hostControlViewModel,
+                    inboxBindings = inboxBindings,
                     onOpenBotChat = onOpenBotChatFromStudio,
                     onLaunchExternalUrl = effectiveLaunchUrl,
                     outerHorizontalPadding = 16.dp,
@@ -925,6 +970,10 @@ fun StudioDeckShell(
                     onOpenAgentSwitcher = onOpenAgentSwitcher,
                     onOpenAppearanceSheet = onOpenAppearanceSheet,
                     onOpenSettings = onOpenSettings,
+                    onOpenNotificationSettings = {
+                        onOpenSettings()
+                        onSelectSettingsSubScreen?.invoke(AppSettingsSubScreen.NOTIFICATIONS)
+                    },
                     onOpenModeGuide = { isModeGuideOpen = true },
                     onReconnect = onReconnect,
                     onRequestReauth = onRequestReauth,
@@ -1087,6 +1136,7 @@ private fun StudioMainWorkspace(
     agentsStudioViewModel: AgentsStudioViewModel?,
     routinesViewModel: RoutinesViewModel?,
     hostControlViewModel: HostControlViewModel?,
+    inboxBindings: InboxHubBindings? = null,
     onOpenBotChat: (String, String, String, String, String) -> Unit,
     onLaunchExternalUrl: (String) -> Unit,
     outerHorizontalPadding: Dp,
@@ -1095,6 +1145,7 @@ private fun StudioMainWorkspace(
     onOpenAgentSwitcher: () -> Unit,
     onOpenAppearanceSheet: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenNotificationSettings: () -> Unit = onOpenSettings,
     onOpenModeGuide: () -> Unit,
     onReconnect: () -> Unit,
     onRequestReauth: (MachineEntity?) -> Unit,
@@ -1251,6 +1302,11 @@ private fun StudioMainWorkspace(
                 chatThreadViewModel = chatThreadViewModel,
                 agentsStudioViewModel = agentsStudioViewModel,
                 routinesViewModel = routinesViewModel,
+                inboxBindings = inboxBindings,
+                onOpenInbox = {
+                    routinesViewModel?.selectTab(RoutinesHubTab.INBOX)
+                    onSelectDestination(TopLevelDestination.ROUTINES)
+                },
                 onOpenAgentSwitcher = onOpenAgentSwitcher,
                 onSelectDestination = onSelectDestination,
                 onSelectAgentProfile = onSelectAgentProfile,
@@ -1345,9 +1401,15 @@ private fun StudioMainWorkspace(
                     },
                     onReconnect = onReconnect,
                     onSignInAgain = { onRequestReauth(uiState.primaryMachine) },
+                    inboxBindings = inboxBindings,
+                    onOpenNotificationSettings = onOpenNotificationSettings,
                     modifier = Modifier
                         .then(
-                            if (routinesState.selectedTab == app.pixelmark.hylo.ui.routines.RoutinesHubTab.KANBAN) {
+                            if (
+                                routinesState.selectedTab == RoutinesHubTab.KANBAN ||
+                                routinesState.selectedTab == RoutinesHubTab.CRON ||
+                                routinesState.selectedTab == RoutinesHubTab.INBOX
+                            ) {
                                 Modifier.fillMaxSize()
                             } else {
                                 Modifier
@@ -1418,6 +1480,8 @@ private fun StudioChatsHubWorkspace(
     modifier: Modifier = Modifier,
     agentsStudioViewModel: AgentsStudioViewModel? = null,
     routinesViewModel: RoutinesViewModel? = null,
+    inboxBindings: InboxHubBindings? = null,
+    onOpenInbox: () -> Unit = {},
     preferences: app.pixelmark.hylo.core.database.prefs.UserPreferences = app.pixelmark.hylo.core.database.prefs.UserPreferences(),
     onSelectDestination: (TopLevelDestination) -> Unit = {},
     onSelectAgentProfile: (String) -> Unit = {},
@@ -1659,6 +1723,10 @@ private fun StudioChatsHubWorkspace(
                             )
                         },
                         onUnstarMessage = onUnstarMessage,
+                        unreadInboxCount = inboxBindings?.totalUnreadCount ?: 0,
+                        latestUnreadInboxTitle = inboxBindings?.latestUnreadExplicitItem?.title,
+                        latestUnreadInboxAttention = inboxBindings?.latestUnreadExplicitItem?.attention == true,
+                        onOpenInbox = onOpenInbox,
                         modifier = Modifier
                             .width(rosterPaneWidth)
                             .fillMaxHeight(),
@@ -1813,6 +1881,7 @@ private fun StudioChatsHubWorkspace(
                                 onRestoreCheckpoint = chatThreadViewModel::restoreCheckpoint,
                                 onExportMarkdown = chatThreadViewModel::exportSessionMarkdown,
                                 onConsumeExportedMarkdown = chatThreadViewModel::consumeExportedMarkdown,
+                                onLoadFullToolOutput = chatThreadViewModel::loadFullToolOutput,
                                 onDismissStatusNotice = chatThreadViewModel::dismissStatusNotice,
                                 onReconnect = onReconnect,
                                 onSignInAgain = onSignInAgain,
@@ -1922,6 +1991,10 @@ private fun StudioChatsHubWorkspace(
                 )
             },
             onUnstarMessage = onUnstarMessage,
+            unreadInboxCount = inboxBindings?.totalUnreadCount ?: 0,
+            latestUnreadInboxTitle = inboxBindings?.latestUnreadExplicitItem?.title,
+            latestUnreadInboxAttention = inboxBindings?.latestUnreadExplicitItem?.attention == true,
+            onOpenInbox = onOpenInbox,
             modifier = modifier.fillMaxSize(),
         )
     }

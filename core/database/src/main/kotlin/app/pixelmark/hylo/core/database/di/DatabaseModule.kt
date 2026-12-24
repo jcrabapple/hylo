@@ -14,6 +14,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import app.pixelmark.hylo.core.database.HyloDatabase
 import app.pixelmark.hylo.core.database.dao.AgentProfileDao
+import app.pixelmark.hylo.core.database.dao.HermesInboxDao
 import app.pixelmark.hylo.core.database.dao.MachineDao
 import app.pixelmark.hylo.core.database.dao.PendingSubmissionDao
 import app.pixelmark.hylo.core.database.dao.SessionSummaryDao
@@ -71,6 +72,11 @@ object DatabaseModule {
     fun providePendingSubmissionDao(
         database: HyloDatabase,
     ): PendingSubmissionDao = database.pendingSubmissionDao()
+
+    @Provides
+    fun provideHermesInboxDao(
+        database: HyloDatabase,
+    ): HermesInboxDao = database.hermesInboxDao()
 
     @Provides
     @Singleton
