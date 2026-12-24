@@ -2,6 +2,20 @@
 
 All notable changes to Hylo are documented in this file.
 
+## [1.16.1] - 2026-12-24
+
+Usability and compatibility patch release making the out-of-the-box Hermes Agent Gateway Routine Inbox a clean, first-class default (with a 1-tap switcher even when paired) and supporting both single-use `hp_...` pairing codes and web-login master token exchange during Hermes Inbox server pairing.
+
+### Fixed & Improved
+- **First-Class Built-in Hermes Agent Inbox (`HermesInboxWorkspace`, `NotificationSettingsSubScreen`, `NotificationControlPlanePane`, `StudioDeckShell`)**:
+  - Replaced the unpaired top promo card with a first-class **Routine Inbox** (`BuiltInGatewayInboxPane`) featuring pull-to-refresh, `All` / `Unread` filter pills, a calm empty state, and a subtle optional **Connect Server** header button + understated footer for users who run a separate `hermes-inbox` server.
+  - Added a **Built-in Gateway inbox** switcher in the paired Inbox overflow menu (`⋮`) so paired users can view either inbox in 1 tap.
+  - Streamlined **Settings → Notifications** when unpaired so built-in **Routines & Triggers** controls stay front-and-center without inactive server-only cards, placing a single optional **Hermes Inbox Server** connection card below.
+  - Wired the **Chats** unread inbox strip to surface unread built-in Gateway routine deliveries automatically when not paired to a separate `hermes-inbox` server.
+- **Web-Login Token Pairing (`HermesInboxApiClient`, `InboxPairingSheet`)**:
+  - Updated `POST /api/devices/pair` to seamlessly support both single-use `hp_...` pairing codes (JSON body) and Hermes Inbox web login tokens (`Authorization: Bearer`, exchanged once server-side for a scoped revocable `hi_...` device token so the master token is never persisted on device).
+  - Added `hermesinbox://pair` URI auto-parsing in the pairing code field as well as the URL field.
+
 ## [1.16.0] - 2026-12-24
 
 Major feature release integrating native **Hermes Inbox** (v2.7+ parity) directly into Hylo per connected host, complete with a sandboxed HTML/Markdown digest reader, offline Room v6 + FTS4 caching, a full Notification Control Plane with 5 Android notification channels and per-job rules, unread inbox surfacing in Chats, 1-tap routine failure investigation, and flavor-isolated FOSS UnifiedPush (`ntfy`) RFC 8291 E2EE delivery.
