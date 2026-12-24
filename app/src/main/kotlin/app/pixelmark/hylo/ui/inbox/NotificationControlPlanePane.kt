@@ -1317,7 +1317,7 @@ fun InboxConnectionAndPushCard(
                             text = if (server != null) {
                                 server.serverUrl
                             } else {
-                                "Pair a Hermes Inbox server for cross-device digests, quiet hours & encrypted push"
+                                "Using built-in Hermes Agent inbox. Optionally pair a self-hosted Hermes Inbox server for cross-device digests, quiet hours & encrypted push."
                             },
                             style = if (server != null) {
                                 MaterialTheme.typography.bodySmall.copy(fontFamily = HyloMonoFontFamily)

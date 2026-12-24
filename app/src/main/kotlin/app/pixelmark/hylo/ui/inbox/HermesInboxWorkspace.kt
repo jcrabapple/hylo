@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Inbox
@@ -69,6 +70,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
@@ -85,6 +87,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -92,7 +95,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -216,10 +218,21 @@ fun HermesInboxWorkspace(
             .testTag(InboxWorkspaceTestTags.WORKSPACE_ROOT),
     ) {
         val server = state.server
-        if (server == null) {
-            UnpairedHermesInboxPane(
+        var preferBuiltInGatewayInbox by rememberSaveable { mutableStateOf(false) }
+        LaunchedEffect(server?.serverUrl) {
+            if (server != null) {
+                preferBuiltInGatewayInbox = false
+            }
+        }
+
+        if (server == null || preferBuiltInGatewayInbox) {
+            BuiltInGatewayInboxPane(
                 fallbackGatewayItems = state.fallbackGatewayItems,
+                isRefreshing = state.isRefreshing,
+                pairedServer = server,
+                onRefresh = onRefresh,
                 onOpenPairing = onOpenPairing,
+                onSwitchToPairedServer = { preferBuiltInGatewayInbox = false },
                 onOpenFallbackGatewayItem = onOpenFallbackGatewayItem,
                 onToggleFallbackGatewayItemRead = onToggleFallbackGatewayItemRead,
                 modifier = Modifier.fillMaxSize(),
@@ -245,6 +258,7 @@ fun HermesInboxWorkspace(
                 onOpenRules = onOpenRules,
                 onOpenJobRules = onOpenJobRules,
                 onOpenPairing = onOpenPairing,
+                onSwitchToBuiltInGatewayInbox = { preferBuiltInGatewayInbox = true },
                 onOpenExternalUrl = onOpenExternalUrl,
                 modifier = Modifier.fillMaxSize(),
             )
@@ -252,181 +266,304 @@ fun HermesInboxWorkspace(
     }
 }
 
-// ── Unpaired State ───────────────────────────────────────────────────────────────────────────────
+// ── Built-in Hermes Agent Gateway Inbox (Default & Optional Switch Target) ───────────────────────
 
 @Composable
-private fun UnpairedHermesInboxPane(
+private fun BuiltInGatewayInboxPane(
     fallbackGatewayItems: List<InboxItem>,
+    isRefreshing: Boolean,
+    pairedServer: InboxServerEntity?,
+    onRefresh: () -> Unit,
     onOpenPairing: () -> Unit,
+    onSwitchToPairedServer: () -> Unit,
     onOpenFallbackGatewayItem: (InboxItem) -> Unit,
     onToggleFallbackGatewayItemRead: (InboxItem) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val haptics = rememberHyloHaptics()
     val colorScheme = MaterialTheme.colorScheme
+    var unreadOnly by rememberSaveable { mutableStateOf(false) }
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            start = 16.dp,
-            top = 12.dp,
-            end = 16.dp,
-            bottom = 16.dp + LocalHyloFloatingBarInset.current,
-        ),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
+    val unreadCount = remember(fallbackGatewayItems) {
+        fallbackGatewayItems.count { it.unread }
+    }
+    val visibleItems = remember(fallbackGatewayItems, unreadOnly) {
+        if (unreadOnly) fallbackGatewayItems.filter { it.unread } else fallbackGatewayItems
+    }
+
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = onRefresh,
+        modifier = modifier,
     ) {
-        item(key = "hermes_inbox_promo") {
-            Surface(
-                shape = HyloShapeTokens.ExtraLarge,
-                color = colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.55f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 12.dp),
-            ) {
-                Column(
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                top = 8.dp,
+                end = 16.dp,
+                bottom = 16.dp + LocalHyloFloatingBarInset.current,
+            ),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            item(key = "builtin_gateway_inbox_header") {
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                        .padding(bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        AgentPolygonAvatar(
-                            shapeId = AgentShapeId.CLOVER_4,
-                            contentDescription = null,
-                            visualSize = 48.dp,
-                            containerColor = colorScheme.primaryContainer,
-                            contentColor = colorScheme.onPrimaryContainer,
-                            content = {
-                                Icon(
-                                    imageVector = Icons.Rounded.Inbox,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(24.dp),
-                                )
-                            },
+                        Text(
+                            text = "Routine Inbox",
+                            style = MaterialTheme.typography.titleMediumEmphasized,
+                            color = colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        Text(
+                            text = if (unreadCount > 0) {
+                                "$unreadCount unread · Built-in Hermes Agent inbox"
+                            } else {
+                                "All caught up · Built-in Hermes Agent inbox"
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = HyloMonoFontFamily,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            color = colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
+                    if (pairedServer != null) {
+                        FilledTonalButton(
+                            onClick = {
+                                haptics(HyloHapticEvent.TICK)
+                                onSwitchToPairedServer()
+                            },
+                            shape = HyloShapeTokens.Full,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                         ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CloudDone,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = "Hermes Inbox",
-                                style = MaterialTheme.typography.titleLargeEmphasized,
-                                color = colorScheme.onSurface,
+                                style = MaterialTheme.typography.labelMediumEmphasized,
+                                maxLines = 1,
                             )
+                        }
+                    } else {
+                        FilledTonalButton(
+                            onClick = {
+                                haptics(HyloHapticEvent.TICK)
+                                onOpenPairing()
+                            },
+                            shape = HyloShapeTokens.Full,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                .testTag(InboxWorkspaceTestTags.PAIR_BANNER_BUTTON),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Link,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "Rich reading room and smart alert routing for autonomous runs",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colorScheme.onSurfaceVariant,
+                                text = "Connect Server",
+                                style = MaterialTheme.typography.labelMediumEmphasized,
+                                maxLines = 1,
                             )
                         }
                     }
+                }
+            }
 
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        PromoFeaturePill(
-                            icon = Icons.Rounded.AutoStories,
-                            label = "Digests reading room",
-                        )
-                        PromoFeaturePill(
-                            icon = Icons.Rounded.NotificationsPaused,
-                            label = "Quiet Hours",
-                        )
-                        PromoFeaturePill(
-                            icon = Icons.Rounded.Tune,
-                            label = "Per-Job Rules",
-                        )
-                        PromoFeaturePill(
-                            icon = Icons.Rounded.Bolt,
-                            label = "UnifiedPush",
-                        )
-                    }
-
-                    Button(
-                        onClick = {
-                            haptics(HyloHapticEvent.CONFIRM)
-                            onOpenPairing()
-                        },
-                        shape = HyloShapeTokens.Full,
-                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+            if (fallbackGatewayItems.isNotEmpty()) {
+                item(key = "builtin_gateway_inbox_filters") {
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
-                            .testTag(InboxWorkspaceTestTags.PAIR_BANNER_BUTTON),
+                            .padding(bottom = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Link,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
+                        FilterChip(
+                            selected = !unreadOnly,
+                            onClick = {
+                                haptics(HyloHapticEvent.TICK)
+                                unreadOnly = false
+                            },
+                            label = {
+                                Text(
+                                    text = "All (${fallbackGatewayItems.size})",
+                                    style = MaterialTheme.typography.labelMediumEmphasized,
+                                )
+                            },
+                            shape = HyloShapeTokens.Full,
+                            modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Pair Hermes Inbox Server",
-                            style = MaterialTheme.typography.labelLargeEmphasized,
+                        FilterChip(
+                            selected = unreadOnly,
+                            onClick = {
+                                haptics(HyloHapticEvent.TICK)
+                                unreadOnly = true
+                            },
+                            label = {
+                                Text(
+                                    text = if (unreadCount > 0) "Unread ($unreadCount)" else "Unread",
+                                    style = MaterialTheme.typography.labelMediumEmphasized,
+                                )
+                            },
+                            shape = HyloShapeTokens.Full,
+                            modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                         )
                     }
                 }
             }
-        }
 
-        if (fallbackGatewayItems.isNotEmpty()) {
-            item(key = "fallback_gateway_header") {
-                Text(
-                    text = "Gateway Routine Deliveries (${fallbackGatewayItems.size})",
-                    style = MaterialTheme.typography.labelLargeEmphasized,
-                    color = colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 6.dp),
-                )
+            if (visibleItems.isEmpty()) {
+                item(key = "builtin_gateway_inbox_empty") {
+                    Surface(
+                        shape = HyloShapeTokens.ExtraLarge,
+                        color = colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            AgentPolygonAvatar(
+                                shapeId = AgentShapeId.CLOVER_4,
+                                contentDescription = null,
+                                visualSize = 52.dp,
+                                containerColor = colorScheme.secondaryContainer,
+                                contentColor = colorScheme.onSecondaryContainer,
+                                content = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Inbox,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(26.dp),
+                                    )
+                                },
+                            )
+                            Text(
+                                text = if (unreadOnly && fallbackGatewayItems.isNotEmpty()) {
+                                    "No unread deliveries"
+                                } else {
+                                    "Routine Inbox is clear"
+                                },
+                                style = MaterialTheme.typography.titleSmallEmphasized,
+                                color = colorScheme.onSurface,
+                                textAlign = TextAlign.Center,
+                            )
+                            Text(
+                                text = if (unreadOnly && fallbackGatewayItems.isNotEmpty()) {
+                                    "All ${fallbackGatewayItems.size} routine deliveries have been read."
+                                } else {
+                                    "Scheduled runs delivered to your Hermes Agent inbox will appear here for review."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                            )
+                            if (unreadOnly && fallbackGatewayItems.isNotEmpty()) {
+                                TextButton(
+                                    onClick = {
+                                        haptics(HyloHapticEvent.TICK)
+                                        unreadOnly = false
+                                    },
+                                    modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+                                ) {
+                                    Text("Show all deliveries")
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                itemsIndexed(
+                    items = visibleItems,
+                    key = { idx, item -> "gw_inbox_${item.jobId}_${item.sessionId}_${item.deliveredAt}#$idx" },
+                ) { idx, item ->
+                    FallbackGatewayInboxCard(
+                        item = item,
+                        index = idx,
+                        count = visibleItems.size,
+                        onOpen = { onOpenFallbackGatewayItem(item) },
+                        onToggleRead = { onToggleFallbackGatewayItemRead(item) },
+                    )
+                }
             }
-            itemsIndexed(
-                items = fallbackGatewayItems,
-                key = { idx, item -> "gw_inbox_${item.jobId}_${item.sessionId}_${item.deliveredAt}#$idx" },
-            ) { idx, item ->
-                FallbackGatewayInboxCard(
-                    item = item,
-                    index = idx,
-                    count = fallbackGatewayItems.size,
-                    onOpen = { onOpenFallbackGatewayItem(item) },
-                    onToggleRead = { onToggleFallbackGatewayItemRead(item) },
-                )
-            }
-        }
-    }
-}
 
-@Composable
-private fun PromoFeaturePill(
-    icon: ImageVector,
-    label: String,
-) {
-    val colorScheme = MaterialTheme.colorScheme
-    Surface(
-        shape = HyloShapeTokens.Full,
-        color = colorScheme.surfaceContainerHigh,
-        contentColor = colorScheme.onSurfaceVariant,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = colorScheme.primary,
-                modifier = Modifier.size(15.dp),
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMediumEmphasized,
-                maxLines = 1,
-            )
+            if (pairedServer == null) {
+                item(key = "hermes_inbox_optional_footer") {
+                    Surface(
+                        shape = HyloShapeTokens.LargeIncreased,
+                        color = colorScheme.surfaceContainerLowest,
+                        border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 14.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Optional: Self-hosted Hermes Inbox Server",
+                                    style = MaterialTheme.typography.titleSmallEmphasized,
+                                    color = colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = "Running a separate hermes-inbox server? Pair it for Digests, Quiet Hours, per-job rules, and UnifiedPush.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    haptics(HyloHapticEvent.TICK)
+                                    onOpenPairing()
+                                },
+                                shape = HyloShapeTokens.Full,
+                                modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Link,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Pair Hermes Inbox Server",
+                                    style = MaterialTheme.typography.labelLargeEmphasized,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -561,6 +698,7 @@ private fun PairedHermesInboxPane(
     onOpenRules: () -> Unit,
     onOpenJobRules: ((InboxItemEntity) -> Unit)?,
     onOpenPairing: () -> Unit,
+    onSwitchToBuiltInGatewayInbox: () -> Unit,
     onOpenExternalUrl: ((String) -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
@@ -596,6 +734,7 @@ private fun PairedHermesInboxPane(
                 onMarkAllRead = onMarkAllRead,
                 onOpenRules = onOpenRules,
                 onOpenPairing = onOpenPairing,
+                onSwitchToBuiltInGatewayInbox = onSwitchToBuiltInGatewayInbox,
                 modifier = paneModifier,
             )
         }
@@ -687,6 +826,7 @@ private fun InboxListPane(
     onMarkAllRead: () -> Unit,
     onOpenRules: () -> Unit,
     onOpenPairing: () -> Unit,
+    onSwitchToBuiltInGatewayInbox: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val haptics = rememberHyloHaptics()
@@ -880,6 +1020,14 @@ private fun InboxListPane(
                                     onClick = {
                                         overflowExpanded = false
                                         onOpenRules()
+                                    },
+                                )
+                                HyloSegmentedMenuItem(
+                                    text = "Built-in Gateway inbox",
+                                    icon = Icons.Rounded.Inbox,
+                                    onClick = {
+                                        overflowExpanded = false
+                                        onSwitchToBuiltInGatewayInbox()
                                     },
                                 )
                                 HyloSegmentedMenuItem(

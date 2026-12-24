@@ -333,13 +333,33 @@ class InboxReaderAndHtmlSecurityTest {
         }
 
         composeTestRule.onNodeWithTag(InboxWorkspaceTestTags.WORKSPACE_ROOT).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Routine Inbox").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Gateway Digest").assertIsDisplayed()
         composeTestRule
             .onNodeWithTag(InboxWorkspaceTestTags.PAIR_BANNER_BUTTON)
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
             .performClick()
-        composeTestRule.onNodeWithText("Gateway Digest").assertIsDisplayed()
         assertTrue(pairingClicked)
+    }
+
+    @Test
+    fun hermesInboxWorkspace_unpairedEmptyShowsBuiltInClearState() {
+        composeTestRule.setContent {
+            HyloExpressiveTheme {
+                HermesInboxWorkspace(
+                    state = HermesInboxWorkspaceState(
+                        server = null,
+                        fallbackGatewayItems = emptyList(),
+                    ),
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithText("Routine Inbox").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Routine Inbox is clear").assertIsDisplayed()
+        composeTestRule.onNodeWithTag(InboxWorkspaceTestTags.PAIR_BANNER_BUTTON).assertIsDisplayed()
     }
 
     @Test

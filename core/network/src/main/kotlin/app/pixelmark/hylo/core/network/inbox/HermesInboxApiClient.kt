@@ -119,30 +119,58 @@ class HermesInboxApiClient(
         appVersion: String? = null,
         tz: String? = null,
     ): InboxPairResponse {
-        val pairConfig = InboxServerConfig(
-            baseUrl = baseUrl,
-            bearerToken = null,
-            cfAccessClientId = cfAccessId,
-            cfAccessClientSecret = cfAccessSecret,
-            allowInsecureLanHttp = allowInsecureLanHttp,
-        )
-        val payload = HermesInboxJson.encodeToString(
-            InboxPairRequest.serializer(),
-            InboxPairRequest(
-                id = deviceId,
-                name = deviceName,
-                platform = "android",
-                appVersion = appVersion,
-                tz = tz,
-                pairCode = pairCode,
-            ),
-        )
-        return postJson(
-            pathSegments = listOf("api", "devices", "pair"),
-            bodyJson = payload,
-            serializer = InboxPairResponse.serializer(),
-            serverConfig = pairConfig,
-        )
+        val cleanCredential = pairCode.trim()
+        val isSingleUsePairCode = cleanCredential.startsWith("hp_")
+
+        suspend fun executePair(
+            bearerToken: String?,
+            bodyPairCode: String?,
+        ): InboxPairResponse {
+            val pairConfig = InboxServerConfig(
+                baseUrl = baseUrl,
+                bearerToken = bearerToken,
+                cfAccessClientId = cfAccessId,
+                cfAccessClientSecret = cfAccessSecret,
+                allowInsecureLanHttp = allowInsecureLanHttp,
+            )
+            val payload = HermesInboxJson.encodeToString(
+                InboxPairRequest.serializer(),
+                InboxPairRequest(
+                    id = deviceId,
+                    name = deviceName,
+                    platform = "android",
+                    appVersion = appVersion,
+                    tz = tz,
+                    pairCode = bodyPairCode,
+                ),
+            )
+            return postJson(
+                pathSegments = listOf("api", "devices", "pair"),
+                bodyJson = payload,
+                serializer = InboxPairResponse.serializer(),
+                serverConfig = pairConfig,
+            )
+        }
+
+        if (isSingleUsePairCode) {
+            return executePair(bearerToken = null, bodyPairCode = cleanCredential)
+        }
+
+        // Non-hp_ credential: treat as Hermes Inbox master / web login token first, which
+        // POST /api/devices/pair exchanges once for a scoped, revocable device token (hi_...).
+        // If rejected with 401 and not already a device token, fall back once to body pair_code.
+        return try {
+            executePair(bearerToken = cleanCredential, bodyPairCode = null)
+        } catch (unauth: HermesInboxApiException.Unauthorized) {
+            if (cleanCredential.startsWith("hi_")) {
+                throw unauth
+            }
+            try {
+                executePair(bearerToken = null, bodyPairCode = cleanCredential)
+            } catch (_: HermesInboxApiException.Unauthorized) {
+                throw unauth
+            }
+        }
     }
 
     suspend fun getSummary(

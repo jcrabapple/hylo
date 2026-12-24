@@ -410,6 +410,48 @@ class HermesInboxNetworkAndCryptoTest {
     }
 
     @Test
+    fun apiClientPairWithMasterWebTokenSendsBearerHeaderAndOmitsPairCode() = runTest {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(201)
+                .setBody(
+                    """
+                    {
+                      "id": "dev-s25",
+                      "device_token": "hi_dev-s25_scopedsecret",
+                      "server_id": "srv-snakepit",
+                      "baseline_item_id": 42,
+                      "push_crypto": "aes128gcm",
+                      "latest_rev": 99
+                    }
+                    """.trimIndent(),
+                ),
+        )
+
+        val api = HermesInboxApiClient()
+        val response = api.pair(
+            baseUrl = serverBaseUrl(),
+            pairCode = "web_master_login_token_123",
+            deviceName = "SM-S948U1",
+            allowInsecureLanHttp = true,
+            cfAccessId = null,
+            cfAccessSecret = null,
+        )
+        assertEquals("dev-s25", response.id)
+        assertEquals("hi_dev-s25_scopedsecret", response.deviceToken)
+        assertEquals("srv-snakepit", response.serverId)
+
+        val req = server.takeRequest()
+        assertEquals("POST", req.method)
+        assertEquals("/api/devices/pair", req.path)
+        assertEquals("Bearer web_master_login_token_123", req.getHeader("Authorization"))
+        val body = HermesInboxJson.decodeFromString(JsonObject.serializer(), req.body.readUtf8())
+        assertEquals("SM-S948U1", body["name"]?.jsonPrimitive?.content)
+        assertEquals("android", body["platform"]?.jsonPrimitive?.content)
+        assertNull(body["pair_code"])
+    }
+
+    @Test
     fun apiClientDeltaSyncDecodesItemsGoneAndRev() = runTest {
         server.enqueue(
             MockResponse()

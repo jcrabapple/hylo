@@ -209,6 +209,20 @@ internal fun InboxPairingFormContent(
         }
     }
 
+    LaunchedEffect(codeFieldState) {
+        snapshotFlow { codeFieldState.text.toString() }.collect { raw ->
+            val parsed = parseHermesInboxPairUri(raw)
+            if (parsed != null) {
+                if (urlFieldState.text.toString().isBlank()) {
+                    urlFieldState.setTextAndPlaceCursorAtEnd(parsed.baseUrl)
+                }
+                codeFieldState.setTextAndPlaceCursorAtEnd(parsed.pairCode)
+                parsedPairUriNotice = true
+                localValidationError = null
+            }
+        }
+    }
+
     val currentUrl = urlFieldState.text.toString().trim()
     val currentCode = codeFieldState.text.toString().trim()
     val isCleartextUrl = currentUrl.startsWith("http://", ignoreCase = true)
@@ -239,7 +253,7 @@ internal fun InboxPairingFormContent(
                 color = colorScheme.onSurface,
             )
             Text(
-                text = "Paste a hermesinbox://pair URI or enter your server URL and one-time pairing code.",
+                text = "Paste a hermesinbox://pair URI, a 5-minute hp_... pairing code, or your Hermes Inbox web login token (used once to mint a scoped device token).",
                 style = MaterialTheme.typography.bodySmall,
                 color = colorScheme.onSurfaceVariant,
             )
@@ -312,17 +326,17 @@ internal fun InboxPairingFormContent(
             },
         )
 
-        // Pairing Code Input
+        // Pairing Code or Web Login Token Input
         PairingTonalField(
-            label = "Pairing code",
-            placeholder = "hp_...",
+            label = "Pairing code or web login token",
+            placeholder = "hp_... or web login token",
             state = codeFieldState,
             enabled = !isSubmitting,
             monospace = true,
             keyboardType = KeyboardType.Ascii,
             imeAction = ImeAction.Next,
             fieldTestTag = InboxPairingTestTags.PAIRING_CODE_INPUT,
-            contentDescriptionText = "Pairing code",
+            contentDescriptionText = "Pairing code or web login token",
         )
 
         // Device Name Input

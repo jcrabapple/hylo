@@ -1634,6 +1634,30 @@ private fun StudioChatsHubWorkspace(
         }
     }
 
+    val routinesInboxSnapshot = if (routinesViewModel != null) {
+        val observed by routinesViewModel.uiState.collectAsStateWithLifecycle()
+        observed
+    } else {
+        null
+    }
+    val effectiveUnreadInboxCount = if (inboxBindings?.isPaired == true) {
+        inboxBindings.totalUnreadCount
+    } else {
+        routinesInboxSnapshot?.unreadInboxCount ?: 0
+    }
+    val effectiveLatestUnreadInboxTitle = if (inboxBindings?.isPaired == true) {
+        inboxBindings.latestUnreadExplicitItem?.title
+    } else {
+        routinesInboxSnapshot?.inboxItems?.firstOrNull { it.unread }?.let { item ->
+            item.jobName.ifBlank { item.jobId.ifBlank { "Routine Delivery" } }
+        }
+    }
+    val effectiveLatestUnreadInboxAttention = if (inboxBindings?.isPaired == true) {
+        inboxBindings.latestUnreadExplicitItem?.attention == true
+    } else {
+        false
+    }
+
     if (useWideRail) {
         // W2-D9 & DIRECTION-wave2-chat.md §1.A: Two-pane split inside WideNavigationRail workspace
         // (320.dp Roster bench on 600..839.dp, 360.dp on >= 840.dp + 1.dp outlineVariant seam + Active Chat canvas).
@@ -1727,9 +1751,9 @@ private fun StudioChatsHubWorkspace(
                             )
                         },
                         onUnstarMessage = onUnstarMessage,
-                        unreadInboxCount = inboxBindings?.totalUnreadCount ?: 0,
-                        latestUnreadInboxTitle = inboxBindings?.latestUnreadExplicitItem?.title,
-                        latestUnreadInboxAttention = inboxBindings?.latestUnreadExplicitItem?.attention == true,
+                        unreadInboxCount = effectiveUnreadInboxCount,
+                        latestUnreadInboxTitle = effectiveLatestUnreadInboxTitle,
+                        latestUnreadInboxAttention = effectiveLatestUnreadInboxAttention,
                         onOpenInbox = onOpenInbox,
                         modifier = Modifier
                             .width(rosterPaneWidth)
@@ -1995,9 +2019,9 @@ private fun StudioChatsHubWorkspace(
                 )
             },
             onUnstarMessage = onUnstarMessage,
-            unreadInboxCount = inboxBindings?.totalUnreadCount ?: 0,
-            latestUnreadInboxTitle = inboxBindings?.latestUnreadExplicitItem?.title,
-            latestUnreadInboxAttention = inboxBindings?.latestUnreadExplicitItem?.attention == true,
+            unreadInboxCount = effectiveUnreadInboxCount,
+            latestUnreadInboxTitle = effectiveLatestUnreadInboxTitle,
+            latestUnreadInboxAttention = effectiveLatestUnreadInboxAttention,
             onOpenInbox = onOpenInbox,
             modifier = modifier.fillMaxSize(),
         )

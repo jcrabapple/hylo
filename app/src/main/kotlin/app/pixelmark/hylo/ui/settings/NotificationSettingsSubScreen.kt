@@ -96,10 +96,10 @@ import app.pixelmark.hylo.core.protocol.CronJobItem
 import app.pixelmark.hylo.core.protocol.EventTriggerItem
 import app.pixelmark.hylo.system.notifications.HyloLiveUpdateManager
 import app.pixelmark.hylo.system.notifications.InboxNotificationChannels
+import app.pixelmark.hylo.ui.inbox.InboxConnectionAndPushCard
 import app.pixelmark.hylo.ui.inbox.InboxHubBindings
 import app.pixelmark.hylo.ui.inbox.InboxPairingSheet
 import app.pixelmark.hylo.ui.inbox.NotificationControlPlanePane
-import app.pixelmark.hylo.ui.inbox.secondsUntilNext8Am
 
 internal data class RoutineNotificationListEntry(
     val routineKey: String,
@@ -375,7 +375,7 @@ internal fun NotificationSettingsSubScreen(
                 }
             }
 
-            if (inboxBindings != null) {
+            if (inboxBindings != null && inboxBindings.isPaired) {
                 item(key = "notif_hermes_inbox_control_plane") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         NotificationSectionLabel("HERMES INBOX & SCHEDULED RULES")
@@ -574,42 +574,75 @@ internal fun NotificationSettingsSubScreen(
                 }
             }
 
+            if (inboxBindings != null && !inboxBindings.isPaired) {
+                item(key = "notif_optional_hermes_inbox_server") {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        NotificationSectionLabel("OPTIONAL: HERMES INBOX SERVER")
+                        InboxConnectionAndPushCard(
+                            server = null,
+                            isFossFlavor = inboxBindings.isFossFlavor,
+                            installedDistributors = inboxBindings.installedDistributors,
+                            activeDistributor = inboxBindings.activeDistributor,
+                            pushRegistered = false,
+                            onPairServer = { showInboxPairingSheet = true },
+                            onUnpairServer = inboxBindings.onUnpairServer,
+                            onSelectDistributor = inboxBindings.onSelectPushDistributor,
+                            onDisablePush = inboxBindings.onDisablePush,
+                        )
+                    }
+                }
+            }
+
             item(key = "notif_android_channels_section") {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     NotificationSectionLabel("ANDROID NOTIFICATION CHANNELS")
                     HyloSegmentedCardGroup {
-                        listOf(
-                            Triple(
-                                HyloLiveUpdateManager.CHANNEL_CHAT_REPLIES,
-                                "Chat Replies channel",
-                                "Customize sound, vibration & importance for live chat replies",
-                            ),
-                            Triple(
-                                HyloLiveUpdateManager.CHANNEL_APPROVALS,
-                                "Chat Approvals channel",
-                                "Customize alerts for active chat approval & prompt requests",
-                            ),
-                            Triple(
-                                HyloLiveUpdateManager.CHANNEL_ROUTINES,
-                                "Routine Updates channel",
-                                "Customize sound & priority for scheduled routine and trigger alerts",
-                            ),
-                            Triple(
-                                HyloLiveUpdateManager.CHANNEL_ROUTINE_APPROVALS,
-                                "Routine Approvals channel",
-                                "Customize alerts when a background routine waits for approval",
-                            ),
-                            Triple(
-                                InboxNotificationChannels.ALERTS_FAILURES,
-                                "Inbox Alerts & Failures channel",
-                                "High-priority failed runs, overdue jobs, and urgent notes",
-                            ),
-                            Triple(
-                                InboxNotificationChannels.DIGESTS,
-                                "Scheduled Digests channel",
-                                "Scheduled digest rollups and Quiet Hours wake-up summaries",
-                            ),
-                        ).forEach { (channelId, title, subtitle) ->
+                        buildList {
+                            add(
+                                Triple(
+                                    HyloLiveUpdateManager.CHANNEL_CHAT_REPLIES,
+                                    "Chat Replies channel",
+                                    "Customize sound, vibration & importance for live chat replies",
+                                ),
+                            )
+                            add(
+                                Triple(
+                                    HyloLiveUpdateManager.CHANNEL_APPROVALS,
+                                    "Chat Approvals channel",
+                                    "Customize alerts for active chat approval & prompt requests",
+                                ),
+                            )
+                            add(
+                                Triple(
+                                    HyloLiveUpdateManager.CHANNEL_ROUTINES,
+                                    "Routine Updates channel",
+                                    "Customize sound & priority for scheduled routine and trigger alerts",
+                                ),
+                            )
+                            add(
+                                Triple(
+                                    HyloLiveUpdateManager.CHANNEL_ROUTINE_APPROVALS,
+                                    "Routine Approvals channel",
+                                    "Customize alerts when a background routine waits for approval",
+                                ),
+                            )
+                            if (inboxBindings?.isPaired == true) {
+                                add(
+                                    Triple(
+                                        InboxNotificationChannels.ALERTS_FAILURES,
+                                        "Inbox Alerts & Failures channel",
+                                        "High-priority failed runs, overdue jobs, and urgent notes",
+                                    ),
+                                )
+                                add(
+                                    Triple(
+                                        InboxNotificationChannels.DIGESTS,
+                                        "Scheduled Digests channel",
+                                        "Scheduled digest rollups and Quiet Hours wake-up summaries",
+                                    ),
+                                )
+                            }
+                        }.forEach { (channelId, title, subtitle) ->
                             HyloSegmentedCardItem {
                                 NotificationNavRow(
                                     categoryKey = "updates",
