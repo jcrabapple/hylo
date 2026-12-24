@@ -2,6 +2,22 @@
 
 All notable changes to Hylo are documented in this file.
 
+## [1.18.0] - 2026-12-24
+
+Offline resilience and UI refactoring release adding a bounded Room v7 transcript cache with stale-while-revalidate hydration, an offline cached-conversation banner, an explicit error/retry state for uncached threads, and a shared `NousDeviceCodeCard` composable across onboarding and model routing.
+
+### Added
+- **Bounded Room v7 Transcript Cache (`:core:database`, `SessionTranscriptCacheEntity`, `SessionTranscriptCacheDao`, `HyloDatabase`)**:
+  - Upgraded Room database to version 7 (`MIGRATION_6_7`) with `session_transcript_cache` (composite primary key `(machineId, profileName, sessionId)`, `ON DELETE CASCADE` on `machines(machineId)`, and LRU access indexing).
+  - Stores only the latest page of wire `StoredTranscriptRow` records plus optional title/model/cursor metadata (zero secrets or raw binary attachments) with transactional `getAndTouch` and per-machine LRU eviction (default cap: 30 sessions per machine).
+- **Offline Hydration, Cached Banner & Explicit Retry State (`ChatThreadViewModel`, `ChatThreadScreen`, `ChatModels`, `StudioDeckShell`, `HyloBubbleChatActivity`)**:
+  - Hydrates cached transcript rows immediately on `openExistingSession`, surfaces a non-blocking **Offline · Showing cached conversation** banner (`CachedTranscriptOfflineBanner`) with 1-tap **Refresh**, and automatically refreshes in place on gateway reconnect.
+  - Replaces misleading empty-chat fallthrough on uncached load failures with an explicit `ChatTranscriptErrorStage` and **Retry** button (`retryLoadTranscript()`), while preserving silent auto-resume cleanup when both resume and transcript RPCs fail.
+
+### Refactored
+- **Shared Nous Portal Device-Code Card (`NousDeviceCodeCard`, `OnboardingScreen`, `ModelRoutingStudioPane`)**:
+  - Extracted the duplicated Nous Portal device-code verification card into a single reusable `NousDeviceCodeCard` composable in `ui/common` with clipboard copy confirmation state, accessible 48dp touch targets, and dedicated unit tests (`NousDeviceCodeCardTest`).
+
 ## [1.17.0] - 2026-12-24
 
 Feature release adding context-aware direct actions and general alert chats across Hylo's Inbox (supporting both paired `hermes-inbox` servers and the built-in Hermes Agent Gateway inbox), including pre-filled multi-board Kanban card creation from PR and alert items, 1-tap Kanban card jump, routine run/resume actions, and targeted + open-ended chat triggers.
