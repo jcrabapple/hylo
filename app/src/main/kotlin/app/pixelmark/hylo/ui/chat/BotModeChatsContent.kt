@@ -111,6 +111,7 @@ import app.pixelmark.hylo.core.designsystem.motion.HyloHapticEvent
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.motion.rememberHyloHaptics
 import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
+import app.pixelmark.hylo.ui.common.HubNoticeBanner
 
 @Composable
 internal fun BotModeChatsContent(
@@ -146,6 +147,8 @@ internal fun BotModeChatsContent(
     onOpenToday: () -> Unit = {},
     starredCount: Int = 0,
     onOpenStarred: () -> Unit = {},
+    onReconnect: () -> Unit = {},
+    onSignInAgain: () -> Unit = {},
 ) {
     val floatingBarInset = LocalHyloFloatingBarInset.current
     val haptics = rememberHyloHaptics()
@@ -281,41 +284,20 @@ internal fun BotModeChatsContent(
                 }
             }
 
-            if (!uiState.statusNotice.isNullOrBlank()) {
-                Surface(
-                    shape = HyloShapeTokens.Medium,
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            val notice = uiState.notice
+            if (notice != null && notice.message.isNotBlank()) {
+                HubNoticeBanner(
+                    notice = notice,
+                    onDismiss = onDismissStatusNotice,
+                    onReconnect = onReconnect,
+                    onSignInAgain = onSignInAgain,
+                    onRetryFallback = onRefresh,
+                    dismissContentDescription = "Dismiss status notice",
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 4.dp)
-                        .semantics { liveRegion = LiveRegionMode.Polite }
                         .testTag(ChatTestTags.CHATS_STATUS_BANNER),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = uiState.statusNotice,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.weight(1f),
-                        )
-                        IconButton(
-                            onClick = onDismissStatusNotice,
-                            modifier = Modifier.defaultMinSize(
-                                minWidth = HyloMotion.MinimumTouchTarget,
-                                minHeight = HyloMotion.MinimumTouchTarget,
-                            ),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Dismiss status notice",
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
-                }
+                )
             }
 
             PullToRefreshBox(

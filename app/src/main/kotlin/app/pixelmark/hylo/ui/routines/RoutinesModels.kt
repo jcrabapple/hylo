@@ -20,6 +20,7 @@ import app.pixelmark.hylo.core.protocol.KanbanColumnSnapshot
 import app.pixelmark.hylo.core.protocol.KanbanTaskDetailResponse
 import app.pixelmark.hylo.core.protocol.KanbanTaskLogResponse
 import app.pixelmark.hylo.core.protocol.KanbanWorkflowResponse
+import app.pixelmark.hylo.ui.common.HubNotice
 
 enum class RoutinesHubTab(val label: String) {
     CRON("Routines"),
@@ -64,8 +65,7 @@ data class RoutinesUiState(
     val selectedTab: RoutinesHubTab = RoutinesHubTab.CRON,
     val isLoading: Boolean = false,
     val isBusy: Boolean = false,
-    val bannerMessage: String? = null,
-    val errorMessage: String? = null,
+    val notice: HubNotice? = null,
     // Cron Routines & Event Triggers (Phase 3A)
     val cronJobs: List<CronJobItem> = emptyList(),
     val deliveryTargets: List<CronDeliveryTarget> = emptyList(),
@@ -117,6 +117,12 @@ data class RoutinesUiState(
     val isLoadingTaskDetail: Boolean = false,
     val isLoadingTaskLog: Boolean = false,
 ) {
+    val errorMessage: String?
+        get() = notice?.takeIf { it.isError }?.message
+
+    val bannerMessage: String?
+        get() = notice?.takeIf { !it.isError }?.message
+
     val blueprintCategories: List<String>
         get() = blueprints
             .map { it.category.trim() }

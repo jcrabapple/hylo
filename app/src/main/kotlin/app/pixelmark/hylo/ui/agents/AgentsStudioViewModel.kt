@@ -166,6 +166,9 @@ import app.pixelmark.hylo.core.protocol.decodeNousJwtClaims
 import app.pixelmark.hylo.core.security.CredentialVault
 import app.pixelmark.hylo.ui.chat.CanonicalTeammateCoordinator
 import app.pixelmark.hylo.ui.chat.PinnedBoardsManager
+import app.pixelmark.hylo.ui.common.GatewayErrorMapper
+import app.pixelmark.hylo.ui.common.HubNotice
+import app.pixelmark.hylo.ui.common.HubRecoveryAction
 import app.pixelmark.hylo.core.genui.state.toGenUiGatewayTarget
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
@@ -243,8 +246,7 @@ private data class StudioWorkingState(
     val activeMcpOAuthFlow: McpOAuthFlowSnapshot? = null,
     val isReloadingMcp: Boolean = false,
 
-    val statusNotice: String? = null,
-    val isErrorNotice: Boolean = false,
+    val notice: HubNotice? = null,
     val isPinnedBoardRefreshing: Boolean = false,
     val livingBoardExpandProfile: String? = null,
     val livingBoardExpandToken: Int = 0,
@@ -458,8 +460,7 @@ class AgentsStudioViewModel private constructor(
             mcpServers = work.mcpServers,
             activeMcpOAuthFlow = work.activeMcpOAuthFlow,
             isReloadingMcp = work.isReloadingMcp,
-            statusNotice = work.statusNotice,
-            isErrorNotice = work.isErrorNotice,
+            notice = work.notice,
             pinnedBoardTarget = machine?.toGenUiGatewayTarget(profileOverride = activeProfileName),
             isPinnedBoardRefreshing = work.isPinnedBoardRefreshing,
             livingBoardExpandProfile = work.livingBoardExpandProfile,
@@ -542,7 +543,7 @@ class AgentsStudioViewModel private constructor(
 
     fun selectTab(tab: AgentsStudioTab) {
         nextCoordinateEpoch()
-        working.update { it.copy(selectedTab = tab, statusNotice = null) }
+        working.update { it.copy(selectedTab = tab, notice = null) }
         refreshTab(tab)
     }
 
@@ -613,12 +614,12 @@ class AgentsStudioViewModel private constructor(
 
     fun selectCapabilitiesSubTab(subTab: CapabilitiesSubTab) {
         nextCoordinateEpoch()
-        working.update { it.copy(selectedCapabilitiesSubTab = subTab, statusNotice = null) }
+        working.update { it.copy(selectedCapabilitiesSubTab = subTab, notice = null) }
         refreshCapabilitiesSubTab(subTab)
     }
 
     fun dismissNotice() {
-        working.update { it.copy(statusNotice = null, isErrorNotice = false) }
+        working.update { it.copy(notice = null) }
     }
 
     fun refreshVisibleTab() {
@@ -689,8 +690,11 @@ class AgentsStudioViewModel private constructor(
                     if (!matchesActiveMachine(expectedCoords.first)) return@update it
                     it.copy(
                         isLoadingProfiles = false,
-                        statusNotice = err.message ?: "Unable to refresh agents",
-                        isErrorNotice = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Unable to refresh agents.",
+                            retryAction = ::refreshProfiles,
+                        ),
                     )
                 }
             }
@@ -710,7 +714,7 @@ class AgentsStudioViewModel private constructor(
         viewModelScope.launch {
             val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
-            working.update(epoch) { it.copy(isMutatingProfile = true, statusNotice = null) }
+            working.update(epoch) { it.copy(isMutatingProfile = true, notice = null) }
             try {
                 val res = restClient.createProfile(
                     machine = machine,
@@ -729,8 +733,7 @@ class AgentsStudioViewModel private constructor(
                 working.update(epoch) {
                     it.copy(
                         isMutatingProfile = false,
-                        statusNotice = "Created agent @$createdName$warningTail",
-                        isErrorNotice = false,
+                        notice = HubNotice.info("Created agent @$createdName$warningTail"),
                     )
                 }
             } catch (cancelled: CancellationException) {
@@ -739,8 +742,20 @@ class AgentsStudioViewModel private constructor(
                 working.update(epoch) {
                     it.copy(
                         isMutatingProfile = false,
-                        statusNotice = err.message ?: "Failed to create agent",
-                        isErrorNotice = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Failed to create agent.",
+                            retryAction = {
+                                createAgent(
+                                    name = name,
+                                    description = description,
+                                    soul = soul,
+                                    cloneFrom = cloneFrom,
+                                    provider = provider,
+                                    model = model,
+                                )
+                            },
+                        ),
                     )
                 }
             }
@@ -756,7 +771,7 @@ class AgentsStudioViewModel private constructor(
         viewModelScope.launch {
             val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
-            working.update(epoch) { it.copy(isMutatingProfile = true, statusNotice = null) }
+            working.update(epoch) { it.copy(isMutatingProfile = true, notice = null) }
             try {
                 val res = restClient.renameProfile(machine, profileName, trimmed)
                 val updatedSlug = res.name.ifBlank { profileName }
@@ -767,8 +782,7 @@ class AgentsStudioViewModel private constructor(
                 working.update(epoch) {
                     it.copy(
                         isMutatingProfile = false,
-                        statusNotice = "Renamed agent to ${res.displayName ?: updatedSlug}",
-                        isErrorNotice = false,
+                        notice = HubNotice.info("Renamed agent to ${res.displayName ?: updatedSlug}"),
                     )
                 }
             } catch (cancelled: CancellationException) {
@@ -777,8 +791,11 @@ class AgentsStudioViewModel private constructor(
                 working.update(epoch) {
                     it.copy(
                         isMutatingProfile = false,
-                        statusNotice = err.message ?: "Failed to rename agent",
-                        isErrorNotice = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Failed to rename agent.",
+                            retryAction = { renameAgent(profileName, newName) },
+                        ),
                     )
                 }
             }
@@ -789,8 +806,7 @@ class AgentsStudioViewModel private constructor(
         if (profileName.isBlank() || profileName == MachineEntity.DEFAULT_PROFILE_NAME) {
             working.update {
                 it.copy(
-                    statusNotice = "The default profile cannot be deleted.",
-                    isErrorNotice = true,
+                    notice = HubNotice.error("The default profile cannot be deleted."),
                 )
             }
             return
@@ -798,7 +814,7 @@ class AgentsStudioViewModel private constructor(
         viewModelScope.launch {
             val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
-            working.update(epoch) { it.copy(isMutatingProfile = true, statusNotice = null) }
+            working.update(epoch) { it.copy(isMutatingProfile = true, notice = null) }
             try {
                 restClient.deleteProfile(machine, profileName)
                 if (machine.activeProfileName == profileName) {
@@ -808,8 +824,7 @@ class AgentsStudioViewModel private constructor(
                 working.update(epoch) {
                     it.copy(
                         isMutatingProfile = false,
-                        statusNotice = "Deleted agent @$profileName",
-                        isErrorNotice = false,
+                        notice = HubNotice.info("Deleted agent @$profileName"),
                     )
                 }
             } catch (cancelled: CancellationException) {
@@ -818,8 +833,11 @@ class AgentsStudioViewModel private constructor(
                 working.update(epoch) {
                     it.copy(
                         isMutatingProfile = false,
-                        statusNotice = err.message ?: "Failed to delete agent",
-                        isErrorNotice = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Failed to delete agent.",
+                            retryAction = { deleteAgent(profileName) },
+                        ),
                     )
                 }
             }
@@ -851,8 +869,7 @@ class AgentsStudioViewModel private constructor(
             )
             working.update(epoch) {
                 it.copy(
-                    statusNotice = "Updated @$profileName badge & palette",
-                    isErrorNotice = false,
+                    notice = HubNotice.info("Updated @$profileName badge & palette"),
                 )
             }
         }
@@ -872,8 +889,7 @@ class AgentsStudioViewModel private constructor(
                 working.update(epoch) {
                     it.copy(
                         isMutatingProfile = false,
-                        statusNotice = "Updated description for @$profileName",
-                        isErrorNotice = false,
+                        notice = HubNotice.info("Updated description for @$profileName"),
                     )
                 }
             } catch (cancelled: CancellationException) {
@@ -882,8 +898,11 @@ class AgentsStudioViewModel private constructor(
                 working.update(epoch) {
                     it.copy(
                         isMutatingProfile = false,
-                        statusNotice = err.message ?: "Failed to update description",
-                        isErrorNotice = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Failed to update description.",
+                            retryAction = { updateAgentDescription(profileName, description) },
+                        ),
                     )
                 }
             }
@@ -908,8 +927,7 @@ class AgentsStudioViewModel private constructor(
                 working.update(epoch) {
                     it.copy(
                         isMutatingProfile = false,
-                        statusNotice = "Set @$profileName default model to $cleanModel",
-                        isErrorNotice = false,
+                        notice = HubNotice.info("Set @$profileName default model to $cleanModel"),
                     )
                 }
             } catch (cancelled: CancellationException) {
@@ -918,8 +936,11 @@ class AgentsStudioViewModel private constructor(
                 working.update(epoch) {
                     it.copy(
                         isMutatingProfile = false,
-                        statusNotice = err.message ?: "Failed to update profile model",
-                        isErrorNotice = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Failed to update profile model.",
+                            retryAction = { updateAgentDefaultModel(profileName, provider, model) },
+                        ),
                     )
                 }
             }
@@ -962,8 +983,11 @@ class AgentsStudioViewModel private constructor(
                 working.update(epoch) {
                     it.copy(
                         soulEditor = null,
-                        statusNotice = err.message ?: "Unable to read SOUL.md",
-                        isErrorNotice = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Unable to read SOUL.md.",
+                            retryAction = { openSoulEditor(profile) },
+                        ),
                     )
                 }
             }
@@ -985,8 +1009,7 @@ class AgentsStudioViewModel private constructor(
             if (editor.machineId.isNotBlank() && machine.machineId != editor.machineId) {
                 working.update(epoch) {
                     it.copy(
-                        statusNotice = "Switched host since opening SOUL.md; aborting save",
-                        isErrorNotice = true,
+                        notice = HubNotice.error("Switched host since opening SOUL.md; aborting save"),
                     )
                 }
                 return@launch
@@ -997,8 +1020,7 @@ class AgentsStudioViewModel private constructor(
                 working.update(epoch) {
                     it.copy(
                         soulEditor = null,
-                        statusNotice = "Saved SOUL.md for @${editor.profileName}",
-                        isErrorNotice = false,
+                        notice = HubNotice.info("Saved SOUL.md for @${editor.profileName}"),
                     )
                 }
             } catch (cancelled: CancellationException) {
@@ -1007,8 +1029,11 @@ class AgentsStudioViewModel private constructor(
                 working.update(epoch) {
                     it.copy(
                         soulEditor = editor.copy(isSaving = false),
-                        statusNotice = err.message ?: "Failed to save SOUL.md",
-                        isErrorNotice = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Failed to save SOUL.md.",
+                            retryAction = ::saveSoulEditor,
+                        ),
                     )
                 }
             }
@@ -1074,8 +1099,7 @@ class AgentsStudioViewModel private constructor(
             if (editor.machineId.isNotBlank() && machine.machineId != editor.machineId) {
                 working.update(epoch) {
                     it.copy(
-                        statusNotice = "Switched host since opening Guardrails; aborting rule update",
-                        isErrorNotice = true,
+                        notice = HubNotice.error("Switched host since opening Guardrails; aborting rule update"),
                     )
                 }
                 return@launch
@@ -1129,8 +1153,7 @@ class AgentsStudioViewModel private constructor(
             if (editor.machineId.isNotBlank() && machine.machineId != editor.machineId) {
                 working.update(epoch) {
                     it.copy(
-                        statusNotice = "Switched host since opening Guardrails; aborting rule deletion",
-                        isErrorNotice = true,
+                        notice = HubNotice.error("Switched host since opening Guardrails; aborting rule deletion"),
                     )
                 }
                 return@launch
@@ -1252,8 +1275,7 @@ class AgentsStudioViewModel private constructor(
             if (editor.machineId.isNotBlank() && machine.machineId != editor.machineId) {
                 working.update(epoch) {
                     it.copy(
-                        statusNotice = "Switched host since opening Guardrails; aborting save",
-                        isErrorNotice = true,
+                        notice = HubNotice.error("Switched host since opening Guardrails; aborting save"),
                     )
                 }
                 return@launch
@@ -1521,8 +1543,7 @@ class AgentsStudioViewModel private constructor(
                     it.copy(
                         isMutatingProfile = false,
                         lastExportedArchivePath = res.archive,
-                        statusNotice = "Exported @$profileName to ${res.archive}",
-                        isErrorNotice = false,
+                        notice = HubNotice.info("Exported @$profileName to ${res.archive}"),
                     )
                 }
             } catch (cancelled: CancellationException) {
@@ -1531,8 +1552,11 @@ class AgentsStudioViewModel private constructor(
                 working.update(epoch) {
                     it.copy(
                         isMutatingProfile = false,
-                        statusNotice = err.message ?: "Failed to export profile",
-                        isErrorNotice = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Failed to export profile.",
+                            retryAction = { exportAgent(profileName) },
+                        ),
                     )
                 }
             }
@@ -1555,8 +1579,7 @@ class AgentsStudioViewModel private constructor(
                 working.update(epoch) {
                     it.copy(
                         isMutatingProfile = false,
-                        statusNotice = "Imported agent @${res.name}",
-                        isErrorNotice = false,
+                        notice = HubNotice.info("Imported agent @${res.name}"),
                     )
                 }
             } catch (cancelled: CancellationException) {
@@ -1565,8 +1588,11 @@ class AgentsStudioViewModel private constructor(
                 working.update(epoch) {
                     it.copy(
                         isMutatingProfile = false,
-                        statusNotice = err.message ?: "Failed to import profile",
-                        isErrorNotice = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Failed to import profile.",
+                            retryAction = { importAgent(archivePath, targetName) },
+                        ),
                     )
                 }
             }
@@ -1611,8 +1637,11 @@ class AgentsStudioViewModel private constructor(
                 working.update(epoch) {
                     it.copy(
                         isMutatingProfile = false,
-                        statusNotice = err.message ?: "Unable to open Bot Chat",
-                        isErrorNotice = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Unable to open Bot Chat.",
+                            retryAction = { openCanonicalBotChat(profile, onOpenBotChat) },
+                        ),
                     )
                 }
             }
@@ -1652,8 +1681,11 @@ class AgentsStudioViewModel private constructor(
                     if (!matchesActiveCoordinates(machine.machineId, profile)) return@update it
                     it.copy(
                         isLoadingRooms = false,
-                        statusNotice = err.message ?: "Unable to load group rooms",
-                        isErrorNotice = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Unable to load group rooms.",
+                            retryAction = ::refreshRooms,
+                        ),
                     )
                 }
             }
@@ -1669,8 +1701,7 @@ class AgentsStudioViewModel private constructor(
         if (cleanName.isEmpty() || validationError != null) {
             working.update {
                 it.copy(
-                    statusNotice = validationError ?: "Room name cannot be empty",
-                    isErrorNotice = true,
+                    notice = HubNotice.error(validationError ?: "Room name cannot be empty"),
                 )
             }
             return
@@ -1678,7 +1709,7 @@ class AgentsStudioViewModel private constructor(
         viewModelScope.launch {
             val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
-            working.update(epoch) { it.copy(isMutatingRoom = true, statusNotice = null) }
+            working.update(epoch) { it.copy(isMutatingRoom = true, notice = null) }
             try {
                 val roomId = "room_${UUID.randomUUID().toString().replace("-", "").take(12)}"
                 val created = gatewaySessionEngine.sendRpc<GroupsCreateParams, GroupsCreateResult>(
@@ -1695,8 +1726,7 @@ class AgentsStudioViewModel private constructor(
                     state.copy(
                         isMutatingRoom = false,
                         rooms = listOf(created.room) + state.rooms.filterNot { it.roomId == created.room.roomId },
-                        statusNotice = "Created room '${created.room.name}'",
-                        isErrorNotice = false,
+                        notice = HubNotice.info("Created room '${created.room.name}'"),
                     )
                 }
                 if (isEpochCurrent(epoch)) openRoom(created.room.roomId)
@@ -1706,8 +1736,11 @@ class AgentsStudioViewModel private constructor(
                 working.update(epoch) {
                     it.copy(
                         isMutatingRoom = false,
-                        statusNotice = err.message ?: "Failed to create room",
-                        isErrorNotice = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Failed to create room.",
+                            retryAction = { createRoom(name, members) },
+                        ),
                     )
                 }
             }
@@ -1775,8 +1808,11 @@ class AgentsStudioViewModel private constructor(
                     if (!matchesActiveCoordinates(machine.machineId, profile)) return@update it
                     it.copy(
                         isLoadingRooms = false,
-                        statusNotice = err.message ?: "Unable to open room",
-                        isErrorNotice = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Unable to open room.",
+                            retryAction = { openRoom(roomId) },
+                        ),
                     )
                 }
             }
@@ -1896,8 +1932,11 @@ class AgentsStudioViewModel private constructor(
                     cur.copy(
                         isSendingRoomMessage = false,
                         roomDraftText = if (textOverride == null && cur.roomDraftText.isBlank()) text else cur.roomDraftText,
-                        statusNotice = err.message ?: "Failed to send room message",
-                        isErrorNotice = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Failed to send room message.",
+                            retryAction = { sendRoomMessage(textOverride) },
+                        ),
                     )
                 }
             }
@@ -1908,7 +1947,7 @@ class AgentsStudioViewModel private constructor(
         val room = working.value.activeRoom ?: return
         val validationError = validateRoomMembers(members)
         if (validationError != null) {
-            working.update { it.copy(statusNotice = validationError, isErrorNotice = true) }
+            working.update { it.copy(notice = HubNotice.error(validationError)) }
             return
         }
         viewModelScope.launch {
@@ -1932,8 +1971,7 @@ class AgentsStudioViewModel private constructor(
                         isMutatingRoom = false,
                         activeRoom = res.room,
                         rooms = cur.rooms.map { if (it.roomId == res.room.roomId) res.room else it },
-                        statusNotice = "Updated room members (${res.room.members.size})",
-                        isErrorNotice = false,
+                        notice = HubNotice.info("Updated room members (${res.room.members.size})"),
                     )
                 }
             } catch (cancelled: CancellationException) {
@@ -1942,8 +1980,11 @@ class AgentsStudioViewModel private constructor(
                 working.update(epoch) {
                     it.copy(
                         isMutatingRoom = false,
-                        statusNotice = err.message ?: "Failed to update room members",
-                        isErrorNotice = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Failed to update room members.",
+                            retryAction = { updateActiveRoomMembers(members) },
+                        ),
                     )
                 }
             }
@@ -1979,8 +2020,7 @@ class AgentsStudioViewModel private constructor(
                     cur.copy(
                         isMutatingRoom = false,
                         activeRoomContext = res.context,
-                        statusNotice = "Updated room routing (${res.context.routing})",
-                        isErrorNotice = false,
+                        notice = HubNotice.info("Updated room routing (${res.context.routing})"),
                     )
                 }
             } catch (cancelled: CancellationException) {
@@ -1989,8 +2029,11 @@ class AgentsStudioViewModel private constructor(
                 working.update(epoch) {
                     it.copy(
                         isMutatingRoom = false,
-                        statusNotice = err.message ?: "Failed to update room context",
-                        isErrorNotice = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Failed to update room context.",
+                            retryAction = { updateActiveRoomContext(purpose, notes, routing, leadMemberId) },
+                        ),
                     )
                 }
             }
@@ -2016,8 +2059,11 @@ class AgentsStudioViewModel private constructor(
             }.onFailure { err ->
                 working.update(epoch) {
                     it.copy(
-                        statusNotice = err.message ?: "Failed to stop room",
-                        isErrorNotice = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Failed to stop room.",
+                            retryAction = ::stopActiveRoom,
+                        ),
                     )
                 }
             }
@@ -2044,8 +2090,11 @@ class AgentsStudioViewModel private constructor(
             }.onFailure { err ->
                 working.update(epoch) {
                     it.copy(
-                        statusNotice = err.message ?: "Failed to continue discussion",
-                        isErrorNotice = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Failed to continue discussion.",
+                            retryAction = { continueRoomDiscussion(discussionEventId) },
+                        ),
                     )
                 }
             }
@@ -2081,8 +2130,11 @@ class AgentsStudioViewModel private constructor(
             } catch (err: Throwable) {
                 working.update(epoch) {
                     it.copy(
-                        statusNotice = err.message ?: "Failed to respond to room approval",
-                        isErrorNotice = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Failed to respond to room approval.",
+                            retryAction = { approveRoomAction(action, allow) },
+                        ),
                     )
                 }
             }
@@ -2109,7 +2161,13 @@ class AgentsStudioViewModel private constructor(
                 refreshActiveRoomIncremental()
             }.onFailure { err ->
                 working.update(epoch) {
-                    it.copy(statusNotice = err.message ?: "Retry failed", isErrorNotice = true)
+                    it.copy(
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Retry failed.",
+                            retryAction = { retryRoomAction(action) },
+                        ),
+                    )
                 }
             }
         }
@@ -2135,7 +2193,13 @@ class AgentsStudioViewModel private constructor(
                 refreshActiveRoomIncremental()
             }.onFailure { err ->
                 working.update(epoch) {
-                    it.copy(statusNotice = err.message ?: "Discard failed", isErrorNotice = true)
+                    it.copy(
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Discard failed.",
+                            retryAction = { discardRoomAction(action) },
+                        ),
+                    )
                 }
             }
         }
@@ -2161,8 +2225,7 @@ class AgentsStudioViewModel private constructor(
                         isMutatingRoom = false,
                         rooms = cur.rooms.filterNot { it.roomId == roomId },
                         activeRoom = if (cur.activeRoom?.roomId == roomId) null else cur.activeRoom,
-                        statusNotice = "Room disbanded",
-                        isErrorNotice = false,
+                        notice = HubNotice.info("Room disbanded"),
                     )
                 }
             } catch (cancelled: CancellationException) {
@@ -2171,8 +2234,11 @@ class AgentsStudioViewModel private constructor(
                 working.update(epoch) {
                     it.copy(
                         isMutatingRoom = false,
-                        statusNotice = err.message ?: "Failed to disband room",
-                        isErrorNotice = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Failed to disband room.",
+                            retryAction = { disbandRoom(roomId) },
+                        ),
                     )
                 }
             }
@@ -2307,12 +2373,21 @@ class AgentsStudioViewModel private constructor(
                             usageBars = nextUsageBars,
                             quotaRings = nextRings,
                             nousGatewayAccount = nextNousAccount,
-                            statusNotice = if (optionsRes.isFailure && infoRes.isFailure) {
-                                firstError?.message ?: "Unable to load model routing studio"
+                            notice = if (optionsRes.isFailure && infoRes.isFailure) {
+                                firstError?.let {
+                                    GatewayErrorMapper.map(
+                                        throwable = it,
+                                        fallbackMessage = "Unable to load model routing studio.",
+                                        retryAction = { refreshModelRouting(forceModelRefresh) },
+                                    )
+                                } ?: HubNotice.error(
+                                    message = "Unable to load model routing studio.",
+                                    recoveryAction = HubRecoveryAction.RETRY,
+                                    retryAction = { refreshModelRouting(forceModelRefresh) },
+                                )
                             } else {
-                                state.statusNotice
+                                state.notice
                             },
-                            isErrorNotice = if (optionsRes.isFailure && infoRes.isFailure) true else state.isErrorNotice,
                         )
                     }
                 }
@@ -2323,8 +2398,11 @@ class AgentsStudioViewModel private constructor(
                     if (!matchesActiveCoordinates(machine.machineId, profile)) return@update it
                     it.copy(
                         isLoadingModels = false,
-                        statusNotice = err.message ?: "Unable to load model routing studio",
-                        isErrorNotice = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Unable to load model routing studio.",
+                            retryAction = { refreshModelRouting(forceModelRefresh) },
+                        ),
                     )
                 }
             }
@@ -2440,8 +2518,7 @@ class AgentsStudioViewModel private constructor(
                                         launchUrl = null,
                                         errorMessage = null,
                                     ),
-                                    statusNotice = "Connected Nous Portal subscription",
-                                    isErrorNotice = false,
+                                    notice = HubNotice.info("Connected Nous Portal subscription"),
                                 )
                             }
                             refreshModelRouting(forceModelRefresh = true)
@@ -2562,8 +2639,7 @@ class AgentsStudioViewModel private constructor(
                             isDisconnecting = false,
                             errorMessage = null,
                         ),
-                        statusNotice = "Disconnected Nous Portal subscription",
-                        isErrorNotice = false,
+                        notice = HubNotice.info("Disconnected Nous Portal subscription"),
                     )
                 }
                 refreshModelRouting(forceModelRefresh = true)
@@ -2635,12 +2711,13 @@ class AgentsStudioViewModel private constructor(
                 working.update(epoch) {
                     it.copy(
                         isSavingModels = false,
-                        statusNotice = if (scope == "main") {
-                            "Profile default model set to $cleanModel"
-                        } else {
-                            "Updated auxiliary model for ${task.ifBlank { "all tasks" }}"
-                        },
-                        isErrorNotice = false,
+                        notice = HubNotice.info(
+                            if (scope == "main") {
+                                "Profile default model set to $cleanModel"
+                            } else {
+                                "Updated auxiliary model for ${task.ifBlank { "all tasks" }}"
+                            },
+                        ),
                     )
                 }
             } catch (cancelled: CancellationException) {
@@ -2649,8 +2726,11 @@ class AgentsStudioViewModel private constructor(
                 working.update(epoch) {
                     it.copy(
                         isSavingModels = false,
-                        statusNotice = err.message ?: "Failed to assign model",
-                        isErrorNotice = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Failed to assign model.",
+                            retryAction = { assignModel(scope, provider, model, task, confirmExpensive) },
+                        ),
                     )
                 }
             }
@@ -2667,8 +2747,7 @@ class AgentsStudioViewModel private constructor(
             working.update {
                 it.copy(
                     pendingModelConfirm = null,
-                    statusNotice = "Switched host or profile before confirming model change",
-                    isErrorNotice = true,
+                    notice = HubNotice.error("Switched host or profile before confirming model change"),
                 )
             }
             return
@@ -2695,8 +2774,11 @@ class AgentsStudioViewModel private constructor(
         if (working.value.moaLoadFailed) {
             working.update {
                 it.copy(
-                    statusNotice = "Reload model routing before saving MoA configuration",
-                    isErrorNotice = true,
+                    notice = HubNotice.error(
+                        message = "Reload model routing before saving MoA configuration",
+                        recoveryAction = HubRecoveryAction.RETRY,
+                        retryAction = { refreshModelRouting(forceModelRefresh = false) },
+                    ),
                 )
             }
             return
@@ -2725,8 +2807,9 @@ class AgentsStudioViewModel private constructor(
                     it.copy(
                         isSavingModels = false,
                         moaConfig = updated,
-                        statusNotice = if (updated.enabled) "Saved Mixture-of-Agents routing" else "Disabled MoA routing",
-                        isErrorNotice = false,
+                        notice = HubNotice.info(
+                            if (updated.enabled) "Saved Mixture-of-Agents routing" else "Disabled MoA routing",
+                        ),
                     )
                 }
             } catch (cancelled: CancellationException) {
@@ -2735,8 +2818,11 @@ class AgentsStudioViewModel private constructor(
                 working.update(epoch) {
                     it.copy(
                         isSavingModels = false,
-                        statusNotice = err.message ?: "Failed to save MoA configuration",
-                        isErrorNotice = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Failed to save MoA configuration.",
+                            retryAction = { saveMoaConfig(enabled, referenceModels, aggregator, degradedPolicy) },
+                        ),
                     )
                 }
             }
@@ -2747,8 +2833,11 @@ class AgentsStudioViewModel private constructor(
         if (working.value.fallbacksLoadFailed) {
             working.update {
                 it.copy(
-                    statusNotice = "Reload model routing before updating fallback providers",
-                    isErrorNotice = true,
+                    notice = HubNotice.error(
+                        message = "Reload model routing before updating fallback providers",
+                        recoveryAction = HubRecoveryAction.RETRY,
+                        retryAction = { refreshModelRouting(forceModelRefresh = false) },
+                    ),
                 )
             }
             return
@@ -2778,8 +2867,7 @@ class AgentsStudioViewModel private constructor(
                     it.copy(
                         isSavingModels = false,
                         fallbackProviders = entries,
-                        statusNotice = "Updated fallback routing (${entries.size})",
-                        isErrorNotice = false,
+                        notice = HubNotice.info("Updated fallback routing (${entries.size})"),
                     )
                 }
             } catch (cancelled: CancellationException) {
@@ -2788,8 +2876,11 @@ class AgentsStudioViewModel private constructor(
                 working.update(epoch) {
                     it.copy(
                         isSavingModels = false,
-                        statusNotice = err.message ?: "Failed to update fallback providers",
-                        isErrorNotice = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Failed to update fallback providers.",
+                            retryAction = { saveFallbackProviders(entries) },
+                        ),
                     )
                 }
             }
@@ -2824,8 +2915,7 @@ class AgentsStudioViewModel private constructor(
                     it.copy(
                         isSavingModels = false,
                         credentialPool = refreshed.providers,
-                        statusNotice = "Added credential to $cleanProvider pool",
-                        isErrorNotice = false,
+                        notice = HubNotice.info("Added credential to $cleanProvider pool"),
                     )
                 }
             } catch (cancelled: CancellationException) {
@@ -2834,8 +2924,11 @@ class AgentsStudioViewModel private constructor(
                 working.update(epoch) {
                     it.copy(
                         isSavingModels = false,
-                        statusNotice = err.message ?: "Failed to add credential",
-                        isErrorNotice = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Failed to add credential.",
+                            retryAction = { addCredentialPoolKey(provider, apiKey, label) },
+                        ),
                     )
                 }
             }
@@ -2858,8 +2951,7 @@ class AgentsStudioViewModel private constructor(
                     it.copy(
                         isSavingModels = false,
                         credentialPool = refreshed.providers,
-                        statusNotice = "Removed credential #$index from $provider",
-                        isErrorNotice = false,
+                        notice = HubNotice.info("Removed credential #$index from $provider"),
                     )
                 }
             } catch (cancelled: CancellationException) {
@@ -2868,8 +2960,11 @@ class AgentsStudioViewModel private constructor(
                 working.update(epoch) {
                     it.copy(
                         isSavingModels = false,
-                        statusNotice = err.message ?: "Failed to remove credential",
-                        isErrorNotice = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Failed to remove credential.",
+                            retryAction = { deleteCredentialPoolKey(provider, index) },
+                        ),
                     )
                 }
             }
@@ -2919,8 +3014,21 @@ class AgentsStudioViewModel private constructor(
                             installedSkills = installedRes.getOrNull() ?: state.installedSkills,
                             featuredHubSkills = officialRes.getOrNull() ?: state.featuredHubSkills,
                             availableSkillUpdates = updatesRes.getOrNull() ?: state.availableSkillUpdates,
-                            statusNotice = if (allFailed) (err?.message ?: "Unable to load skills") else state.statusNotice,
-                            isErrorNotice = if (allFailed) true else state.isErrorNotice,
+                            notice = if (allFailed) {
+                                err?.let {
+                                    GatewayErrorMapper.map(
+                                        throwable = it,
+                                        fallbackMessage = "Unable to load skills.",
+                                        retryAction = ::refreshSkills,
+                                    )
+                                } ?: HubNotice.error(
+                                    message = "Unable to load skills.",
+                                    recoveryAction = HubRecoveryAction.RETRY,
+                                    retryAction = ::refreshSkills,
+                                )
+                            } else {
+                                state.notice
+                            },
                         )
                     }
                 }
@@ -2931,8 +3039,11 @@ class AgentsStudioViewModel private constructor(
                     if (!matchesActiveCoordinates(machine.machineId, profile)) return@update it
                     it.copy(
                         isLoadingSkills = false,
-                        statusNotice = err.message ?: "Unable to load skills",
-                        isErrorNotice = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Unable to load skills.",
+                            retryAction = ::refreshSkills,
+                        ),
                     )
                 }
             }
@@ -2984,8 +3095,11 @@ class AgentsStudioViewModel private constructor(
                     }
                     state.copy(
                         isSearchingSkillHub = false,
-                        statusNotice = err.message ?: "Skill search failed",
-                        isErrorNotice = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Skill search failed.",
+                            retryAction = ::executeSkillHubSearch,
+                        ),
                     )
                 }
             }
@@ -3010,8 +3124,11 @@ class AgentsStudioViewModel private constructor(
                 refreshSkills()
                 working.update(epoch) {
                     it.copy(
-                        statusNotice = err.message ?: "Failed to toggle skill",
-                        isErrorNotice = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Failed to toggle skill.",
+                            retryAction = { toggleSkill(skillName, enabled) },
+                        ),
                     )
                 }
             }
@@ -3034,7 +3151,13 @@ class AgentsStudioViewModel private constructor(
                 }
             }.onFailure { err ->
                 working.update(epoch) {
-                    it.copy(statusNotice = err.message ?: "Failed to lock skill", isErrorNotice = true)
+                    it.copy(
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Failed to lock skill.",
+                            retryAction = { lockSkill(skillName, locked) },
+                        ),
+                    )
                 }
             }
         }
@@ -3078,8 +3201,11 @@ class AgentsStudioViewModel private constructor(
                 working.update(epoch) {
                     it.copy(
                         skillEditor = null,
-                        statusNotice = err.message ?: "Unable to read SKILL.md",
-                        isErrorNotice = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Unable to read SKILL.md.",
+                            retryAction = { openSkillEditor(skillName) },
+                        ),
                     )
                 }
             }
@@ -3132,8 +3258,7 @@ class AgentsStudioViewModel private constructor(
             ) {
                 working.update(epoch) {
                     it.copy(
-                        statusNotice = "Switched host or profile since opening SKILL.md; aborting save",
-                        isErrorNotice = true,
+                        notice = HubNotice.error("Switched host or profile since opening SKILL.md; aborting save"),
                     )
                 }
                 return@launch
@@ -3160,8 +3285,7 @@ class AgentsStudioViewModel private constructor(
                 working.update(epoch) {
                     it.copy(
                         skillEditor = null,
-                        statusNotice = "Saved SKILL.md for $cleanName",
-                        isErrorNotice = false,
+                        notice = HubNotice.info("Saved SKILL.md for $cleanName"),
                     )
                 }
             } catch (cancelled: CancellationException) {
@@ -3170,8 +3294,11 @@ class AgentsStudioViewModel private constructor(
                 working.update(epoch) {
                     it.copy(
                         skillEditor = editor.copy(isSaving = false),
-                        statusNotice = err.message ?: "Failed to save skill",
-                        isErrorNotice = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Failed to save skill.",
+                            retryAction = ::saveSkillEditor,
+                        ),
                     )
                 }
             }
@@ -3197,7 +3324,13 @@ class AgentsStudioViewModel private constructor(
                 throw cancelled
             } catch (err: Throwable) {
                 working.update(epoch) {
-                    it.copy(statusNotice = err.message ?: "Skill install failed", isErrorNotice = true)
+                    it.copy(
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Skill install failed.",
+                            retryAction = { installHubSkill(identifier) },
+                        ),
+                    )
                 }
             }
         }
@@ -3218,7 +3351,13 @@ class AgentsStudioViewModel private constructor(
                 throw cancelled
             } catch (err: Throwable) {
                 working.update(epoch) {
-                    it.copy(statusNotice = err.message ?: "Skill uninstall failed", isErrorNotice = true)
+                    it.copy(
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Skill uninstall failed.",
+                            retryAction = { uninstallSkill(skillName) },
+                        ),
+                    )
                 }
             }
         }
@@ -3238,7 +3377,13 @@ class AgentsStudioViewModel private constructor(
                 throw cancelled
             } catch (err: Throwable) {
                 working.update(epoch) {
-                    it.copy(statusNotice = err.message ?: "Skill update failed", isErrorNotice = true)
+                    it.copy(
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Skill update failed.",
+                            retryAction = ::updateAllHubSkills,
+                        ),
+                    )
                 }
             }
         }
@@ -3265,12 +3410,11 @@ class AgentsStudioViewModel private constructor(
                         working.update(epoch) {
                             it.copy(
                                 activeBackgroundActionLabel = null,
-                                statusNotice = if (failed) {
-                                    "$label failed (exit $exitCode)"
+                                notice = if (failed) {
+                                    HubNotice.error("$label failed (exit $exitCode)")
                                 } else {
-                                    "$label complete"
+                                    HubNotice.info("$label complete")
                                 },
-                                isErrorNotice = failed,
                             )
                         }
                         if (isEpochCurrent(epoch)) onComplete()
@@ -3309,8 +3453,11 @@ class AgentsStudioViewModel private constructor(
                     if (!matchesActiveCoordinates(machine.machineId, profile)) return@update it
                     it.copy(
                         isLoadingToolsets = false,
-                        statusNotice = err.message ?: "Unable to load toolsets",
-                        isErrorNotice = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Unable to load toolsets.",
+                            retryAction = ::refreshToolsets,
+                        ),
                     )
                 }
             }
@@ -3335,8 +3482,11 @@ class AgentsStudioViewModel private constructor(
                 refreshToolsets()
                 working.update(epoch) {
                     it.copy(
-                        statusNotice = err.message ?: "Failed to toggle toolset",
-                        isErrorNotice = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Failed to toggle toolset.",
+                            retryAction = { toggleToolset(toolsetName, enabled) },
+                        ),
                     )
                 }
             }
@@ -3374,8 +3524,11 @@ class AgentsStudioViewModel private constructor(
                     if (!matchesActiveCoordinates(machine.machineId, profile)) return@update it
                     it.copy(
                         isLoadingPlugins = false,
-                        statusNotice = err.message ?: "Unable to load plugins",
-                        isErrorNotice = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Unable to load plugins.",
+                            retryAction = ::refreshPlugins,
+                        ),
                     )
                 }
             }
@@ -3419,8 +3572,7 @@ class AgentsStudioViewModel private constructor(
                 }
                 working.update(epoch) {
                     it.copy(
-                        statusNotice = "${if (enabled) "Enabled" else "Disabled"} plugin ${plugin.name}",
-                        isErrorNotice = false,
+                        notice = HubNotice.info("${if (enabled) "Enabled" else "Disabled"} plugin ${plugin.name}"),
                     )
                 }
             } catch (cancelled: CancellationException) {
@@ -3429,8 +3581,11 @@ class AgentsStudioViewModel private constructor(
                 refreshPlugins()
                 working.update(epoch) {
                     it.copy(
-                        statusNotice = err.message ?: "Failed to update plugin",
-                        isErrorNotice = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Failed to update plugin.",
+                            retryAction = { togglePlugin(plugin, enabled) },
+                        ),
                     )
                 }
             }
@@ -3485,8 +3640,11 @@ class AgentsStudioViewModel private constructor(
                     if (!matchesActiveCoordinates(machine.machineId, profile)) return@update it
                     it.copy(
                         isLoadingMcp = false,
-                        statusNotice = err.message ?: "Unable to load MCP servers",
-                        isErrorNotice = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Unable to load MCP servers.",
+                            retryAction = ::refreshMcpServers,
+                        ),
                     )
                 }
             }
@@ -3534,8 +3692,7 @@ class AgentsStudioViewModel private constructor(
                 refreshMcpServers()
                 working.update(epoch) {
                     it.copy(
-                        statusNotice = "Added MCP server '$cleanName'",
-                        isErrorNotice = false,
+                        notice = HubNotice.info("Added MCP server '$cleanName'"),
                     )
                 }
             } catch (cancelled: CancellationException) {
@@ -3543,8 +3700,13 @@ class AgentsStudioViewModel private constructor(
             } catch (err: Throwable) {
                 working.update(epoch) {
                     it.copy(
-                        statusNotice = err.message ?: "Failed to add MCP server",
-                        isErrorNotice = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Failed to add MCP server.",
+                            retryAction = {
+                                addMcpServer(name, isHttp, urlOrCommand, argsText, authMode, bearerToken)
+                            },
+                        ),
                     )
                 }
             }
@@ -3573,8 +3735,11 @@ class AgentsStudioViewModel private constructor(
                 refreshMcpServers()
                 working.update(epoch) {
                     it.copy(
-                        statusNotice = err.message ?: "Failed to toggle MCP server",
-                        isErrorNotice = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Failed to toggle MCP server.",
+                            retryAction = { toggleMcpServer(serverName, enabled) },
+                        ),
                     )
                 }
             }
@@ -3591,8 +3756,7 @@ class AgentsStudioViewModel private constructor(
                 working.update(epoch) { state ->
                     state.copy(
                         mcpServers = state.mcpServers.filterNot { it.name == serverName },
-                        statusNotice = "Removed MCP server '$serverName'",
-                        isErrorNotice = false,
+                        notice = HubNotice.info("Removed MCP server '$serverName'"),
                     )
                 }
             } catch (cancelled: CancellationException) {
@@ -3600,8 +3764,11 @@ class AgentsStudioViewModel private constructor(
             } catch (err: Throwable) {
                 working.update(epoch) {
                     it.copy(
-                        statusNotice = err.message ?: "Failed to delete MCP server",
-                        isErrorNotice = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Failed to delete MCP server.",
+                            retryAction = { deleteMcpServer(serverName) },
+                        ),
                     )
                 }
             }
@@ -3635,28 +3802,35 @@ class AgentsStudioViewModel private constructor(
                                 it
                             }
                         },
-                        statusNotice = if (res.ok) {
-                            "$serverName ready (${res.tools.size} tools)"
+                        notice = if (res.ok) {
+                            HubNotice.info("$serverName ready (${res.tools.size} tools)")
                         } else {
-                            "$serverName test failed: ${res.error ?: "unreachable"}"
+                            HubNotice.error(
+                                message = "$serverName test failed: ${res.error ?: "unreachable"}",
+                                recoveryAction = HubRecoveryAction.RETRY,
+                                retryAction = { testMcpServer(serverName) },
+                            )
                         },
-                        isErrorNotice = !res.ok,
                     )
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Throwable) {
+                val mapped = GatewayErrorMapper.map(
+                    throwable = err,
+                    fallbackMessage = "MCP test failed.",
+                    retryAction = { testMcpServer(serverName) },
+                )
                 working.update(epoch) { state ->
                     state.copy(
                         mcpServers = state.mcpServers.map {
                             if (it.name == serverName) {
-                                it.copy(isTesting = false, lastTestError = err.message)
+                                it.copy(isTesting = false, lastTestError = mapped.message)
                             } else {
                                 it
                             }
                         },
-                        statusNotice = err.message ?: "MCP test failed",
-                        isErrorNotice = true,
+                        notice = mapped,
                     )
                 }
             }
@@ -3678,8 +3852,9 @@ class AgentsStudioViewModel private constructor(
                 working.update(epoch) {
                     it.copy(
                         isReloadingMcp = false,
-                        statusNotice = res.message?.takeIf { m -> m.isNotBlank() } ?: "MCP servers reloaded",
-                        isErrorNotice = false,
+                        notice = HubNotice.info(
+                            res.message?.takeIf { m -> m.isNotBlank() } ?: "MCP servers reloaded",
+                        ),
                     )
                 }
             } catch (cancelled: CancellationException) {
@@ -3688,8 +3863,11 @@ class AgentsStudioViewModel private constructor(
                 working.update(epoch) {
                     it.copy(
                         isReloadingMcp = false,
-                        statusNotice = err.message ?: "Failed to reload MCP",
-                        isErrorNotice = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Failed to reload MCP.",
+                            retryAction = ::reloadMcpServers,
+                        ),
                     )
                 }
             }
@@ -3719,8 +3897,11 @@ class AgentsStudioViewModel private constructor(
             } catch (err: Throwable) {
                 working.update(epoch) {
                     it.copy(
-                        statusNotice = err.message ?: "Unable to start MCP OAuth",
-                        isErrorNotice = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Unable to start MCP OAuth.",
+                            retryAction = { startMcpOAuth(serverName, onLaunchAuthUrl) },
+                        ),
                     )
                 }
             }
@@ -3746,8 +3927,7 @@ class AgentsStudioViewModel private constructor(
                     working.update(epoch) {
                         it.copy(
                             activeMcpOAuthFlow = null,
-                            statusNotice = "Authorized MCP server '${poll.serverName}'",
-                            isErrorNotice = false,
+                            notice = HubNotice.info("Authorized MCP server '${poll.serverName}'"),
                         )
                     }
                     if (isEpochCurrent(epoch)) refreshMcpServers()
@@ -3757,8 +3937,7 @@ class AgentsStudioViewModel private constructor(
                     working.update(epoch) {
                         it.copy(
                             activeMcpOAuthFlow = null,
-                            statusNotice = poll.error ?: "MCP OAuth ${poll.status}",
-                            isErrorNotice = true,
+                            notice = HubNotice.error(poll.error ?: "MCP OAuth ${poll.status}"),
                         )
                     }
                     return@launch

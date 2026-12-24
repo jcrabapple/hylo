@@ -26,6 +26,7 @@ import app.pixelmark.hylo.core.protocol.RoomEvent
 import app.pixelmark.hylo.core.protocol.SkillHubMeta
 import app.pixelmark.hylo.core.protocol.SkillHubUpdateEntry
 import app.pixelmark.hylo.core.protocol.ToolsetSummaryItem
+import app.pixelmark.hylo.ui.common.HubNotice
 import app.pixelmark.hylo.core.protocol.UsageBarsResult
 
 enum class AgentsStudioTab(val label: String) {
@@ -310,8 +311,7 @@ data class AgentsStudioUiState(
     val activeMcpOAuthFlow: McpOAuthFlowSnapshot? = null,
     val isReloadingMcp: Boolean = false,
 
-    val statusNotice: String? = null,
-    val isErrorNotice: Boolean = false,
+    val notice: HubNotice? = null,
     val pinnedBoardTarget: GenUiGatewayTarget? = null,
     val isPinnedBoardRefreshing: Boolean = false,
     val livingBoardExpandProfile: String? = null,
@@ -319,4 +319,10 @@ data class AgentsStudioUiState(
 ) {
     val activeProfile: AgentProfileEntity?
         get() = profiles.firstOrNull { it.profileName == activeProfileName } ?: profiles.firstOrNull()
+
+    val statusNotice: String?
+        get() = notice?.message
+
+    val isErrorNotice: Boolean
+        get() = notice?.isError ?: false
 }

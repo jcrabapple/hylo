@@ -36,6 +36,7 @@ import app.pixelmark.hylo.core.protocol.ProcessEntry
 import app.pixelmark.hylo.core.protocol.SubagentRosterSession
 import app.pixelmark.hylo.core.protocol.SubagentSnapshot
 import app.pixelmark.hylo.core.protocol.SubagentTailResult
+import app.pixelmark.hylo.ui.common.HubNotice
 
 enum class HostControlTab(val label: String) {
     WORKSPACE("Workspace"),
@@ -141,8 +142,7 @@ data class HostControlUiState(
     val opsSubMode: OpsSubMode = OpsSubMode.ANALYTICS,
     val isLoading: Boolean = false,
     val isBusy: Boolean = false,
-    val bannerMessage: String? = null,
-    val errorMessage: String? = null,
+    val notice: HubNotice? = null,
     // Workspace Files
     val currentPath: String = "",
     val defaultCwd: String = "",
@@ -201,6 +201,12 @@ data class HostControlUiState(
     val updateCheck: HermesUpdateCheckResponse? = null,
     val activeOpsAction: BackgroundActionStatusResponse? = null,
 ) {
+    val errorMessage: String?
+        get() = notice?.takeIf { it.isError }?.message
+
+    val bannerMessage: String?
+        get() = notice?.takeIf { !it.isError }?.message
+
     override fun toString(): String =
         "HostControlUiState(machineId=${machine?.machineId}, profile=$activeProfileName, tab=$selectedTab, " +
             "revealedEnvCount=${revealedEnvValues.size}, isLoading=$isLoading, isBusy=$isBusy)"

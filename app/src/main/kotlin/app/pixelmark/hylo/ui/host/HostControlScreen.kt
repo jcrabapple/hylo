@@ -46,6 +46,7 @@ import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.motion.rememberHyloHaptics
 import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
 import app.pixelmark.hylo.core.designsystem.type.HyloMonoFontFamily
+import app.pixelmark.hylo.ui.common.HubNoticeBanner
 
 @Composable
 fun HostControlScreen(
@@ -69,6 +70,8 @@ fun HostControlScreen(
     ),
     onChatSettingsAction: (ChatSettingsAction) -> Unit = {},
     onNotificationSettingsAction: (NotificationSettingsAction) -> Unit = {},
+    onReconnect: () -> Unit = {},
+    onSignInAgain: () -> Unit = {},
 ) {
     Column(
         modifier = modifier
@@ -100,57 +103,19 @@ fun HostControlScreen(
         }
 
         // Inline banner / error surface
-        val feedback = uiState.errorMessage ?: uiState.bannerMessage
-        val isError = uiState.errorMessage != null
-        if (!feedback.isNullOrBlank()) {
-            Surface(
+        val notice = uiState.notice
+        if (notice != null && notice.message.isNotBlank()) {
+            HubNoticeBanner(
+                notice = notice,
+                onDismiss = viewModel::clearBanner,
+                onReconnect = onReconnect,
+                onSignInAgain = onSignInAgain,
+                onRetryFallback = viewModel::refreshCurrentSection,
+                dismissContentDescription = "Dismiss message",
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 4.dp),
-                shape = RoundedCornerShape(14.dp),
-                color = if (isError) {
-                    MaterialTheme.colorScheme.errorContainer
-                } else {
-                    MaterialTheme.colorScheme.tertiaryContainer
-                },
-                contentColor = if (isError) {
-                    MaterialTheme.colorScheme.onErrorContainer
-                } else {
-                    MaterialTheme.colorScheme.onTertiaryContainer
-                },
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = feedback,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (isError) {
-                            MaterialTheme.colorScheme.onErrorContainer
-                        } else {
-                            MaterialTheme.colorScheme.onTertiaryContainer
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                    IconButton(
-                        onClick = viewModel::clearBanner,
-                        modifier = Modifier.defaultMinSize(
-                            minWidth = HyloMotion.MinimumTouchTarget,
-                            minHeight = HyloMotion.MinimumTouchTarget,
-                        ),
-                    ) {
-                        Icon(
-                            Icons.Rounded.Close,
-                            contentDescription = "Dismiss message",
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-            }
+            )
         }
 
         val isRawYamlEditor = uiState.selectedTab == HostControlTab.CONFIG &&

@@ -468,9 +468,13 @@ class R6HardeningTest {
         waitUntil { !vm.uiState.value.isBusy && commentAttempts.get() == 1 }
         idle(200L)
         assertEquals(0, successCount.get())
-        val err = vm.uiState.value.errorMessage
-        assertNotNull(err)
-        assertTrue("Expected HTTP 500 in errorMessage, got: $err", err!!.contains("500"))
+        val notice = vm.uiState.value.notice
+        assertNotNull(notice)
+        assertTrue("Expected error notice, got: $notice", notice!!.isError)
+        assertTrue(
+            "Expected HTTP 500 in technicalDetails, got: ${notice.technicalDetails}",
+            notice.technicalDetails?.contains("500") == true,
+        )
 
         vm.addKanbanComment("task-1", "Looks solid") { successCount.incrementAndGet() }
         waitUntil { successCount.get() == 1 }

@@ -631,6 +631,8 @@ fun StudioDeckShell(
                 onExportMarkdown = compactThreadVm::exportSessionMarkdown,
                 onConsumeExportedMarkdown = compactThreadVm::consumeExportedMarkdown,
                 onDismissStatusNotice = compactThreadVm::dismissStatusNotice,
+                onReconnect = onReconnect,
+                onSignInAgain = { onRequestReauth(uiState.primaryMachine) },
                 onConfirmExpensiveModelSwitch = compactThreadVm::confirmPendingExpensiveModelSwitch,
                 onDismissExpensiveModelSwitch = compactThreadVm::dismissPendingExpensiveModelSwitch,
                 onRespondApproval = compactThreadVm::respondApproval,
@@ -1007,6 +1009,8 @@ private fun StudioMainWorkspace(
                 starredMessages = starredMessages,
                 onUnstarMessage = onUnstarMessage,
                 onOpenAsBubble = onOpenAsBubble,
+                onReconnect = onReconnect,
+                onSignInAgain = { onRequestReauth(uiState.primaryMachine) },
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
@@ -1037,6 +1041,8 @@ private fun StudioMainWorkspace(
                             chatThreadViewModel?.sendPrompt(textOverride = prompt)
                         }
                     },
+                    onReconnect = onReconnect,
+                    onSignInAgain = { onRequestReauth(uiState.primaryMachine) },
                     modifier = Modifier
                         .widthIn(max = 800.dp)
                         .fillMaxSize(),
@@ -1084,6 +1090,8 @@ private fun StudioMainWorkspace(
                             }
                         }
                     },
+                    onReconnect = onReconnect,
+                    onSignInAgain = { onRequestReauth(uiState.primaryMachine) },
                     modifier = Modifier
                         .then(
                             if (routinesState.selectedTab == app.pixelmark.hylo.ui.routines.RoutinesHubTab.KANBAN) {
@@ -1123,6 +1131,8 @@ private fun StudioMainWorkspace(
                     userPreferences = uiState.preferences,
                     onChatSettingsAction = onChatSettingsAction,
                     onNotificationSettingsAction = onNotificationSettingsAction,
+                    onReconnect = onReconnect,
+                    onSignInAgain = { onRequestReauth(uiState.primaryMachine) },
                     modifier = Modifier
                         .widthIn(max = 800.dp)
                         .fillMaxSize(),
@@ -1172,6 +1182,8 @@ private fun StudioChatsHubWorkspace(
         title: String,
         model: String,
     ) -> Boolean = { _, _, _, _, _ -> false },
+    onReconnect: () -> Unit = {},
+    onSignInAgain: () -> Unit = {},
 ) {
     val todayDeps = remember(chatThreadViewModel) {
         chatThreadViewModel?.let { PinnedBoardHostDeps(it.genUiBoardRepository, it.genUiLivingBoardRegistry) }
@@ -1343,6 +1355,8 @@ private fun StudioChatsHubWorkspace(
                         onOpenAgentSwitcher = onOpenAgentSwitcher,
                         onRefresh = { chatsHubViewModel?.refreshRoster() },
                         onDismissStatusNotice = { chatsHubViewModel?.dismissStatusNotice() },
+                        onReconnect = onReconnect,
+                        onSignInAgain = onSignInAgain,
                         onOpenAttentionItem = onOpenAttentionItem,
                         onEnterSelectionMode = { chatsHubViewModel?.enterSelectionMode(it) },
                         onToggleSessionSelected = { chatsHubViewModel?.toggleSessionSelected(it) },
@@ -1547,6 +1561,8 @@ private fun StudioChatsHubWorkspace(
                                 onExportMarkdown = chatThreadViewModel::exportSessionMarkdown,
                                 onConsumeExportedMarkdown = chatThreadViewModel::consumeExportedMarkdown,
                                 onDismissStatusNotice = chatThreadViewModel::dismissStatusNotice,
+                                onReconnect = onReconnect,
+                                onSignInAgain = onSignInAgain,
                                 onConfirmExpensiveModelSwitch = chatThreadViewModel::confirmPendingExpensiveModelSwitch,
                                 onDismissExpensiveModelSwitch = chatThreadViewModel::dismissPendingExpensiveModelSwitch,
                                 onRespondApproval = chatThreadViewModel::respondApproval,
@@ -1602,6 +1618,8 @@ private fun StudioChatsHubWorkspace(
             onOpenAgentSwitcher = onOpenAgentSwitcher,
             onRefresh = { chatsHubViewModel?.refreshRoster() },
             onDismissStatusNotice = { chatsHubViewModel?.dismissStatusNotice() },
+            onReconnect = onReconnect,
+            onSignInAgain = onSignInAgain,
             onOpenAttentionItem = onOpenAttentionItem,
             onEnterSelectionMode = { chatsHubViewModel?.enterSelectionMode(it) },
             onToggleSessionSelected = { chatsHubViewModel?.toggleSessionSelected(it) },
