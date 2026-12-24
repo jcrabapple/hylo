@@ -1,4 +1,4 @@
-# Hylo Play Store Submission Guide (`v1.13.1` / `versionCode 27`)
+# Hylo Play Store Submission Guide (`v1.14.0` / `versionCode 28`)
 
 *Package ID:* `app.pixelmark.hylo`  
 *Target SDK:* Android 16 (API 36), Min SDK: Android 10 (API 29), Compile SDK: Android 17 (API 37)<br>
@@ -18,7 +18,7 @@
 1. **Push repository to GitHub before submitting:**
    - Ensure [`PRIVACY.md`](../../PRIVACY.md) is live on `main` so `https://github.com/jcrabapple/hylo/blob/main/PRIVACY.md` returns HTTP 200.
 2. **Test the signed R8 build on device:**
-   - Smoke-test the `play` flavor APK (`app/build/outputs/apk/play/release/app-play-release.apk`) via Play Internal Testing or `adb install` to verify onboarding, Nous Portal / gateway pairing, Bot Mode, streaming Markdown + code/table actions, Chat Settings live preview, and **Host > Config > App Settings > About Hylo**.
+   - Smoke-test the `play` flavor APK (`app/build/outputs/apk/play/release/app-play-release.apk`) via Play Internal Testing or `adb install` to verify onboarding, Nous Portal / gateway pairing, Bot Mode, streaming Markdown + code/table actions, Chat Settings live preview, and **Settings > About Hylo**.
    - Confirm the `play` flavor shows no indefinite keep-alive foreground service controls and its merged manifest contains **zero** `FOREGROUND_SERVICE_REMOTE_MESSAGING` references.
 3. **16 KB Page Size Alignment (Android 15+ Play requirement):**
    - Verify with `zipalign -c -P 16 -v 4` on **both** `app/build/outputs/apk/play/release/app-play-release.apk` and `app/build/outputs/apk/foss/release/app-foss-release.apk`; all 64-bit native `.so` libraries bundled (`libandroidx.graphics.path.so`, `libdatastore_shared_counter.so`, `libsqliteJni.so` for `arm64-v8a` and `x86_64`) must report `0x4000` (16 KB) `PT_LOAD` ELF alignment.
@@ -51,11 +51,11 @@
   Privacy & Security First
   Hylo includes zero third-party analytics, ads, or trackers. Tokens are encrypted at rest in the Android Keystore, cloud backups of local data are disabled, and HTTPS/WSS is enforced by default (with explicit opt-in required for private LAN or Tailscale hosts).
   ```
-- **What's New (`v1.13.1` Release Notes):**
+- **What's New (`v1.14.0` Release Notes):**
   ```text
-  • Fixed a bug where chats started by tapping a bot's teammate chip did not appear in that bot's chat list in Classic Mode or Bot Mode.
-  • Added incremental Markdown cursor splitting and sealed delta parsing for smoother live streaming on long responses.
-  • Cached per-item timeline message fingerprints incrementally in ChatThreadViewModel to eliminate redundant streaming-frame hashing.
+  • Added a dedicated App Settings screen accessible directly from the persistent top bar, while preserving Bot Mode agent switching across Agents, Routines, and Host.
+  • Added a shared status banner and centralized error mapper for clearer, redacted recovery messages across workspace hubs and settings.
+  • Deferred notification and battery permission prompts until after gateway connection and prioritized onboarding probe results.
   ```
 
 ---

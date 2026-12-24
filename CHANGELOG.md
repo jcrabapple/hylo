@@ -2,6 +2,30 @@
 
 All notable changes to Hylo are documented in this file.
 
+## [1.14.0] - 2026-12-24
+
+Feature and hardening release adding a dedicated local `AppSettingsScreen` with a persistent top-bar entry, introducing shared `HyloStatusBanner` and centralized `GatewayErrorMapper` recovery UX across workspace hubs, and deferring optional permission prompts until after gateway connection.
+
+### Added
+- **Dedicated Local `AppSettingsScreen` (`AppSettingsScreen`, `StudioDeckShell`, `StudioDeckViewModel`, `MainActivity`)** (`#6`):
+  - Extracted local app preferences into a dedicated `AppSettingsScreen` reachable from a persistent top-bar entry, keeping `settingsSubScreen` hoisted in `StudioDeckUiState` / `StudioDeckViewModel` and routing `HyloSystemIntents.ANDROID16_SYSTEM_CATEGORY_KEY` directly to Android 16 system settings.
+  - Cleared `settingsSubScreen` and `settingsErrorMessage` on destination switches, added `LiveRegionMode.Assertive` to settings error banners, and converted `AppModePreviewCard` to radio-button selectable semantics.
+- **Shared `HyloStatusBanner` & Centralized `GatewayErrorMapper` (`HyloStatusBanner`, `GatewayErrorMapper`, `HubNoticeBanner`)** (`#7`):
+  - Unified inline status, error, and recovery banners across workspace hubs, `AppSettingsScreen`, and `HyloBubbleChatActivity` with `INFO` contrast polish, Android `ClipboardManager` copy feedback, and `LocalHyloCalmerMotion` support.
+  - Routed raw error paths (`testMcpServer`, `pollMcpOAuthFlow`, `GatewayEvent.Error`, `applyHermesUpdate`) through `GatewayErrorMapper` with actionable recovery controls such as `HubRecoveryAction.RETRY`, reconnect, and sign-in-again.
+
+### Changed
+- **Deferred Post-Connection Permission Prompt & Prioritized Probe Results (`OnboardingScreen`, `OnboardingViewModel`, `HyloPreferencesRepository`, `StudioDeckShell`)** (`#5`):
+  - Deferred notification and battery optimization prompts from initial onboarding to a responsive post-connection `PostConnectionPermissionPromptBanner` with `App Info → Battery → Unrestricted` guidance, `POST_NOTIFICATIONS` permanent-denial fallback, `onSecondaryContainer` contrast, and TalkBack labels.
+  - Prioritized gateway probe results during onboarding so probe errors and discovered authentication options scroll cleanly into view.
+
+### Fixed
+- **Onboarding, Settings & Error-Handling Hardening (`#5`, `#6`, `#7`)**:
+  - Fixed a first-run unmount race in `OnboardingViewModel` by persisting `markPostConnectionPermissionPromptPending()` before `upsertAsPrimary(...)`, drained stale buffered `_effects` in `applyOverlayRequest`, and separated `probeErrorTopPx` / `probedAuthTopPx` scroll handling in `OnboardingScreen`.
+  - Restored Bot Mode agent switching (`showAgentAvatar = !isBotModeChats`) on Agents, Routines, and Host, and serialized `applySystemReliabilityAction` with a `Mutex`, explicit `CancellationException` rethrow, `markStopRequestedAndStop`, and surfaced DataStore / scheduler errors.
+  - Hardened `GatewayErrorMapper` secret, token, auth-header, URL userinfo, PEM, Python traceback, and single-line/multiline stack-frame redaction; tightened `isUserReadableDomainMessage` and `mapEndpointRejection`; and removed sensitive, `Activity` `Context`, and `ByteArray` captures from `UiState` retry closures.
+  - Cleared stale `ChatsHubViewModel` notices on machine switch, preserved `onDeleted`/`onArchived` retry semantics, guarded blank `HubNoticeBanner` messages, and switched MCP/agent handlers to `runCatchingNonCancellation`.
+
 ## [1.13.1] - 2026-12-23
 
 Maintenance and performance release ensuring chats started from a bot's teammate chip appear immediately in that bot's chat list, alongside incremental streaming Markdown delta parsing and cached timeline message fingerprints.
