@@ -2,6 +2,27 @@
 
 All notable changes to Hylo are documented in this file.
 
+## [1.16.0] - 2026-12-24
+
+Major feature release integrating native **Hermes Inbox** (v2.7+ parity) directly into Hylo per connected host, complete with a sandboxed HTML/Markdown digest reader, offline Room v6 + FTS4 caching, a full Notification Control Plane with 5 Android notification channels and per-job rules, unread inbox surfacing in Chats, 1-tap routine failure investigation, and flavor-isolated FOSS UnifiedPush (`ntfy`) RFC 8291 E2EE delivery.
+
+### Added
+- **Per-Host Hermes Inbox Foundation (`:core:security`, `:core:database`, `:core:network`)**:
+  - Added per-machine Keystore storage (`HermesInboxVaultCredentials`) for inbox device tokens, optional Cloudflare Access service tokens, and P-256/HMAC push keys with automatic cascade purge on machine removal.
+  - Upgraded Room database to v6 (`MIGRATION_5_6`) with 8 per-machine cascade-deleted tables including `@Fts4` full-text search (`inbox_items_fts`), offline mutation outbox, job rules, schedules, notification audit log, and delivery dedup.
+  - Added `HermesInboxApiClient`, `HermesInboxSseClient`, `InboxTailscaleSecurityPolicy` (HTTPS-by-default with post-DNS RFC1918/Tailscale CGNAT guard and HTTPS-only `CF-Access` headers), and pure-JCA RFC 8291 `aes128gcm` + 49B HMAC wake-tickle crypto (`WebPushCrypto`).
+- **Hermes Inbox Workspace, Sandboxed Reader & Pairing (`HermesInboxWorkspace`, `InboxItemReaderScreen`, `SafeHtmlAndDarkModeAdapter`, `InboxPairingSheet`, `HermesInboxRepository`, `HermesInboxViewModel`)**:
+  - Added `Inbox | Digests | Activity` lanes with instant offline FTS4 search, swipe-to-Read and swipe-to-Archive, 2-pane `>= 840dp` tablet/foldable split reading, graceful unpaired fallback to Gateway routine runs, and `hermesinbox://pair` deep-link + paste pairing.
+  - Added a sandboxed zero-JS, zero-cookie, network-blocked HTML/Markdown reader with strict HTML/CSS/URI sanitization, luminance-aware dark-mode adaptation, `Light Paper` and `Raw Source` toggles, collapsible `What Changed` run diff card, token/cost strip, snooze menu, and 1-tap `Discuss in Chat` / `Investigate Failure`.
+- **Notification Control Plane & Per-Job Rules (`InboxNotificationChannels`, `NotificationControlPlanePane`, `JobRuleBottomSheet`, `NotificationSettingsSubScreen`)**:
+  - Registered 5 dedicated Android notification channels (`inbox_critical`, `inbox_results`, `inbox_digests`, `inbox_alerts`, `inbox_silent`) with live OS blocked-channel detection and one-tap channel settings links.
+  - Added Quick Mute (`1h` / `4h` / `Until 8 AM` / `Resume`), a 24h `Canvas` Quiet Hours & Digest timeline with preset/weekday editor, Breakthrough (`Critical` / `Failures` / `None`) and Hard DND controls, `Deliver Now`, Delivery Audit Log, and per-job class override + temporary mute sheets.
+- **FOSS UnifiedPush E2EE & Shade Actions (`InboxPushTransport`, `InboxNotificationActionReceiver`, `FossUnifiedPushTransport`, `PlayInboxPushTransport`)**:
+  - Added `evt-<id>` deduplicated private notifications with constant-time signed 3-button shade actions (`Mark Read`, `Archive`, `Snooze 1h`, `Mute 4h`) that persist offline-first and flush via `WorkManager`.
+  - Added zero-dependency UnifiedPush (`ntfy`) broadcast transport with RFC 8291 `aes128gcm` E2EE and HMAC wake-tickle support strictly in the `foss` flavor while keeping the `play` flavor strictly SSE + `WorkManager` only.
+- **Chats & Routines Deep Integration (`ChatsHubScreen`, `BotModeChatsContent`, `RoutinesHubScreen`, `CronRoutinesPane`, `StudioDeckShell`, `MainActivity`)**:
+  - Added a compact unread inbox strip in Chats (Classic and Bot Mode) jumping directly to `Routines → Inbox`, plus 1-tap `Investigate in chat` on failed routine cards and per-job rule routing from routine alert buttons.
+
 ## [1.15.0] - 2026-12-24
 
 UX polish and ergonomics release streamlining the Routines workspace (including adaptive 2-pane and 3-pane wide-screen layouts), adding stacked Markdown tables, link long-press actions, Email Draft handoff cards, full-screen Reading Mode, slide-to-capture composer gestures, on-demand full tool output loading, hardware keyboard shortcuts, and redacted diagnostic ZIP export.
