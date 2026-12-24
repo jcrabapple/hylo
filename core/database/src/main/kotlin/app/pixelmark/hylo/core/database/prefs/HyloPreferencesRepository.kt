@@ -204,6 +204,8 @@ data class UserPreferences(
     val ttsSpeechRate: Float = 1.0f,
     val ttsVoiceName: String? = null,
     val ttsAutoStopOnDictation: Boolean = true,
+    val postConnectionPermissionPromptPending: Boolean = false,
+    val postConnectionPermissionPromptDismissed: Boolean = false,
 ) {
     fun resolveChatDisplay(sessionKey: String?): EffectiveChatDisplaySettings {
         val ov = sessionKey?.let { chatDisplayOverrides[it] }
@@ -358,6 +360,10 @@ class HyloPreferencesRepository @Inject constructor(
             val ttsSpeechRate = clampTtsSpeechRate(prefs[KEY_TTS_SPEECH_RATE] ?: 1.0f)
             val ttsVoiceName = prefs[KEY_TTS_VOICE_NAME]?.trim()?.takeIf { it.isNotEmpty() }
             val ttsAutoStopOnDictation = prefs[KEY_TTS_AUTO_STOP_ON_DICTATION] ?: true
+            val postConnectionPermissionPromptPending =
+                prefs[KEY_POST_CONNECTION_PERMISSION_PROMPT_PENDING] ?: false
+            val postConnectionPermissionPromptDismissed =
+                prefs[KEY_POST_CONNECTION_PERMISSION_PROMPT_DISMISSED] ?: false
 
             UserPreferences(
                 themeMode = themeMode,
@@ -396,6 +402,8 @@ class HyloPreferencesRepository @Inject constructor(
                 ttsSpeechRate = ttsSpeechRate,
                 ttsVoiceName = ttsVoiceName,
                 ttsAutoStopOnDictation = ttsAutoStopOnDictation,
+                postConnectionPermissionPromptPending = postConnectionPermissionPromptPending,
+                postConnectionPermissionPromptDismissed = postConnectionPermissionPromptDismissed,
             )
         }
 
@@ -793,6 +801,29 @@ class HyloPreferencesRepository @Inject constructor(
         }
     }
 
+    suspend fun markPostConnectionPermissionPromptPending() {
+        dataStore.edit { prefs ->
+            if (prefs[KEY_POST_CONNECTION_PERMISSION_PROMPT_DISMISSED] != true) {
+                prefs[KEY_POST_CONNECTION_PERMISSION_PROMPT_PENDING] = true
+            }
+        }
+    }
+
+    suspend fun clearPostConnectionPermissionPromptPending() {
+        dataStore.edit { prefs ->
+            prefs[KEY_POST_CONNECTION_PERMISSION_PROMPT_PENDING] = false
+        }
+    }
+
+    suspend fun setPostConnectionPermissionPromptDismissed(dismissed: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_POST_CONNECTION_PERMISSION_PROMPT_DISMISSED] = dismissed
+            if (dismissed) {
+                prefs[KEY_POST_CONNECTION_PERMISSION_PROMPT_PENDING] = false
+            }
+        }
+    }
+
     companion object {
         const val MIN_TTS_SPEECH_RATE: Float = 0.75f
         const val MAX_TTS_SPEECH_RATE: Float = 1.75f
@@ -855,6 +886,10 @@ class HyloPreferencesRepository @Inject constructor(
         private val KEY_TTS_SPEECH_RATE = floatPreferencesKey("tts_speech_rate")
         private val KEY_TTS_VOICE_NAME = stringPreferencesKey("tts_voice_name")
         private val KEY_TTS_AUTO_STOP_ON_DICTATION = booleanPreferencesKey("tts_auto_stop_on_dictation")
+        private val KEY_POST_CONNECTION_PERMISSION_PROMPT_PENDING =
+            booleanPreferencesKey("post_connection_permission_prompt_pending")
+        private val KEY_POST_CONNECTION_PERMISSION_PROMPT_DISMISSED =
+            booleanPreferencesKey("post_connection_permission_prompt_dismissed")
 
         private fun decodeOverrides(raw: String?): Map<String, ChatDisplayOverrides> {
             if (raw.isNullOrBlank()) return emptyMap()

@@ -334,6 +334,13 @@ class StudioDeckViewModel internal constructor(
         overlayState.update { it.copy(onboardingOverlay = null) }
     }
 
+    fun onOnboardingComplete() {
+        dismissOnboardingOverlay()
+        viewModelScope.launch {
+            preferencesRepository.markPostConnectionPermissionPromptPending()
+        }
+    }
+
     fun selectAgentProfile(profileName: String) {
         val targetMachineId = uiState.value.primaryMachine?.machineId ?: return
         overlayState.update { it.copy(isAgentSwitcherOpen = false) }
@@ -540,6 +547,18 @@ class StudioDeckViewModel internal constructor(
     fun toggleStarredModel(starKey: String) {
         viewModelScope.launch {
             preferencesRepository.toggleStarredModel(starKey)
+        }
+    }
+
+    fun dismissPostConnectionPermissionPrompt() {
+        viewModelScope.launch {
+            preferencesRepository.setPostConnectionPermissionPromptDismissed(true)
+        }
+    }
+
+    fun clearPostConnectionPermissionPromptPending() {
+        viewModelScope.launch {
+            preferencesRepository.clearPostConnectionPermissionPromptPending()
         }
     }
 }

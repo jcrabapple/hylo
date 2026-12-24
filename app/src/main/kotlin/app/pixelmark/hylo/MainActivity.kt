@@ -265,7 +265,7 @@ fun HyloAppRoot(
                 OnboardingScreen(
                     viewModel = onboardingViewModel,
                     onOnboardingComplete = {
-                        studioDeckViewModel.dismissOnboardingOverlay()
+                        studioDeckViewModel.onOnboardingComplete()
                     },
                     onNavigateBack = if (canReturnToDeck) {
                         dismissOnboarding
@@ -594,6 +594,8 @@ fun HyloAppRoot(
                     starredMessages = starredMessages,
                     onUnstarMessage = studioDeckViewModel::unstarMessage,
                     onOpenAsBubble = onOpenAsBubble,
+                    onDismissPermissionPrompt = studioDeckViewModel::dismissPostConnectionPermissionPrompt,
+                    onClearPermissionPromptPending = studioDeckViewModel::clearPostConnectionPermissionPromptPending,
                 )
             }
         }

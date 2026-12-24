@@ -79,6 +79,31 @@ class Phase5PreferencesTest {
             repository.toggleStarredModel("anthropic::claude-opus-4-6")
             assertEquals(listOf("openrouter::google/gemini-3-pro"), awaitItem().starredModels)
 
+            assertFalse(initial.postConnectionPermissionPromptPending)
+            assertFalse(initial.postConnectionPermissionPromptDismissed)
+
+            repository.markPostConnectionPermissionPromptPending()
+            val afterPending = awaitItem()
+            assertTrue(afterPending.postConnectionPermissionPromptPending)
+            assertFalse(afterPending.postConnectionPermissionPromptDismissed)
+
+            repository.clearPostConnectionPermissionPromptPending()
+            val afterClearPending = awaitItem()
+            assertFalse(afterClearPending.postConnectionPermissionPromptPending)
+            assertFalse(afterClearPending.postConnectionPermissionPromptDismissed)
+
+            repository.markPostConnectionPermissionPromptPending()
+            assertTrue(awaitItem().postConnectionPermissionPromptPending)
+
+            repository.setPostConnectionPermissionPromptDismissed(true)
+            val afterDismiss = awaitItem()
+            assertTrue(afterDismiss.postConnectionPermissionPromptDismissed)
+            assertFalse(afterDismiss.postConnectionPermissionPromptPending)
+
+            // Dismissal wins: marking pending again is a no-op once dismissed.
+            repository.markPostConnectionPermissionPromptPending()
+            expectNoEvents()
+
             cancelAndIgnoreRemainingEvents()
         }
     }

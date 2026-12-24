@@ -17,9 +17,7 @@ object OnboardingTestTags {
     const val ALLOW_CLEARTEXT_SWITCH = "allow_private_cleartext_switch"
     const val CHECK_HOST_BUTTON = "check_host_button"
     const val BATTERY_OPTIMIZATION_CARD = "onboarding_battery_optimization_card"
-    const val BATTERY_OPTIMIZATION_BUTTON = "onboarding_battery_optimization_button"
     const val NOTIFICATION_PERMISSION_CARD = "onboarding_notification_permission_card"
-    const val NOTIFICATION_PERMISSION_BUTTON = "onboarding_notification_permission_button"
     const val PROBE_ERROR_CARD = "onboarding_probe_error_card"
     const val PROVIDER_CARD_PREFIX = "provider_card_"
     const val CANCEL_PKCE_BUTTON = "cancel_pkce_button"
@@ -86,6 +84,12 @@ fun AuthProviderDescriptor.toOnboardingPresentation(): OnboardingProviderPresent
     }
 }
 
+@Immutable
+data class OnboardingStatusNotice(
+    val message: String,
+    val isRetryable: Boolean = false,
+)
+
 /**
  * Immutable UI state for Gateway Onboarding & Re-authentication (`D7`, `D8`, `D9`, `D11`, `D12`).
  *
@@ -107,7 +111,7 @@ data class OnboardingUiState(
     val sessionTokenInput: String = "",
     val sessionTokenVisible: Boolean = false,
     val sessionTokenError: String? = null,
-    val statusNotice: String? = null,
+    val statusNotice: OnboardingStatusNotice? = null,
     val lastAttemptedProvider: AuthProviderDescriptor? = null,
     val completedMachineId: String? = null,
     val nousPortal: NousPortalOnboardingState = NousPortalOnboardingState(),
