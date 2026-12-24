@@ -1522,6 +1522,121 @@ class ChatThreadViewModel internal constructor(
     }
 
     /**
+     * Non-destructively fetches the stored transcript to hydrate the full untruncated output of a
+     * truncated tool call on demand. Never re-runs the tool.
+     */
+    fun loadFullToolOutput(tool: ToolCallItem) {
+        val cur = workingState.value
+        val machineId = cur.machineId
+        val activeSid = cur.activeSessionId
+        val sid = cur.storedSessionId ?: activeSid ?: return
+        val profileName = cur.profileName
+        if (machineId.isBlank()) return
+        if (tool.isLoadingFullOutput) return
+        val currentTool = cur.timeline.findToolItem(targetToolId = tool.id, targetRowId = tool.rowId)
+        if (currentTool?.isLoadingFullOutput == true) return
+
+        workingState.update { state ->
+            if (!state.matchesSession(machineId, activeSid, sid)) return@update state
+            state.copy(
+                timeline = state.timeline.updateToolItem(
+                    targetToolId = tool.id,
+                    targetRowId = tool.rowId,
+                ) { existing ->
+                    existing.copy(
+                        isLoadingFullOutput = true,
+                        fullOutputError = null,
+                    )
+                },
+            )
+        }
+
+        sessionScope.launch {
+            val result = runCatchingNonCancellation {
+                gatewaySessionEngine.sendRpc<StoredTranscriptParams, StoredTranscriptResult>(
+                    machineId = machineId,
+                    method = GatewayMethods.SESSION_TRANSCRIPT,
+                    params = StoredTranscriptParams(
+                        sessionId = sid,
+                        profile = profileName,
+                        limit = FULL_TOOL_OUTPUT_TRANSCRIPT_LIMIT,
+                        order = "latest",
+                    ),
+                )
+            }
+
+            result.fold(
+                onSuccess = { transcript ->
+                    val matchedRow = transcript.rows.firstOrNull { row ->
+                        val isToolRow = row.role.equals("tool", ignoreCase = true) ||
+                            row.rowKind.equals("tool", ignoreCase = true)
+                        if (!isToolRow) return@firstOrNull false
+                        val matchesCallId = tool.id.isNotBlank() &&
+                            !row.toolCallId.isNullOrBlank() &&
+                            row.toolCallId == tool.id
+                        val matchesRowId = tool.rowId != null &&
+                            row.rowId != null &&
+                            row.rowId == tool.rowId
+                        matchesCallId || matchesRowId
+                    }
+                    val fetchedText = matchedRow
+                        ?.let { extractMessageText(it.text, it.content) }
+                        ?.takeIf { it.isNotBlank() }
+
+                    workingState.update { state ->
+                        if (!state.matchesSession(machineId, activeSid, sid)) return@update state
+                        state.copy(
+                            timeline = state.timeline.updateToolItem(
+                                targetToolId = tool.id,
+                                targetRowId = tool.rowId,
+                            ) { existing ->
+                                val baseline = existing.outputPreview.orEmpty()
+                                val hasFullerOutput = fetchedText != null && (
+                                    fetchedText.length > baseline.length ||
+                                        (matchedRow.truncated != true && fetchedText != baseline)
+                                    )
+                                if (hasFullerOutput) {
+                                    existing.copy(
+                                        fullOutput = fetchedText,
+                                        outputTruncated = false,
+                                        isLoadingFullOutput = false,
+                                        fullOutputError = null,
+                                    )
+                                } else {
+                                    existing.copy(
+                                        isLoadingFullOutput = false,
+                                        fullOutputError = SERVER_PREVIEW_ONLY_MESSAGE,
+                                    )
+                                }
+                            },
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    val mapped = GatewayErrorMapper.map(
+                        throwable = err,
+                        fallbackMessage = "Couldn't load full tool output. Please try again.",
+                    )
+                    workingState.update { state ->
+                        if (!state.matchesSession(machineId, activeSid, sid)) return@update state
+                        state.copy(
+                            timeline = state.timeline.updateToolItem(
+                                targetToolId = tool.id,
+                                targetRowId = tool.rowId,
+                            ) { existing ->
+                                existing.copy(
+                                    isLoadingFullOutput = false,
+                                    fullOutputError = mapped.message,
+                                )
+                            },
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    /**
      * Enqueues a prompt in the crash-durable Room outbox (`PendingSubmissionEntity`, `W2-D5`)
      * with a client-generated `submission_id` and dispatches `prompt.submit`.
      *
@@ -4054,14 +4169,20 @@ class ChatThreadViewModel internal constructor(
                 )
                 state.updateActiveStreamingTurn { turn ->
                     val updatedTurn = turn.updateMatchingTool(toolId = p.toolId, toolName = p.name) { existing ->
+                        val previewText = summaryText ?: existing.outputPreview
+                        val truncated = isLiveToolOutputTruncated(
+                            result = p.result,
+                            outputPreview = previewText,
+                        )
                         existing.copy(
                             status = if (failed) ToolExecutionStatus.FAILED else ToolExecutionStatus.COMPLETED,
                             durationSeconds = p.durationSeconds ?: existing.durationSeconds,
-                            outputPreview = summaryText ?: existing.outputPreview,
+                            outputPreview = previewText,
                             pingMeta = mergeAgentPingMeta(existing.pingMeta, completedPingMeta),
                             inputText = existing.inputText ?: formatToolInputText(p.args, null),
                             inlineDiff = p.inlineDiff?.takeIf { it.isNotBlank() } ?: existing.inlineDiff,
                             delegateMeta = mergeDelegateTaskMeta(existing.delegateMeta, completedDelegateMeta),
+                            outputTruncated = existing.outputTruncated || truncated,
                         )
                     }
                     updatedTurn.copy(
@@ -6176,6 +6297,9 @@ class ChatThreadViewModel internal constructor(
 
     companion object {
         const val DEFAULT_TRANSCRIPT_LIMIT: Int = 100
+        const val FULL_TOOL_OUTPUT_TRANSCRIPT_LIMIT: Int = 200
+        const val SERVER_PREVIEW_ONLY_MESSAGE: String =
+            "Server only saved a preview for this tool call."
         const val MAX_DRAFT_ATTACHMENTS: Int = 4
         const val MAX_OUTBOX_RETRIES: Int = 5
         const val DEFAULT_AUTO_TITLE_INITIAL_GRACE_MS: Long = 450L
@@ -6453,7 +6577,12 @@ internal fun mapStoredRowsToTimelineWithRanges(
             continue
         }
 
-        when (row.role.lowercase()) {
+        val effectiveRole = when {
+            row.role.isNotBlank() -> row.role.lowercase()
+            row.rowKind.equals("tool", ignoreCase = true) -> "tool"
+            else -> ""
+        }
+        when (effectiveRole) {
             "user" -> {
                 flushAssistantTurn()
                 val text = extractMessageText(row.text, row.content)
@@ -6517,6 +6646,8 @@ internal fun mapStoredRowsToTimelineWithRanges(
                     pingMeta = pingMeta,
                     inputText = formatToolInputText(row.args, row.context),
                     delegateMeta = delegateMeta,
+                    rowId = row.rowId,
+                    outputTruncated = row.truncated == true,
                 )
                 val lastPart = pendingAssistantParts.lastOrNull()
                 if (lastPart is AssistantTurnPart.ToolGroup) {
@@ -7157,6 +7288,98 @@ private fun attachMemoryNoteToLatestTurn(
     val merged = mergeMemoryUpdateNote(last.memoryUpdateNote, note)
     if (merged == last.memoryUpdateNote) return timeline
     return timeline.dropLast(1) + last.copy(memoryUpdateNote = merged)
+}
+
+private suspend inline fun <T> runCatchingNonCancellation(
+    crossinline block: suspend () -> T,
+): Result<T> = try {
+    Result.success(block())
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (err: Throwable) {
+    Result.failure(err)
+}
+
+private val TOOL_OUTPUT_TRUNCATED_TAIL_REGEX = Regex(
+    """(?:\[|\()(?:\d+\s+)?(?:more\s+)?(?:chars?|characters?|lines?|bytes?)\s+(?:truncated|omitted|hidden)(?:\]|\))\s*$""",
+)
+
+internal fun isLiveToolOutputTruncated(
+    result: JsonElement?,
+    outputPreview: String?,
+): Boolean {
+    val obj = result as? JsonObject
+    if (obj != null) {
+        if ((obj["truncated"] as? JsonPrimitive)?.booleanOrNull == true) return true
+        if ((obj["output_truncated"] as? JsonPrimitive)?.booleanOrNull == true) return true
+    }
+    val trimmed = outputPreview?.trimEnd() ?: return false
+    if (trimmed.isEmpty()) return false
+    val lower = trimmed.lowercase()
+    if (
+        lower.endsWith("[truncated]") ||
+        lower.endsWith("(truncated)") ||
+        lower.endsWith("... [truncated]") ||
+        lower.endsWith("… [truncated]") ||
+        lower.contains("[output truncated") ||
+        lower.contains("... (truncated") ||
+        TOOL_OUTPUT_TRUNCATED_TAIL_REGEX.containsMatchIn(lower)
+    ) {
+        return true
+    }
+    return trimmed.length >= 160 && (trimmed.endsWith("…") || trimmed.endsWith("..."))
+}
+
+private fun List<TimelineItem>.findToolItem(
+    targetToolId: String,
+    targetRowId: Long?,
+): ToolCallItem? {
+    for (item in this) {
+        if (item !is TimelineItem.AssistantTurn) continue
+        for (part in item.parts) {
+            if (part !is AssistantTurnPart.ToolGroup) continue
+            for (tool in part.tools) {
+                val matchesId = targetToolId.isNotBlank() && tool.id == targetToolId
+                val matchesRow = targetRowId != null && tool.rowId == targetRowId
+                if (matchesId || matchesRow) return tool
+            }
+        }
+    }
+    return null
+}
+
+private fun List<TimelineItem>.updateToolItem(
+    targetToolId: String,
+    targetRowId: Long?,
+    updater: (ToolCallItem) -> ToolCallItem,
+): List<TimelineItem> {
+    var changed = false
+    val next = map { item ->
+        if (item !is TimelineItem.AssistantTurn) return@map item
+        var turnChanged = false
+        val updatedParts = item.parts.map { part ->
+            if (part !is AssistantTurnPart.ToolGroup) return@map part
+            var groupChanged = false
+            val updatedTools = part.tools.map { existing ->
+                val matchesId = targetToolId.isNotBlank() && existing.id == targetToolId
+                val matchesRow = targetRowId != null && existing.rowId == targetRowId
+                if (matchesId || matchesRow) {
+                    val updated = updater(existing)
+                    if (updated != existing) {
+                        groupChanged = true
+                        turnChanged = true
+                        changed = true
+                    }
+                    updated
+                } else {
+                    existing
+                }
+            }
+            if (groupChanged) part.copy(tools = updatedTools) else part
+        }
+        if (turnChanged) item.copy(parts = updatedParts) else item
+    }
+    return if (changed) next else this
 }
 
 internal fun filterDisplayableQueuedAdmissions(

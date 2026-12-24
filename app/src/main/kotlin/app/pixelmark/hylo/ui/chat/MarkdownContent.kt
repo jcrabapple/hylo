@@ -5,10 +5,13 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import androidx.core.net.toUri
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,10 +32,16 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.TextSnippet
 import androidx.compose.material.icons.automirrored.rounded.WrapText
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Mail
+import androidx.compose.material.icons.rounded.TableRows
+import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.HorizontalDivider
@@ -51,22 +60,31 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -117,17 +135,32 @@ import app.pixelmark.hylo.core.database.prefs.ReadingFontFamily
 import app.pixelmark.hylo.core.designsystem.color.HyloSyntaxPalette
 import app.pixelmark.hylo.core.designsystem.color.rememberHyloSyntaxPalette
 import app.pixelmark.hylo.core.designsystem.component.ExtractedMarkdownMath
+import app.pixelmark.hylo.core.designsystem.component.HyloCenteredSegmentedMenu
 import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator
 import app.pixelmark.hylo.core.designsystem.component.HyloMathBlockCard
+import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedMenuItem
 import app.pixelmark.hylo.core.designsystem.component.appendLatexInlineMath
 import app.pixelmark.hylo.core.designsystem.component.extractMarkdownMath
 import app.pixelmark.hylo.core.designsystem.component.splitTextByMathSentinels
+import app.pixelmark.hylo.core.designsystem.motion.HyloHapticEvent
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
+import app.pixelmark.hylo.core.designsystem.motion.LocalHyloCalmerMotion
+import app.pixelmark.hylo.core.designsystem.motion.rememberHyloHaptics
 import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
 import app.pixelmark.hylo.core.designsystem.type.HyloMonoFontFamily
 import app.pixelmark.hylo.core.genui.safety.GenUiSafetyFilter
 import org.commonmark.node.Text as CmText
 import java.util.Locale
+
+object MarkdownErgonomicsTestTags {
+    const val TABLE_LAYOUT_TOGGLE_PREFIX = "md_table_layout_toggle_"
+    const val TABLE_STACKED_CONTAINER_PREFIX = "md_table_stacked_"
+    const val TABLE_GRID_CONTAINER_PREFIX = "md_table_grid_"
+    const val LINK_OPTIONS_MENU = "md_link_options_menu"
+    const val LINK_ACTION_OPEN = "md_link_action_open"
+    const val LINK_ACTION_COPY_URL = "md_link_action_copy_url"
+    const val LINK_ACTION_COPY_TEXT = "md_link_action_copy_text"
+}
 
 val LocalChatReadingTypography: ProvidableCompositionLocal<ChatReadingTypography> =
     compositionLocalOf { ChatReadingTypography.DEFAULT }
@@ -230,6 +263,13 @@ fun MarkdownContent(
             }
         }
     }
+    val resolvedMailtoOpener = remember(context) {
+        { draft: EmailDraftPayload ->
+            openEmailDraftIntent(context = context, draft = draft)
+            Unit
+        }
+    }
+    var activeLinkTarget by remember { mutableStateOf<MarkdownLinkActionTarget?>(null) }
 
     val metrics = remember(readingTypography) { resolveReadingMetrics(readingTypography) }
     val bodyFontFamily = resolveBodyFontFamily(readingTypography.fontFamily)
@@ -384,8 +424,69 @@ fun MarkdownContent(
                     wrapCodeByDefault = readingTypography.wrapCodeLines,
                     linkPreviewsEnabled = linkPreviewsEnabled,
                     onOpenUrl = resolvedUrlOpener,
+                    onOpenMailto = resolvedMailtoOpener,
+                    onLinkLongPress = { target -> activeLinkTarget = target },
                 )
             }
+        }
+    }
+
+    val linkTarget = activeLinkTarget
+    if (linkTarget != null) {
+        val (menuTitle, menuSubtitle) = remember(linkTarget) {
+            formatMarkdownLinkMenuTitle(linkTarget)
+        }
+        HyloCenteredSegmentedMenu(
+            expanded = true,
+            onDismissRequest = { activeLinkTarget = null },
+            title = menuTitle,
+            subtitle = menuSubtitle,
+            modifier = Modifier.testTag(MarkdownErgonomicsTestTags.LINK_OPTIONS_MENU),
+        ) {
+            HyloSegmentedMenuItem(
+                text = if (linkTarget.mailtoDraft != null) "Open in Mail" else "Open link",
+                icon = if (linkTarget.mailtoDraft != null) {
+                    Icons.Rounded.Mail
+                } else {
+                    Icons.AutoMirrored.Rounded.OpenInNew
+                },
+                modifier = Modifier.testTag(MarkdownErgonomicsTestTags.LINK_ACTION_OPEN),
+                onClick = {
+                    val target = linkTarget
+                    activeLinkTarget = null
+                    if (target.mailtoDraft != null) {
+                        resolvedMailtoOpener(target.mailtoDraft)
+                    } else {
+                        resolvedUrlOpener(target.url)
+                    }
+                },
+            )
+            HyloSegmentedMenuItem(
+                text = "Copy URL",
+                icon = Icons.Rounded.Link,
+                modifier = Modifier.testTag(MarkdownErgonomicsTestTags.LINK_ACTION_COPY_URL),
+                onClick = {
+                    copyPlainTextToClipboard(
+                        context = context,
+                        label = "Link URL",
+                        text = linkTarget.url,
+                    )
+                    activeLinkTarget = null
+                },
+            )
+            HyloSegmentedMenuItem(
+                text = "Copy link text",
+                icon = Icons.AutoMirrored.Rounded.TextSnippet,
+                modifier = Modifier.testTag(MarkdownErgonomicsTestTags.LINK_ACTION_COPY_TEXT),
+                onClick = {
+                    copyPlainTextToClipboard(
+                        context = context,
+                        label = "Link text",
+                        text = linkTarget.label.ifBlank { linkTarget.url },
+                    )
+                    activeLinkTarget = null
+                },
+            )
         }
     }
 }
@@ -505,6 +606,13 @@ internal sealed interface MdInlineNode {
     @Immutable
     data class SafeLink(
         val url: String?,
+        val children: List<MdInlineNode>,
+    ) : MdInlineNode
+
+    @Immutable
+    data class MailtoLink(
+        val mailtoUri: String,
+        val draft: EmailDraftPayload,
         val children: List<MdInlineNode>,
     ) : MdInlineNode
 }
@@ -1047,10 +1155,22 @@ private fun collectInlines(
             is StrongEmphasis -> out += MdInlineNode.Bold(collectInlines(node, extracted, allowBlockSentinelMarker = false))
             is Emphasis -> out += MdInlineNode.Italic(collectInlines(node, extracted, allowBlockSentinelMarker = false))
             is Strikethrough -> out += MdInlineNode.Strike(collectInlines(node, extracted, allowBlockSentinelMarker = false))
-            is Link -> out += MdInlineNode.SafeLink(
-                url = GenUiSafetyFilter.sanitizeHttpUrl(node.destination),
-                children = collectInlines(node, extracted, allowBlockSentinelMarker = false),
-            )
+            is Link -> {
+                val safeHttpUrl = GenUiSafetyFilter.sanitizeHttpUrl(node.destination)
+                val mailtoDraft = if (safeHttpUrl == null) parseMailtoUri(node.destination) else null
+                if (mailtoDraft != null) {
+                    out += MdInlineNode.MailtoLink(
+                        mailtoUri = buildCanonicalMailtoUri(mailtoDraft),
+                        draft = mailtoDraft,
+                        children = collectInlines(node, extracted, allowBlockSentinelMarker = false),
+                    )
+                } else {
+                    out += MdInlineNode.SafeLink(
+                        url = safeHttpUrl,
+                        children = collectInlines(node, extracted, allowBlockSentinelMarker = false),
+                    )
+                }
+            }
             is CmImage -> {
                 val destination = node.destination?.trim().orEmpty()
                 if (destination.isNotEmpty()) {
@@ -1224,16 +1344,25 @@ private fun MarkdownBlockView(
     wrapCodeByDefault: Boolean,
     linkPreviewsEnabled: Boolean,
     onOpenUrl: (String) -> Unit,
+    onOpenMailto: (EmailDraftPayload) -> Unit,
+    onLinkLongPress: (MarkdownLinkActionTarget) -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val proseLetterSpacing = if (metrics.letterSpacingEm > 0f) metrics.letterSpacingEm.em else 0.sp
     when (block) {
         is MdBlockNode.HeadingBlock -> {
-            val annotated = remember(block.inlines, colorScheme, syntaxPalette, metrics, onOpenUrl) {
-                buildInlineAnnotatedString(block.inlines, colorScheme, syntaxPalette, metrics, onOpenUrl)
+            val annotated = remember(block.inlines, colorScheme, syntaxPalette, metrics, onOpenUrl, onOpenMailto) {
+                buildInlineAnnotatedString(
+                    nodes = block.inlines,
+                    colorScheme = colorScheme,
+                    syntaxPalette = syntaxPalette,
+                    metrics = metrics,
+                    onOpenUrl = onOpenUrl,
+                    onOpenMailto = onOpenMailto,
+                )
             }
-            Text(
-                text = annotated,
+            MarkdownInlineText(
+                annotated = annotated,
                 style = MaterialTheme.typography.titleMedium.copy(
                     fontFamily = bodyFontFamily,
                     fontWeight = FontWeight.SemiBold,
@@ -1242,6 +1371,7 @@ private fun MarkdownBlockView(
                     letterSpacing = proseLetterSpacing,
                 ),
                 color = colorScheme.onSurface,
+                onLinkLongPress = onLinkLongPress,
                 modifier = Modifier.semantics { heading() },
             )
         }
@@ -1276,11 +1406,18 @@ private fun MarkdownBlockView(
                     )
                 }
             } else {
-                val annotated = remember(block.inlines, colorScheme, syntaxPalette, metrics, onOpenUrl) {
-                    buildInlineAnnotatedString(block.inlines, colorScheme, syntaxPalette, metrics, onOpenUrl)
+                val annotated = remember(block.inlines, colorScheme, syntaxPalette, metrics, onOpenUrl, onOpenMailto) {
+                    buildInlineAnnotatedString(
+                        nodes = block.inlines,
+                        colorScheme = colorScheme,
+                        syntaxPalette = syntaxPalette,
+                        metrics = metrics,
+                        onOpenUrl = onOpenUrl,
+                        onOpenMailto = onOpenMailto,
+                    )
                 }
-                Text(
-                    text = annotated,
+                MarkdownInlineText(
+                    annotated = annotated,
                     style = MaterialTheme.typography.bodyLarge.copy(
                         fontFamily = bodyFontFamily,
                         fontSize = metrics.bodySizeSp.sp,
@@ -1288,20 +1425,31 @@ private fun MarkdownBlockView(
                         letterSpacing = proseLetterSpacing,
                     ),
                     color = colorScheme.onSurface,
+                    onLinkLongPress = onLinkLongPress,
                 )
             }
         }
 
         is MdBlockNode.CodeBlock -> {
-            MarkdownFencedCodeCard(
-                language = block.language,
-                code = block.code,
-                metrics = metrics,
-                syntaxPalette = syntaxPalette,
-                defaultWrapLines = wrapCodeByDefault,
-                copyTestTag = "${ChatTestTags.CHAT_CODE_COPY_PREFIX}$blockKey",
-                wrapTestTag = "${ChatTestTags.CHAT_CODE_WRAP_PREFIX}$blockKey",
-            )
+            val emailDraft = remember(block.language, block.code) {
+                parseEmailDraftBlock(block.language, block.code)
+            }
+            if (emailDraft != null) {
+                EmailDraftCard(
+                    draft = emailDraft,
+                    cardKey = blockKey,
+                )
+            } else {
+                MarkdownFencedCodeCard(
+                    language = block.language,
+                    code = block.code,
+                    metrics = metrics,
+                    syntaxPalette = syntaxPalette,
+                    defaultWrapLines = wrapCodeByDefault,
+                    copyTestTag = "${ChatTestTags.CHAT_CODE_COPY_PREFIX}$blockKey",
+                    wrapTestTag = "${ChatTestTags.CHAT_CODE_WRAP_PREFIX}$blockKey",
+                )
+            }
         }
 
         is MdBlockNode.MathBlock -> {
@@ -1339,6 +1487,8 @@ private fun MarkdownBlockView(
                             wrapCodeByDefault = wrapCodeByDefault,
                             linkPreviewsEnabled = linkPreviewsEnabled,
                             onOpenUrl = onOpenUrl,
+                            onOpenMailto = onOpenMailto,
+                            onLinkLongPress = onLinkLongPress,
                         )
                     }
                 }
@@ -1382,6 +1532,8 @@ private fun MarkdownBlockView(
                                     wrapCodeByDefault = wrapCodeByDefault,
                                     linkPreviewsEnabled = linkPreviewsEnabled,
                                     onOpenUrl = onOpenUrl,
+                                    onOpenMailto = onOpenMailto,
+                                    onLinkLongPress = onLinkLongPress,
                                 )
                             }
                         }
@@ -1393,11 +1545,14 @@ private fun MarkdownBlockView(
         is MdBlockNode.GfmTableBlock -> {
             MarkdownGfmTableCard(
                 table = block,
+                blockKey = blockKey,
                 metrics = metrics,
                 bodyFontFamily = bodyFontFamily,
                 syntaxPalette = syntaxPalette,
                 copyTestTag = "${ChatTestTags.CHAT_TABLE_COPY_PREFIX}$blockKey",
                 onOpenUrl = onOpenUrl,
+                onOpenMailto = onOpenMailto,
+                onLinkLongPress = onLinkLongPress,
             )
         }
 
@@ -1614,29 +1769,39 @@ private fun MarkdownFencedCodeCard(
     }
 }
 
-internal fun formatGfmTableForClipboard(table: MdBlockNode.GfmTableBlock): String {
-    fun flattenInlines(nodes: List<MdInlineNode>): String = buildString {
-        for (node in nodes) {
-            when (node) {
-                is MdInlineNode.Plain -> append(node.text)
-                is MdInlineNode.CodeSpan -> append(node.code)
-                is MdInlineNode.InlineMath -> append(node.latex)
-                is MdInlineNode.BlockMathSentinel -> append(node.latex)
-                is MdInlineNode.ImageRef -> append(node.alt.ifBlank { node.source })
-                is MdInlineNode.Bold -> append(flattenInlines(node.children))
-                is MdInlineNode.Italic -> append(flattenInlines(node.children))
-                is MdInlineNode.Strike -> append(flattenInlines(node.children))
-                is MdInlineNode.SafeLink -> append(flattenInlines(node.children))
-            }
+internal fun flattenMarkdownInlines(nodes: List<MdInlineNode>): String = buildString {
+    for (node in nodes) {
+        when (node) {
+            is MdInlineNode.Plain -> append(node.text)
+            is MdInlineNode.CodeSpan -> append(node.code)
+            is MdInlineNode.InlineMath -> append(node.latex)
+            is MdInlineNode.BlockMathSentinel -> append(node.latex)
+            is MdInlineNode.ImageRef -> append(node.alt.ifBlank { node.source })
+            is MdInlineNode.Bold -> append(flattenMarkdownInlines(node.children))
+            is MdInlineNode.Italic -> append(flattenMarkdownInlines(node.children))
+            is MdInlineNode.Strike -> append(flattenMarkdownInlines(node.children))
+            is MdInlineNode.SafeLink -> append(flattenMarkdownInlines(node.children))
+            is MdInlineNode.MailtoLink -> append(flattenMarkdownInlines(node.children))
         }
-    }.replace('\n', ' ').trim()
+    }
+}.replace('\n', ' ').trim()
 
+internal fun shouldDefaultTableToStacked(
+    columnCount: Int,
+    maxWidthDp: Float,
+): Boolean {
+    if (columnCount < 3 || maxWidthDp <= 0f) return false
+    val estimatedTableWidthDp = columnCount * 132f + (columnCount - 1) * 12f + 20f
+    return estimatedTableWidthDp > maxWidthDp
+}
+
+internal fun formatGfmTableForClipboard(table: MdBlockNode.GfmTableBlock): String {
     val lines = ArrayList<String>(1 + table.rows.size)
     if (table.headers.isNotEmpty()) {
-        lines += table.headers.joinToString("\t") { flattenInlines(it) }
+        lines += table.headers.joinToString("\t") { flattenMarkdownInlines(it) }
     }
     for (row in table.rows) {
-        lines += row.joinToString("\t") { flattenInlines(it) }
+        lines += row.joinToString("\t") { flattenMarkdownInlines(it) }
     }
     return lines.joinToString("\n")
 }
@@ -1644,15 +1809,22 @@ internal fun formatGfmTableForClipboard(table: MdBlockNode.GfmTableBlock): Strin
 @Composable
 private fun MarkdownGfmTableCard(
     table: MdBlockNode.GfmTableBlock,
+    blockKey: String,
     metrics: ResolvedReadingMetrics,
     bodyFontFamily: FontFamily?,
     syntaxPalette: HyloSyntaxPalette,
     copyTestTag: String,
     onOpenUrl: (String) -> Unit,
+    onOpenMailto: (EmailDraftPayload) -> Unit,
+    onLinkLongPress: (MarkdownLinkActionTarget) -> Unit,
 ) {
     val context = LocalContext.current
     val colorScheme = MaterialTheme.colorScheme
+    val calmerMotion = LocalHyloCalmerMotion.current
+    val haptics = rememberHyloHaptics()
     var copied by remember { mutableStateOf(false) }
+    var stackedView by rememberSaveable(blockKey) { mutableStateOf(false) }
+
     LaunchedEffect(copied) {
         if (copied) {
             delay(1_500L)
@@ -1665,6 +1837,9 @@ private fun MarkdownGfmTableCard(
     ).coerceAtLeast(1)
     val scrollState = rememberScrollState()
     val stripeColor = colorScheme.onSurface.copy(alpha = 0.045f)
+    val toggleTestTag = "${MarkdownErgonomicsTestTags.TABLE_LAYOUT_TOGGLE_PREFIX}$blockKey"
+    val stackedContainerTag = "${MarkdownErgonomicsTestTags.TABLE_STACKED_CONTAINER_PREFIX}$blockKey"
+    val gridContainerTag = "${MarkdownErgonomicsTestTags.TABLE_GRID_CONTAINER_PREFIX}$blockKey"
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -1672,7 +1847,13 @@ private fun MarkdownGfmTableCard(
         color = colorScheme.surfaceContainerLow,
         border = BorderStroke(1.dp, colorScheme.outlineVariant),
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .animateContentSize(
+                    animationSpec = if (calmerMotion) snap() else HyloMotion.spatialFast(),
+                ),
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1690,120 +1871,485 @@ private fun MarkdownGfmTableCard(
                     },
                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
                     color = colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
-                TextButton(
-                    onClick = {
-                        val clipboard =
-                            context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                        clipboard?.setPrimaryClip(
-                            ClipData.newPlainText("Markdown table", formatGfmTableForClipboard(table)),
-                        )
-                        copied = true
-                    },
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    colors = ButtonDefaults.textButtonColors(
-                        contentColor = if (copied) colorScheme.tertiary else colorScheme.onSurfaceVariant,
-                    ),
-                    modifier = Modifier
-                        .defaultMinSize(
-                            minWidth = HyloMotion.MinimumTouchTarget,
-                            minHeight = HyloMotion.MinimumTouchTarget,
-                        )
-                        .testTag(copyTestTag),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    Icon(
-                        imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = if (copied) "Copied" else "Copy",
-                        style = MaterialTheme.typography.labelMedium,
-                    )
+                    if (table.rows.isNotEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .defaultMinSize(
+                                    minWidth = HyloMotion.MinimumTouchTarget,
+                                    minHeight = HyloMotion.MinimumTouchTarget,
+                                )
+                                .clip(HyloShapeTokens.Full)
+                                .clickable(
+                                    role = Role.Button,
+                                    onClickLabel = if (stackedView) {
+                                        "Switch to table view"
+                                    } else {
+                                        "Switch to stacked cards"
+                                    },
+                                ) {
+                                    val next = !stackedView
+                                    haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
+                                    stackedView = next
+                                }
+                                .testTag(toggleTestTag),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Surface(
+                                shape = HyloShapeTokens.Full,
+                                color = if (stackedView) {
+                                    colorScheme.secondaryContainer
+                                } else {
+                                    colorScheme.surfaceContainerHigh
+                                },
+                                contentColor = if (stackedView) {
+                                    colorScheme.onSecondaryContainer
+                                } else {
+                                    colorScheme.onSurfaceVariant
+                                },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = if (stackedView) {
+                                            Icons.Rounded.TableRows
+                                        } else {
+                                            Icons.Rounded.ViewAgenda
+                                        },
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                    Text(
+                                        text = if (stackedView) "Table" else "Stacked",
+                                        style = MaterialTheme.typography.labelMedium,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    TextButton(
+                        onClick = {
+                            copyPlainTextToClipboard(
+                                context = context,
+                                label = "Markdown table",
+                                text = formatGfmTableForClipboard(table),
+                            )
+                            copied = true
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        colors = ButtonDefaults.textButtonColors(
+                            contentColor = if (copied) colorScheme.tertiary else colorScheme.onSurfaceVariant,
+                        ),
+                        modifier = Modifier
+                            .defaultMinSize(
+                                minWidth = HyloMotion.MinimumTouchTarget,
+                                minHeight = HyloMotion.MinimumTouchTarget,
+                            )
+                            .testTag(copyTestTag),
+                    ) {
+                        Icon(
+                            imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = if (copied) "Copied" else "Copy",
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
                 }
             }
             HorizontalDivider(color = colorScheme.outlineVariant)
 
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(IntrinsicSize.Min),
-            ) {
+            if (stackedView && table.rows.isNotEmpty()) {
+                val headerLabels = remember(table.headers, colCount) {
+                    List(colCount) { col ->
+                        val raw = table.headers.getOrNull(col)?.let(::flattenMarkdownInlines).orEmpty()
+                        raw.ifBlank { "Column ${col + 1}" }
+                    }
+                }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(scrollState),
+                        .padding(10.dp)
+                        .testTag(stackedContainerTag),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (table.headers.isNotEmpty()) {
-                        Row(
-                            modifier = Modifier
-                                .background(colorScheme.surfaceContainer.copy(alpha = 0.65f))
-                                .padding(vertical = 8.dp, horizontal = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            for (col in 0 until colCount) {
-                                val cellNodes = table.headers.getOrNull(col).orEmpty()
-                                val annotatedCell = remember(cellNodes, colorScheme, syntaxPalette, metrics, onOpenUrl) {
-                                    buildInlineAnnotatedString(cellNodes, colorScheme, syntaxPalette, metrics, onOpenUrl)
-                                }
-                                Text(
-                                    text = annotatedCell,
-                                    style = MaterialTheme.typography.labelLargeEmphasized.copy(
-                                        fontFamily = bodyFontFamily,
-                                    ),
-                                    color = colorScheme.onSurface,
-                                    modifier = Modifier.width(132.dp),
-                                )
-                            }
-                        }
-                        HorizontalDivider(color = colorScheme.outlineVariant)
-                    }
-
                     table.rows.forEachIndexed { rowIdx, rowCells ->
-                        if (rowIdx > 0) {
-                            HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.45f))
-                        }
-                        Row(
+                        Surface(
                             modifier = Modifier
-                                .background(if (rowIdx % 2 == 1) stripeColor else Color.Transparent)
-                                .padding(vertical = 8.dp, horizontal = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                .fillMaxWidth()
+                                .testTag("${stackedContainerTag}_row_$rowIdx"),
+                            shape = HyloShapeTokens.Medium,
+                            color = colorScheme.surfaceContainer,
+                            border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.55f)),
                         ) {
-                            for (col in 0 until colCount) {
-                                val cellNodes = rowCells.getOrNull(col).orEmpty()
-                                val annotatedCell = remember(cellNodes, colorScheme, syntaxPalette, metrics, onOpenUrl) {
-                                    buildInlineAnnotatedString(cellNodes, colorScheme, syntaxPalette, metrics, onOpenUrl)
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                for (col in 0 until colCount) {
+                                    val cellNodes = rowCells.getOrNull(col).orEmpty()
+                                    val annotatedValue = remember(
+                                        cellNodes,
+                                        colorScheme,
+                                        syntaxPalette,
+                                        metrics,
+                                        onOpenUrl,
+                                        onOpenMailto,
+                                    ) {
+                                        if (cellNodes.isEmpty()) {
+                                            AnnotatedString("—")
+                                        } else {
+                                            buildInlineAnnotatedString(
+                                                nodes = cellNodes,
+                                                colorScheme = colorScheme,
+                                                syntaxPalette = syntaxPalette,
+                                                metrics = metrics,
+                                                onOpenUrl = onOpenUrl,
+                                                onOpenMailto = onOpenMailto,
+                                            )
+                                        }
+                                    }
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        Text(
+                                            text = headerLabels[col],
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colorScheme.onSurfaceVariant,
+                                        )
+                                        MarkdownInlineText(
+                                            annotated = annotatedValue,
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                fontFamily = bodyFontFamily,
+                                            ),
+                                            color = colorScheme.onSurface,
+                                            onLinkLongPress = onLinkLongPress,
+                                        )
+                                    }
                                 }
-                                Text(
-                                    text = annotatedCell,
-                                    style = MaterialTheme.typography.bodyMedium.copy(
-                                        fontFamily = bodyFontFamily,
-                                    ),
-                                    color = colorScheme.onSurface,
-                                    modifier = Modifier.width(132.dp),
-                                )
                             }
                         }
                     }
                 }
-
-                if (scrollState.canScrollForward) {
-                    Box(
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min)
+                        .testTag(gridContainerTag),
+                ) {
+                    Column(
                         modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .width(20.dp)
-                            .fillMaxHeight()
-                            .background(
-                                Brush.horizontalGradient(
-                                    colors = listOf(Color.Transparent, colorScheme.surfaceContainerLow),
+                            .fillMaxWidth()
+                            .horizontalScroll(scrollState),
+                    ) {
+                        if (table.headers.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .background(colorScheme.surfaceContainer.copy(alpha = 0.65f))
+                                    .padding(vertical = 8.dp, horizontal = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                for (col in 0 until colCount) {
+                                    val cellNodes = table.headers.getOrNull(col).orEmpty()
+                                    val annotatedCell = remember(
+                                        cellNodes,
+                                        colorScheme,
+                                        syntaxPalette,
+                                        metrics,
+                                        onOpenUrl,
+                                        onOpenMailto,
+                                    ) {
+                                        buildInlineAnnotatedString(
+                                            nodes = cellNodes,
+                                            colorScheme = colorScheme,
+                                            syntaxPalette = syntaxPalette,
+                                            metrics = metrics,
+                                            onOpenUrl = onOpenUrl,
+                                            onOpenMailto = onOpenMailto,
+                                        )
+                                    }
+                                    MarkdownInlineText(
+                                        annotated = annotatedCell,
+                                        style = MaterialTheme.typography.labelLargeEmphasized.copy(
+                                            fontFamily = bodyFontFamily,
+                                        ),
+                                        color = colorScheme.onSurface,
+                                        onLinkLongPress = onLinkLongPress,
+                                        modifier = Modifier.width(132.dp),
+                                    )
+                                }
+                            }
+                            HorizontalDivider(color = colorScheme.outlineVariant)
+                        }
+
+                        table.rows.forEachIndexed { rowIdx, rowCells ->
+                            if (rowIdx > 0) {
+                                HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.45f))
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .background(if (rowIdx % 2 == 1) stripeColor else Color.Transparent)
+                                    .padding(vertical = 8.dp, horizontal = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                for (col in 0 until colCount) {
+                                    val cellNodes = rowCells.getOrNull(col).orEmpty()
+                                    val annotatedCell = remember(
+                                        cellNodes,
+                                        colorScheme,
+                                        syntaxPalette,
+                                        metrics,
+                                        onOpenUrl,
+                                        onOpenMailto,
+                                    ) {
+                                        buildInlineAnnotatedString(
+                                            nodes = cellNodes,
+                                            colorScheme = colorScheme,
+                                            syntaxPalette = syntaxPalette,
+                                            metrics = metrics,
+                                            onOpenUrl = onOpenUrl,
+                                            onOpenMailto = onOpenMailto,
+                                        )
+                                    }
+                                    MarkdownInlineText(
+                                        annotated = annotatedCell,
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontFamily = bodyFontFamily,
+                                        ),
+                                        color = colorScheme.onSurface,
+                                        onLinkLongPress = onLinkLongPress,
+                                        modifier = Modifier.width(132.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (scrollState.canScrollForward) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .width(20.dp)
+                                .fillMaxHeight()
+                                .background(
+                                    Brush.horizontalGradient(
+                                        colors = listOf(Color.Transparent, colorScheme.surfaceContainerLow),
+                                    ),
                                 ),
-                            ),
-                    )
+                        )
+                    }
                 }
             }
         }
     }
+}
+
+private const val MARKDOWN_LINK_URL_TAG = "hylo_markdown_link_url"
+
+@Immutable
+internal data class MarkdownLinkActionTarget(
+    val url: String,
+    val label: String,
+    val mailtoDraft: EmailDraftPayload? = null,
+)
+
+internal fun formatMarkdownLinkMenuTitle(target: MarkdownLinkActionTarget): Pair<String, String> {
+    val host = target.url.toHttpUrlOrNull()?.host
+        ?: target.mailtoDraft?.to?.firstOrNull()
+        ?: target.url
+    val title = target.label.trim().ifBlank { host }
+    val subtitle = if (title.equals(host, ignoreCase = true)) target.url else host
+    return title to subtitle
+}
+
+internal fun findMarkdownLinkTargets(annotated: AnnotatedString): List<MarkdownLinkActionTarget> {
+    val ranges = annotated.getStringAnnotations(MARKDOWN_LINK_URL_TAG, 0, annotated.length)
+    if (ranges.isEmpty()) return emptyList()
+    val out = ArrayList<MarkdownLinkActionTarget>(ranges.size)
+    val seen = HashSet<Pair<String, String>>()
+    for (range in ranges) {
+        val url = range.item
+        val label = annotated.text.substring(range.start, range.end).trim()
+        if (seen.add(url to label)) {
+            val mailto = if (url.startsWith("mailto:", ignoreCase = true)) parseMailtoUri(url) else null
+            out += MarkdownLinkActionTarget(
+                url = url,
+                label = label.ifBlank { url },
+                mailtoDraft = mailto,
+            )
+        }
+    }
+    return out
+}
+
+internal fun findLinkTargetAtOffset(
+    annotated: AnnotatedString,
+    charOffset: Int,
+): MarkdownLinkActionTarget? {
+    if (annotated.isEmpty()) return null
+    val clamped = charOffset.coerceIn(0, annotated.length)
+    val matches = annotated.getStringAnnotations(MARKDOWN_LINK_URL_TAG, clamped, clamped)
+    val range = matches.firstOrNull { clamped in it.start until it.end }
+        ?: if (clamped > 0) {
+            annotated.getStringAnnotations(MARKDOWN_LINK_URL_TAG, clamped - 1, clamped - 1)
+                .firstOrNull { (clamped - 1) in it.start until it.end }
+        } else {
+            null
+        }
+        ?: return null
+
+    val url = range.item
+    val label = annotated.text.substring(range.start, range.end).trim()
+    val mailto = if (url.startsWith("mailto:", ignoreCase = true)) parseMailtoUri(url) else null
+    return MarkdownLinkActionTarget(
+        url = url,
+        label = label.ifBlank { url },
+        mailtoDraft = mailto,
+    )
+}
+
+private fun findLinkTargetAtPosition(
+    layout: TextLayoutResult,
+    annotated: AnnotatedString,
+    position: Offset,
+    slopPx: Float,
+): MarkdownLinkActionTarget? {
+    if (annotated.isEmpty() || layout.lineCount == 0) return null
+    if (position.y < -slopPx || position.y > layout.size.height + slopPx) return null
+    val line = layout.getLineForVerticalPosition(position.y.coerceIn(0f, layout.size.height.toFloat()))
+    if (position.x < layout.getLineLeft(line) - slopPx || position.x > layout.getLineRight(line) + slopPx) {
+        return null
+    }
+    val offset = layout.getOffsetForPosition(position)
+    val candidateIndex = when {
+        offset in 0 until annotated.length &&
+            findLinkTargetAtOffset(annotated, offset) != null -> offset
+        offset > 0 && findLinkTargetAtOffset(annotated, offset - 1) != null -> offset - 1
+        else -> return null
+    }
+    val charBox = layout.getBoundingBox(candidateIndex)
+    val withinBox = position.x in (charBox.left - slopPx)..(charBox.right + slopPx) &&
+        position.y in (charBox.top - slopPx)..(charBox.bottom + slopPx)
+    if (!withinBox) return null
+    return findLinkTargetAtOffset(annotated, candidateIndex)
+}
+
+private fun copyPlainTextToClipboard(
+    context: Context,
+    label: String,
+    text: String,
+) {
+    val clipboard = context.getSystemService(ClipboardManager::class.java)
+        ?: (context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
+    clipboard?.setPrimaryClip(ClipData.newPlainText(label, text))
+}
+
+@Composable
+private fun MarkdownInlineText(
+    annotated: AnnotatedString,
+    style: TextStyle,
+    color: Color,
+    onLinkLongPress: (MarkdownLinkActionTarget) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val links = remember(annotated) { findMarkdownLinkTargets(annotated) }
+    if (links.isEmpty()) {
+        Text(
+            text = annotated,
+            style = style,
+            color = color,
+            modifier = modifier,
+        )
+        return
+    }
+
+    val haptics = rememberHyloHaptics()
+    val latestOnLinkLongPress by rememberUpdatedState(onLinkLongPress)
+    var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+
+    Text(
+        text = annotated,
+        style = style,
+        color = color,
+        onTextLayout = { textLayoutResult = it },
+        modifier = modifier
+            .semantics {
+                customActions = links.map { link ->
+                    CustomAccessibilityAction(label = "Link options: ${link.label}") {
+                        latestOnLinkLongPress(link)
+                        true
+                    }
+                }
+            }
+            .pointerInput(annotated) {
+                awaitEachGesture {
+                    val downEvent = awaitPointerEvent(PointerEventPass.Initial)
+                    val down = downEvent.changes.firstOrNull { it.changedToDownIgnoreConsumed() }
+                        ?: return@awaitEachGesture
+                    val layout = textLayoutResult ?: return@awaitEachGesture
+                    val target = findLinkTargetAtPosition(
+                        layout = layout,
+                        annotated = annotated,
+                        position = down.position,
+                        slopPx = viewConfiguration.touchSlop,
+                    ) ?: return@awaitEachGesture
+
+                    if (downEvent.buttons.isSecondaryPressed) {
+                        down.consume()
+                        haptics(HyloHapticEvent.LONG_PRESS)
+                        latestOnLinkLongPress(target)
+                        return@awaitEachGesture
+                    }
+
+                    val downId = down.id
+                    val downPosition = down.position
+                    val touchSlop = viewConfiguration.touchSlop
+                    val longPressTimeoutMs = viewConfiguration.longPressTimeoutMillis
+
+                    var completedBeforeTimeout = false
+                    withTimeoutOrNull(longPressTimeoutMs) {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val change = event.changes.firstOrNull { it.id == downId }
+                            if (change == null || !change.pressed) {
+                                completedBeforeTimeout = true
+                                break
+                            }
+                            if ((change.position - downPosition).getDistance() > touchSlop) {
+                                completedBeforeTimeout = true
+                                break
+                            }
+                        }
+                    }
+
+                    if (!completedBeforeTimeout) {
+                        haptics(HyloHapticEvent.LONG_PRESS)
+                        latestOnLinkLongPress(target)
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            event.changes.forEach { it.consume() }
+                            if (event.changes.none { it.pressed }) break
+                        }
+                    }
+                }
+            },
+    )
 }
 
 internal fun insertSeparatorSoftBreaks(code: String): String {
@@ -1834,6 +2380,7 @@ private fun buildInlineAnnotatedString(
     syntaxPalette: HyloSyntaxPalette,
     metrics: ResolvedReadingMetrics,
     onOpenUrl: (String) -> Unit,
+    onOpenMailto: (EmailDraftPayload) -> Unit = {},
 ): AnnotatedString = buildAnnotatedString {
     val isDark = colorScheme.surface.luminance() < 0.5f
     val inlineCodeInk = syntaxPalette.inlineCodeInk
@@ -1906,6 +2453,7 @@ private fun buildInlineAnnotatedString(
                 is MdInlineNode.SafeLink -> {
                     val safeUrl = node.url
                     if (safeUrl != null) {
+                        val linkStart = length
                         val linkAnnotation = LinkAnnotation.Clickable(
                             tag = safeUrl,
                             styles = TextLinkStyles(
@@ -1922,8 +2470,43 @@ private fun buildInlineAnnotatedString(
                         withLink(linkAnnotation) {
                             appendNodes(node.children)
                         }
+                        if (length > linkStart) {
+                            addStringAnnotation(
+                                tag = MARKDOWN_LINK_URL_TAG,
+                                annotation = safeUrl,
+                                start = linkStart,
+                                end = length,
+                            )
+                        }
                     } else {
                         appendNodes(node.children)
+                    }
+                }
+                is MdInlineNode.MailtoLink -> {
+                    val linkStart = length
+                    val linkAnnotation = LinkAnnotation.Clickable(
+                        tag = node.mailtoUri,
+                        styles = TextLinkStyles(
+                            style = SpanStyle(
+                                color = linkInk,
+                                textDecoration = TextDecoration.Underline,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                        ),
+                        linkInteractionListener = {
+                            onOpenMailto(node.draft)
+                        },
+                    )
+                    withLink(linkAnnotation) {
+                        appendNodes(node.children)
+                    }
+                    if (length > linkStart) {
+                        addStringAnnotation(
+                            tag = MARKDOWN_LINK_URL_TAG,
+                            annotation = node.mailtoUri,
+                            start = linkStart,
+                            end = length,
+                        )
                     }
                 }
             }

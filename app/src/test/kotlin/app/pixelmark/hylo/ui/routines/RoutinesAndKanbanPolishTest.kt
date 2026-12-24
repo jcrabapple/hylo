@@ -74,4 +74,21 @@ class RoutinesAndKanbanPolishTest {
         assertEquals("Needs Review", formatKanbanColumnLabel("needs_review", labels))
         assertEquals("Todo", formatKanbanColumnLabel("todo", emptyMap()))
     }
+
+    @Test
+    fun formatDeliveryTargetLabel_humanizesWireValuesForRoutineCards() {
+        assertEquals("Inbox: Digest", formatDeliveryTargetLabel("hermes_inbox:digest"))
+        assertEquals("Inbox", formatDeliveryTargetLabel("hermes_inbox"))
+        assertEquals("Local", formatDeliveryTargetLabel("local"))
+        assertEquals("Google Chat", formatDeliveryTargetLabel("google_chat"))
+        assertEquals("@Default", formatDeliveryTargetLabel("bot-chat:default"))
+    }
+
+    @Test
+    fun formatRoutineStateLabel_capitalizesRoutineStatesCleanly() {
+        assertEquals("Scheduled", formatRoutineStateLabel("scheduled"))
+        assertEquals("Paused", formatRoutineStateLabel("paused"))
+        assertEquals("Error", formatRoutineStateLabel("error"))
+        assertEquals("Scheduled", formatRoutineStateLabel(" "))
+    }
 }

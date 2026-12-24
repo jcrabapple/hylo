@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -144,19 +145,22 @@ internal fun EventTriggerCard(
     } else {
         MaterialTheme.colorScheme.onSurfaceVariant
     }
-    val cardBorderColor = MaterialTheme.colorScheme.outlineVariant
+    val formattedDelivery = remember(trigger.deliver) {
+        formatDeliveryTargetLabel(trigger.deliver)
+    }
 
     HyloGroupedRowContainer(
         index = index,
         count = count,
-        outerRadius = 20.dp,
+        outerRadius = 22.dp,
         innerRadius = 6.dp,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        onClick = onOpenDeliveries,
         modifier = Modifier.testTag("${RoutinesTestTags.TRIGGER_CARD_PREFIX}${trigger.id}"),
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -175,25 +179,30 @@ internal fun EventTriggerCard(
                     Text(
                         text = trigger.displayTitle,
                         style = MaterialTheme.typography.titleMediumEmphasized,
+                        color = if (trigger.enabled) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.76f)
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "@${trigger.effectiveProfile} · ${trigger.deliver} · ${trigger.runsToday}/${trigger.maxRunsPerDay} today",
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
+                        text = "@${trigger.effectiveProfile} · $formattedDelivery · ${trigger.runsToday}/${trigger.maxRunsPerDay} today",
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
                 Surface(
-                    shape = CircleShape,
+                    shape = HyloShapeTokens.Full,
                     color = badgeBg,
                     contentColor = badgeFg,
                 ) {
                     Text(
-                        text = if (trigger.enabled) trigger.sourceDisplayLabel else "PAUSED",
-                        style = MaterialTheme.typography.labelSmall,
+                        text = if (trigger.enabled) trigger.sourceDisplayLabel else "Paused",
+                        style = MaterialTheme.typography.labelSmallEmphasized,
                         color = badgeFg,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                     )
@@ -251,7 +260,8 @@ internal fun EventTriggerCard(
 
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 FilledTonalButton(
                     onClick = {
@@ -259,23 +269,31 @@ internal fun EventTriggerCard(
                         onTest()
                     },
                     enabled = !isBusy,
-                    border = BorderStroke(1.dp, cardBorderColor),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    shape = HyloShapeTokens.Full,
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    ),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                     modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                 ) {
                     Icon(Icons.Rounded.Science, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("Test")
+                    Text("Test", style = MaterialTheme.typography.labelLargeEmphasized)
                 }
 
-                OutlinedButton(
+                FilledTonalButton(
                     onClick = {
                         haptics(HyloHapticEvent.TICK)
                         onPauseOrResume()
                     },
                     enabled = !isBusy,
-                    border = BorderStroke(1.dp, cardBorderColor),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    shape = HyloShapeTokens.Full,
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                    ),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                     modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                 ) {
                     Icon(
@@ -284,44 +302,76 @@ internal fun EventTriggerCard(
                         modifier = Modifier.size(16.dp),
                     )
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text(if (trigger.enabled) "Pause" else "Resume")
+                    Text(if (trigger.enabled) "Pause" else "Resume", style = MaterialTheme.typography.labelLargeEmphasized)
                 }
 
-                OutlinedButton(
+                FilledTonalButton(
                     onClick = {
                         haptics(HyloHapticEvent.TICK)
                         onOpenDeliveries()
                     },
                     enabled = !isBusy,
-                    border = BorderStroke(1.dp, cardBorderColor),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    shape = HyloShapeTokens.Full,
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                    ),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                     modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                 ) {
                     Icon(Icons.Rounded.History, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("Logs")
+                    Text("Logs", style = MaterialTheme.typography.labelLargeEmphasized)
                 }
 
-                val (_, _, alertIcon) = routineAlertBadgeStyle(effectiveAlertBehavior)
+                val (alertBg, alertFg, alertIcon) = routineAlertBadgeStyle(effectiveAlertBehavior)
                 val alertLabel = formatRoutineAlertBadgeLabel(
                     override = alertOverride,
                     effective = effectiveAlertBehavior,
                     globalMode = globalAlertMode,
                 )
-                OutlinedButton(
-                    onClick = {
-                        haptics(HyloHapticEvent.TICK)
-                        onConfigureAlerts()
-                    },
-                    border = BorderStroke(1.dp, cardBorderColor),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
-                        .testTag("${RoutinesTestTags.TRIGGER_ALERT_BUTTON_PREFIX}${trigger.id}"),
-                ) {
-                    Icon(alertIcon, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(alertLabel)
+                val isAlertActive = globalAlertMode != RoutineNotificationMode.OFF &&
+                    effectiveAlertBehavior != RoutineAlertOverride.SILENT
+                if (isAlertActive) {
+                    FilledTonalButton(
+                        onClick = {
+                            haptics(HyloHapticEvent.TICK)
+                            onConfigureAlerts()
+                        },
+                        shape = HyloShapeTokens.Full,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = alertBg,
+                            contentColor = alertFg,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                            .testTag("${RoutinesTestTags.TRIGGER_ALERT_BUTTON_PREFIX}${trigger.id}"),
+                    ) {
+                        Icon(alertIcon, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(alertLabel, style = MaterialTheme.typography.labelMediumEmphasized)
+                    }
+                } else {
+                    IconButton(
+                        onClick = {
+                            haptics(HyloHapticEvent.TICK)
+                            onConfigureAlerts()
+                        },
+                        modifier = Modifier
+                            .defaultMinSize(
+                                minWidth = HyloMotion.MinimumTouchTarget,
+                                minHeight = HyloMotion.MinimumTouchTarget,
+                            )
+                            .testTag("${RoutinesTestTags.TRIGGER_ALERT_BUTTON_PREFIX}${trigger.id}"),
+                    ) {
+                        Icon(
+                            imageVector = alertIcon,
+                            contentDescription = "Alerts: $alertLabel",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                 }
 
                 var overflowExpanded by rememberSaveable(trigger.id) { mutableStateOf(false) }

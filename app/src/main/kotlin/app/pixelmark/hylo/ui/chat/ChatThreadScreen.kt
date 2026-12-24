@@ -12,6 +12,7 @@ import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -27,6 +28,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -72,6 +75,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -86,9 +90,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.CallSplit
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
@@ -198,6 +202,13 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -370,6 +381,7 @@ fun ChatThreadScreen(
     onToggleStarModel: (String) -> Unit = {},
     onLoadSubagentTail: (suspend (String) -> SubagentTailResult?)? = null,
     onStopSubagent: ((String) -> Unit)? = null,
+    onLoadFullToolOutput: ((ToolCallItem) -> Unit)? = null,
     onApplySlashSuggestion: (SlashCompletionItem) -> Unit = {},
     onRewindToUserMessage: (rowId: Long, prefillText: String?) -> Unit = { _, _ -> },
     onRegenerateLastTurn: () -> Unit = {},
@@ -545,6 +557,21 @@ fun ChatThreadScreen(
     var showSaveAsRoutineSheet by rememberSaveable(uiState.activeSessionId) { mutableStateOf(false) }
     var showQuickPhrasesSheet by rememberSaveable(uiState.activeSessionId) { mutableStateOf(false) }
     var showStarredMessagesSheet by rememberSaveable(uiState.activeSessionId) { mutableStateOf(false) }
+    val readingModeSessionKey = uiState.storedSessionId
+        ?: uiState.activeSessionId
+        ?: "${uiState.machineId}::${uiState.profileName}"
+    var isReadingMode by rememberSaveable(readingModeSessionKey) { mutableStateOf(false) }
+    val screenKeyboardController = LocalSoftwareKeyboardController.current
+    val toggleReadingMode: () -> Unit = {
+        val next = !isReadingMode
+        isReadingMode = next
+        if (next) {
+            screenKeyboardController?.hide()
+        }
+    }
+    BackHandler(enabled = isReadingMode) {
+        isReadingMode = false
+    }
     var showAttachSheet by rememberSaveable { mutableStateOf(false) }
     var pendingCameraCapturePath by rememberSaveable { mutableStateOf<String?>(null) }
     var editingQueuedAdmission by remember { mutableStateOf<CanonicalPendingAdmission?>(null) }
@@ -622,6 +649,36 @@ fun ChatThreadScreen(
             } else {
                 CameraCaptureStorage.deleteIfInsideCameraCaptureDir(context, path)
             }
+        }
+    }
+
+    val launchCameraCapture: () -> Unit = {
+        try {
+            val (file, contentUri) = CameraCaptureStorage.createTempPhotoCapture(context)
+            pendingCameraCapturePath = file.absolutePath
+            cameraLauncher.launch(contentUri)
+        } catch (_: ActivityNotFoundException) {
+            CameraCaptureStorage.deleteIfInsideCameraCaptureDir(context, pendingCameraCapturePath)
+            pendingCameraCapturePath = null
+        } catch (_: Throwable) {
+            CameraCaptureStorage.deleteIfInsideCameraCaptureDir(context, pendingCameraCapturePath)
+            pendingCameraCapturePath = null
+        }
+    }
+    val launchPhotoLibrary: () -> Unit = {
+        try {
+            photoPickerLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+            )
+        } catch (_: ActivityNotFoundException) {
+            // Ignore when no photo picker activity is installed.
+        }
+    }
+    val launchFilePicker: () -> Unit = {
+        try {
+            filePickerLauncher.launch(arrayOf("*/*"))
+        } catch (_: ActivityNotFoundException) {
+            // Ignore when no document picker activity is installed.
         }
     }
 
@@ -1149,6 +1206,8 @@ fun ChatThreadScreen(
         }
     }
     val dynamicBottomPadding: Dp = bottomSystemInsetDp + dockSpaceDp
+    val effectiveTopPadding: Dp = if (isReadingMode) 12.dp else topHeaderPadding + 12.dp
+    val effectiveBottomPadding: Dp = if (isReadingMode) bottomSystemInsetDp + 76.dp else dynamicBottomPadding
     val lastAssistantTurnKey = remember(uiState.timeline) {
         uiState.timeline.lastOrNull { it is TimelineItem.AssistantTurn }?.itemKey
     }
@@ -1182,6 +1241,23 @@ fun ChatThreadScreen(
     Surface(
         modifier = modifier
             .fillMaxSize()
+            .onPreviewKeyEvent { event ->
+                if (
+                    classifyComposerKeyShortcut(
+                        key = event.key,
+                        type = event.type,
+                        isCtrlPressed = event.isCtrlPressed,
+                        isMetaPressed = event.isMetaPressed,
+                        isShiftPressed = event.isShiftPressed,
+                        isAltPressed = event.isAltPressed,
+                    ) == ComposerKeyShortcut.TOGGLE_READING_MODE
+                ) {
+                    toggleReadingMode()
+                    true
+                } else {
+                    false
+                }
+            }
             .testTag(ChatTestTags.CHAT_THREAD_PANE),
         color = MaterialTheme.colorScheme.surface,
     ) {
@@ -1213,7 +1289,7 @@ fun ChatThreadScreen(
                 } else {
                     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                         val colorScheme = MaterialTheme.colorScheme
-                        val emptyStageMinHeight = (maxHeight - topHeaderPadding - dynamicBottomPadding - 16.dp)
+                        val emptyStageMinHeight = (maxHeight - effectiveTopPadding - effectiveBottomPadding - 4.dp)
                             .coerceAtLeast(0.dp)
 
                         LazyColumn(
@@ -1223,8 +1299,8 @@ fun ChatThreadScreen(
                                 .nestedScroll(userScrollNestedConnection)
                                 .testTag(ChatTestTags.CHAT_TIMELINE_LIST),
                             contentPadding = PaddingValues(
-                                top = topHeaderPadding + 12.dp,
-                                bottom = dynamicBottomPadding,
+                                top = effectiveTopPadding,
+                                bottom = effectiveBottomPadding,
                             ),
                             verticalArrangement = Arrangement.spacedBy(20.dp),
                         ) {
@@ -1336,6 +1412,7 @@ fun ChatThreadScreen(
                                                     activeSubagents = uiState.activeSubagents,
                                                     onLoadSubagentTail = onLoadSubagentTail,
                                                     onStopSubagent = onStopSubagent,
+                                                    onLoadFullToolOutput = onLoadFullToolOutput,
                                                     agentDisplayName = uiState.agentDisplayName,
                                                     agentShapeId = uiState.agentShapeId,
                                                     agentSeedColorArgb = activeAgentSeedColorArgb,
@@ -1443,8 +1520,8 @@ fun ChatThreadScreen(
                                 modifier = Modifier
                                     .align(Alignment.CenterEnd)
                                     .padding(
-                                        top = topHeaderPadding + 12.dp,
-                                        bottom = dynamicBottomPadding + 12.dp,
+                                        top = effectiveTopPadding,
+                                        bottom = effectiveBottomPadding + 12.dp,
                                     ),
                             )
                         }
@@ -1453,106 +1530,125 @@ fun ChatThreadScreen(
             }
 
             val headerColorScheme = MaterialTheme.colorScheme
-            Column(
+            AnimatedVisibility(
+                visible = !isReadingMode,
+                enter = if (preferInstantJump) {
+                    EnterTransition.None
+                } else {
+                    fadeIn(animationSpec = HyloMotion.effectsDefault()) +
+                        slideInVertically(animationSpec = HyloMotion.spatialFast()) { -it / 2 }
+                },
+                exit = if (preferInstantJump) {
+                    ExitTransition.None
+                } else {
+                    fadeOut(animationSpec = HyloMotion.effectsFast()) +
+                        slideOutVertically(animationSpec = HyloMotion.spatialFast()) { -it / 2 }
+                },
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .onSizeChanged { topHeaderHeightPx = it.height }
-                    .hyloFrostedGlass(
-                        backdropState = chatBackdropState,
-                        shape = RectangleShape,
-                        blurRadius = 22.dp,
-                        tintColor = headerColorScheme.surface.copy(
-                            alpha = if (isConversationEmpty) 0.72f else 0.88f,
-                        ),
-                        fallbackColor = headerColorScheme.surface.copy(alpha = 0.96f),
-                        showBorder = false,
-                        specularHighlight = false,
-                    ),
+                    .fillMaxWidth(),
             ) {
-                ActiveChatTopBar(
-                    uiState = uiState,
-                    showBackButton = showBackButton,
-                    isExpandedWidth = isExpandedWidth,
-                    showWorkspaceLocationInHeader = showWorkspaceLocationInHeader,
-                    onBack = onNavigateBack,
-                    onOpenRename = { showRenameDialog = true },
-                    onOpenModelPicker = {
-                        modelPickerInitialStep = false
-                        modelPickerImmediateOnSelect = false
-                        showModelPickerSheet = true
-                        onLoadModelOptions()
-                    },
-                    onOpenDisplaySettings = { showDisplaySettingsSheet = true },
-                    canOpenAsBubble = canOpenAsBubble,
-                    onOpenAsBubble = {
-                        val opened = onOpenAsBubble()
-                        if (!opened) {
-                            coroutineScope.launch {
-                                val result = snackbarHostState.showSnackbar(
-                                    message = "Enable bubbles for Hylo in Android settings",
-                                    actionLabel = "Settings",
-                                    duration = SnackbarDuration.Short,
-                                )
-                                if (result == SnackbarResult.ActionPerformed) {
-                                    HyloLiveUpdateManager.openAppBubbleSettings(context)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onSizeChanged { topHeaderHeightPx = it.height }
+                        .hyloFrostedGlass(
+                            backdropState = chatBackdropState,
+                            shape = RectangleShape,
+                            blurRadius = 22.dp,
+                            tintColor = headerColorScheme.surface.copy(
+                                alpha = if (isConversationEmpty) 0.72f else 0.88f,
+                            ),
+                            fallbackColor = headerColorScheme.surface.copy(alpha = 0.96f),
+                            showBorder = false,
+                            specularHighlight = false,
+                        ),
+                ) {
+                    ActiveChatTopBar(
+                        uiState = uiState,
+                        showBackButton = showBackButton,
+                        isExpandedWidth = isExpandedWidth,
+                        showWorkspaceLocationInHeader = showWorkspaceLocationInHeader,
+                        onBack = onNavigateBack,
+                        onOpenRename = { showRenameDialog = true },
+                        onOpenModelPicker = {
+                            modelPickerInitialStep = false
+                            modelPickerImmediateOnSelect = false
+                            showModelPickerSheet = true
+                            onLoadModelOptions()
+                        },
+                        onOpenDisplaySettings = { showDisplaySettingsSheet = true },
+                        onToggleReadingMode = toggleReadingMode,
+                        canOpenAsBubble = canOpenAsBubble,
+                        onOpenAsBubble = {
+                            val opened = onOpenAsBubble()
+                            if (!opened) {
+                                coroutineScope.launch {
+                                    val result = snackbarHostState.showSnackbar(
+                                        message = "Enable bubbles for Hylo in Android settings",
+                                        actionLabel = "Settings",
+                                        duration = SnackbarDuration.Short,
+                                    )
+                                    if (result == SnackbarResult.ActionPerformed) {
+                                        HyloLiveUpdateManager.openAppBubbleSettings(context)
+                                    }
                                 }
                             }
-                        }
-                    },
-                    canSaveAsRoutine = canSaveAsRoutine,
-                    onSaveAsRoutine = { showSaveAsRoutineSheet = true },
-                    starredCount = uiState.sessionStarredMessages.size,
-                    onOpenStarredMessages = { showStarredMessagesSheet = true },
-                    onOpenUsageDetails = {
-                        showUsageSheet = true
-                        onLoadContextBreakdown()
-                    },
-                    onOpenCheckpoints = {
-                        showCheckpointsSheet = true
-                        onLoadCheckpoints()
-                    },
-                    onBranchSession = onBranchSession,
-                    onExportMarkdown = onExportMarkdown,
-                    onOpenAgentSwitcher = onOpenAgentSwitcher,
-                    onRequestUndo = { showUndoConfirmDialog = true },
-                    onArchiveSession = onArchiveSession,
-                    onRequestDelete = { showDeleteDialog = true },
-                )
-
-                if (connectionBannerContent != null) {
-                    connectionBannerContent()
-                }
-
-                if (uiState.isCanonicalTeammateThread && uiState.routineDeliveries.isNotEmpty()) {
-                    RoutineDeliveriesHeaderStrip(
-                        deliveries = uiState.routineDeliveries,
-                        unreadCount = uiState.unreadRoutineCount,
-                        expanded = routineDeliveriesExpanded,
-                        onToggleExpanded = { routineDeliveriesExpanded = !routineDeliveriesExpanded },
-                        onOpenDelivery = { item ->
-                            if (item.unread) {
-                                onMarkRoutineDeliveryRead(item.sessionId)
-                            }
-                            val canOpenChat = item.sessionId.isNotBlank() &&
-                                !item.sessionId.startsWith("cron_output:", ignoreCase = true)
-                            if (canOpenChat) {
-                                onOpenRoutineDeliverySession(
-                                    item.sessionId,
-                                    item.jobName.ifBlank { "Routine run" },
-                                )
-                            } else {
-                                previewingRoutineDelivery = item
-                            }
                         },
-                        onMarkAllRead = onMarkAllRoutineDeliveriesRead,
+                        canSaveAsRoutine = canSaveAsRoutine,
+                        onSaveAsRoutine = { showSaveAsRoutineSheet = true },
+                        starredCount = uiState.sessionStarredMessages.size,
+                        onOpenStarredMessages = { showStarredMessagesSheet = true },
+                        onOpenUsageDetails = {
+                            showUsageSheet = true
+                            onLoadContextBreakdown()
+                        },
+                        onOpenCheckpoints = {
+                            showCheckpointsSheet = true
+                            onLoadCheckpoints()
+                        },
+                        onBranchSession = onBranchSession,
+                        onExportMarkdown = onExportMarkdown,
+                        onOpenAgentSwitcher = onOpenAgentSwitcher,
+                        onRequestUndo = { showUndoConfirmDialog = true },
+                        onArchiveSession = onArchiveSession,
+                        onRequestDelete = { showDeleteDialog = true },
+                    )
+
+                    if (connectionBannerContent != null) {
+                        connectionBannerContent()
+                    }
+
+                    if (uiState.isCanonicalTeammateThread && uiState.routineDeliveries.isNotEmpty()) {
+                        RoutineDeliveriesHeaderStrip(
+                            deliveries = uiState.routineDeliveries,
+                            unreadCount = uiState.unreadRoutineCount,
+                            expanded = routineDeliveriesExpanded,
+                            onToggleExpanded = { routineDeliveriesExpanded = !routineDeliveriesExpanded },
+                            onOpenDelivery = { item ->
+                                if (item.unread) {
+                                    onMarkRoutineDeliveryRead(item.sessionId)
+                                }
+                                val canOpenChat = item.sessionId.isNotBlank() &&
+                                    !item.sessionId.startsWith("cron_output:", ignoreCase = true)
+                                if (canOpenChat) {
+                                    onOpenRoutineDeliverySession(
+                                        item.sessionId,
+                                        item.jobName.ifBlank { "Routine run" },
+                                    )
+                                } else {
+                                    previewingRoutineDelivery = item
+                                }
+                            },
+                            onMarkAllRead = onMarkAllRoutineDeliveriesRead,
+                        )
+                    }
+
+                    HorizontalDivider(
+                        thickness = 1.dp,
+                        color = hairlineBorderColor(headerColorScheme),
                     )
                 }
-
-                HorizontalDivider(
-                    thickness = 1.dp,
-                    color = hairlineBorderColor(headerColorScheme),
-                )
             }
 
             val showJumpToBottom by remember(listState, totalTimelineCount, sessionScrollEpoch) {
@@ -1578,7 +1674,11 @@ fun ChatThreadScreen(
                     }
                 }
             }
-            val jumpBottomOffset = with(density) { dockHeightPx.toDp() + 14.dp }.coerceAtLeast(88.dp)
+            val jumpBottomOffset = if (isReadingMode) {
+                76.dp
+            } else {
+                with(density) { dockHeightPx.toDp() + 14.dp }.coerceAtLeast(88.dp)
+            }
             AnimatedVisibility(
                 visible = showJumpToBottom || hasNewReplyBelow,
                 enter = if (preferInstantJump) {
@@ -1677,196 +1777,249 @@ fun ChatThreadScreen(
 
             // Layered Floating Bottom Console Dock (`DIRECTION-wave2-chat.md` §3)
             val dockBackdropSurface = MaterialTheme.colorScheme.surface
-            Box(
+            AnimatedVisibility(
+                visible = !isReadingMode,
+                enter = if (preferInstantJump) {
+                    EnterTransition.None
+                } else {
+                    fadeIn(animationSpec = HyloMotion.effectsDefault()) +
+                        slideInVertically(animationSpec = HyloMotion.spatialFast()) { it / 2 }
+                },
+                exit = if (preferInstantJump) {
+                    ExitTransition.None
+                } else {
+                    fadeOut(animationSpec = HyloMotion.effectsFast()) +
+                        slideOutVertically(animationSpec = HyloMotion.spatialFast()) { it / 2 }
+                },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            colorStops = arrayOf(
-                                0.0f to Color.Transparent,
-                                0.35f to dockBackdropSurface.copy(alpha = 0.65f),
-                                0.75f to dockBackdropSurface.copy(alpha = 0.92f),
-                                1.0f to dockBackdropSurface,
-                            ),
-                        ),
-                    )
-                    .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
-                    .padding(horizontal = if (isExpandedWidth) 20.dp else 12.dp)
-                    .padding(bottom = 12.dp)
-                    .onSizeChanged { dockHeightPx = it.height },
-                contentAlignment = Alignment.BottomCenter,
+                    .fillMaxWidth(),
             ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                colorStops = arrayOf(
+                                    0.0f to Color.Transparent,
+                                    0.35f to dockBackdropSurface.copy(alpha = 0.65f),
+                                    0.75f to dockBackdropSurface.copy(alpha = 0.92f),
+                                    1.0f to dockBackdropSurface,
+                                ),
+                            ),
+                        )
+                        .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+                        .padding(horizontal = if (isExpandedWidth) 20.dp else 12.dp)
+                        .padding(bottom = 12.dp)
+                        .onSizeChanged { dockHeightPx = it.height },
+                    contentAlignment = Alignment.BottomCenter,
                 ) {
-                    uiState.notice?.let { notice ->
-                        HubNoticeBanner(
-                            notice = notice,
-                            onDismiss = onDismissStatusNotice,
-                            onReconnect = onReconnect,
-                            onSignInAgain = onSignInAgain,
-                            dismissContentDescription = "Dismiss notice",
-                        )
-                    }
-
-                    ServerRequestDeck(
-                        inlineRequests = uiState.inlineServerRequests,
-                        inlineConnectionOperations = uiState.inlineConnectionOperations,
-                        onRespondApproval = onRespondApproval,
-                        onRespondClarify = onRespondClarify,
-                        onRespondConnection = onRespondConnection,
-                        onWakeConnection = onWakeConnection,
-                        profileName = uiState.profileName,
-                        onTakeBrowserControl = { req, _ ->
-                            activeBrowserHandoffId = req.id
-                        },
-                        onCancelBrowserHandoff = { reqId ->
-                            onRespondBrowserHandoff(
-                                reqId,
-                                BrowserHandoffResult(outcome = BrowserHandoffResult.OUTCOME_CANCELLED),
-                            )
-                        },
-                    )
-
-                    AnimatedVisibility(
-                        visible = uiState.isRunning && uiState.waitElapsedSeconds != null,
-                        enter = fadeIn(animationSpec = HyloMotion.effectsDefault()),
-                        exit = fadeOut(animationSpec = HyloMotion.effectsFast()),
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        val elapsedSeconds = uiState.waitElapsedSeconds ?: 0
-                        val fallbackCandidate = uiState.nextFallbackCandidate
-                        WaitAndStallStatusRail(
-                            elapsedSeconds = elapsedSeconds,
-                            isStalled = uiState.isTurnStalled,
-                            fallbackLabel = fallbackCandidate?.shortLabel,
-                            onTryFallback = { onTryFallbackModel() },
-                            onSwitchModel = {
-                                modelPickerInitialStep = true
-                                modelPickerImmediateOnSelect = true
-                                showModelPickerSheet = true
-                                onLoadModelOptions()
-                            },
-                        )
-                    }
-
-                    AnimatedVisibility(
-                        visible = uiState.pendingDeferredSwitch?.hasAny == true,
-                        enter = fadeIn(animationSpec = HyloMotion.effectsDefault()),
-                        exit = fadeOut(animationSpec = HyloMotion.effectsFast()),
-                    ) {
-                        uiState.pendingDeferredSwitch?.let { queued ->
-                            QueuedDeferredSwitchBanner(
-                                pending = queued,
-                                onDismiss = onClearPendingDeferredSwitch,
+                        uiState.notice?.let { notice ->
+                            HubNoticeBanner(
+                                notice = notice,
+                                onDismiss = onDismissStatusNotice,
+                                onReconnect = onReconnect,
+                                onSignInAgain = onSignInAgain,
+                                dismissContentDescription = "Dismiss notice",
                             )
                         }
-                    }
 
-                    if (uiState.queueHeld == true || (uiState.isRunning && uiState.pendingAdmissions.isNotEmpty())) {
-                        QueuedAdmissionsStrip(
-                            pendingAdmissions = uiState.pendingAdmissions,
-                            queueHeld = uiState.queueHeld == true,
-                            isRunning = uiState.isRunning,
-                            onSteerNow = onSteerQueuedAdmission,
-                            onRequestEdit = { admission -> editingQueuedAdmission = admission },
-                            onResumeQueue = onResumeHeldQueue,
+                        ServerRequestDeck(
+                            inlineRequests = uiState.inlineServerRequests,
+                            inlineConnectionOperations = uiState.inlineConnectionOperations,
+                            onRespondApproval = onRespondApproval,
+                            onRespondClarify = onRespondClarify,
+                            onRespondConnection = onRespondConnection,
+                            onWakeConnection = onWakeConnection,
+                            profileName = uiState.profileName,
+                            onTakeBrowserControl = { req, _ ->
+                                activeBrowserHandoffId = req.id
+                            },
+                            onCancelBrowserHandoff = { reqId ->
+                                onRespondBrowserHandoff(
+                                    reqId,
+                                    BrowserHandoffResult(outcome = BrowserHandoffResult.OUTCOME_CANCELLED),
+                                )
+                            },
                         )
-                    }
 
-                    if (uiState.slashSuggestions.isNotEmpty()) {
-                        SlashAutocompleteCard(
-                            suggestions = uiState.slashSuggestions,
-                            onSelectSuggestion = onApplySlashSuggestion,
-                        )
-                    }
-
-                    val usagePct = uiState.usageSummary.resolvedPercent ?: 0
-                    if (usagePct >= 85) {
-                        Box(
-                            modifier = Modifier.fillMaxWidth(),
-                            contentAlignment = Alignment.CenterEnd,
+                        AnimatedVisibility(
+                            visible = uiState.isRunning && uiState.waitElapsedSeconds != null,
+                            enter = fadeIn(animationSpec = HyloMotion.effectsDefault()),
+                            exit = fadeOut(animationSpec = HyloMotion.effectsFast()),
                         ) {
-                            ContextWarningChip(
-                                percent = usagePct,
-                                onClick = {
-                                    showUsageSheet = true
-                                    onLoadContextBreakdown()
+                            val elapsedSeconds = uiState.waitElapsedSeconds ?: 0
+                            val fallbackCandidate = uiState.nextFallbackCandidate
+                            WaitAndStallStatusRail(
+                                elapsedSeconds = elapsedSeconds,
+                                isStalled = uiState.isTurnStalled,
+                                fallbackLabel = fallbackCandidate?.shortLabel,
+                                onTryFallback = { onTryFallbackModel() },
+                                onSwitchModel = {
+                                    modelPickerInitialStep = true
+                                    modelPickerImmediateOnSelect = true
+                                    showModelPickerSheet = true
+                                    onLoadModelOptions()
                                 },
                             )
                         }
-                    }
 
-                    if (dictationState.isActive) {
-                        VoiceDictationBar(
-                            state = dictationState,
-                            onTogglePauseResume = dictationEngine::togglePauseResume,
-                            onUndo = dictationEngine::undoLast,
-                            onCancel = dictationEngine::cancel,
-                            onInsert = {
-                                val spoken = dictationEngine.finishAndTakeText()
-                                if (spoken.isNotBlank()) {
-                                    val existing = uiState.draftText
-                                    val merged = if (existing.isBlank()) spoken else "${existing.trimEnd()} $spoken"
-                                    onDraftChanged(merged)
+                        AnimatedVisibility(
+                            visible = uiState.pendingDeferredSwitch?.hasAny == true,
+                            enter = fadeIn(animationSpec = HyloMotion.effectsDefault()),
+                            exit = fadeOut(animationSpec = HyloMotion.effectsFast()),
+                        ) {
+                            uiState.pendingDeferredSwitch?.let { queued ->
+                                QueuedDeferredSwitchBanner(
+                                    pending = queued,
+                                    onDismiss = onClearPendingDeferredSwitch,
+                                )
+                            }
+                        }
+
+                        if (uiState.queueHeld == true || (uiState.isRunning && uiState.pendingAdmissions.isNotEmpty())) {
+                            QueuedAdmissionsStrip(
+                                pendingAdmissions = uiState.pendingAdmissions,
+                                queueHeld = uiState.queueHeld == true,
+                                isRunning = uiState.isRunning,
+                                onSteerNow = onSteerQueuedAdmission,
+                                onRequestEdit = { admission -> editingQueuedAdmission = admission },
+                                onResumeQueue = onResumeHeldQueue,
+                            )
+                        }
+
+                        if (uiState.slashSuggestions.isNotEmpty()) {
+                            SlashAutocompleteCard(
+                                suggestions = uiState.slashSuggestions,
+                                onSelectSuggestion = onApplySlashSuggestion,
+                            )
+                        }
+
+                        val usagePct = uiState.usageSummary.resolvedPercent ?: 0
+                        if (usagePct >= 85) {
+                            Box(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentAlignment = Alignment.CenterEnd,
+                            ) {
+                                ContextWarningChip(
+                                    percent = usagePct,
+                                    onClick = {
+                                        showUsageSheet = true
+                                        onLoadContextBreakdown()
+                                    },
+                                )
+                            }
+                        }
+
+                        if (dictationState.isActive) {
+                            VoiceDictationBar(
+                                state = dictationState,
+                                onTogglePauseResume = dictationEngine::togglePauseResume,
+                                onUndo = dictationEngine::undoLast,
+                                onCancel = dictationEngine::cancel,
+                                onInsert = {
+                                    val spoken = dictationEngine.finishAndTakeText()
+                                    if (spoken.isNotBlank()) {
+                                        val existing = uiState.draftText
+                                        val merged = if (existing.isBlank()) spoken else "${existing.trimEnd()} $spoken"
+                                        onDraftChanged(merged)
+                                    }
+                                },
+                                onSend = {
+                                    val spoken = dictationEngine.finishAndTakeText()
+                                    if (spoken.isNotBlank()) {
+                                        val existing = uiState.draftText
+                                        val merged = if (existing.isBlank()) spoken else "${existing.trimEnd()} $spoken"
+                                        onDraftChanged(merged)
+                                        isPinnedToBottom = true
+                                        hasNewReplyBelow = false
+                                        requestScrollToBottom(animated = true, startSettleWindow = true)
+                                        onSendPrompt(merged, false)
+                                    }
+                                },
+                            )
+                        }
+
+                        uiState.armedInstruction?.let { armed ->
+                            ArmedInstructionPill(
+                                phrase = armed,
+                                onOpenPicker = { showQuickPhrasesSheet = true },
+                                onClear = onClearArmedInstruction,
+                            )
+                        }
+
+                        FloatingComposerDock(
+                            uiState = uiState,
+                            backdropState = chatBackdropState,
+                            dismissKeyboardOnSend = dismissKeyboardOnSend,
+                            onDraftChanged = onDraftChanged,
+                            onLaunchPhotoPicker = { showAttachSheet = true },
+                            onSelectCaptureShortcut = { action ->
+                                when (action) {
+                                    CaptureShortcutAction.CAMERA -> launchCameraCapture()
+                                    CaptureShortcutAction.PHOTO_LIBRARY -> launchPhotoLibrary()
+                                    CaptureShortcutAction.FILES -> launchFilePicker()
                                 }
                             },
-                            onSend = {
-                                val spoken = dictationEngine.finishAndTakeText()
-                                if (spoken.isNotBlank()) {
-                                    val existing = uiState.draftText
-                                    val merged = if (existing.isBlank()) spoken else "${existing.trimEnd()} $spoken"
-                                    onDraftChanged(merged)
+                            onToggleReadingMode = toggleReadingMode,
+                            onOpenQuickPhrases = { showQuickPhrasesSheet = true },
+                            onAttachPhotos = onAttachPhotos,
+                            onRemoveAttachment = onRemoveAttachment,
+                            onStartDictation = startDictation,
+                            onSlideLockDictation = { dictationEngine.setLocked(true) },
+                            onSlideCancelDictation = { dictationEngine.cancel() },
+                            onHoldReleaseDictation = { dictationEngine.pause() },
+                            onSendPrompt = { queued ->
+                                if (!queued) {
                                     isPinnedToBottom = true
                                     hasNewReplyBelow = false
                                     requestScrollToBottom(animated = true, startSettleWindow = true)
-                                    onSendPrompt(merged, false)
                                 }
+                                onSendPrompt(null, queued)
                             },
-                        )
-                    }
-
-                    uiState.armedInstruction?.let { armed ->
-                        ArmedInstructionPill(
-                            phrase = armed,
-                            onOpenPicker = { showQuickPhrasesSheet = true },
-                            onClear = onClearArmedInstruction,
-                        )
-                    }
-
-                    FloatingComposerDock(
-                        uiState = uiState,
-                        backdropState = chatBackdropState,
-                        dismissKeyboardOnSend = dismissKeyboardOnSend,
-                        onDraftChanged = onDraftChanged,
-                        onLaunchPhotoPicker = { showAttachSheet = true },
-                        onOpenQuickPhrases = { showQuickPhrasesSheet = true },
-                        onAttachPhotos = onAttachPhotos,
-                        onRemoveAttachment = onRemoveAttachment,
-                        onStartDictation = startDictation,
-                        onSlideLockDictation = { dictationEngine.setLocked(true) },
-                        onSlideCancelDictation = { dictationEngine.cancel() },
-                        onHoldReleaseDictation = { dictationEngine.pause() },
-                        onSendPrompt = { queued ->
-                            if (!queued) {
+                            onSteerTurn = {
                                 isPinnedToBottom = true
                                 hasNewReplyBelow = false
                                 requestScrollToBottom(animated = true, startSettleWindow = true)
-                            }
-                            onSendPrompt(null, queued)
-                        },
-                        onSteerTurn = {
-                            isPinnedToBottom = true
-                            hasNewReplyBelow = false
-                            requestScrollToBottom(animated = true, startSettleWindow = true)
-                            onSteerTurn()
-                        },
-                        onStopTurn = onStopTurn,
-                        onRequestUndo = { showUndoConfirmDialog = true },
-                        onResumeHeldQueue = onResumeHeldQueue,
-                    )
+                                onSteerTurn()
+                            },
+                            onStopTurn = onStopTurn,
+                            onRequestUndo = { showUndoConfirmDialog = true },
+                            onResumeHeldQueue = onResumeHeldQueue,
+                        )
+                    }
                 }
+            }
+
+            AnimatedVisibility(
+                visible = isReadingMode,
+                enter = if (preferInstantJump) {
+                    EnterTransition.None
+                } else {
+                    fadeIn(animationSpec = HyloMotion.effectsDefault()) +
+                        scaleIn(initialScale = 0.92f, animationSpec = HyloMotion.effectsFast())
+                },
+                exit = if (preferInstantJump) {
+                    ExitTransition.None
+                } else {
+                    fadeOut(animationSpec = HyloMotion.effectsFast()) +
+                        scaleOut(targetScale = 0.92f, animationSpec = HyloMotion.effectsFast())
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .padding(
+                        end = if (isExpandedWidth) 20.dp else 16.dp,
+                        bottom = 16.dp,
+                    ),
+            ) {
+                ReadingModeExitPill(
+                    onExit = { isReadingMode = false },
+                )
             }
 
             SnackbarHost(
@@ -1877,7 +2030,11 @@ fun ChatThreadScreen(
                     .padding(
                         start = 16.dp,
                         end = 16.dp,
-                        bottom = with(density) { dockHeightPx.toDp() + 12.dp }.coerceAtLeast(96.dp),
+                        bottom = if (isReadingMode) {
+                            76.dp
+                        } else {
+                            with(density) { dockHeightPx.toDp() + 12.dp }.coerceAtLeast(96.dp)
+                        },
                     )
                     .testTag(ChatTestTags.CHAT_SNACKBAR_HOST),
                 snackbar = { snackbarData ->
@@ -1999,35 +2156,15 @@ fun ChatThreadScreen(
         ChatAttachOptionsSheet(
             onTakePhoto = {
                 showAttachSheet = false
-                try {
-                    val (file, contentUri) = CameraCaptureStorage.createTempPhotoCapture(context)
-                    pendingCameraCapturePath = file.absolutePath
-                    cameraLauncher.launch(contentUri)
-                } catch (_: ActivityNotFoundException) {
-                    CameraCaptureStorage.deleteIfInsideCameraCaptureDir(context, pendingCameraCapturePath)
-                    pendingCameraCapturePath = null
-                } catch (_: Throwable) {
-                    CameraCaptureStorage.deleteIfInsideCameraCaptureDir(context, pendingCameraCapturePath)
-                    pendingCameraCapturePath = null
-                }
+                launchCameraCapture()
             },
             onPickPhotos = {
                 showAttachSheet = false
-                try {
-                    photoPickerLauncher.launch(
-                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                    )
-                } catch (_: ActivityNotFoundException) {
-                    // Ignore when no photo picker activity is installed.
-                }
+                launchPhotoLibrary()
             },
             onPickFiles = {
                 showAttachSheet = false
-                try {
-                    filePickerLauncher.launch(arrayOf("*/*"))
-                } catch (_: ActivityNotFoundException) {
-                    // Ignore when no document picker activity is installed.
-                }
+                launchFilePicker()
             },
             onOpenQuickPhrases = {
                 showAttachSheet = false
@@ -2547,6 +2684,7 @@ private fun ActiveChatTopBar(
     onOpenRename: () -> Unit,
     onOpenModelPicker: () -> Unit,
     onOpenDisplaySettings: () -> Unit,
+    onToggleReadingMode: () -> Unit = {},
     canOpenAsBubble: Boolean = false,
     onOpenAsBubble: () -> Unit = {},
     canSaveAsRoutine: Boolean = false,
@@ -2923,6 +3061,15 @@ private fun ActiveChatTopBar(
                     onClick = {
                         actionsMenuOpen = false
                         onOpenDisplaySettings()
+                    },
+                )
+                HyloSegmentedMenuItem(
+                    text = "Reading mode",
+                    icon = Icons.AutoMirrored.Rounded.MenuBook,
+                    modifier = Modifier.testTag(ChatErgonomicsTestTags.CHAT_MENU_READING_MODE),
+                    onClick = {
+                        actionsMenuOpen = false
+                        onToggleReadingMode()
                     },
                 )
                 if (canOpenAsBubble) {
@@ -3743,6 +3890,7 @@ internal fun AssistantTurnBlock(
     activeSubagents: List<SubagentSnapshot> = emptyList(),
     onLoadSubagentTail: (suspend (String) -> SubagentTailResult?)? = null,
     onStopSubagent: ((String) -> Unit)? = null,
+    onLoadFullToolOutput: ((ToolCallItem) -> Unit)? = null,
     agentDisplayName: String = "",
     agentShapeId: AgentShapeId = AgentShapeId.DEFAULT,
     agentSeedColorArgb: Int? = null,
@@ -3875,6 +4023,7 @@ internal fun AssistantTurnBlock(
                 turnKey = turn.itemKey,
                 reasoningText = if (displaySettings.showThinking) turn.reasoning else "",
                 toolGroups = regularToolGroups,
+                onLoadFullToolOutput = onLoadFullToolOutput,
             )
         } else if (hasVisibleReasoning || regularToolGroups.isNotEmpty()) {
             UnifiedTurnProcessRail(
@@ -3882,6 +4031,7 @@ internal fun AssistantTurnBlock(
                 reasoningText = if (displaySettings.showThinking) turn.reasoning else "",
                 isReasoningStreaming = displaySettings.showThinking && turn.isReasoningStreaming,
                 toolGroups = regularToolGroups,
+                onLoadFullToolOutput = onLoadFullToolOutput,
             )
         }
 
@@ -4193,6 +4343,7 @@ private fun UnifiedTurnProcessRail(
     toolGroups: List<AssistantTurnPart.ToolGroup>,
     initialReasoningExpanded: Boolean = false,
     initialToolsExpanded: Boolean = false,
+    onLoadFullToolOutput: ((ToolCallItem) -> Unit)? = null,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val metaInk = secondaryMetaInk(colorScheme)
@@ -4473,6 +4624,7 @@ private fun UnifiedTurnProcessRail(
                                 CompactToolTimeline(
                                     tools = allTools,
                                     turnKey = turnKey,
+                                    onLoadFullToolOutput = onLoadFullToolOutput,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                                 )
                             }
@@ -5009,6 +5161,8 @@ private fun FloatingComposerDock(
     dismissKeyboardOnSend: Boolean = true,
     onDraftChanged: (String) -> Unit,
     onLaunchPhotoPicker: () -> Unit,
+    onSelectCaptureShortcut: (CaptureShortcutAction) -> Unit = {},
+    onToggleReadingMode: () -> Unit = {},
     onOpenQuickPhrases: () -> Unit = {},
     onRemoveAttachment: (String) -> Unit,
     onSendPrompt: (queued: Boolean) -> Unit,
@@ -5172,12 +5326,14 @@ private fun FloatingComposerDock(
                             .padding(top = 10.dp, start = 12.dp, end = 12.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        items(
+                        itemsIndexed(
                             items = uiState.draftAttachments,
-                            key = { it.localId },
-                        ) { attachment ->
+                            key = { _, attachment -> attachment.localId },
+                        ) { index, attachment ->
                             DraftAttachmentThumbnailPill(
                                 attachment = attachment,
+                                sequenceIndex = index + 1,
+                                totalCount = uiState.draftAttachments.size,
                                 onRemove = { onRemoveAttachment(attachment.localId) },
                             )
                         }
@@ -5188,34 +5344,12 @@ private fun FloatingComposerDock(
                     expanded = isTwoRowComposer,
                     modifier = Modifier.fillMaxWidth(),
                     attachSlot = {
-                        Box(
-                            modifier = Modifier
-                                .defaultMinSize(
-                                    minWidth = HyloMotion.MinimumTouchTarget,
-                                    minHeight = HyloMotion.MinimumTouchTarget,
-                                )
-                                .clip(CircleShape)
-                                .clickable(role = Role.Button, onClick = onLaunchPhotoPicker)
-                                .semantics { contentDescription = "Attach media or files" }
-                                .testTag(ChatTestTags.CHAT_ATTACH_PHOTO_BUTTON),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = colorScheme.surfaceContainerHighest.copy(alpha = 0.85f),
-                                contentColor = controlInk,
-                                border = BorderStroke(1.dp, hairlineBorderColor(colorScheme)),
-                                modifier = Modifier.size(38.dp),
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Add,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                }
-                            }
-                        }
+                        HoldSlideCaptureAnchor(
+                            onTap = onLaunchPhotoPicker,
+                            onSelectShortcut = onSelectCaptureShortcut,
+                            controlInk = controlInk,
+                            borderColor = hairlineBorderColor(colorScheme),
+                        )
                     },
                     slashSlot = {
                         Box(
@@ -5319,6 +5453,26 @@ private fun FloatingComposerDock(
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .hyloComposerHardwareShortcuts(
+                                        onSend = {
+                                            when (actionMode) {
+                                                ComposerActionMode.SEND -> if (leadEnabled) {
+                                                    dockHaptics(HyloHapticEvent.CONFIRM)
+                                                    syncDraftBeforeDispatch()
+                                                    maybeDismissKeyboard()
+                                                    onSendPrompt(false)
+                                                }
+                                                ComposerActionMode.STEER -> if (leadEnabled) {
+                                                    dockHaptics(HyloHapticEvent.CONFIRM)
+                                                    syncDraftBeforeDispatch()
+                                                    maybeDismissKeyboard()
+                                                    onSteerTurn()
+                                                }
+                                                ComposerActionMode.STOP -> Unit
+                                            }
+                                        },
+                                        onToggleReadingMode = onToggleReadingMode,
+                                    )
                                     .commitComposingOnEnter(composerFieldState)
                                     .onFocusChanged { isComposerFocused = it.isFocused }
                                     .contentReceiver(receiveContentListener)
@@ -5834,11 +5988,18 @@ private fun AutoExpandingComposerLayout(
 @Composable
 private fun DraftAttachmentThumbnailPill(
     attachment: DraftImageAttachment,
+    sequenceIndex: Int = 1,
+    totalCount: Int = 1,
     onRemove: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val isPdf = attachment.mime.equals("application/pdf", ignoreCase = true) ||
         attachment.displayName.endsWith(".pdf", ignoreCase = true)
+    val attachmentContentDescription = if (totalCount >= 2) {
+        "Attachment $sequenceIndex of $totalCount: ${attachment.displayName}"
+    } else {
+        attachment.displayName
+    }
     Box(
         modifier = Modifier
             .then(
@@ -5866,7 +6027,8 @@ private fun DraftAttachmentThumbnailPill(
                         Modifier.size(56.dp)
                     },
                 )
-                .align(Alignment.BottomStart),
+                .align(Alignment.BottomStart)
+                .semantics { contentDescription = attachmentContentDescription },
         ) {
             if (attachment.isFileAttachment) {
                 Box(contentAlignment = Alignment.CenterStart) {
@@ -5879,7 +6041,7 @@ private fun DraftAttachmentThumbnailPill(
                     ) {
                         Icon(
                             imageVector = if (isPdf) Icons.Rounded.PictureAsPdf else Icons.Rounded.Description,
-                            contentDescription = attachment.displayName,
+                            contentDescription = null,
                             tint = if (isPdf) colorScheme.error else colorScheme.primary,
                             modifier = Modifier.size(20.dp),
                         )
@@ -5922,14 +6084,14 @@ private fun DraftAttachmentThumbnailPill(
                     if (!attachment.previewUriString.isNullOrBlank()) {
                         AsyncImage(
                             model = attachment.previewUriString,
-                            contentDescription = attachment.displayName,
+                            contentDescription = null,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),
                         )
                     } else {
                         Icon(
                             imageVector = Icons.Rounded.Image,
-                            contentDescription = attachment.displayName,
+                            contentDescription = null,
                             tint = colorScheme.onSurfaceVariant,
                         )
                     }
@@ -5947,6 +6109,33 @@ private fun DraftAttachmentThumbnailPill(
                             )
                         }
                     }
+                }
+            }
+        }
+
+        if (totalCount >= 2) {
+            Surface(
+                shape = CircleShape,
+                color = colorScheme.primary,
+                contentColor = colorScheme.onPrimary,
+                border = BorderStroke(1.5.dp, colorScheme.surfaceContainerHigh),
+                modifier = Modifier
+                    .size(20.dp)
+                    .align(Alignment.TopStart)
+                    .testTag("${ChatErgonomicsTestTags.ATTACHMENT_SEQUENCE_BADGE_PREFIX}${attachment.localId}")
+                    .clearAndSetSemantics {},
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = sequenceIndex.toString(),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 11.sp,
+                            lineHeight = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        maxLines = 1,
+                    )
                 }
             }
         }
@@ -6807,6 +6996,7 @@ private fun FoldedTurnActivityRow(
     turnKey: String,
     reasoningText: String,
     toolGroups: List<AssistantTurnPart.ToolGroup>,
+    onLoadFullToolOutput: ((ToolCallItem) -> Unit)? = null,
 ) {
     var expanded by rememberSaveable("folded_$turnKey") { mutableStateOf(false) }
     val chevronRotation by animateFloatAsState(
@@ -6923,6 +7113,7 @@ private fun FoldedTurnActivityRow(
                 toolGroups = toolGroups,
                 initialReasoningExpanded = hasReasoning,
                 initialToolsExpanded = totalTools > 0,
+                onLoadFullToolOutput = onLoadFullToolOutput,
             )
         }
     }

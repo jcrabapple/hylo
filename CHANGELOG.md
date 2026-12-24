@@ -2,6 +2,32 @@
 
 All notable changes to Hylo are documented in this file.
 
+## [1.15.0] - 2026-12-24
+
+UX polish and ergonomics release streamlining the Routines workspace (including adaptive 2-pane and 3-pane wide-screen layouts), adding stacked Markdown tables, link long-press actions, Email Draft handoff cards, full-screen Reading Mode, slide-to-capture composer gestures, on-demand full tool output loading, hardware keyboard shortcuts, and redacted diagnostic ZIP export.
+
+### Added
+- **Markdown Ergonomics & Email Draft Handoff Cards (`MarkdownContent`, `EmailDraftCard`, `ChatUrlOpener`)**:
+  - Added a **Stacked / Table** layout toggle on GFM Markdown tables so wide tables can be read cleanly as stacked key-value cards on phones.
+  - Added a long-press / secondary-click link options menu (**Open link**, **Copy URL**, **Copy link text**) plus safe `mailto:` link support without weakening `http://`/`https://` web URL filtering.
+  - Added native M3E **Email Draft** cards for `email` / `email-draft` / `mailto` fenced blocks and `mailto:` links with one-tap `ACTION_SENDTO` mail-app handoff and clipboard copy.
+- **Full-Screen Reading Mode, Slide-to-Capture & Hardware Keyboard Shortcuts (`ChatThreadScreen`, `ComposerCaptureGesture`, `ComposerKeyboardFix`, `StudioDeckShell`)**:
+  - Added draft-preserving **Reading mode** (`BackHandler` + floating `Exit reading` pill) to hide chat chrome while reading long responses.
+  - Added long-press `+` vertical slide-to-capture (`Camera`, `Photos`, `Files`, slide sideways to cancel) and numbered sequence badges (`1`, `2`, `3`) on multi-attachment thumbnails.
+  - Added hardware keyboard shortcuts: `Ctrl+Enter` / `Cmd+Enter` to send, `Ctrl+.` / `Cmd+.` to toggle Reading Mode, and `Ctrl+B` / `Cmd+B` to toggle the wide navigation rail.
+- **On-Demand Full Tool Output & Full Viewer (`ChatModels`, `ChatToolTimeline`, `ChatThreadViewModel`, `ChatThreadScreen`, `StudioDeckShell`, `HyloBubbleChatActivity`)**:
+  - Propagated `rowId` and server truncation state onto `ToolCallItem` and added non-destructive on-demand `loadFullToolOutput` via `session.transcript`.
+  - Capped long inline tool outputs with an **Open full view** trigger launching `FullToolOutputSheet` with line-wrap toggle and copy controls.
+- **Wide-Screen 2-Pane & 3-Pane Routines Workspace (`RoutinesWideWorkspace`, `CronRoutinesPane`)**:
+  - Added responsive 2-pane (`>= 840dp`) and 3-pane (`>= 1120dp`) Routines layouts displaying the routine list, full selectable details, and run history / trigger deliveries side-by-side.
+- **Redacted Diagnostic ZIP Export (`DiagnosticLogExporter`, `AboutHyloSubScreen`)**:
+  - Added a **Diagnostic logs** export flow in **Settings > About Hylo** with a pre-share privacy disclosure sheet, bundling app/device metadata and 256 KB UTF-8–clamped app-scoped logcat scrubbed via multi-pass secret/header/URL-userinfo/PEM/prompt redaction and `GatewayErrorMapper`.
+
+### Changed
+- **Streamlined Routines Screen (`CronRoutinesPane`, `EventTriggersSheet`)**:
+  - Collapsed six stacked header/filter rows into a compact live-count header, borderless tonal `RoutinesSearchPill`, and a single unified tonal filter rail (scope, `Profiles ▾` dropdown with per-profile counts, and status filters), wrapped in `PullToRefreshBox` with tight M3E `3.dp` grouped card seams.
+  - Upgraded `CronJobCard` and `EventTriggerCard` with structured schedule chips, `AgentPolygonBadge` profile indicators, humanized delivery targets (e.g. `Inbox: Digest`), capitalized status pills with dots, quiet silent-alert icon buttons, and borderless tonal actions.
+
 ## [1.14.0] - 2026-12-24
 
 Feature and hardening release adding a dedicated local `AppSettingsScreen` with a persistent top-bar entry, introducing shared `HyloStatusBanner` and centralized `GatewayErrorMapper` recovery UX across workspace hubs, and deferring optional permission prompts until after gateway connection.

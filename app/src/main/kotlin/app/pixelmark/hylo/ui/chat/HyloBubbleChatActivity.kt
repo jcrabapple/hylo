@@ -286,6 +286,7 @@ class HyloBubbleChatActivity : ComponentActivity() {
                         onRestoreCheckpoint = chatThreadViewModel::restoreCheckpoint,
                         onExportMarkdown = chatThreadViewModel::exportSessionMarkdown,
                         onConsumeExportedMarkdown = chatThreadViewModel::consumeExportedMarkdown,
+                        onLoadFullToolOutput = chatThreadViewModel::loadFullToolOutput,
                         onDismissStatusNotice = chatThreadViewModel::dismissStatusNotice,
                         onReconnect = {
                             gatewaySessionEngine.connect(
