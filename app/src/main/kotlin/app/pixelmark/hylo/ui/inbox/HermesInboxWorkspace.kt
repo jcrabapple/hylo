@@ -117,6 +117,7 @@ import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.motion.rememberHyloHaptics
 import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
 import app.pixelmark.hylo.core.designsystem.type.HyloMonoFontFamily
+import app.pixelmark.hylo.core.protocol.CronJobItem
 import app.pixelmark.hylo.core.protocol.InboxItem
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -178,6 +179,9 @@ data class HermesInboxWorkspaceState(
     val syncError: String? = null,
     val profiles: List<AgentProfileEntity> = emptyList(),
     val fallbackGatewayItems: List<InboxItem> = emptyList(),
+    val activeProfileName: String = "default",
+    val knownCronJobs: List<CronJobItem> = emptyList(),
+    val activeKanbanBoardSlug: String? = null,
     val notificationProvenanceByItemId: Map<Long, String> = emptyMap(),
 )
 
@@ -205,6 +209,7 @@ fun HermesInboxWorkspace(
     onToggleArchive: (InboxItemEntity) -> Unit = {},
     onMarkAllRead: () -> Unit = {},
     onDiscussInChat: (InboxItemEntity) -> Unit = {},
+    onExecuteAction: ((InboxItemAction) -> Unit)? = null,
     onOpenRules: () -> Unit = {},
     onOpenJobRules: ((InboxItemEntity) -> Unit)? = null,
     onOpenPairing: () -> Unit = {},
@@ -228,6 +233,8 @@ fun HermesInboxWorkspace(
         if (server == null || preferBuiltInGatewayInbox) {
             BuiltInGatewayInboxPane(
                 fallbackGatewayItems = state.fallbackGatewayItems,
+                activeProfileName = state.activeProfileName,
+                activeKanbanBoardSlug = state.activeKanbanBoardSlug,
                 isRefreshing = state.isRefreshing,
                 pairedServer = server,
                 onRefresh = onRefresh,
@@ -235,6 +242,7 @@ fun HermesInboxWorkspace(
                 onSwitchToPairedServer = { preferBuiltInGatewayInbox = false },
                 onOpenFallbackGatewayItem = onOpenFallbackGatewayItem,
                 onToggleFallbackGatewayItemRead = onToggleFallbackGatewayItemRead,
+                onExecuteAction = onExecuteAction,
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
@@ -255,6 +263,7 @@ fun HermesInboxWorkspace(
                 onToggleArchive = onToggleArchive,
                 onMarkAllRead = onMarkAllRead,
                 onDiscussInChat = onDiscussInChat,
+                onExecuteAction = onExecuteAction,
                 onOpenRules = onOpenRules,
                 onOpenJobRules = onOpenJobRules,
                 onOpenPairing = onOpenPairing,
@@ -271,6 +280,8 @@ fun HermesInboxWorkspace(
 @Composable
 private fun BuiltInGatewayInboxPane(
     fallbackGatewayItems: List<InboxItem>,
+    activeProfileName: String,
+    activeKanbanBoardSlug: String?,
     isRefreshing: Boolean,
     pairedServer: InboxServerEntity?,
     onRefresh: () -> Unit,
@@ -278,6 +289,7 @@ private fun BuiltInGatewayInboxPane(
     onSwitchToPairedServer: () -> Unit,
     onOpenFallbackGatewayItem: (InboxItem) -> Unit,
     onToggleFallbackGatewayItemRead: (InboxItem) -> Unit,
+    onExecuteAction: ((InboxItemAction) -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val haptics = rememberHyloHaptics()
@@ -503,12 +515,25 @@ private fun BuiltInGatewayInboxPane(
                     items = visibleItems,
                     key = { idx, item -> "gw_inbox_${item.jobId}_${item.sessionId}_${item.deliveredAt}#$idx" },
                 ) { idx, item ->
+                    val gatewayActions = remember(item, activeProfileName, activeKanbanBoardSlug, onExecuteAction) {
+                        if (onExecuteAction != null) {
+                            InboxItemActionResolver.resolveForGatewayItem(
+                                item = item,
+                                activeProfile = activeProfileName,
+                                activeBoardSlug = activeKanbanBoardSlug,
+                            )
+                        } else {
+                            emptyList()
+                        }
+                    }
                     FallbackGatewayInboxCard(
                         item = item,
                         index = idx,
                         count = visibleItems.size,
+                        actions = gatewayActions,
                         onOpen = { onOpenFallbackGatewayItem(item) },
                         onToggleRead = { onToggleFallbackGatewayItemRead(item) },
+                        onExecuteAction = onExecuteAction,
                     )
                 }
             }
@@ -573,8 +598,10 @@ private fun FallbackGatewayInboxCard(
     item: InboxItem,
     index: Int,
     count: Int,
+    actions: List<InboxItemAction> = emptyList(),
     onOpen: () -> Unit,
     onToggleRead: () -> Unit,
+    onExecuteAction: ((InboxItemAction) -> Unit)? = null,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     HyloGroupedRowContainer(
@@ -636,6 +663,12 @@ private fun FallbackGatewayInboxCard(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            if (actions.isNotEmpty() && onExecuteAction != null) {
+                InboxInlineCardActionsRow(
+                    actions = actions,
+                    onActionClick = onExecuteAction,
+                )
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilledTonalButton(
                     onClick = onOpen,
@@ -695,6 +728,7 @@ private fun PairedHermesInboxPane(
     onToggleArchive: (InboxItemEntity) -> Unit,
     onMarkAllRead: () -> Unit,
     onDiscussInChat: (InboxItemEntity) -> Unit,
+    onExecuteAction: ((InboxItemAction) -> Unit)?,
     onOpenRules: () -> Unit,
     onOpenJobRules: ((InboxItemEntity) -> Unit)?,
     onOpenPairing: () -> Unit,
@@ -732,6 +766,7 @@ private fun PairedHermesInboxPane(
                 onToggleRead = onToggleRead,
                 onToggleArchive = onToggleArchive,
                 onMarkAllRead = onMarkAllRead,
+                onExecuteAction = onExecuteAction,
                 onOpenRules = onOpenRules,
                 onOpenPairing = onOpenPairing,
                 onSwitchToBuiltInGatewayInbox = onSwitchToBuiltInGatewayInbox,
@@ -741,6 +776,22 @@ private fun PairedHermesInboxPane(
 
         if (!isWideMode) {
             if (activeReaderItem != null) {
+                val readerActions = remember(
+                    activeReaderItem,
+                    state.knownCronJobs,
+                    state.activeKanbanBoardSlug,
+                    onExecuteAction,
+                ) {
+                    if (onExecuteAction != null) {
+                        InboxItemActionResolver.resolve(
+                            item = activeReaderItem,
+                            knownCronJobs = state.knownCronJobs,
+                            activeBoardSlug = state.activeKanbanBoardSlug,
+                        )
+                    } else {
+                        emptyList()
+                    }
+                }
                 BackHandler(onBack = onDismissSelectedItem)
                 InboxItemReaderScreen(
                     item = activeReaderItem,
@@ -754,6 +805,8 @@ private fun PairedHermesInboxPane(
                     onToggleArchive = onToggleArchive,
                     onToggleRead = onToggleRead,
                     onDiscussInChat = onDiscussInChat,
+                    directActions = readerActions,
+                    onExecuteAction = onExecuteAction,
                     onOpenJobRules = onOpenJobRules,
                     onOpenExternalUrl = onOpenExternalUrl,
                     modifier = Modifier.fillMaxSize(),
@@ -782,6 +835,22 @@ private fun PairedHermesInboxPane(
                         .fillMaxHeight(),
                 ) {
                     if (activeReaderItem != null) {
+                        val readerActions = remember(
+                            activeReaderItem,
+                            state.knownCronJobs,
+                            state.activeKanbanBoardSlug,
+                            onExecuteAction,
+                        ) {
+                            if (onExecuteAction != null) {
+                                InboxItemActionResolver.resolve(
+                                    item = activeReaderItem,
+                                    knownCronJobs = state.knownCronJobs,
+                                    activeBoardSlug = state.activeKanbanBoardSlug,
+                                )
+                            } else {
+                                emptyList()
+                            }
+                        }
                         InboxItemReaderScreen(
                             item = activeReaderItem,
                             showBackButton = false,
@@ -793,6 +862,8 @@ private fun PairedHermesInboxPane(
                             onToggleArchive = onToggleArchive,
                             onToggleRead = onToggleRead,
                             onDiscussInChat = onDiscussInChat,
+                            directActions = readerActions,
+                            onExecuteAction = onExecuteAction,
                             onOpenJobRules = onOpenJobRules,
                             onOpenExternalUrl = onOpenExternalUrl,
                             modifier = Modifier.fillMaxSize(),
@@ -824,6 +895,7 @@ private fun InboxListPane(
     onToggleRead: (InboxItemEntity) -> Unit,
     onToggleArchive: (InboxItemEntity) -> Unit,
     onMarkAllRead: () -> Unit,
+    onExecuteAction: ((InboxItemAction) -> Unit)?,
     onOpenRules: () -> Unit,
     onOpenPairing: () -> Unit,
     onSwitchToBuiltInGatewayInbox: () -> Unit,
@@ -1171,12 +1243,35 @@ private fun InboxListPane(
                     items = state.items,
                     key = { _, item -> "inbox_item_${item.machineId}_${item.remoteId}" },
                 ) { idx, item ->
+                    val inlineActions = remember(
+                        item,
+                        state.knownCronJobs,
+                        state.activeKanbanBoardSlug,
+                        onExecuteAction,
+                    ) {
+                        if (onExecuteAction == null) {
+                            emptyList()
+                        } else {
+                            val resolved = InboxItemActionResolver.resolve(
+                                item = item,
+                                knownCronJobs = state.knownCronJobs,
+                                activeBoardSlug = state.activeKanbanBoardSlug,
+                            )
+                            if (InboxItemActionResolver.shouldShowInlineCardActions(item, resolved)) {
+                                resolved
+                            } else {
+                                emptyList()
+                            }
+                        }
+                    }
                     SwipeableInboxItemCard(
                         item = item,
                         index = idx,
                         count = state.items.size,
                         isSelected = selectedRemoteId == item.remoteId,
                         profiles = state.profiles,
+                        inlineActions = inlineActions,
+                        onExecuteAction = onExecuteAction,
                         onClick = { onSelectItem(item) },
                         onToggleRead = { onToggleRead(item) },
                         onToggleArchive = { onToggleArchive(item) },
@@ -1639,6 +1734,8 @@ private fun SwipeableInboxItemCard(
     count: Int,
     isSelected: Boolean,
     profiles: List<AgentProfileEntity>,
+    inlineActions: List<InboxItemAction> = emptyList(),
+    onExecuteAction: ((InboxItemAction) -> Unit)? = null,
     onClick: () -> Unit,
     onToggleRead: () -> Unit,
     onToggleArchive: () -> Unit,
@@ -1912,6 +2009,15 @@ private fun SwipeableInboxItemCard(
                             color = colorScheme.onSurfaceVariant,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
+                    // Compact 1-tap quick action pills on actionable alerts (PRs, Kanban, failures)
+                    if (inlineActions.isNotEmpty() && onExecuteAction != null) {
+                        InboxInlineCardActionsRow(
+                            actions = inlineActions,
+                            onActionClick = onExecuteAction,
+                            modifier = Modifier.padding(top = 2.dp),
                         )
                     }
 

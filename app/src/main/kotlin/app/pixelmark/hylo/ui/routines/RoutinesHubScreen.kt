@@ -34,9 +34,12 @@ import app.pixelmark.hylo.ui.chat.openSafeHyloUrl
 import app.pixelmark.hylo.ui.common.HubNoticeBanner
 import app.pixelmark.hylo.ui.inbox.HermesInboxRepository
 import app.pixelmark.hylo.ui.inbox.HermesInboxWorkspace
+import app.pixelmark.hylo.ui.inbox.InboxCreateKanbanCardSheet
 import app.pixelmark.hylo.ui.inbox.InboxHubBindings
+import app.pixelmark.hylo.ui.inbox.InboxItemAction
 import app.pixelmark.hylo.ui.inbox.InboxPairingSheet
 import app.pixelmark.hylo.ui.inbox.JobRuleBottomSheet
+import app.pixelmark.hylo.ui.inbox.KanbanCardDraft
 import app.pixelmark.hylo.ui.inbox.NotificationControlPlanePane
 import app.pixelmark.hylo.ui.inbox.mapToWorkspaceState
 import app.pixelmark.hylo.ui.inbox.secondsUntilNext8Am
@@ -59,6 +62,7 @@ fun RoutinesHubScreen(
     var pairingInitialUri by rememberSaveable { mutableStateOf<String?>(null) }
     var showRulesSheet by rememberSaveable { mutableStateOf(false) }
     var editingJobRule by remember { mutableStateOf<InboxJobRuleEntity?>(null) }
+    var pendingKanbanCardDraft by remember { mutableStateOf<KanbanCardDraft?>(null) }
 
     val pendingUri = inboxBindings?.pendingPairUri
     LaunchedEffect(pendingUri) {
@@ -162,11 +166,17 @@ fun RoutinesHubScreen(
                                 inboxBindings.uiState,
                                 uiState.profiles,
                                 uiState.inboxItems,
+                                uiState.activeProfileName,
+                                uiState.cronJobs,
+                                uiState.activeBoardSlug,
                             ) {
                                 mapToWorkspaceState(
                                     uiState = inboxBindings.uiState,
                                     profiles = uiState.profiles,
                                     fallbackGatewayItems = uiState.inboxItems,
+                                    activeProfileName = uiState.activeProfileName,
+                                    knownCronJobs = uiState.cronJobs,
+                                    activeKanbanBoardSlug = uiState.activeBoardSlug,
                                 )
                             }
                             HermesInboxWorkspace(
@@ -191,6 +201,53 @@ fun RoutinesHubScreen(
                                     val prompt = HermesInboxRepository.buildDiscussInChatPrompt(item)
                                     val targetProfile = item.profileName.ifBlank { uiState.activeProfileName }
                                     onLaunchTemplatePrompt(targetProfile, prompt, false)
+                                },
+                                onExecuteAction = { action ->
+                                    when (action) {
+                                        is InboxItemAction.OpenKanbanCard -> {
+                                            viewModel.openKanbanCardFromInbox(
+                                                boardSlug = action.boardSlug,
+                                                taskId = action.taskId,
+                                            )
+                                        }
+                                        is InboxItemAction.CreateKanbanCard -> {
+                                            viewModel.ensureKanbanBoardsLoaded()
+                                            pendingKanbanCardDraft = action.draft
+                                        }
+                                        is InboxItemAction.OpenExternalUrl -> {
+                                            openSafeHyloUrl(context, action.url)
+                                        }
+                                        is InboxItemAction.ChatWithPrompt -> {
+                                            val targetProfile = action.profileName
+                                                ?.takeIf { it.isNotBlank() }
+                                                ?: uiState.activeProfileName
+                                            onLaunchTemplatePrompt(targetProfile, action.prompt, false)
+                                        }
+                                        is InboxItemAction.TriggerRoutine -> {
+                                            val matchedJob = uiState.cronJobs.firstOrNull { job ->
+                                                job.id.equals(action.jobId, ignoreCase = true) &&
+                                                    job.effectiveProfile.equals(action.profileName, ignoreCase = true)
+                                            } ?: uiState.cronJobs.firstOrNull { job ->
+                                                job.id.equals(action.jobId, ignoreCase = true)
+                                            }
+                                            if (matchedJob != null) {
+                                                if (action.isResume) {
+                                                    viewModel.pauseOrResumeCronRoutine(matchedJob)
+                                                } else {
+                                                    viewModel.triggerCronRoutine(matchedJob)
+                                                }
+                                            }
+                                        }
+                                        is InboxItemAction.OpenSourceSession -> {
+                                            onOpenSession(
+                                                uiState.machine?.machineId.orEmpty(),
+                                                action.profileName.ifBlank { uiState.activeProfileName },
+                                                action.sessionId,
+                                                action.sessionTitle.ifBlank { "Source Chat" },
+                                                "",
+                                            )
+                                        }
+                                    }
                                 },
                                 onOpenRules = {
                                     if (onOpenNotificationSettings != null) {
@@ -261,6 +318,35 @@ fun RoutinesHubScreen(
             initialPairUri = pairingInitialUri?.let { parseHermesInboxPairUri(it) },
             isSubmitting = inboxBindings.uiState.isBusy,
             errorMessage = inboxBindings.uiState.errorMessage,
+        )
+    }
+
+    val kanbanDraftTarget = pendingKanbanCardDraft
+    if (kanbanDraftTarget != null) {
+        val assigneeOptions = remember(uiState.profiles, uiState.kanbanAssignees) {
+            (uiState.profiles.map { it.profileName } + uiState.kanbanAssignees)
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+        }
+        InboxCreateKanbanCardSheet(
+            draft = kanbanDraftTarget,
+            boards = uiState.kanbanBoards,
+            activeBoardSlug = uiState.activeBoardSlug,
+            assigneeOptions = assigneeOptions,
+            isBusy = uiState.isBusy,
+            onDismiss = { pendingKanbanCardDraft = null },
+            onCreate = { boardSlug, title, body, assignee, priority, openBoardAfter ->
+                viewModel.createKanbanTask(
+                    title = title,
+                    body = body,
+                    assignee = assignee,
+                    priority = priority,
+                    boardOverride = boardSlug,
+                    openAfterCreate = openBoardAfter,
+                    onComplete = { pendingKanbanCardDraft = null },
+                )
+            },
         )
     }
 

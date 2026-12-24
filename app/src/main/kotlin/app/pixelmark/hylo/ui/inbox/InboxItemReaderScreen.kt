@@ -137,6 +137,8 @@ fun InboxItemReaderScreen(
     onToggleArchive: (InboxItemEntity) -> Unit = {},
     onToggleRead: (InboxItemEntity) -> Unit = {},
     onDiscussInChat: (InboxItemEntity) -> Unit = {},
+    directActions: List<InboxItemAction> = emptyList(),
+    onExecuteAction: ((InboxItemAction) -> Unit)? = null,
     onOpenJobRules: ((InboxItemEntity) -> Unit)? = null,
     onOpenExternalUrl: ((String) -> Unit)? = null,
 ) {
@@ -161,6 +163,24 @@ fun InboxItemReaderScreen(
     var snoozeMenuExpanded by remember { mutableStateOf(false) }
     var dockSnoozeMenuExpanded by remember { mutableStateOf(false) }
     var overflowMenuExpanded by remember { mutableStateOf(false) }
+
+    val resolvedActions = remember(item, directActions, onExecuteAction) {
+        when {
+            directActions.isNotEmpty() -> directActions
+            onExecuteAction != null -> InboxItemActionResolver.resolve(item)
+            else -> emptyList()
+        }
+    }
+    val primaryChatAction = remember(resolvedActions) {
+        InboxItemActionResolver.primaryChatAction(resolvedActions)
+    }
+    val primaryKanbanAction = remember(resolvedActions) {
+        InboxItemActionResolver.primaryKanbanAction(resolvedActions)
+    }
+    val generalChatAction = remember(resolvedActions) {
+        resolvedActions.filterIsInstance<InboxItemAction.ChatWithPrompt>()
+            .firstOrNull { it.isGeneralChat }
+    }
 
     val isHtmlBody = item.bodyContentType.equals(InboxItemEntity.BODY_TYPE_HTML, ignoreCase = true)
     val isFailureOrAttention = item.attention || item.status.equals("failed", ignoreCase = true)
@@ -368,6 +388,26 @@ fun InboxItemReaderScreen(
                                     },
                                 )
                             }
+                            if (primaryKanbanAction != null && onExecuteAction != null) {
+                                HyloSegmentedMenuItem(
+                                    text = primaryKanbanAction.label,
+                                    icon = primaryKanbanAction.iconVector(),
+                                    onClick = {
+                                        overflowMenuExpanded = false
+                                        onExecuteAction(primaryKanbanAction)
+                                    },
+                                )
+                            }
+                            if (generalChatAction != null && onExecuteAction != null) {
+                                HyloSegmentedMenuItem(
+                                    text = generalChatAction.label,
+                                    icon = generalChatAction.iconVector(),
+                                    onClick = {
+                                        overflowMenuExpanded = false
+                                        onExecuteAction(generalChatAction)
+                                    },
+                                )
+                            }
                             HyloSegmentedMenuItem(
                                 text = "Copy body",
                                 icon = Icons.Rounded.ContentCopy,
@@ -563,6 +603,15 @@ fun InboxItemReaderScreen(
                     }
                 }
 
+                // Context-aware direct action pills (Kanban card, Open PR/Link, Routine trigger, Chat)
+                if (resolvedActions.isNotEmpty() && onExecuteAction != null) {
+                    InboxDirectActionsStrip(
+                        actions = resolvedActions,
+                        onActionClick = onExecuteAction,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
                 // Collapsible "What Changed (Run Diff)" card
                 if (parsedDiff != null && (parsedDiff.addedN > 0 || parsedDiff.removedN > 0 || parsedDiff.hunks.isNotEmpty())) {
                     InboxRunDiffCard(
@@ -691,13 +740,19 @@ fun InboxItemReaderScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
+                        val dockChatAction = primaryChatAction
+                        val dockIsUrgent = dockChatAction?.isUrgent ?: isFailureOrAttention
                         Button(
                             onClick = {
                                 haptics(HyloHapticEvent.CONFIRM)
-                                onDiscussInChat(item)
+                                if (dockChatAction != null && onExecuteAction != null) {
+                                    onExecuteAction(dockChatAction)
+                                } else {
+                                    onDiscussInChat(item)
+                                }
                             },
                             shape = HyloShapeTokens.Full,
-                            colors = if (isFailureOrAttention) {
+                            colors = if (dockIsUrgent) {
                                 ButtonDefaults.buttonColors(
                                     containerColor = colorScheme.error,
                                     contentColor = colorScheme.onError,
@@ -715,7 +770,7 @@ fun InboxItemReaderScreen(
                                 .testTag(InboxReaderTestTags.READER_DISCUSS_BUTTON),
                         ) {
                             Icon(
-                                imageVector = if (isFailureOrAttention) {
+                                imageVector = dockChatAction?.iconVector() ?: if (isFailureOrAttention) {
                                     Icons.Rounded.BugReport
                                 } else {
                                     Icons.Rounded.Forum
@@ -725,7 +780,7 @@ fun InboxItemReaderScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = if (isFailureOrAttention) {
+                                text = dockChatAction?.label ?: if (isFailureOrAttention) {
                                     "Investigate Failure"
                                 } else {
                                     "Discuss in Chat"
@@ -734,6 +789,25 @@ fun InboxItemReaderScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                        }
+
+                        if (primaryKanbanAction != null && onExecuteAction != null) {
+                            IconButton(
+                                onClick = {
+                                    haptics(HyloHapticEvent.TICK)
+                                    onExecuteAction(primaryKanbanAction)
+                                },
+                                modifier = Modifier.defaultMinSize(
+                                    minWidth = HyloMotion.MinimumTouchTarget,
+                                    minHeight = HyloMotion.MinimumTouchTarget,
+                                ),
+                            ) {
+                                Icon(
+                                    imageVector = primaryKanbanAction.iconVector(),
+                                    contentDescription = primaryKanbanAction.label,
+                                    tint = colorScheme.primary,
+                                )
+                            }
                         }
 
                         IconButton(

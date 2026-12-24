@@ -8,6 +8,7 @@ import app.pixelmark.hylo.core.database.entity.InboxNotificationEventEntity
 import app.pixelmark.hylo.core.database.entity.InboxScheduleEntity
 import app.pixelmark.hylo.core.database.entity.InboxServerEntity
 import app.pixelmark.hylo.core.network.inbox.InboxJobRuleUpdateRequest
+import app.pixelmark.hylo.core.protocol.CronJobItem
 import app.pixelmark.hylo.system.notifications.InboxNotificationChannels
 import app.pixelmark.hylo.system.notifications.InboxPushTransport
 import java.time.ZoneId
@@ -227,6 +228,9 @@ internal fun mapToWorkspaceState(
     uiState: HermesInboxUiState,
     profiles: List<app.pixelmark.hylo.core.database.entity.AgentProfileEntity>,
     fallbackGatewayItems: List<app.pixelmark.hylo.core.protocol.InboxItem>,
+    activeProfileName: String = "default",
+    knownCronJobs: List<CronJobItem> = emptyList(),
+    activeKanbanBoardSlug: String? = null,
 ): HermesInboxWorkspaceState {
     val activeFilter = when (uiState.selectedLane) {
         InboxWorkspaceLane.INBOX -> when (uiState.inboxFilter) {
@@ -287,6 +291,9 @@ internal fun mapToWorkspaceState(
         syncError = uiState.errorMessage ?: server?.lastSyncError,
         profiles = profiles,
         fallbackGatewayItems = fallbackGatewayItems,
+        activeProfileName = activeProfileName,
+        knownCronJobs = knownCronJobs,
+        activeKanbanBoardSlug = activeKanbanBoardSlug,
         notificationProvenanceByItemId = provenanceByItem,
     )
 }

@@ -1522,11 +1522,48 @@ class RoutinesViewModel private constructor(
         }
     }
 
+    fun ensureKanbanBoardsLoaded() {
+        val machine = currentMachine ?: return
+        if (_state.value.kanbanBoards.isNotEmpty()) return
+        viewModelScope.launch {
+            refreshKanban(machine, silent = true)
+        }
+    }
+
+    fun openKanbanCardFromInbox(
+        boardSlug: String?,
+        taskId: String,
+    ) {
+        val machine = currentMachine ?: return
+        val cleanTaskId = taskId.trim()
+        if (cleanTaskId.isEmpty()) return
+        val targetBoard = boardSlug?.trim()?.takeIf { it.isNotEmpty() }
+            ?: _state.value.activeBoardSlug
+        _state.update {
+            it.copy(
+                selectedTab = RoutinesHubTab.KANBAN,
+                activeBoardSlug = targetBoard,
+                notice = null,
+            )
+        }
+        nextCoordinateEpoch()
+        tabRefreshJob?.cancel()
+        tabRefreshJob = viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
+            refreshKanban(machine, boardOverride = targetBoard, silent = false)
+            if (isEpochCurrent(epoch)) {
+                openKanbanTaskDetail(cleanTaskId, boardOverride = targetBoard)
+            }
+        }
+    }
+
     fun createKanbanTask(
         title: String,
         body: String,
         assignee: String?,
         priority: Int,
+        boardOverride: String? = null,
+        openAfterCreate: Boolean = false,
         onComplete: () -> Unit = {},
     ) {
         val machine = currentMachine ?: return
@@ -1540,7 +1577,8 @@ class RoutinesViewModel private constructor(
             _state.update(epoch) { it.copy(isBusy = true, notice = null) }
             try {
                 val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
-                val board = _state.value.activeBoardSlug
+                val board = boardOverride?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: _state.value.activeBoardSlug
                 val created = restClient.createKanbanTask(
                     machine = machine,
                     board = board,
@@ -1552,9 +1590,12 @@ class RoutinesViewModel private constructor(
                         priority = priority,
                     ),
                 )
+                val createdId = created.task?.id?.trim()?.takeIf { it.isNotEmpty() }
                 _state.update(epoch) {
                     it.copy(
                         isBusy = false,
+                        activeBoardSlug = board,
+                        selectedTab = if (openAfterCreate) RoutinesHubTab.KANBAN else it.selectedTab,
                         notice = HubNotice.info(
                             created.warning?.takeIf { w -> w.isNotBlank() }
                                 ?: "Added task '${created.task?.title ?: trimmedTitle}'.",
@@ -1562,8 +1603,11 @@ class RoutinesViewModel private constructor(
                     )
                 }
                 if (isEpochCurrent(epoch)) {
-                    refreshKanban(machine, boardOverride = board, silent = true)
                     onComplete()
+                    refreshKanban(machine, boardOverride = board, silent = !openAfterCreate)
+                    if (openAfterCreate && createdId != null && isEpochCurrent(epoch)) {
+                        openKanbanTaskDetail(createdId, boardOverride = board)
+                    }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -1574,7 +1618,17 @@ class RoutinesViewModel private constructor(
                         notice = GatewayErrorMapper.map(
                             throwable = err,
                             fallbackMessage = "Could not create task.",
-                            retryAction = { createKanbanTask(title, body, assignee, priority, onComplete) },
+                            retryAction = {
+                                createKanbanTask(
+                                    title = title,
+                                    body = body,
+                                    assignee = assignee,
+                                    priority = priority,
+                                    boardOverride = boardOverride,
+                                    openAfterCreate = openAfterCreate,
+                                    onComplete = onComplete,
+                                )
+                            },
                         ),
                     )
                 }
@@ -1711,14 +1765,18 @@ class RoutinesViewModel private constructor(
         }
     }
 
-    fun openKanbanTaskDetail(taskId: String) {
+    fun openKanbanTaskDetail(
+        taskId: String,
+        boardOverride: String? = null,
+    ) {
         val machine = currentMachine ?: return
         _state.update { it.copy(isLoadingTaskDetail = true, selectedTaskLog = null, notice = null) }
         viewModelScope.launch {
             val epoch = coordinateEpoch.get()
             try {
                 val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
-                val board = _state.value.activeBoardSlug
+                val board = boardOverride?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: _state.value.activeBoardSlug
                 val detail = restClient.getKanbanTaskDetail(
                     machine = machine,
                     taskId = taskId,
@@ -1742,7 +1800,7 @@ class RoutinesViewModel private constructor(
                         notice = GatewayErrorMapper.map(
                             throwable = err,
                             fallbackMessage = "Failed to load task details.",
-                            retryAction = { openKanbanTaskDetail(taskId) },
+                            retryAction = { openKanbanTaskDetail(taskId, boardOverride) },
                         ),
                     )
                 }
