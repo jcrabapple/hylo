@@ -13,11 +13,20 @@ import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.sqlite.execSQL
 import kotlinx.coroutines.Dispatchers
 import app.pixelmark.hylo.core.database.dao.AgentProfileDao
+import app.pixelmark.hylo.core.database.dao.HermesInboxDao
 import app.pixelmark.hylo.core.database.dao.MachineDao
 import app.pixelmark.hylo.core.database.dao.PendingSubmissionDao
 import app.pixelmark.hylo.core.database.dao.SessionSummaryDao
 import app.pixelmark.hylo.core.database.dao.SessionTranscriptCacheDao
 import app.pixelmark.hylo.core.database.entity.AgentProfileEntity
+import app.pixelmark.hylo.core.database.entity.InboxItemEntity
+import app.pixelmark.hylo.core.database.entity.InboxItemFtsEntity
+import app.pixelmark.hylo.core.database.entity.InboxJobRuleEntity
+import app.pixelmark.hylo.core.database.entity.InboxNotificationEventEntity
+import app.pixelmark.hylo.core.database.entity.InboxPendingMutationEntity
+import app.pixelmark.hylo.core.database.entity.InboxScheduleEntity
+import app.pixelmark.hylo.core.database.entity.InboxSeenDeliveryEntity
+import app.pixelmark.hylo.core.database.entity.InboxServerEntity
 import app.pixelmark.hylo.core.database.entity.MachineEntity
 import app.pixelmark.hylo.core.database.entity.PendingSubmissionEntity
 import app.pixelmark.hylo.core.database.entity.SessionSummaryEntity
@@ -30,9 +39,17 @@ import kotlin.coroutines.CoroutineContext
         AgentProfileEntity::class,
         SessionSummaryEntity::class,
         PendingSubmissionEntity::class,
+        InboxServerEntity::class,
+        InboxItemEntity::class,
+        InboxItemFtsEntity::class,
+        InboxJobRuleEntity::class,
+        InboxScheduleEntity::class,
+        InboxNotificationEventEntity::class,
+        InboxPendingMutationEntity::class,
+        InboxSeenDeliveryEntity::class,
         SessionTranscriptCacheEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = true,
 )
 abstract class HyloDatabase : RoomDatabase() {
@@ -44,6 +61,8 @@ abstract class HyloDatabase : RoomDatabase() {
     abstract fun sessionSummaryDao(): SessionSummaryDao
 
     abstract fun pendingSubmissionDao(): PendingSubmissionDao
+
+    abstract fun hermesInboxDao(): HermesInboxDao
 
     abstract fun sessionTranscriptCacheDao(): SessionTranscriptCacheDao
 
@@ -171,6 +190,192 @@ abstract class HyloDatabase : RoomDatabase() {
         }
 
         private val MIGRATION_5_6_STATEMENTS: List<String> = listOf(
+            "CREATE TABLE IF NOT EXISTS `inbox_servers` (" +
+                "`machineId` TEXT NOT NULL, " +
+                "`serverUrl` TEXT NOT NULL, " +
+                "`deviceId` TEXT NOT NULL, " +
+                "`deviceName` TEXT NOT NULL, " +
+                "`allowInsecureLanHttp` INTEGER NOT NULL, " +
+                "`hasCfAccess` INTEGER NOT NULL, " +
+                "`lastSyncRev` INTEGER NOT NULL, " +
+                "`rulesVersion` INTEGER NOT NULL, " +
+                "`lastSyncedAtEpochMs` INTEGER NOT NULL, " +
+                "`lastSyncError` TEXT, " +
+                "`pushEnabled` INTEGER NOT NULL, " +
+                "`pushCryptoMode` TEXT NOT NULL, " +
+                "`pushDistributor` TEXT, " +
+                "`muteAllUntilEpochSec` REAL, " +
+                "`dndHard` INTEGER NOT NULL, " +
+                "`quietBreakthrough` TEXT NOT NULL, " +
+                "`heldQuietCount` INTEGER NOT NULL, " +
+                "`heldDigestCount` INTEGER NOT NULL, " +
+                "`nextDigestAtEpochSec` REAL, " +
+                "PRIMARY KEY(`machineId`), " +
+                "FOREIGN KEY(`machineId`) REFERENCES `machines`(`machineId`) ON UPDATE NO ACTION ON DELETE CASCADE " +
+                ")",
+            "CREATE TABLE IF NOT EXISTS `inbox_items` (" +
+                "`localId` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`machineId` TEXT NOT NULL, " +
+                "`remoteId` INTEGER NOT NULL, " +
+                "`source` TEXT NOT NULL, " +
+                "`sourceRef` TEXT NOT NULL, " +
+                "`lane` TEXT NOT NULL, " +
+                "`category` TEXT NOT NULL, " +
+                "`title` TEXT NOT NULL, " +
+                "`summary` TEXT NOT NULL, " +
+                "`body` TEXT, " +
+                "`bodyContentType` TEXT NOT NULL, " +
+                "`status` TEXT NOT NULL, " +
+                "`attention` INTEGER NOT NULL, " +
+                "`noise` INTEGER NOT NULL, " +
+                "`groupKey` TEXT NOT NULL, " +
+                "`groupLabel` TEXT NOT NULL, " +
+                "`profileName` TEXT NOT NULL, " +
+                "`tsEpochSec` REAL NOT NULL, " +
+                "`read` INTEGER NOT NULL, " +
+                "`starred` INTEGER NOT NULL, " +
+                "`archived` INTEGER NOT NULL, " +
+                "`snoozedUntilEpochSec` REAL, " +
+                "`model` TEXT, " +
+                "`costUsd` REAL, " +
+                "`tokensIn` INTEGER, " +
+                "`tokensOut` INTEGER, " +
+                "`diffJson` TEXT, " +
+                "`extraJson` TEXT NOT NULL, " +
+                "`rev` INTEGER NOT NULL, " +
+                "`touchAtEpochSec` REAL NOT NULL, " +
+                "`hasFullBody` INTEGER NOT NULL, " +
+                "FOREIGN KEY(`machineId`) REFERENCES `machines`(`machineId`) ON UPDATE NO ACTION ON DELETE CASCADE " +
+                ")",
+            "CREATE UNIQUE INDEX IF NOT EXISTS `index_inbox_items_machineId_remoteId` " +
+                "ON `inbox_items` (`machineId`, `remoteId`)",
+            "CREATE INDEX IF NOT EXISTS `index_inbox_items_machineId_lane_archived_tsEpochSec` " +
+                "ON `inbox_items` (`machineId`, `lane`, `archived`, `tsEpochSec`)",
+            "CREATE INDEX IF NOT EXISTS `index_inbox_items_machineId_category_archived_tsEpochSec` " +
+                "ON `inbox_items` (`machineId`, `category`, `archived`, `tsEpochSec`)",
+            "CREATE INDEX IF NOT EXISTS `index_inbox_items_machineId_rev` " +
+                "ON `inbox_items` (`machineId`, `rev`)",
+            "CREATE VIRTUAL TABLE IF NOT EXISTS `inbox_items_fts` USING FTS4(" +
+                "`title` TEXT NOT NULL, " +
+                "`summary` TEXT NOT NULL, " +
+                "`body` TEXT, " +
+                "`groupLabel` TEXT NOT NULL, " +
+                "`profileName` TEXT NOT NULL, " +
+                "`source` TEXT NOT NULL, " +
+                "content=`inbox_items`)",
+            "CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_inbox_items_fts_BEFORE_UPDATE " +
+                "BEFORE UPDATE ON `inbox_items` BEGIN DELETE FROM `inbox_items_fts` WHERE `docid`=OLD.`rowid`; END",
+            "CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_inbox_items_fts_BEFORE_DELETE " +
+                "BEFORE DELETE ON `inbox_items` BEGIN DELETE FROM `inbox_items_fts` WHERE `docid`=OLD.`rowid`; END",
+            "CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_inbox_items_fts_AFTER_UPDATE " +
+                "AFTER UPDATE ON `inbox_items` BEGIN INSERT INTO `inbox_items_fts`(`docid`, `title`, `summary`, `body`, `groupLabel`, `profileName`, `source`) " +
+                "VALUES (NEW.`rowid`, NEW.`title`, NEW.`summary`, NEW.`body`, NEW.`groupLabel`, NEW.`profileName`, NEW.`source`); END",
+            "CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_inbox_items_fts_AFTER_INSERT " +
+                "AFTER INSERT ON `inbox_items` BEGIN INSERT INTO `inbox_items_fts`(`docid`, `title`, `summary`, `body`, `groupLabel`, `profileName`, `source`) " +
+                "VALUES (NEW.`rowid`, NEW.`title`, NEW.`summary`, NEW.`body`, NEW.`groupLabel`, NEW.`profileName`, NEW.`source`); END",
+            "CREATE TABLE IF NOT EXISTS `inbox_job_rules` (" +
+                "`machineId` TEXT NOT NULL, " +
+                "`profileName` TEXT NOT NULL, " +
+                "`jobId` TEXT NOT NULL, " +
+                "`jobName` TEXT NOT NULL, " +
+                "`scheduleDisplay` TEXT NOT NULL, " +
+                "`deliverDisplay` TEXT NOT NULL, " +
+                "`inferredClass` TEXT NOT NULL, " +
+                "`classOverride` TEXT, " +
+                "`classReason` TEXT NOT NULL, " +
+                "`classConfidence` TEXT NOT NULL, " +
+                "`mode` TEXT NOT NULL, " +
+                "`mutedUntilEpochSec` REAL, " +
+                "`alwaysPushFailures` INTEGER NOT NULL, " +
+                "`collapseRepeatAlerts` INTEGER NOT NULL, " +
+                "`excludeNoise` INTEGER NOT NULL, " +
+                "`runs24h` INTEGER NOT NULL, " +
+                "`failed24h` INTEGER NOT NULL, " +
+                "`cost30dUsd` REAL, " +
+                "`lastStatus` TEXT, " +
+                "`failureStreak` INTEGER NOT NULL, " +
+                "`updatedAtEpochMs` INTEGER NOT NULL, " +
+                "PRIMARY KEY(`machineId`, `profileName`, `jobId`), " +
+                "FOREIGN KEY(`machineId`) REFERENCES `machines`(`machineId`) ON UPDATE NO ACTION ON DELETE CASCADE " +
+                ")",
+            "CREATE INDEX IF NOT EXISTS `index_inbox_job_rules_machineId` " +
+                "ON `inbox_job_rules` (`machineId`)",
+            "CREATE TABLE IF NOT EXISTS `inbox_schedules` (" +
+                "`machineId` TEXT NOT NULL, " +
+                "`scheduleId` INTEGER NOT NULL, " +
+                "`kind` TEXT NOT NULL, " +
+                "`label` TEXT NOT NULL, " +
+                "`enabled` INTEGER NOT NULL, " +
+                "`startMinute` INTEGER NOT NULL, " +
+                "`endMinute` INTEGER, " +
+                "`weekdayMask` INTEGER NOT NULL, " +
+                "`timezone` TEXT NOT NULL, " +
+                "`slotMinute` INTEGER, " +
+                "PRIMARY KEY(`machineId`, `scheduleId`), " +
+                "FOREIGN KEY(`machineId`) REFERENCES `machines`(`machineId`) ON UPDATE NO ACTION ON DELETE CASCADE " +
+                ")",
+            "CREATE INDEX IF NOT EXISTS `index_inbox_schedules_machineId` " +
+                "ON `inbox_schedules` (`machineId`)",
+            "CREATE TABLE IF NOT EXISTS `inbox_notification_events` (" +
+                "`machineId` TEXT NOT NULL, " +
+                "`eventId` INTEGER NOT NULL, " +
+                "`itemId` INTEGER, " +
+                "`profileName` TEXT, " +
+                "`jobId` TEXT, " +
+                "`jobLabel` TEXT NOT NULL, " +
+                "`title` TEXT NOT NULL, " +
+                "`channel` TEXT NOT NULL, " +
+                "`decision` TEXT NOT NULL, " +
+                "`reason` TEXT NOT NULL, " +
+                "`createdAtEpochSec` REAL NOT NULL, " +
+                "PRIMARY KEY(`machineId`, `eventId`), " +
+                "FOREIGN KEY(`machineId`) REFERENCES `machines`(`machineId`) ON UPDATE NO ACTION ON DELETE CASCADE " +
+                ")",
+            "CREATE INDEX IF NOT EXISTS `index_inbox_notification_events_machineId_createdAtEpochSec` " +
+                "ON `inbox_notification_events` (`machineId`, `createdAtEpochSec`)",
+            "CREATE INDEX IF NOT EXISTS `index_inbox_notification_events_machineId_itemId` " +
+                "ON `inbox_notification_events` (`machineId`, `itemId`)",
+            "CREATE TABLE IF NOT EXISTS `inbox_pending_mutations` (" +
+                "`mutationId` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`machineId` TEXT NOT NULL, " +
+                "`remoteItemId` INTEGER, " +
+                "`kind` TEXT NOT NULL, " +
+                "`payloadJson` TEXT NOT NULL, " +
+                "`createdAtEpochMs` INTEGER NOT NULL, " +
+                "`attemptCount` INTEGER NOT NULL, " +
+                "`lastError` TEXT, " +
+                "FOREIGN KEY(`machineId`) REFERENCES `machines`(`machineId`) ON UPDATE NO ACTION ON DELETE CASCADE " +
+                ")",
+            "CREATE INDEX IF NOT EXISTS `index_inbox_pending_mutations_machineId_createdAtEpochMs` " +
+                "ON `inbox_pending_mutations` (`machineId`, `createdAtEpochMs`)",
+            "CREATE TABLE IF NOT EXISTS `inbox_seen_deliveries` (" +
+                "`machineId` TEXT NOT NULL, " +
+                "`dedupKey` TEXT NOT NULL, " +
+                "`seenAtEpochMs` INTEGER NOT NULL, " +
+                "PRIMARY KEY(`machineId`, `dedupKey`), " +
+                "FOREIGN KEY(`machineId`) REFERENCES `machines`(`machineId`) ON UPDATE NO ACTION ON DELETE CASCADE " +
+                ")",
+            "CREATE INDEX IF NOT EXISTS `index_inbox_seen_deliveries_machineId` " +
+                "ON `inbox_seen_deliveries` (`machineId`)",
+            "CREATE INDEX IF NOT EXISTS `index_inbox_seen_deliveries_seenAtEpochMs` " +
+                "ON `inbox_seen_deliveries` (`seenAtEpochMs`)",
+        )
+
+        val MIGRATION_5_6: Migration = object : Migration(5, 6) {
+            override fun migrate(connection: SQLiteConnection) {
+                for (sql in MIGRATION_5_6_STATEMENTS) {
+                    connection.execSQL(sql)
+                }
+            }
+
+            override fun migrate(db: SupportSQLiteDatabase) {
+                for (sql in MIGRATION_5_6_STATEMENTS) {
+                    db.execSQL(sql)
+                }
+            }
+        }
+
+        private val MIGRATION_6_7_STATEMENTS: List<String> = listOf(
             "CREATE TABLE IF NOT EXISTS `session_transcript_cache` (" +
                 "`machineId` TEXT NOT NULL, " +
                 "`profileName` TEXT NOT NULL, " +
@@ -190,15 +395,15 @@ abstract class HyloDatabase : RoomDatabase() {
                 "ON `session_transcript_cache` (`machineId`, `lastAccessedAtEpochMs`)",
         )
 
-        val MIGRATION_5_6: Migration = object : Migration(5, 6) {
+        val MIGRATION_6_7: Migration = object : Migration(6, 7) {
             override fun migrate(connection: SQLiteConnection) {
-                for (sql in MIGRATION_5_6_STATEMENTS) {
+                for (sql in MIGRATION_6_7_STATEMENTS) {
                     connection.execSQL(sql)
                 }
             }
 
             override fun migrate(db: SupportSQLiteDatabase) {
-                for (sql in MIGRATION_5_6_STATEMENTS) {
+                for (sql in MIGRATION_6_7_STATEMENTS) {
                     db.execSQL(sql)
                 }
             }
@@ -231,7 +436,7 @@ abstract class HyloDatabase : RoomDatabase() {
             HyloDatabase::class.java,
             databaseName,
         )
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
             .setDriver(driver)
             .setQueryCoroutineContext(queryCoroutineContext)
             .build()
@@ -244,7 +449,7 @@ abstract class HyloDatabase : RoomDatabase() {
             context.applicationContext,
             HyloDatabase::class.java,
         )
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
             .setDriver(driver)
             .setQueryCoroutineContext(queryCoroutineContext)
             .build()

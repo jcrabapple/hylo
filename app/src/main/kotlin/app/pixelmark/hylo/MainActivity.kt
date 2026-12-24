@@ -44,6 +44,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
@@ -63,6 +66,7 @@ import app.pixelmark.hylo.system.intent.HyloSystemAction
 import app.pixelmark.hylo.system.intent.HyloSystemIntents
 import app.pixelmark.hylo.system.intent.StartNewChatSource
 import app.pixelmark.hylo.system.notifications.HyloLiveUpdateManager
+import app.pixelmark.hylo.system.notifications.InboxPushTransport
 import app.pixelmark.hylo.ui.agents.AgentsStudioViewModel
 import app.pixelmark.hylo.ui.chat.AuthenticatedGatewayMediaLoader
 import app.pixelmark.hylo.ui.chat.CameraCaptureStorage
@@ -75,9 +79,13 @@ import app.pixelmark.hylo.ui.chat.LocalLinkPreviewImageLoader
 import app.pixelmark.hylo.ui.host.ConfigSubMode
 import app.pixelmark.hylo.ui.host.HostControlTab
 import app.pixelmark.hylo.ui.host.HostControlViewModel
+import app.pixelmark.hylo.ui.inbox.HermesInboxViewModel
+import app.pixelmark.hylo.ui.inbox.InboxWorkspaceLane
+import app.pixelmark.hylo.ui.inbox.buildInboxHubBindings
 import app.pixelmark.hylo.ui.navigation.TopLevelDestination
 import app.pixelmark.hylo.ui.onboarding.OnboardingScreen
 import app.pixelmark.hylo.ui.onboarding.OnboardingViewModel
+import app.pixelmark.hylo.ui.routines.RoutinesHubTab
 import app.pixelmark.hylo.ui.routines.RoutinesViewModel
 import app.pixelmark.hylo.ui.shell.OnboardingOverlayRequest
 import app.pixelmark.hylo.ui.shell.PendingSystemActionEvent
@@ -103,6 +111,9 @@ class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var liveUpdateManager: HyloLiveUpdateManager
+
+    @Inject
+    lateinit var inboxPushTransport: InboxPushTransport
 
     private val studioDeckViewModel: StudioDeckViewModel by viewModels()
 
@@ -130,6 +141,7 @@ class MainActivity : ComponentActivity() {
                     studioDeckViewModel = studioDeckViewModel,
                     allowColdStartResume = allowColdStartResume,
                     onOpenAsBubble = liveUpdateManager::openSessionAsBubble,
+                    inboxPushTransport = inboxPushTransport,
                 )
             }
         }
@@ -185,6 +197,7 @@ fun HyloAppRoot(
         title: String,
         model: String,
     ) -> Boolean = { _, _, _, _, _ -> false },
+    inboxPushTransport: InboxPushTransport? = null,
 ) {
     val deckState by studioDeckViewModel.uiState.collectAsStateWithLifecycle()
     val quickPhrases by studioDeckViewModel.quickPhrases.collectAsStateWithLifecycle()
@@ -282,7 +295,35 @@ fun HyloAppRoot(
                 val chatThreadViewModel: ChatThreadViewModel = hiltViewModel()
                 val agentsStudioViewModel: AgentsStudioViewModel = hiltViewModel()
                 val routinesViewModel: RoutinesViewModel = hiltViewModel()
+                val hermesInboxViewModel: HermesInboxViewModel = hiltViewModel()
                 val hostControlViewModel: HostControlViewModel = hiltViewModel()
+                val hermesInboxState by hermesInboxViewModel.uiState.collectAsStateWithLifecycle()
+                var pendingInboxPairUri by rememberSaveable { mutableStateOf<String?>(null) }
+
+                val lifecycleOwner = LocalLifecycleOwner.current
+                androidx.compose.runtime.DisposableEffect(lifecycleOwner, hermesInboxViewModel) {
+                    val observer = LifecycleEventObserver { _, event ->
+                        when (event) {
+                            Lifecycle.Event.ON_START -> hermesInboxViewModel.onAppForegrounded()
+                            Lifecycle.Event.ON_STOP -> hermesInboxViewModel.onAppBackgrounded()
+                            else -> Unit
+                        }
+                    }
+                    lifecycleOwner.lifecycle.addObserver(observer)
+                    onDispose {
+                        lifecycleOwner.lifecycle.removeObserver(observer)
+                        hermesInboxViewModel.onAppBackgrounded()
+                    }
+                }
+
+                val inboxBindings = buildInboxHubBindings(
+                    context = context,
+                    uiState = hermesInboxState,
+                    viewModel = hermesInboxViewModel,
+                    pushTransport = inboxPushTransport,
+                    pendingPairUri = pendingInboxPairUri,
+                    onConsumePendingPairUri = { pendingInboxPairUri = null },
+                )
                 var coldStartResumeHandled by rememberSaveable {
                     mutableStateOf(!allowColdStartResume)
                 }
@@ -404,6 +445,26 @@ fun HyloAppRoot(
                                     chatThreadViewModel.attachPhotos(action.sharedImageUris)
                                 }
                             }
+                            studioDeckViewModel.consumeSystemAction(event.eventId)
+                        }
+
+                        is HyloSystemAction.OpenHermesInbox -> {
+                            studioDeckViewModel.selectDestination(TopLevelDestination.ROUTINES)
+                            routinesViewModel.selectTab(RoutinesHubTab.INBOX)
+                            val targetLane = when (action.lane?.lowercase()) {
+                                "delivery", "digests" -> InboxWorkspaceLane.DIGESTS
+                                "activity" -> InboxWorkspaceLane.ACTIVITY
+                                else -> InboxWorkspaceLane.INBOX
+                            }
+                            hermesInboxViewModel.selectLane(targetLane)
+                            action.remoteItemId?.let { id -> hermesInboxViewModel.openItem(id) }
+                            studioDeckViewModel.consumeSystemAction(event.eventId)
+                        }
+
+                        is HyloSystemAction.PairHermesInbox -> {
+                            studioDeckViewModel.selectDestination(TopLevelDestination.ROUTINES)
+                            routinesViewModel.selectTab(RoutinesHubTab.INBOX)
+                            pendingInboxPairUri = action.rawPairUri
                             studioDeckViewModel.consumeSystemAction(event.eventId)
                         }
 
@@ -595,6 +656,7 @@ fun HyloAppRoot(
                     agentsStudioViewModel = agentsStudioViewModel,
                     routinesViewModel = routinesViewModel,
                     hostControlViewModel = hostControlViewModel,
+                    inboxBindings = inboxBindings,
                     onRemoveMachine = studioDeckViewModel::removeMachine,
                     quickPhrases = quickPhrases,
                     onDismissQuickPhrasesSheet = studioDeckViewModel::dismissQuickPhrasesSheet,

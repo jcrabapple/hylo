@@ -23,6 +23,7 @@ data class MachineCredentials(
     val orgId: String? = null,
     val orgName: String? = null,
     val scope: String? = null,
+    val inboxBundle: InboxVaultBundle? = null,
 ) {
     /** Active bearer credential for authenticated REST and `/api/auth/ws-ticket` requests. */
     val bearerToken: String?
@@ -36,7 +37,8 @@ data class MachineCredentials(
         return "MachineCredentials(accessToken=[REDACTED], refreshToken=[REDACTED], sessionToken=[REDACTED], " +
             "expiresAtEpochSeconds=$expiresAtEpochSeconds, provider=$provider, userId=$userId, " +
             "cloudAgentId=$cloudAgentId, portalBaseUrl=$portalBaseUrl, accountLabel=$accountLabel, " +
-            "orgId=$orgId, orgName=$orgName, scope=$scope, customHeaders=$redactedHeaders)"
+            "orgId=$orgId, orgName=$orgName, scope=$scope, customHeaders=$redactedHeaders, " +
+            "inboxBundle=[REDACTED])"
     }
 }
 
@@ -161,10 +163,80 @@ interface CredentialVault {
         }
     }
 
+    suspend fun getInboxCredentials(machineId: String): InboxVaultBundle? =
+        getCredentials(inboxVaultKey(machineId))?.inboxBundle?.takeUnless { it.isEmpty }
+
+    suspend fun saveInboxDeviceToken(
+        machineId: String,
+        deviceToken: String,
+    ) {
+        updateInboxCredentials(machineId) { existing ->
+            (existing ?: InboxVaultBundle()).copy(deviceToken = deviceToken)
+        }
+    }
+
+    suspend fun saveInboxCfAccess(
+        machineId: String,
+        clientId: String,
+        clientSecret: String,
+    ) {
+        updateInboxCredentials(machineId) { existing ->
+            (existing ?: InboxVaultBundle()).copy(
+                cfAccess = InboxCfAccessCredentials(
+                    clientId = clientId,
+                    clientSecret = clientSecret,
+                ),
+            )
+        }
+    }
+
+    suspend fun clearInboxCfAccess(machineId: String) {
+        updateInboxCredentials(machineId) { existing ->
+            existing?.copy(cfAccess = null)
+        }
+    }
+
+    suspend fun saveInboxPushKeys(
+        machineId: String,
+        pushKeys: InboxPushKeyMaterial,
+    ) {
+        updateInboxCredentials(machineId) { existing ->
+            (existing ?: InboxVaultBundle()).copy(pushKeys = pushKeys)
+        }
+    }
+
+    suspend fun clearInboxPushKeys(machineId: String) {
+        updateInboxCredentials(machineId) { existing ->
+            existing?.copy(pushKeys = null)
+        }
+    }
+
+    suspend fun deleteInboxCredentials(machineId: String) {
+        deleteCredentials(inboxVaultKey(machineId))
+    }
+
     companion object {
         const val NOUS_PORTAL_ACCOUNT_KEY: String = "__hylo_nous_portal_account__"
         const val NOUS_PORTAL_PROVIDER: String = "nous"
         const val NOUS_CLOUD_PASS_PROVIDER: String = "nous_cloud"
+        const val INTERNAL_KEY_PREFIX: String = "__hylo_"
+        const val INBOX_KEY_PREFIX: String = "__hylo_inbox__:"
+
+        fun inboxVaultKey(machineId: String): String = "$INBOX_KEY_PREFIX$machineId"
+    }
+}
+
+private suspend fun CredentialVault.updateInboxCredentials(
+    machineId: String,
+    transform: (InboxVaultBundle?) -> InboxVaultBundle?,
+) {
+    updateCredentials(CredentialVault.inboxVaultKey(machineId)) { existing ->
+        val updated = transform(existing?.inboxBundle)
+        if (updated == null || updated.isEmpty) {
+            null
+        } else {
+            (existing ?: MachineCredentials()).copy(inboxBundle = updated)
+        }
     }
 }
 
@@ -261,6 +333,9 @@ class InMemoryCredentialVault : CredentialVault {
     override suspend fun deleteCredentials(machineId: String) {
         mutex.withLock {
             store.remove(machineId)
+            if (!machineId.startsWith(CredentialVault.INTERNAL_KEY_PREFIX)) {
+                store.remove(CredentialVault.inboxVaultKey(machineId))
+            }
         }
     }
 }

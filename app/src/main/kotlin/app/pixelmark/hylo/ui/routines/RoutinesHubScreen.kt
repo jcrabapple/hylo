@@ -5,16 +5,43 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import app.pixelmark.hylo.core.database.entity.InboxJobRuleEntity
+import app.pixelmark.hylo.core.network.inbox.parseHermesInboxPairUri
+import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
 import app.pixelmark.hylo.core.designsystem.component.HyloConnectedButtonGroup
 import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator
+import app.pixelmark.hylo.ui.chat.openSafeHyloUrl
 import app.pixelmark.hylo.ui.common.HubNoticeBanner
+import app.pixelmark.hylo.ui.inbox.HermesInboxRepository
+import app.pixelmark.hylo.ui.inbox.HermesInboxWorkspace
+import app.pixelmark.hylo.ui.inbox.InboxHubBindings
+import app.pixelmark.hylo.ui.inbox.InboxPairingSheet
+import app.pixelmark.hylo.ui.inbox.JobRuleBottomSheet
+import app.pixelmark.hylo.ui.inbox.NotificationControlPlanePane
+import app.pixelmark.hylo.ui.inbox.mapToWorkspaceState
+import app.pixelmark.hylo.ui.inbox.secondsUntilNext8Am
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RoutinesHubScreen(
     uiState: RoutinesUiState,
@@ -24,7 +51,30 @@ fun RoutinesHubScreen(
     onLaunchTemplatePrompt: (profileName: String, prompt: String, sendImmediately: Boolean) -> Unit = { _, _, _ -> },
     onReconnect: () -> Unit = {},
     onSignInAgain: () -> Unit = {},
+    inboxBindings: InboxHubBindings? = null,
+    onOpenNotificationSettings: (() -> Unit)? = null,
 ) {
+    val context = LocalContext.current
+    var showPairingSheet by rememberSaveable { mutableStateOf(false) }
+    var pairingInitialUri by rememberSaveable { mutableStateOf<String?>(null) }
+    var showRulesSheet by rememberSaveable { mutableStateOf(false) }
+    var editingJobRule by remember { mutableStateOf<InboxJobRuleEntity?>(null) }
+
+    val pendingUri = inboxBindings?.pendingPairUri
+    LaunchedEffect(pendingUri) {
+        if (!pendingUri.isNullOrBlank()) {
+            pairingInitialUri = pendingUri
+            showPairingSheet = true
+            inboxBindings.onConsumePendingPairUri()
+        }
+    }
+
+    val effectiveUnreadInboxCount = if (inboxBindings?.isPaired == true) {
+        inboxBindings.totalUnreadCount
+    } else {
+        uiState.unreadInboxCount
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -36,8 +86,8 @@ fun RoutinesHubScreen(
             selectedItem = uiState.selectedTab,
             onSelect = viewModel::selectTab,
             labelProvider = { tab ->
-                if (tab == RoutinesHubTab.INBOX && uiState.unreadInboxCount > 0) {
-                    "${tab.label} (${uiState.unreadInboxCount})"
+                if (tab == RoutinesHubTab.INBOX && effectiveUnreadInboxCount > 0) {
+                    "${tab.label} ($effectiveUnreadInboxCount)"
                 } else {
                     tab.label
                 }
@@ -65,7 +115,7 @@ fun RoutinesHubScreen(
             )
         }
 
-        if (uiState.isLoading && uiState.cronJobs.isEmpty() && uiState.eventTriggers.isEmpty() && uiState.blueprints.isEmpty() && uiState.kanbanColumns.isEmpty() && uiState.inboxItems.isEmpty()) {
+        if (uiState.isLoading && uiState.cronJobs.isEmpty() && uiState.eventTriggers.isEmpty() && uiState.blueprints.isEmpty() && uiState.kanbanColumns.isEmpty() && uiState.inboxItems.isEmpty() && inboxBindings?.isPaired != true) {
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -86,6 +136,19 @@ fun RoutinesHubScreen(
                         viewModel = viewModel,
                         onOpenSession = onOpenSession,
                         onLaunchTemplatePrompt = onLaunchTemplatePrompt,
+                        onOpenPairedJobRule = if (inboxBindings?.isPaired == true) {
+                            { profileName, jobId ->
+                                val existing = inboxBindings.findJobRule(profileName, jobId)
+                                if (existing != null) {
+                                    editingJobRule = existing
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
+                        } else {
+                            null
+                        },
                     )
 
                     RoutinesHubTab.BLUEPRINTS -> BlueprintsGalleryPane(
@@ -93,11 +156,84 @@ fun RoutinesHubScreen(
                         viewModel = viewModel,
                     )
 
-                    RoutinesHubTab.INBOX -> CronInboxPane(
-                        uiState = uiState,
-                        viewModel = viewModel,
-                        onOpenSession = onOpenSession,
-                    )
+                    RoutinesHubTab.INBOX -> {
+                        if (inboxBindings != null) {
+                            val workspaceState = remember(
+                                inboxBindings.uiState,
+                                uiState.profiles,
+                                uiState.inboxItems,
+                            ) {
+                                mapToWorkspaceState(
+                                    uiState = inboxBindings.uiState,
+                                    profiles = uiState.profiles,
+                                    fallbackGatewayItems = uiState.inboxItems,
+                                )
+                            }
+                            HermesInboxWorkspace(
+                                state = workspaceState,
+                                onSelectLane = inboxBindings.onSelectLane,
+                                onSelectFilter = inboxBindings.onSelectFilter,
+                                onSelectDigestCategory = inboxBindings.onSelectDigestCategory,
+                                onSelectProfileFilter = inboxBindings.onSelectProfile,
+                                onSearchQueryChange = inboxBindings.onSearchQueryChange,
+                                onRefresh = {
+                                    inboxBindings.onRefresh()
+                                    viewModel.refreshCurrentTab()
+                                },
+                                onSelectItem = { item -> inboxBindings.onSelectItem(item.remoteId) },
+                                onDismissSelectedItem = inboxBindings.onDismissSelectedItem,
+                                onToggleRead = { item -> inboxBindings.onToggleRead(item.remoteId, !item.read) },
+                                onToggleStar = { item -> inboxBindings.onToggleStar(item.remoteId, !item.starred) },
+                                onSnoozeUntil = { item, until -> inboxBindings.onSnoozeUntil(item.remoteId, until) },
+                                onToggleArchive = { item -> inboxBindings.onToggleArchive(item.remoteId, !item.archived) },
+                                onMarkAllRead = inboxBindings.onMarkAllRead,
+                                onDiscussInChat = { item ->
+                                    val prompt = HermesInboxRepository.buildDiscussInChatPrompt(item)
+                                    val targetProfile = item.profileName.ifBlank { uiState.activeProfileName }
+                                    onLaunchTemplatePrompt(targetProfile, prompt, false)
+                                },
+                                onOpenRules = {
+                                    if (onOpenNotificationSettings != null) {
+                                        onOpenNotificationSettings()
+                                    } else {
+                                        showRulesSheet = true
+                                    }
+                                },
+                                onOpenJobRules = { item ->
+                                    val rule = inboxBindings.findJobRule(item.profileName, item.groupKey)
+                                    if (rule != null) {
+                                        editingJobRule = rule
+                                    } else {
+                                        showRulesSheet = true
+                                    }
+                                },
+                                onOpenPairing = {
+                                    pairingInitialUri = null
+                                    showPairingSheet = true
+                                },
+                                onOpenFallbackGatewayItem = { item ->
+                                    if (item.unread) viewModel.markInboxItemRead(item.sessionId, read = true)
+                                    onOpenSession(
+                                        uiState.machine?.machineId.orEmpty(),
+                                        uiState.activeProfileName,
+                                        item.sessionId,
+                                        item.jobName.ifBlank { "Routine Run" },
+                                        "",
+                                    )
+                                },
+                                onToggleFallbackGatewayItemRead = { item ->
+                                    viewModel.markInboxItemRead(item.sessionId, read = item.unread)
+                                },
+                                onOpenExternalUrl = { url -> openSafeHyloUrl(context, url) },
+                            )
+                        } else {
+                            CronInboxPane(
+                                uiState = uiState,
+                                viewModel = viewModel,
+                                onOpenSession = onOpenSession,
+                            )
+                        }
+                    }
 
                     RoutinesHubTab.KANBAN -> KanbanBoardPane(
                         uiState = uiState,
@@ -108,4 +244,99 @@ fun RoutinesHubScreen(
             }
         }
     }
+
+    if (showPairingSheet && inboxBindings != null) {
+        InboxPairingSheet(
+            onDismiss = {
+                showPairingSheet = false
+                pairingInitialUri = null
+                inboxBindings.onDismissError()
+            },
+            onSubmit = { submission ->
+                inboxBindings.onPairServer(submission) {
+                    showPairingSheet = false
+                    pairingInitialUri = null
+                }
+            },
+            initialPairUri = pairingInitialUri?.let { parseHermesInboxPairUri(it) },
+            isSubmitting = inboxBindings.uiState.isBusy,
+            errorMessage = inboxBindings.uiState.errorMessage,
+        )
+    }
+
+    val ruleTarget = editingJobRule
+    if (ruleTarget != null && inboxBindings != null) {
+        JobRuleBottomSheet(
+            rule = ruleTarget,
+            onDismiss = { editingJobRule = null },
+            onSave = { request ->
+                inboxBindings.onUpdateJobRule(ruleTarget.profileName, ruleTarget.jobId, request)
+                editingJobRule = null
+            },
+        )
+    }
+
+    if (showRulesSheet && inboxBindings != null) {
+        val sheetState = rememberBottomSheetState(
+            initialValue = SheetValue.Hidden,
+            enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+        )
+        HyloBottomSheet(
+            onDismissRequest = { showRulesSheet = false },
+            sheetState = sheetState,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            ) {
+                Text(
+                    text = "Inbox Notification Rules",
+                    style = MaterialTheme.typography.titleLargeEmphasized,
+                    modifier = Modifier.padding(bottom = 10.dp),
+                )
+                NotificationControlPlanePane(
+                    blockedChannels = inboxBindings.blockedChannels,
+                    muteAllUntilEpochSec = inboxBindings.server?.muteAllUntilEpochSec,
+                    schedules = inboxBindings.schedules,
+                    quietBreakthrough = inboxBindings.server?.quietBreakthrough ?: "critical",
+                    dndHard = inboxBindings.server?.dndHard == true,
+                    heldDigestCount = inboxBindings.server?.heldDigestCount ?: 0,
+                    nextDigestAtEpochSec = inboxBindings.server?.nextDigestAtEpochSec,
+                    isDigestBusy = inboxBindings.uiState.isBusy,
+                    auditEvents = inboxBindings.notificationEvents,
+                    server = inboxBindings.server,
+                    isFossFlavor = inboxBindings.isFossFlavor,
+                    installedDistributors = inboxBindings.installedDistributors,
+                    activeDistributor = inboxBindings.activeDistributor,
+                    pushRegistered = inboxBindings.server?.pushEnabled == true,
+                    onOpenChannelSettings = inboxBindings.onOpenChannelSettings,
+                    onMuteDurationSeconds = { sec -> inboxBindings.onMuteAll(sec) },
+                    onMuteUntil8Am = { sec -> inboxBindings.onMuteAll(sec) },
+                    onResumeAlerts = { inboxBindings.onMuteAll(null) },
+                    onSelectBreakthrough = inboxBindings.onSetQuietBreakthrough,
+                    onToggleHardDnd = inboxBindings.onSetHardDnd,
+                    onEditQuietWindow = inboxBindings.onUpdateQuietWindow,
+                    onDeliverDigestNow = inboxBindings.onDeliverDigestNow,
+                    onToggleSchedule = { scheduleId, enabled ->
+                        inboxBindings.schedules.firstOrNull { it.scheduleId == scheduleId }?.let { sched ->
+                            inboxBindings.onToggleDigestSchedule(sched, enabled)
+                        }
+                    },
+                    onPairServer = {
+                        showRulesSheet = false
+                        showPairingSheet = true
+                    },
+                    onUnpairServer = {
+                        inboxBindings.onUnpairServer()
+                        showRulesSheet = false
+                    },
+                    onSelectDistributor = inboxBindings.onSelectPushDistributor,
+                    onDisablePush = inboxBindings.onDisablePush,
+                )
+            }
+        }
+    }
 }
+

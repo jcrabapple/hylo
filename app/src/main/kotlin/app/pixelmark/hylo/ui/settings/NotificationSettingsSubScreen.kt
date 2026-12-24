@@ -95,6 +95,11 @@ import app.pixelmark.hylo.core.designsystem.type.HyloMonoFontFamily
 import app.pixelmark.hylo.core.protocol.CronJobItem
 import app.pixelmark.hylo.core.protocol.EventTriggerItem
 import app.pixelmark.hylo.system.notifications.HyloLiveUpdateManager
+import app.pixelmark.hylo.system.notifications.InboxNotificationChannels
+import app.pixelmark.hylo.ui.inbox.InboxHubBindings
+import app.pixelmark.hylo.ui.inbox.InboxPairingSheet
+import app.pixelmark.hylo.ui.inbox.NotificationControlPlanePane
+import app.pixelmark.hylo.ui.inbox.secondsUntilNext8Am
 
 internal data class RoutineNotificationListEntry(
     val routineKey: String,
@@ -115,23 +120,29 @@ internal fun NotificationSettingsSubScreen(
     calmerMotion: Boolean,
     categoryBackEdge: Int,
     categoryBackProgress: Float,
+    inboxBindings: InboxHubBindings? = null,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val haptics = rememberHyloHaptics()
     val colorScheme = MaterialTheme.colorScheme
 
+    var showInboxPairingSheet by rememberSaveable { mutableStateOf(false) }
     var notificationsGranted by remember {
         mutableStateOf(HyloLiveUpdateManager.canPostNotifications(context))
     }
     var bubbleStatusLabel by remember {
         mutableStateOf(HyloLiveUpdateManager.bubblePreferenceStatusLabel(context))
     }
+    var blockedInboxChannels by remember {
+        mutableStateOf(InboxNotificationChannels.detectBlockedChannels(context))
+    }
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 notificationsGranted = HyloLiveUpdateManager.canPostNotifications(context)
                 bubbleStatusLabel = HyloLiveUpdateManager.bubblePreferenceStatusLabel(context)
+                blockedInboxChannels = InboxNotificationChannels.detectBlockedChannels(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -364,6 +375,47 @@ internal fun NotificationSettingsSubScreen(
                 }
             }
 
+            if (inboxBindings != null) {
+                item(key = "notif_hermes_inbox_control_plane") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        NotificationSectionLabel("HERMES INBOX & SCHEDULED RULES")
+                        NotificationControlPlanePane(
+                            blockedChannels = blockedInboxChannels,
+                            muteAllUntilEpochSec = inboxBindings.server?.muteAllUntilEpochSec,
+                            schedules = inboxBindings.schedules,
+                            quietBreakthrough = inboxBindings.server?.quietBreakthrough ?: "critical",
+                            dndHard = inboxBindings.server?.dndHard == true,
+                            heldDigestCount = inboxBindings.server?.heldDigestCount ?: 0,
+                            nextDigestAtEpochSec = inboxBindings.server?.nextDigestAtEpochSec,
+                            isDigestBusy = inboxBindings.uiState.isBusy,
+                            auditEvents = inboxBindings.notificationEvents,
+                            server = inboxBindings.server,
+                            isFossFlavor = inboxBindings.isFossFlavor,
+                            installedDistributors = inboxBindings.installedDistributors,
+                            activeDistributor = inboxBindings.activeDistributor,
+                            pushRegistered = inboxBindings.server?.pushEnabled == true,
+                            onOpenChannelSettings = inboxBindings.onOpenChannelSettings,
+                            onMuteDurationSeconds = { sec -> inboxBindings.onMuteAll(sec) },
+                            onMuteUntil8Am = { sec -> inboxBindings.onMuteAll(sec) },
+                            onResumeAlerts = { inboxBindings.onMuteAll(null) },
+                            onSelectBreakthrough = inboxBindings.onSetQuietBreakthrough,
+                            onToggleHardDnd = inboxBindings.onSetHardDnd,
+                            onEditQuietWindow = inboxBindings.onUpdateQuietWindow,
+                            onDeliverDigestNow = inboxBindings.onDeliverDigestNow,
+                            onToggleSchedule = { scheduleId, enabled ->
+                                inboxBindings.schedules.firstOrNull { it.scheduleId == scheduleId }?.let { sched ->
+                                    inboxBindings.onToggleDigestSchedule(sched, enabled)
+                                }
+                            },
+                            onPairServer = { showInboxPairingSheet = true },
+                            onUnpairServer = inboxBindings.onUnpairServer,
+                            onSelectDistributor = inboxBindings.onSelectPushDistributor,
+                            onDisablePush = inboxBindings.onDisablePush,
+                        )
+                    }
+                }
+            }
+
             item(key = "notif_routines_policy_section") {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     NotificationSectionLabel("ROUTINES & TRIGGERS")
@@ -547,6 +599,16 @@ internal fun NotificationSettingsSubScreen(
                                 "Routine Approvals channel",
                                 "Customize alerts when a background routine waits for approval",
                             ),
+                            Triple(
+                                InboxNotificationChannels.ALERTS_FAILURES,
+                                "Inbox Alerts & Failures channel",
+                                "High-priority failed runs, overdue jobs, and urgent notes",
+                            ),
+                            Triple(
+                                InboxNotificationChannels.DIGESTS,
+                                "Scheduled Digests channel",
+                                "Scheduled digest rollups and Quiet Hours wake-up summaries",
+                            ),
                         ).forEach { (channelId, title, subtitle) ->
                             HyloSegmentedCardItem {
                                 NotificationNavRow(
@@ -594,6 +656,22 @@ internal fun NotificationSettingsSubScreen(
                 )
             },
             onDismiss = { editingRoutine = null },
+        )
+    }
+
+    if (showInboxPairingSheet && inboxBindings != null) {
+        InboxPairingSheet(
+            onDismiss = {
+                showInboxPairingSheet = false
+                inboxBindings.onDismissError()
+            },
+            onSubmit = { submission ->
+                inboxBindings.onPairServer(submission) {
+                    showInboxPairingSheet = false
+                }
+            },
+            isSubmitting = inboxBindings.uiState.isBusy,
+            errorMessage = inboxBindings.uiState.errorMessage,
         )
     }
 }

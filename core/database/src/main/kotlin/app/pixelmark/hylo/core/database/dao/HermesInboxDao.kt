@@ -1,0 +1,511 @@
+package app.pixelmark.hylo.core.database.dao
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Transaction
+import androidx.room.Update
+import androidx.room.Upsert
+import app.pixelmark.hylo.core.database.entity.InboxItemEntity
+import app.pixelmark.hylo.core.database.entity.InboxJobRuleEntity
+import app.pixelmark.hylo.core.database.entity.InboxNotificationEventEntity
+import app.pixelmark.hylo.core.database.entity.InboxPendingMutationEntity
+import app.pixelmark.hylo.core.database.entity.InboxScheduleEntity
+import app.pixelmark.hylo.core.database.entity.InboxSeenDeliveryEntity
+import app.pixelmark.hylo.core.database.entity.InboxServerEntity
+import kotlinx.coroutines.flow.Flow
+
+private val FTS_TOKEN_DELIMITER_REGEX: Regex = Regex("[^\\p{L}\\p{N}]+")
+private const val FTS_MAX_QUERY_TOKENS: Int = 16
+
+/**
+ * Sanitizes free-form user search text into a safe SQLite FTS4 `MATCH` expression.
+ *
+ * Splits on non-alphanumeric delimiters (matching FTS4's `simple` tokenizer), strips operator
+ * characters (`"`, `*`, `:`, `^`, `-`, `(`, `)`, etc.), and wraps each token as `"<token>*"` so
+ * FTS4 keywords (`AND`, `OR`, `NOT`, `NEAR`) and punctuation never cause SQLite syntax errors.
+ * Returns an empty string when [raw] contains no searchable tokens.
+ */
+fun buildSafeFtsQuery(raw: String): String {
+    val tokens = FTS_TOKEN_DELIMITER_REGEX
+        .split(raw.trim())
+        .asSequence()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .take(FTS_MAX_QUERY_TOKENS)
+        .toList()
+    if (tokens.isEmpty()) return ""
+    return tokens.joinToString(separator = " ") { token -> "\"$token*\"" }
+}
+
+@Dao
+interface HermesInboxDao {
+
+    // ---- Server Config ----
+
+    @Query("SELECT * FROM inbox_servers WHERE machineId = :machineId LIMIT 1")
+    fun observeServer(machineId: String): Flow<InboxServerEntity?>
+
+    @Query("SELECT * FROM inbox_servers WHERE machineId = :machineId LIMIT 1")
+    suspend fun getServer(machineId: String): InboxServerEntity?
+
+    @Query("SELECT * FROM inbox_servers ORDER BY machineId ASC")
+    fun observeAllServers(): Flow<List<InboxServerEntity>>
+
+    @Query("SELECT * FROM inbox_servers ORDER BY machineId ASC")
+    suspend fun listServers(): List<InboxServerEntity>
+
+    @Upsert
+    suspend fun upsertServer(server: InboxServerEntity)
+
+    @Query("DELETE FROM inbox_servers WHERE machineId = :machineId")
+    suspend fun deleteServer(machineId: String)
+
+    @Query(
+        "UPDATE inbox_servers " +
+            "SET lastSyncRev = :lastSyncRev, " +
+            "rulesVersion = :rulesVersion, " +
+            "lastSyncedAtEpochMs = :lastSyncedAtEpochMs, " +
+            "lastSyncError = :lastSyncError " +
+            "WHERE machineId = :machineId",
+    )
+    suspend fun updateSyncCursor(
+        machineId: String,
+        lastSyncRev: Long,
+        rulesVersion: Int,
+        lastSyncedAtEpochMs: Long,
+        lastSyncError: String? = null,
+    )
+
+    @Query(
+        "UPDATE inbox_servers " +
+            "SET muteAllUntilEpochSec = :muteAllUntilEpochSec, " +
+            "dndHard = :dndHard, " +
+            "quietBreakthrough = :quietBreakthrough, " +
+            "heldQuietCount = :heldQuietCount, " +
+            "heldDigestCount = :heldDigestCount, " +
+            "nextDigestAtEpochSec = :nextDigestAtEpochSec " +
+            "WHERE machineId = :machineId",
+    )
+    suspend fun updateNotifySummary(
+        machineId: String,
+        muteAllUntilEpochSec: Double?,
+        dndHard: Boolean,
+        quietBreakthrough: String,
+        heldQuietCount: Int,
+        heldDigestCount: Int,
+        nextDigestAtEpochSec: Double?,
+    )
+
+    // ---- Items ----
+
+    @Query(
+        "SELECT * FROM inbox_items " +
+            "WHERE machineId = :machineId AND lane = :lane AND archived = 0 " +
+            "AND (snoozedUntilEpochSec IS NULL OR snoozedUntilEpochSec <= :nowSec) " +
+            "ORDER BY tsEpochSec DESC, remoteId DESC",
+    )
+    fun observeItemsByLane(
+        machineId: String,
+        lane: String,
+        nowSec: Double,
+    ): Flow<List<InboxItemEntity>>
+
+    @Query(
+        "SELECT * FROM inbox_items " +
+            "WHERE machineId = :machineId AND archived = 0 " +
+            "AND (lane = 'delivery' OR source = 'delivery' OR category IN ('digest', 'report', 'briefing')) " +
+            "AND (snoozedUntilEpochSec IS NULL OR snoozedUntilEpochSec <= :nowSec) " +
+            "ORDER BY tsEpochSec DESC, remoteId DESC",
+    )
+    fun observeDigests(
+        machineId: String,
+        nowSec: Double,
+    ): Flow<List<InboxItemEntity>>
+
+    @Query(
+        "SELECT * FROM inbox_items " +
+            "WHERE machineId = :machineId AND archived = 0 AND attention = 1 " +
+            "AND (snoozedUntilEpochSec IS NULL OR snoozedUntilEpochSec <= :nowSec) " +
+            "ORDER BY tsEpochSec DESC, remoteId DESC",
+    )
+    fun observeAttentionItems(
+        machineId: String,
+        nowSec: Double,
+    ): Flow<List<InboxItemEntity>>
+
+    @Query(
+        "SELECT * FROM inbox_items " +
+            "WHERE machineId = :machineId AND starred = 1 " +
+            "ORDER BY tsEpochSec DESC, remoteId DESC",
+    )
+    fun observeStarredItems(machineId: String): Flow<List<InboxItemEntity>>
+
+    @Query(
+        "SELECT * FROM inbox_items " +
+            "WHERE machineId = :machineId AND archived = 0 " +
+            "AND snoozedUntilEpochSec IS NOT NULL AND snoozedUntilEpochSec > :nowSec " +
+            "ORDER BY snoozedUntilEpochSec ASC, remoteId DESC",
+    )
+    fun observeSnoozedItems(
+        machineId: String,
+        nowSec: Double,
+    ): Flow<List<InboxItemEntity>>
+
+    @Query(
+        "SELECT * FROM inbox_items " +
+            "WHERE machineId = :machineId AND archived = 1 " +
+            "ORDER BY tsEpochSec DESC, remoteId DESC",
+    )
+    fun observeArchivedItems(machineId: String): Flow<List<InboxItemEntity>>
+
+    @Query(
+        "SELECT * FROM inbox_items " +
+            "WHERE machineId = :machineId AND lane IN ('results', 'delivery') " +
+            "AND archived = 0 AND read = 0 AND noise = 0 " +
+            "AND (snoozedUntilEpochSec IS NULL OR snoozedUntilEpochSec <= :nowSec) " +
+            "ORDER BY attention DESC, tsEpochSec DESC, remoteId DESC " +
+            "LIMIT :limit",
+    )
+    fun observeUnreadExplicitItems(
+        machineId: String,
+        nowSec: Double,
+        limit: Int = 20,
+    ): Flow<List<InboxItemEntity>>
+
+    @Query(
+        "SELECT COUNT(*) FROM inbox_items " +
+            "WHERE machineId = :machineId AND lane IN ('results', 'delivery') " +
+            "AND archived = 0 AND read = 0 AND noise = 0 " +
+            "AND (snoozedUntilEpochSec IS NULL OR snoozedUntilEpochSec <= :nowSec)",
+    )
+    fun observeUnreadInboxCount(
+        machineId: String,
+        nowSec: Double,
+    ): Flow<Int>
+
+    @Query(
+        "SELECT COUNT(*) FROM inbox_items " +
+            "WHERE machineId = :machineId AND archived = 0 AND read = 0 " +
+            "AND (lane = 'delivery' OR source = 'delivery' OR category IN ('digest', 'report', 'briefing')) " +
+            "AND (snoozedUntilEpochSec IS NULL OR snoozedUntilEpochSec <= :nowSec)",
+    )
+    fun observeUnreadDigestsCount(
+        machineId: String,
+        nowSec: Double,
+    ): Flow<Int>
+
+    @Query(
+        "SELECT inbox_items.* FROM inbox_items " +
+            "JOIN inbox_items_fts ON inbox_items.localId = inbox_items_fts.rowid " +
+            "WHERE inbox_items.machineId = :machineId AND inbox_items_fts MATCH :ftsQuery " +
+            "ORDER BY inbox_items.tsEpochSec DESC, inbox_items.remoteId DESC " +
+            "LIMIT :limit",
+    )
+    suspend fun searchItemsFtsRaw(
+        machineId: String,
+        ftsQuery: String,
+        limit: Int = 100,
+    ): List<InboxItemEntity>
+
+    /**
+     * Executes an FTS4 search using a pre-formatted [ftsQuery] (for example from [buildSafeFtsQuery]),
+     * safely short-circuiting to an empty list when [ftsQuery] is blank.
+     */
+    suspend fun searchItemsFts(
+        machineId: String,
+        ftsQuery: String,
+        limit: Int = 100,
+    ): List<InboxItemEntity> {
+        val trimmed = ftsQuery.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        return searchItemsFtsRaw(machineId, trimmed, limit)
+    }
+
+    /**
+     * Convenience wrapper that sanitizes free-form [rawQuery] via [buildSafeFtsQuery] before searching.
+     */
+    suspend fun searchItems(
+        machineId: String,
+        rawQuery: String,
+        limit: Int = 100,
+    ): List<InboxItemEntity> {
+        val safeQuery = buildSafeFtsQuery(rawQuery)
+        if (safeQuery.isEmpty()) return emptyList()
+        return searchItemsFtsRaw(machineId, safeQuery, limit)
+    }
+
+    @Query(
+        "SELECT * FROM inbox_items " +
+            "WHERE machineId = :machineId AND remoteId = :remoteId " +
+            "LIMIT 1",
+    )
+    suspend fun getItemByRemoteId(
+        machineId: String,
+        remoteId: Long,
+    ): InboxItemEntity?
+
+    @Query(
+        "SELECT * FROM inbox_items " +
+            "WHERE machineId = :machineId AND remoteId = :remoteId " +
+            "LIMIT 1",
+    )
+    fun observeItemByRemoteId(
+        machineId: String,
+        remoteId: Long,
+    ): Flow<InboxItemEntity?>
+
+    @Query(
+        "SELECT localId FROM inbox_items " +
+            "WHERE machineId = :machineId AND remoteId = :remoteId " +
+            "LIMIT 1",
+    )
+    suspend fun findLocalId(
+        machineId: String,
+        remoteId: Long,
+    ): Long?
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertItemInternal(item: InboxItemEntity): Long
+
+    @Update
+    suspend fun updateItemInternal(item: InboxItemEntity)
+
+    /**
+     * Upserts items keyed by `(machineId, remoteId)` while preserving each existing row's `localId`
+     * so Room's FTS4 `BEFORE/AFTER UPDATE` triggers keep `inbox_items_fts` synchronized cleanly
+     * without leaving orphaned FTS docids.
+     */
+    @Transaction
+    suspend fun upsertItems(items: List<InboxItemEntity>) {
+        for (item in items) {
+            val existingLocalId = findLocalId(item.machineId, item.remoteId)
+            if (existingLocalId != null) {
+                updateItemInternal(item.copy(localId = existingLocalId))
+            } else {
+                insertItemInternal(item.copy(localId = 0L))
+            }
+        }
+    }
+
+    suspend fun upsertItem(item: InboxItemEntity) {
+        upsertItems(listOf(item))
+    }
+
+    @Query("DELETE FROM inbox_items WHERE machineId = :machineId AND remoteId IN (:remoteIds)")
+    suspend fun deleteItemsByRemoteIdsChunk(
+        machineId: String,
+        remoteIds: List<Long>,
+    )
+
+    @Transaction
+    suspend fun deleteItemsByRemoteIds(
+        machineId: String,
+        remoteIds: List<Long>,
+    ) {
+        if (remoteIds.isEmpty()) return
+        remoteIds.chunked(500).forEach { chunk ->
+            deleteItemsByRemoteIdsChunk(machineId, chunk)
+        }
+    }
+
+    @Query(
+        "UPDATE inbox_items " +
+            "SET read = :read, starred = :starred, archived = :archived, " +
+            "snoozedUntilEpochSec = :snoozedUntilEpochSec " +
+            "WHERE machineId = :machineId AND remoteId = :remoteId",
+    )
+    suspend fun updateItemLocalState(
+        machineId: String,
+        remoteId: Long,
+        read: Boolean,
+        starred: Boolean,
+        archived: Boolean,
+        snoozedUntilEpochSec: Double?,
+    )
+
+    @Query(
+        "UPDATE inbox_items " +
+            "SET body = :body, bodyContentType = :bodyContentType, diffJson = :diffJson, " +
+            "tokensIn = :tokensIn, tokensOut = :tokensOut, hasFullBody = 1 " +
+            "WHERE machineId = :machineId AND remoteId = :remoteId",
+    )
+    suspend fun updateItemBody(
+        machineId: String,
+        remoteId: Long,
+        body: String,
+        bodyContentType: String,
+        diffJson: String?,
+        tokensIn: Long?,
+        tokensOut: Long?,
+    )
+
+    @Query(
+        "UPDATE inbox_items " +
+            "SET read = 1 " +
+            "WHERE machineId = :machineId AND lane = :lane AND archived = 0 AND read = 0 " +
+            "AND (snoozedUntilEpochSec IS NULL OR snoozedUntilEpochSec <= :nowSec)",
+    )
+    suspend fun markAllReadInLane(
+        machineId: String,
+        lane: String,
+        nowSec: Double = Double.MAX_VALUE,
+    )
+
+    // ---- Job Rules ----
+
+    @Query(
+        "SELECT * FROM inbox_job_rules " +
+            "WHERE machineId = :machineId " +
+            "ORDER BY jobName COLLATE NOCASE ASC, profileName ASC, jobId ASC",
+    )
+    fun observeJobRules(machineId: String): Flow<List<InboxJobRuleEntity>>
+
+    @Query(
+        "SELECT * FROM inbox_job_rules " +
+            "WHERE machineId = :machineId AND profileName = :profileName AND jobId = :jobId " +
+            "LIMIT 1",
+    )
+    fun observeJobRule(
+        machineId: String,
+        profileName: String,
+        jobId: String,
+    ): Flow<InboxJobRuleEntity?>
+
+    @Query(
+        "SELECT * FROM inbox_job_rules " +
+            "WHERE machineId = :machineId AND profileName = :profileName AND jobId = :jobId " +
+            "LIMIT 1",
+    )
+    suspend fun getJobRule(
+        machineId: String,
+        profileName: String,
+        jobId: String,
+    ): InboxJobRuleEntity?
+
+    @Upsert
+    suspend fun upsertJobRule(rule: InboxJobRuleEntity)
+
+    @Upsert
+    suspend fun upsertJobRules(rules: List<InboxJobRuleEntity>)
+
+    @Query("DELETE FROM inbox_job_rules WHERE machineId = :machineId")
+    suspend fun deleteJobRulesForMachine(machineId: String)
+
+    @Transaction
+    suspend fun replaceJobRules(
+        machineId: String,
+        rules: List<InboxJobRuleEntity>,
+    ) {
+        deleteJobRulesForMachine(machineId)
+        if (rules.isNotEmpty()) {
+            upsertJobRules(rules)
+        }
+    }
+
+    // ---- Schedules ----
+
+    @Query(
+        "SELECT * FROM inbox_schedules " +
+            "WHERE machineId = :machineId " +
+            "ORDER BY kind ASC, startMinute ASC, scheduleId ASC",
+    )
+    fun observeSchedules(machineId: String): Flow<List<InboxScheduleEntity>>
+
+    @Upsert
+    suspend fun upsertSchedules(schedules: List<InboxScheduleEntity>)
+
+    @Query("DELETE FROM inbox_schedules WHERE machineId = :machineId")
+    suspend fun deleteSchedulesForMachine(machineId: String)
+
+    @Transaction
+    suspend fun replaceSchedules(
+        machineId: String,
+        schedules: List<InboxScheduleEntity>,
+    ) {
+        deleteSchedulesForMachine(machineId)
+        if (schedules.isNotEmpty()) {
+            upsertSchedules(schedules)
+        }
+    }
+
+    // ---- Notification Events ----
+
+    @Query(
+        "SELECT * FROM inbox_notification_events " +
+            "WHERE machineId = :machineId " +
+            "ORDER BY createdAtEpochSec DESC, eventId DESC " +
+            "LIMIT :limit",
+    )
+    fun observeNotificationEvents(
+        machineId: String,
+        limit: Int = 100,
+    ): Flow<List<InboxNotificationEventEntity>>
+
+    @Upsert
+    suspend fun upsertNotificationEvents(events: List<InboxNotificationEventEntity>)
+
+    @Query("DELETE FROM inbox_notification_events WHERE machineId = :machineId")
+    suspend fun deleteNotificationEventsForMachine(machineId: String)
+
+    @Transaction
+    suspend fun replaceNotificationEvents(
+        machineId: String,
+        events: List<InboxNotificationEventEntity>,
+    ) {
+        deleteNotificationEventsForMachine(machineId)
+        if (events.isNotEmpty()) {
+            upsertNotificationEvents(events)
+        }
+    }
+
+    // ---- Offline Mutation Outbox ----
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun enqueueMutation(mutation: InboxPendingMutationEntity): Long
+
+    @Query(
+        "SELECT * FROM inbox_pending_mutations " +
+            "WHERE machineId = :machineId " +
+            "ORDER BY createdAtEpochMs ASC, mutationId ASC " +
+            "LIMIT :limit",
+    )
+    suspend fun getPendingMutations(
+        machineId: String,
+        limit: Int = 100,
+    ): List<InboxPendingMutationEntity>
+
+    @Query("SELECT COUNT(*) FROM inbox_pending_mutations WHERE machineId = :machineId")
+    fun observePendingMutationCount(machineId: String): Flow<Int>
+
+    @Query("DELETE FROM inbox_pending_mutations WHERE mutationId = :mutationId")
+    suspend fun deleteMutation(mutationId: Long)
+
+    @Query(
+        "UPDATE inbox_pending_mutations " +
+            "SET attemptCount = attemptCount + 1, lastError = :lastError " +
+            "WHERE mutationId = :mutationId",
+    )
+    suspend fun markMutationAttempt(
+        mutationId: Long,
+        lastError: String?,
+    )
+
+    // ---- Cross-Transport Delivery Deduplication ----
+
+    /**
+     * Inserts [entity] if `(machineId, dedupKey)` has not been recorded yet.
+     * Returns the inserted SQLite rowId (> 0) when new, or `-1L` when already seen.
+     */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun markDeliverySeenIfNew(entity: InboxSeenDeliveryEntity): Long
+
+    @Query("DELETE FROM inbox_seen_deliveries WHERE seenAtEpochMs < :olderThanMs")
+    suspend fun pruneOldSeenDeliveries(olderThanMs: Long)
+
+    companion object {
+        fun buildSafeFtsQuery(raw: String): String =
+            app.pixelmark.hylo.core.database.dao.buildSafeFtsQuery(raw)
+    }
+}

@@ -96,7 +96,8 @@ class HyloDatabaseTest {
                 "SELECT name FROM sqlite_master WHERE type = 'table' " +
                     "AND name NOT LIKE 'sqlite_%' " +
                     "AND name NOT LIKE 'room_%' " +
-                    "AND name NOT LIKE 'android_%'",
+                    "AND name NOT LIKE 'android_%' " +
+                    "AND name NOT LIKE '%_fts_%'",
             ) { stmt ->
                 while (stmt.step()) {
                     userTables.add(stmt.getText(0))
@@ -135,6 +136,14 @@ class HyloDatabaseTest {
                 "agent_profiles",
                 "session_summaries",
                 "pending_submissions",
+                "inbox_servers",
+                "inbox_items",
+                "inbox_items_fts",
+                "inbox_job_rules",
+                "inbox_schedules",
+                "inbox_notification_events",
+                "inbox_pending_mutations",
+                "inbox_seen_deliveries",
                 "session_transcript_cache",
             ),
             userTables,
@@ -647,9 +656,9 @@ class HyloDatabaseTest {
     }
 
     @Test
-    fun migration5To6_addsSessionTranscriptCachePreservingExistingRowsAndCascadeDeletes() = runTest {
+    fun migration6To7_addsSessionTranscriptCachePreservingExistingRowsAndCascadeDeletes() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val dbFile = File(tempFolder.newFolder("room-migration-v5"), "hylo-v5-upgrade.db")
+        val dbFile = File(tempFolder.newFolder("room-migration-v6"), "hylo-v6-upgrade.db")
         val driver = HyloDatabase.defaultDriver()
 
         driver.open(dbFile.absolutePath).use { conn ->
@@ -667,25 +676,26 @@ class HyloDatabaseTest {
             HyloDatabase.MIGRATION_2_3.migrate(conn)
             HyloDatabase.MIGRATION_3_4.migrate(conn)
             HyloDatabase.MIGRATION_4_5.migrate(conn)
+            HyloDatabase.MIGRATION_5_6.migrate(conn)
             conn.execSQL("CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)")
             conn.execSQL(
-                "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '9c5042e7d7ce75ae081bfd745cd4aa29')",
+                "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'bd96a2c74c2467b18b01ec8c6f47015e')",
             )
             conn.execSQL(
-                "INSERT INTO `machines` VALUES ('machine-v5', 'Aurora V5', 'https://aurora.snakepit.us', 'NATIVE_PKCE', 'nous', 0, 'coder', 1, 1797400000000, 1797100000000)",
+                "INSERT INTO `machines` VALUES ('machine-v6', 'Aurora V6', 'https://aurora.snakepit.us', 'NATIVE_PKCE', 'nous', 0, 'coder', 1, 1797400000000, 1797100000000)",
             )
             conn.execSQL(
                 "INSERT INTO `agent_profiles` (`machineId`, `profileName`, `displayName`, `description`, `modelName`, `providerName`, `seedColorArgb`, `shapeId`, `isActiveOnHost`, `updatedAtEpochMs`, `isPinned`, `isHidden`) " +
-                    "VALUES ('machine-v5', 'coder', 'Coder', 'Builder', 'gemini-4-carbon', 'google', ${AgentIdentityDefaults.PLUM_EDITORIAL_ARGB}, 'SUNNY', 1, 1797400000000, 1, 0)",
+                    "VALUES ('machine-v6', 'coder', 'Coder', 'Builder', 'gemini-4-carbon', 'google', ${AgentIdentityDefaults.PLUM_EDITORIAL_ARGB}, 'SUNNY', 1, 1797400000000, 1, 0)",
             )
             conn.execSQL(
                 "INSERT INTO `session_summaries` (`machineId`, `profileName`, `sessionId`, `title`, `preview`, `lastReply`, `model`, `source`, `gitBranch`, `cwd`, `messageCount`, `isRunning`, `isPinned`, `isArchived`, `lastActiveAtEpochMs`, `updatedAtEpochMs`, `workspace`, `lastReadAtEpochMs`) " +
-                    "VALUES ('machine-v5', 'coder', 'sess-v5-1', 'Existing V5 Chat', 'Hi', 'Hello', 'gemini-4-carbon', 'cli', 'main', '/repo', 4, 0, 1, 0, 1797400000000, 1797400000000, 'hylo', 1797400000000)",
+                    "VALUES ('machine-v6', 'coder', 'sess-v6-1', 'Existing V6 Chat', 'Hi', 'Hello', 'gemini-4-carbon', 'cli', 'main', '/repo', 4, 0, 1, 0, 1797400000000, 1797400000000, 'hylo', 1797400000000)",
             )
             conn.execSQL(
-                "INSERT INTO `pending_submissions` VALUES ('sub-v5-1', 'machine-v5', 'coder', 'sess-v5-1', 'Queued message', '[]', 0, 'PENDING', NULL, 1797400000000)",
+                "INSERT INTO `pending_submissions` VALUES ('sub-v6-1', 'machine-v6', 'coder', 'sess-v6-1', 'Queued message', '[]', 0, 'PENDING', NULL, 1797400000000)",
             )
-            conn.execSQL("PRAGMA user_version = 5")
+            conn.execSQL("PRAGMA user_version = 6")
         }
 
         val migratedDb = HyloDatabase.build(
@@ -694,10 +704,10 @@ class HyloDatabaseTest {
             driver = driver,
         )
         try {
-            assertNotNull("v5 machine must survive 5 -> 6 migration", migratedDb.machineDao().getMachineById("machine-v5"))
-            assertNotNull("v5 profile must survive 5 -> 6 migration", migratedDb.agentProfileDao().getProfile("machine-v5", "coder"))
-            assertNotNull("v5 session summary must survive 5 -> 6 migration", migratedDb.sessionSummaryDao().getSession("machine-v5", "coder", "sess-v5-1"))
-            assertNotNull("v5 pending submission must survive 5 -> 6 migration", migratedDb.pendingSubmissionDao().getById("sub-v5-1"))
+            assertNotNull("v6 machine must survive 6 -> 7 migration", migratedDb.machineDao().getMachineById("machine-v6"))
+            assertNotNull("v6 profile must survive 6 -> 7 migration", migratedDb.agentProfileDao().getProfile("machine-v6", "coder"))
+            assertNotNull("v6 session summary must survive 6 -> 7 migration", migratedDb.sessionSummaryDao().getSession("machine-v6", "coder", "sess-v6-1"))
+            assertNotNull("v6 pending submission must survive 6 -> 7 migration", migratedDb.pendingSubmissionDao().getById("sub-v6-1"))
 
             val sampleRows = listOf(
                 StoredTranscriptRow(role = "user", text = "Hello offline", rowId = 1L),
@@ -705,24 +715,24 @@ class HyloDatabaseTest {
             )
             migratedDb.sessionTranscriptCacheDao().upsertAndEvict(
                 SessionTranscriptCacheEntity.fromRows(
-                    machineId = "machine-v5",
+                    machineId = "machine-v6",
                     profileName = "coder",
-                    sessionId = "sess-v5-1",
+                    sessionId = "sess-v6-1",
                     rows = sampleRows,
-                    sessionTitle = "Existing V5 Chat",
+                    sessionTitle = "Existing V6 Chat",
                     modelLabel = "gemini-4-carbon",
                     cachedAtEpochMs = 1_797_400_500_000L,
                 ),
             )
 
-            val cached = migratedDb.sessionTranscriptCacheDao().get("machine-v5", "coder", "sess-v5-1")
+            val cached = migratedDb.sessionTranscriptCacheDao().get("machine-v6", "coder", "sess-v6-1")
             assertNotNull(cached)
             assertEquals(2, cached!!.decodeRows().size)
             assertEquals("Cached response", cached.decodeRows()[1].text)
 
             // Deleting the parent machine must cascade-delete cached transcripts too
-            migratedDb.machineDao().deleteById("machine-v5")
-            assertEquals(0, migratedDb.sessionTranscriptCacheDao().countForMachine("machine-v5"))
+            migratedDb.machineDao().deleteById("machine-v6")
+            assertEquals(0, migratedDb.sessionTranscriptCacheDao().countForMachine("machine-v6"))
         } finally {
             migratedDb.close()
         }

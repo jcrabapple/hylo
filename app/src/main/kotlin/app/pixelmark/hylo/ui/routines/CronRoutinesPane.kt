@@ -133,6 +133,7 @@ import app.pixelmark.hylo.core.protocol.CronRunRow
 import app.pixelmark.hylo.core.protocol.EventTriggerDeliveryItem
 import app.pixelmark.hylo.core.protocol.EventTriggerItem
 import app.pixelmark.hylo.core.protocol.InboxItem
+import app.pixelmark.hylo.ui.inbox.HermesInboxRepository
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
@@ -150,6 +151,7 @@ internal fun CronRoutinesPane(
     onOpenSession: (String, String, String, String, String) -> Unit,
     modifier: Modifier = Modifier,
     onLaunchTemplatePrompt: (profileName: String, prompt: String, sendImmediately: Boolean) -> Unit = { _, _, _ -> },
+    onOpenPairedJobRule: ((profileName: String, jobId: String) -> Boolean)? = null,
 ) {
     var isCreateSheetOpen by rememberSaveable { mutableStateOf(false) }
     var runningTemplate by remember { mutableStateOf<SavedRoutineTemplate?>(null) }
@@ -1060,7 +1062,19 @@ internal fun CronRoutinesPane(
                             effectiveAlertBehavior = uiState.effectiveRoutineBehavior(cronKey),
                             globalAlertMode = uiState.routineNotificationMode,
                             onConfigureAlerts = {
-                                alertSheetRoutineKey = cronKey
+                                val handledByPairedRule = onOpenPairedJobRule?.invoke(job.effectiveProfile, job.id) == true
+                                if (!handledByPairedRule) {
+                                    alertSheetRoutineKey = cronKey
+                                }
+                            },
+                            onInvestigate = {
+                                val prompt = HermesInboxRepository.buildInvestigateRoutinePrompt(
+                                    jobName = job.displayTitle,
+                                    schedule = job.scheduleDisplay.ifBlank { "Custom schedule" },
+                                    errorText = job.lastError,
+                                    lastOutput = null,
+                                )
+                                onLaunchTemplatePrompt(job.effectiveProfile, prompt, false)
                             },
                             onTrigger = { viewModel.triggerCronRoutine(job) },
                             onPauseOrResume = { viewModel.pauseOrResumeCronRoutine(job) },
@@ -1608,6 +1622,7 @@ private fun CronJobCard(
     effectiveAlertBehavior: RoutineAlertOverride = RoutineAlertOverride.SILENT,
     globalAlertMode: RoutineNotificationMode = RoutineNotificationMode.SELECTED_ONLY,
     onConfigureAlerts: () -> Unit = {},
+    onInvestigate: (() -> Unit)? = null,
     onTrigger: () -> Unit,
     onPauseOrResume: () -> Unit,
     onOpenRuns: () -> Unit,
@@ -1849,27 +1864,55 @@ private fun CronJobCard(
                     shape = HyloShapeTokens.Small,
                     color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
                     contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ErrorOutline,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier
-                                .padding(top = 1.dp)
-                                .size(14.dp),
-                        )
-                        Text(
-                            text = "Last error: ${job.lastError}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ErrorOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier
+                                    .padding(top = 1.dp)
+                                    .size(14.dp),
+                            )
+                            Text(
+                                text = "Last error: ${job.lastError}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (onInvestigate != null) {
+                            TextButton(
+                                onClick = {
+                                    haptics(HyloHapticEvent.TAP)
+                                    onInvestigate()
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Investigate in chat",
+                                    style = MaterialTheme.typography.labelMediumEmphasized,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                            }
+                        }
                     }
                 }
             }
