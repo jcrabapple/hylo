@@ -1672,13 +1672,7 @@ class HostControlViewModel private constructor(
                             isLoading = false,
                             configSchemaFields = schema.fields,
                             configCategoryOrder = categories,
-                            selectedConfigCategory = it.selectedConfigCategory?.takeIf { c ->
-                                c == APP_ANDROID16_CATEGORY_KEY ||
-                                    c == APP_CHAT_SETTINGS_CATEGORY_KEY ||
-                                    c == APP_NOTIFICATIONS_CATEGORY_KEY ||
-                                    c == APP_ABOUT_CATEGORY_KEY ||
-                                    c in categories
-                            },
+                            selectedConfigCategory = it.selectedConfigCategory?.takeIf { c -> c in categories },
                             configValues = config,
                             configIssues = issues,
                         )
@@ -1713,9 +1707,6 @@ class HostControlViewModel private constructor(
 
     fun selectConfigCategory(category: String?) {
         _state.update { it.copy(selectedConfigCategory = category) }
-        if (category == APP_NOTIFICATIONS_CATEGORY_KEY) {
-            refreshNotificationRoutines()
-        }
     }
 
     fun applySystemReliabilityAction(action: SystemReliabilityAction) {

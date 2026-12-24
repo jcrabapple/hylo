@@ -65,8 +65,10 @@ import app.pixelmark.hylo.core.security.EndpointSecurityValidator
 import app.pixelmark.hylo.core.security.InMemoryCredentialVault
 import app.pixelmark.hylo.core.security.LoopbackPkceServer
 import app.pixelmark.hylo.system.intent.HyloSystemAction
+import app.pixelmark.hylo.ui.host.HostControlTestTags
 import app.pixelmark.hylo.ui.navigation.TopLevelDestination
 import app.pixelmark.hylo.ui.onboarding.OnboardingViewModel
+import app.pixelmark.hylo.ui.settings.AppSettingsTestTags
 import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
@@ -398,7 +400,7 @@ class StudioDeckShellTest {
         composeTestRule.waitForIdle()
 
         composeTestRule
-            .onNodeWithTag(StudioDeckTestTags.RAIL_APPEARANCE_BUTTON)
+            .onNodeWithTag(StudioDeckTestTags.RAIL_SETTINGS_BUTTON)
             .assertIsDisplayed()
             .assertHasClickAction()
             .assertWidthIsAtLeast(48.dp)
@@ -416,11 +418,11 @@ class StudioDeckShellTest {
         composeTestRule
             .onNodeWithTag(StudioDeckTestTags.TOP_BAR_ACTIVE_AGENT_SUBTITLE)
             .assertIsDisplayed()
-        val avatarBounds = composeTestRule
-            .onNodeWithContentDescription("Active agent: Default. Switch agent")
+        val settingsBounds = composeTestRule
+            .onNodeWithTag(StudioDeckTestTags.TOP_BAR_SETTINGS_BUTTON)
             .fetchSemanticsNode()
             .boundsInRoot
-        val topBarCenter = (pillBounds.left + avatarBounds.right) / 2f
+        val topBarCenter = (pillBounds.left + settingsBounds.right) / 2f
         val titleCenter = titleBounds.center.x
         assertTrue(
             "Expected hub title centered symmetrically on 840dp (topBarCenter=$topBarCenter, titleCenter=$titleCenter)",
@@ -602,24 +604,13 @@ class StudioDeckShellTest {
             .onNodeWithTag(StudioDeckTestTags.AGENT_SWITCHER_SHEET_HEADER)
             .assertIsDisplayed()
 
-        // Toggle Calmer Motion inside the sheet's Appearance & Motion footer
+        // AgentSwitcherSheet is focused on agent switching — no Appearance & motion footer
+        composeTestRule
+            .onNodeWithText("Appearance & motion")
+            .assertDoesNotExist()
         composeTestRule
             .onNodeWithTag(StudioDeckTestTags.CALMER_MOTION_SWITCH)
-            .performScrollTo()
-            .assertHeightIsAtLeast(48.dp)
-            .performClick()
-
-        awaitMainLooper { viewModel.uiState.value.preferences.calmerMotion }
-        assertEquals(MotionScheme.standard(), observedMotionScheme)
-
-        assertTrue(viewModel.uiState.value.preferences.linkPreviewsEnabled)
-        composeTestRule
-            .onNodeWithTag(StudioDeckTestTags.LINK_PREVIEWS_SWITCH)
-            .performScrollTo()
-            .assertHeightIsAtLeast(48.dp)
-            .performClick()
-
-        awaitMainLooper { !viewModel.uiState.value.preferences.linkPreviewsEnabled }
+            .assertDoesNotExist()
 
         // Select sibling agent "researcher" (JadeCanopy HCT seed)
         composeTestRule
@@ -889,6 +880,8 @@ class StudioDeckShellTest {
                     onDismissAppearanceSheet = viewModel::dismissAppearanceSheet,
                     onOpenMachineSheet = viewModel::openMachineDiagnosticsSheet,
                     onDismissMachineSheet = viewModel::dismissMachineDiagnosticsSheet,
+                    onOpenSettings = viewModel::openSettings,
+                    onDismissSettings = viewModel::dismissSettings,
                     onSelectPrimaryMachine = viewModel::switchPrimaryMachine,
                     onThemeModeChange = viewModel::setThemeMode,
                     onPaletteSourceChange = viewModel::setPaletteSource,
@@ -908,13 +901,17 @@ class StudioDeckShellTest {
                 viewModel.uiState.value.profiles.size == 2
         }
 
-        // 1. Classic Mode on Chats: shows '?' mode guide button AND agent switcher avatar, hides appearance shortcut
+        // 1. Classic Mode on Chats: shows '?' mode guide, agent switcher avatar, and persistent Settings button
         composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_MODE_GUIDE_BUTTON)
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
             .assertWidthIsAtLeast(48.dp)
         composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_AVATAR)
             .assertIsDisplayed()
+        composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_SETTINGS_BUTTON)
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .assertWidthIsAtLeast(48.dp)
         composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_APPEARANCE_BUTTON)
             .assertDoesNotExist()
 
@@ -933,23 +930,30 @@ class StudioDeckShellTest {
         awaitMainLooper { viewModel.uiState.value.preferences.appMode == AppExperienceMode.BOT_FIRST }
         composeTestRule.waitForIdle()
 
-        // 3. Bot Mode on Chats: single-agent switcher avatar is hidden; Appearance button + '?' guide button shown
+        // 3. Bot Mode on Chats: single-agent switcher avatar is hidden; persistent Settings + '?' guide shown
         composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_AVATAR).assertDoesNotExist()
+        composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_APPEARANCE_BUTTON).assertDoesNotExist()
         composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_MODE_GUIDE_BUTTON).assertIsDisplayed()
-        composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_APPEARANCE_BUTTON)
+        composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_SETTINGS_BUTTON)
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
             .assertWidthIsAtLeast(48.dp)
             .performClick()
         composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag(AppSettingsTestTags.ROOT).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(HostControlTestTags.APP_APPEARANCE_ROW).performClick()
+        composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag(StudioDeckTestTags.CALMER_MOTION_SWITCH).assertIsDisplayed()
 
-        // Dismiss Appearance sheet and switch to Agents tab while still in Bot Mode -> Agent Switcher returns
+        // Dismiss Appearance sheet and Settings, then switch to Agents tab while still in Bot Mode:
+        // Agent Switcher remains Classic-Mode-only while persistent Settings remains visible
         viewModel.dismissAppearanceSheet()
+        viewModel.dismissSettings()
         viewModel.selectDestination(TopLevelDestination.AGENTS)
         awaitMainLooper { viewModel.uiState.value.currentDestination == TopLevelDestination.AGENTS }
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_AVATAR).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_AVATAR).assertDoesNotExist()
+        composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_SETTINGS_BUTTON).assertIsDisplayed()
         composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_MODE_GUIDE_BUTTON).assertDoesNotExist()
     }
 }

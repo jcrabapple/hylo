@@ -1,6 +1,8 @@
 @file:OptIn(ExperimentalMaterial3Api::class)
 
-package app.pixelmark.hylo.ui.host
+package app.pixelmark.hylo.ui.settings
+
+import app.pixelmark.hylo.ui.host.HostControlTestTags
 
 import androidx.activity.BackEventCompat
 import androidx.compose.foundation.background

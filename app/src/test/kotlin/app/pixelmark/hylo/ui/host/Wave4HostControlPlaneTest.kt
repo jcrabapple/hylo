@@ -68,6 +68,8 @@ import app.pixelmark.hylo.core.protocol.GatewayMethods
 import app.pixelmark.hylo.core.protocol.HyloJson
 import app.pixelmark.hylo.core.security.EndpointSecurityValidator
 import app.pixelmark.hylo.core.security.InMemoryCredentialVault
+import app.pixelmark.hylo.ui.settings.AppSettingsScreen
+import app.pixelmark.hylo.ui.settings.AppSettingsTestTags
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -509,46 +511,16 @@ class Wave4HostControlPlaneTest {
         // Top-right Host refresh icon button removed
         composeTestRule.onNodeWithTag(HostControlTestTags.REFRESH_BUTTON).assertDoesNotExist()
 
-        // Config > Settings now hosts APP SETTINGS (Appearance, Android 16 System, Link previews)
+        // Config > Settings now contains ONLY remote Hermes server settings (APP SETTINGS extracted to AppSettingsScreen)
         composeTestRule.onNodeWithTag("${HostControlTestTags.TAB_PREFIX}${HostControlTab.CONFIG.name}").performClick()
         waitUntil { viewModel.uiState.value.configSchemaFields.isNotEmpty() }
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNodeWithText("APP SETTINGS").assertIsDisplayed()
-        composeTestRule.onNodeWithTag(HostControlTestTags.APP_APPEARANCE_ROW).performClick()
-        assertEquals(1, appearanceOpenedCount)
-
-        composeTestRule.onNodeWithTag(HostControlTestTags.APP_LINK_PREVIEWS_SWITCH).performClick()
-        assertFalse(linkPreviewsEnabled)
-
-        composeTestRule.onNodeWithTag(HostControlTestTags.APP_ANDROID16_ROW).performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithText("Android 16 System").assertIsDisplayed()
-        composeTestRule.onNodeWithTag(HostControlTestTags.APP_LIVE_UPDATES_ROW).assertIsDisplayed()
-        composeTestRule.onNodeWithTag(HostControlTestTags.ANDROID16_SYSTEM_SCREEN)
-            .performScrollToNode(hasTestTag(HostControlTestTags.APP_PIN_WIDGET_ROW))
-        composeTestRule.onNodeWithTag(HostControlTestTags.APP_PIN_WIDGET_ROW).assertIsDisplayed()
-
-        composeTestRule.onNodeWithTag(HostControlTestTags.CONFIG_CATEGORY_BACK).performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag(HostControlTestTags.APP_APPEARANCE_ROW).assertIsDisplayed()
-
-        // Searching filters App Settings and clears query when drilling into Android 16 System
-        composeTestRule.onNodeWithTag(HostControlTestTags.CONFIG_SEARCH_INPUT).performTextInput("appearance")
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag(HostControlTestTags.APP_APPEARANCE_ROW).assertIsDisplayed()
+        composeTestRule.onNodeWithText("APP SETTINGS").assertDoesNotExist()
+        composeTestRule.onNodeWithTag(HostControlTestTags.APP_APPEARANCE_ROW).assertDoesNotExist()
         composeTestRule.onNodeWithTag(HostControlTestTags.APP_ANDROID16_ROW).assertDoesNotExist()
-
-        composeTestRule.onNodeWithTag(HostControlTestTags.CONFIG_SEARCH_INPUT).performTextReplacement("widget")
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag(HostControlTestTags.APP_ANDROID16_ROW).performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag(HostControlTestTags.ANDROID16_SYSTEM_SCREEN)
-            .performScrollToNode(hasTestTag(HostControlTestTags.APP_PIN_WIDGET_ROW))
-        composeTestRule.onNodeWithTag(HostControlTestTags.APP_PIN_WIDGET_ROW).assertIsDisplayed()
-
-        composeTestRule.onNodeWithTag(HostControlTestTags.CONFIG_CATEGORY_BACK).performClick()
-        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag(HostControlTestTags.APP_LINK_PREVIEWS_SWITCH).assertDoesNotExist()
+        composeTestRule.onNodeWithTag("${HostControlTestTags.CONFIG_CATEGORY_ROW_PREFIX}agent").assertIsDisplayed()
 
         // Ops > Ops & Update no longer shows Android 16 System or Appearance
         composeTestRule.onNodeWithTag("${HostControlTestTags.TAB_PREFIX}${HostControlTab.OPS.name}").performClick()
@@ -570,48 +542,33 @@ class Wave4HostControlPlaneTest {
         val powerManager = context.getSystemService(PowerManager::class.java)
         Shadows.shadowOf(powerManager).setIgnoringBatteryOptimizations(context.packageName, false)
 
-        val viewModel = HostControlViewModel(
-            machineDao = database.machineDao(),
-            restClient = restClient,
-            gatewaySessionEngine = sessionEngine,
-        )
         var capturedDarkContentColor = Color.Unspecified
 
         composeTestRule.setContent {
             HyloExpressiveTheme(darkTheme = true, animatePaletteTransition = false) {
                 capturedDarkContentColor = LocalContentColor.current
-                val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-                HostControlScreen(
-                    uiState = uiState,
-                    viewModel = viewModel,
+                AppSettingsScreen(
+                    userPreferences = app.pixelmark.hylo.core.database.prefs.UserPreferences(),
+                    onBack = {},
                     onOpenAppearanceSheet = {},
-                    onOpenMachineSheet = {},
-                    onRequestAddMachine = {},
-                    onLaunchExternalUrl = {},
+                    onAppModeChange = {},
+                    onChatSettingsAction = {},
+                    onNotificationSettingsAction = {},
+                    onSystemReliabilityAction = {},
                 )
             }
         }
 
         assertTrue(
-            "Expected light root ink in dark Host screen, got $capturedDarkContentColor",
+            "Expected light root ink in dark AppSettingsScreen, got $capturedDarkContentColor",
             capturedDarkContentColor.luminance() > 0.5f,
         )
 
-        composeTestRule.onNodeWithTag("${HostControlTestTags.TAB_PREFIX}${HostControlTab.CONFIG.name}").performClick()
-        waitUntil { viewModel.uiState.value.configSchemaFields.isNotEmpty() }
         composeTestRule.waitForIdle()
-
         composeTestRule.onNodeWithTag(HostControlTestTags.APP_BATTERY_OPTIMIZATION_ROW).assertIsDisplayed()
         composeTestRule.onNodeWithText("Recommended: open App Info", substring = true).assertIsDisplayed()
 
-        // Searchable by "battery"
-        composeTestRule.onNodeWithTag(HostControlTestTags.CONFIG_SEARCH_INPUT).performTextInput("battery")
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag(HostControlTestTags.APP_BATTERY_OPTIMIZATION_ROW).assertIsDisplayed()
-
-        // Drill into Android 16 System screen (resets query) and verify Background Reliability section
-        composeTestRule.onNodeWithTag(HostControlTestTags.CONFIG_SEARCH_INPUT).performTextReplacement("")
-        composeTestRule.waitForIdle()
+        // Drill into Android 16 System screen and verify Background Reliability section
         composeTestRule.onNodeWithTag(HostControlTestTags.APP_ANDROID16_ROW).performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("BACKGROUND RELIABILITY").assertIsDisplayed()

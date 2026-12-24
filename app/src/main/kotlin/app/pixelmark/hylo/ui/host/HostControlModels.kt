@@ -68,11 +68,6 @@ enum class OpsSubMode(val label: String) {
     MAINTENANCE("Maintenance"),
 }
 
-internal const val APP_ANDROID16_CATEGORY_KEY = "__app_android16_system__"
-internal const val APP_CHAT_SETTINGS_CATEGORY_KEY = "__app_chat_settings__"
-internal const val APP_NOTIFICATIONS_CATEGORY_KEY = "__app_notifications__"
-internal const val APP_ABOUT_CATEGORY_KEY = "__app_about_hylo__"
-
 sealed interface NotificationSettingsAction {
     data class SetChatRepliesEnabled(val enabled: Boolean) : NotificationSettingsAction
     data class SetChatApprovalsEnabled(val enabled: Boolean) : NotificationSettingsAction

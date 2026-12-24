@@ -87,6 +87,8 @@ import app.pixelmark.hylo.ui.host.ChatSettingsAction
 import app.pixelmark.hylo.ui.host.HostControlScreen
 import app.pixelmark.hylo.ui.host.HostControlTab
 import app.pixelmark.hylo.ui.host.HostControlTestTags
+import app.pixelmark.hylo.ui.settings.AppSettingsScreen
+import app.pixelmark.hylo.ui.settings.AppSettingsTestTags
 import app.pixelmark.hylo.ui.host.HostControlViewModel
 import java.io.File
 import java.net.InetAddress
@@ -199,15 +201,12 @@ class ChatSettingsPhase2Test {
 
         composeTestRule.setContent {
             HyloExpressiveTheme {
-                val uiState by viewModel.uiState.collectAsStateWithLifecycle()
                 val prefs by preferencesRepository.preferences.collectAsStateWithLifecycle(UserPreferences())
-                HostControlScreen(
-                    uiState = uiState,
-                    viewModel = viewModel,
-                    appMode = prefs.appMode,
-                    linkPreviewsEnabled = prefs.linkPreviewsEnabled,
-                    cronNotificationsEnabled = prefs.cronNotificationsEnabled,
+                AppSettingsScreen(
                     userPreferences = prefs,
+                    onBack = {},
+                    onOpenAppearanceSheet = {},
+                    onAppModeChange = {},
                     onChatSettingsAction = { action ->
                         prefsScope.launch {
                             when (action) {
@@ -261,19 +260,14 @@ class ChatSettingsPhase2Test {
                             }
                         }
                     },
-                    onOpenAppearanceSheet = {},
-                    onOpenMachineSheet = {},
-                    onRequestAddMachine = {},
-                    onLaunchExternalUrl = {},
+                    onNotificationSettingsAction = {},
+                    onSystemReliabilityAction = {},
                 )
             }
         }
 
-        composeTestRule.onNodeWithTag("${HostControlTestTags.TAB_PREFIX}${HostControlTab.CONFIG.name}").performClick()
-        waitUntil { viewModel.uiState.value.configSchemaFields.isNotEmpty() }
         composeTestRule.waitForIdle()
-
-        composeTestRule.onNodeWithTag(HostControlTestTags.CONFIG_MENU_LIST)
+        composeTestRule.onNodeWithTag(AppSettingsTestTags.MENU_LIST)
             .performScrollToNode(hasTestTag(HostControlTestTags.APP_CHAT_SETTINGS_ROW))
         composeTestRule.onNodeWithTag(HostControlTestTags.APP_CHAT_SETTINGS_ROW).performClick()
         composeTestRule.onNodeWithTag(HostControlTestTags.CHAT_SETTINGS_SCREEN).assertIsDisplayed()

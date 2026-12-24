@@ -1,6 +1,9 @@
 @file:OptIn(ExperimentalMaterial3Api::class)
 
-package app.pixelmark.hylo.ui.host
+package app.pixelmark.hylo.ui.settings
+
+import app.pixelmark.hylo.ui.host.HostControlTestTags
+import app.pixelmark.hylo.ui.host.NotificationSettingsAction
 
 import android.Manifest
 import android.os.Build

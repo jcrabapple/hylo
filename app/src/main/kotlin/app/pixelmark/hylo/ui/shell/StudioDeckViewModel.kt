@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import app.pixelmark.hylo.BuildConfig
 import app.pixelmark.hylo.core.database.dao.AgentProfileDao
 import app.pixelmark.hylo.core.database.dao.MachineDao
 import app.pixelmark.hylo.core.database.entity.AgentProfileEntity
@@ -38,10 +39,13 @@ import app.pixelmark.hylo.core.network.GatewaySessionEngine
 import app.pixelmark.hylo.core.security.CredentialVault
 import app.pixelmark.hylo.system.intent.HyloSystemAction
 import app.pixelmark.hylo.system.notifications.HyloLiveUpdateManager
+import app.pixelmark.hylo.system.sync.HyloBackgroundSyncScheduler
+import app.pixelmark.hylo.system.sync.HyloTeammateKeepAliveService
 import app.pixelmark.hylo.system.widget.HyloWidgetUpdater
 import app.pixelmark.hylo.system.widget.WidgetInboxCache
 import app.pixelmark.hylo.ui.host.ChatSettingsAction
 import app.pixelmark.hylo.ui.host.NotificationSettingsAction
+import app.pixelmark.hylo.ui.host.SystemReliabilityAction
 import app.pixelmark.hylo.ui.navigation.TopLevelDestination
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
@@ -55,6 +59,8 @@ private data class LocalShellOverlayState(
     val destination: TopLevelDestination = TopLevelDestination.CHATS,
     val isAgentSwitcherOpen: Boolean = false,
     val isAppearanceSheetOpen: Boolean = false,
+    val isSettingsOpen: Boolean = false,
+    val settingsErrorMessage: String? = null,
     val isMachineSheetOpen: Boolean = false,
     val isQuickPhrasesSheetOpen: Boolean = false,
     val onboardingOverlay: OnboardingOverlayRequest? = null,
@@ -77,6 +83,7 @@ class StudioDeckViewModel internal constructor(
     private val chatDraftsRepository: ChatDraftsRepository? = null,
     private val quickPhrasesRepository: QuickPhrasesRepository? = null,
     private val messageFavoritesRepository: MessageFavoritesRepository? = null,
+    private val startKeepAliveService: (Context) -> Boolean = HyloTeammateKeepAliveService::start,
 ) : ViewModel() {
 
     @Inject
@@ -173,6 +180,8 @@ class StudioDeckViewModel internal constructor(
             currentDestination = overlay.destination,
             isAgentSwitcherOpen = overlay.isAgentSwitcherOpen,
             isAppearanceSheetOpen = overlay.isAppearanceSheetOpen,
+            isSettingsOpen = overlay.isSettingsOpen,
+            settingsErrorMessage = overlay.settingsErrorMessage,
             isMachineSheetOpen = overlay.isMachineSheetOpen,
             isQuickPhrasesSheetOpen = overlay.isQuickPhrasesSheetOpen,
             onboardingOverlay = overlay.onboardingOverlay,
@@ -240,7 +249,7 @@ class StudioDeckViewModel internal constructor(
 
     fun selectDestination(destination: TopLevelDestination) {
         savedStateHandle[KEY_DESTINATION] = destination.name
-        overlayState.update { it.copy(destination = destination) }
+        overlayState.update { it.copy(destination = destination, isSettingsOpen = false) }
     }
 
     private companion object {
@@ -261,6 +270,18 @@ class StudioDeckViewModel internal constructor(
 
     fun dismissAppearanceSheet() {
         overlayState.update { it.copy(isAppearanceSheetOpen = false) }
+    }
+
+    fun openSettings() {
+        overlayState.update { it.copy(isSettingsOpen = true) }
+    }
+
+    fun dismissSettings() {
+        overlayState.update { it.copy(isSettingsOpen = false, settingsErrorMessage = null) }
+    }
+
+    fun clearSettingsError() {
+        overlayState.update { it.copy(settingsErrorMessage = null) }
     }
 
     fun openMachineDiagnosticsSheet() {
@@ -518,6 +539,53 @@ class StudioDeckViewModel internal constructor(
                     preferencesRepository.setRoutineAlertOverride(action.routineKey, action.override)
                 NotificationSettingsAction.ClearAllRoutineAlertOverrides ->
                     preferencesRepository.clearAllRoutineAlertOverrides()
+            }
+        }
+    }
+
+    fun applySystemReliabilityAction(action: SystemReliabilityAction) {
+        viewModelScope.launch {
+            when (action) {
+                is SystemReliabilityAction.SetKeepTeammateAlertsLive -> {
+                    if (!BuildConfig.ENABLE_KEEP_ALIVE_FGS) {
+                        runCatching { preferencesRepository.setKeepTeammateAlertsLiveEnabled(false) }
+                        appContext?.let { HyloTeammateKeepAliveService.stop(it) }
+                        overlayState.update {
+                            it.copy(
+                                settingsErrorMessage = if (action.enabled) {
+                                    "Persistent keep-alive service is not available in the Google Play build. Periodic background sync remains active."
+                                } else {
+                                    null
+                                },
+                            )
+                        }
+                        return@launch
+                    }
+                    runCatching { preferencesRepository.setKeepTeammateAlertsLiveEnabled(action.enabled) }
+                    val ctx = appContext ?: return@launch
+                    if (action.enabled) {
+                        val started = startKeepAliveService(ctx)
+                        if (started) {
+                            overlayState.update { it.copy(settingsErrorMessage = null) }
+                        } else {
+                            runCatching { preferencesRepository.setKeepTeammateAlertsLiveEnabled(false) }
+                            overlayState.update {
+                                it.copy(
+                                    settingsErrorMessage = "Could not start keep-alive service. Check Android background or notification restrictions.",
+                                )
+                            }
+                        }
+                    } else {
+                        HyloTeammateKeepAliveService.stop(ctx)
+                        overlayState.update { it.copy(settingsErrorMessage = null) }
+                    }
+                }
+
+                is SystemReliabilityAction.SetBackgroundPeriodicSyncEnabled -> {
+                    runCatching { preferencesRepository.setBackgroundPeriodicSyncEnabled(action.enabled) }
+                    val ctx = appContext ?: return@launch
+                    runCatching { HyloBackgroundSyncScheduler.reconcile(ctx, action.enabled) }
+                }
             }
         }
     }

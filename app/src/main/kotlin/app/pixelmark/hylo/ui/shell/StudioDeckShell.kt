@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -45,9 +46,10 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Dns
-import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -164,10 +166,12 @@ import app.pixelmark.hylo.ui.host.HostControlScreen
 import app.pixelmark.hylo.ui.host.HostControlUiState
 import app.pixelmark.hylo.ui.host.HostControlViewModel
 import app.pixelmark.hylo.ui.host.NotificationSettingsAction
+import app.pixelmark.hylo.ui.host.SystemReliabilityAction
 import app.pixelmark.hylo.ui.navigation.TopLevelDestination
 import app.pixelmark.hylo.ui.routines.RoutinesHubScreen
 import app.pixelmark.hylo.ui.routines.RoutinesUiState
 import app.pixelmark.hylo.ui.routines.RoutinesViewModel
+import app.pixelmark.hylo.ui.settings.AppSettingsScreen
 
 /**
  * Adaptive four-hub Studio Deck shell (`D15`, `D16`, `docs/creative/DIRECTION-wave1-m3e.md` §5.B-§5.D).
@@ -189,6 +193,10 @@ fun StudioDeckShell(
     onDismissAppearanceSheet: () -> Unit,
     onOpenMachineSheet: () -> Unit,
     onDismissMachineSheet: () -> Unit,
+    onOpenSettings: () -> Unit = {},
+    onDismissSettings: () -> Unit = {},
+    onSystemReliabilityAction: (app.pixelmark.hylo.ui.host.SystemReliabilityAction) -> Unit = {},
+    onClearSettingsError: () -> Unit = {},
     onSelectPrimaryMachine: (String) -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
     onPaletteSourceChange: (PaletteSourceMode) -> Unit,
@@ -374,7 +382,7 @@ fun StudioDeckShell(
                     },
                 ) {
                     TopLevelDestination.entries.forEach { destination ->
-                        val selected = uiState.currentDestination == destination
+                        val selected = !uiState.isSettingsOpen && uiState.currentDestination == destination
                         WideNavigationRailItem(
                             selected = selected,
                             onClick = {
@@ -411,25 +419,75 @@ fun StudioDeckShell(
                     Spacer(modifier = Modifier.height(16.dp))
 
                     WideNavigationRailItem(
-                        selected = false,
-                        onClick = onOpenAppearanceSheet,
+                        selected = uiState.isSettingsOpen,
+                        onClick = {
+                            haptics(HyloHapticEvent.TICK)
+                            onOpenSettings()
+                        },
                         icon = {
                             Icon(
-                                imageVector = Icons.Default.Tune,
-                                contentDescription = "Appearance & motion",
+                                imageVector = if (uiState.isSettingsOpen) {
+                                    Icons.Rounded.Settings
+                                } else {
+                                    Icons.Outlined.Settings
+                                },
+                                contentDescription = "Settings",
                             )
                         },
                         label = {
                             Text(
-                                text = "Appearance",
-                                style = MaterialTheme.typography.labelLarge,
+                                text = "Settings",
+                                style = if (uiState.isSettingsOpen) {
+                                    MaterialTheme.typography.labelLargeEmphasized
+                                } else {
+                                    MaterialTheme.typography.labelLarge
+                                },
                             )
                         },
                         railExpanded = isRailExpanded,
-                        modifier = Modifier.testTag(StudioDeckTestTags.RAIL_APPEARANCE_BUTTON),
+                        modifier = Modifier.testTag(StudioDeckTestTags.RAIL_SETTINGS_BUTTON),
                     )
                 }
 
+                if (uiState.isSettingsOpen) {
+                    val hostSettingsState = if (hostControlViewModel != null) {
+                        val observed by hostControlViewModel.uiState.collectAsStateWithLifecycle()
+                        observed
+                    } else {
+                        null
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .windowInsetsPadding(WindowInsets.statusBars)
+                            .navigationBarsPadding(),
+                        contentAlignment = Alignment.TopCenter,
+                    ) {
+                        AppSettingsScreen(
+                            userPreferences = uiState.preferences,
+                            onBack = onDismissSettings,
+                            onOpenAppearanceSheet = onOpenAppearanceSheet,
+                            onAppModeChange = onAppModeChange,
+                            onChatSettingsAction = onChatSettingsAction,
+                            onNotificationSettingsAction = onNotificationSettingsAction,
+                            onSystemReliabilityAction = onSystemReliabilityAction,
+                            onLinkPreviewsChange = onLinkPreviewsChange,
+                            onCronNotificationsChange = onCronNotificationsChange,
+                            notificationCronJobs = hostSettingsState?.notificationCronJobs.orEmpty(),
+                            notificationEventTriggers = hostSettingsState?.notificationEventTriggers.orEmpty(),
+                            isLoadingNotificationRoutines = hostSettingsState?.isLoadingNotificationRoutines ?: false,
+                            onRefreshNotificationRoutines = {
+                                hostControlViewModel?.refreshNotificationRoutines()
+                            },
+                            errorMessage = uiState.settingsErrorMessage,
+                            onDismissError = onClearSettingsError,
+                            modifier = Modifier
+                                .widthIn(max = 800.dp)
+                                .fillMaxSize(),
+                        )
+                    }
+                } else {
                 StudioMainWorkspace(
                     uiState = uiState,
                     useWideRail = true,
@@ -446,6 +504,7 @@ fun StudioDeckShell(
                     onOpenMachineSheet = onOpenMachineSheet,
                     onOpenAgentSwitcher = onOpenAgentSwitcher,
                     onOpenAppearanceSheet = onOpenAppearanceSheet,
+                    onOpenSettings = onOpenSettings,
                     onOpenModeGuide = { isModeGuideOpen = true },
                     onReconnect = onReconnect,
                     onRequestReauth = onRequestReauth,
@@ -468,7 +527,44 @@ fun StudioDeckShell(
                         .weight(1f)
                         .fillMaxHeight(),
                 )
+                }
             }
+        }
+    } else if (uiState.isSettingsOpen) {
+        val hostSettingsState = if (hostControlViewModel != null) {
+            val observed by hostControlViewModel.uiState.collectAsStateWithLifecycle()
+            observed
+        } else {
+            null
+        }
+        Surface(
+            modifier = modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ) {
+            AppSettingsScreen(
+                userPreferences = uiState.preferences,
+                onBack = onDismissSettings,
+                onOpenAppearanceSheet = onOpenAppearanceSheet,
+                onAppModeChange = onAppModeChange,
+                onChatSettingsAction = onChatSettingsAction,
+                onNotificationSettingsAction = onNotificationSettingsAction,
+                onSystemReliabilityAction = onSystemReliabilityAction,
+                onLinkPreviewsChange = onLinkPreviewsChange,
+                onCronNotificationsChange = onCronNotificationsChange,
+                notificationCronJobs = hostSettingsState?.notificationCronJobs.orEmpty(),
+                notificationEventTriggers = hostSettingsState?.notificationEventTriggers.orEmpty(),
+                isLoadingNotificationRoutines = hostSettingsState?.isLoadingNotificationRoutines ?: false,
+                onRefreshNotificationRoutines = {
+                    hostControlViewModel?.refreshNotificationRoutines()
+                },
+                errorMessage = uiState.settingsErrorMessage,
+                onDismissError = onClearSettingsError,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .navigationBarsPadding(),
+            )
         }
     } else if (
         !useWideRail &&
@@ -710,6 +806,7 @@ fun StudioDeckShell(
                     onOpenMachineSheet = onOpenMachineSheet,
                     onOpenAgentSwitcher = onOpenAgentSwitcher,
                     onOpenAppearanceSheet = onOpenAppearanceSheet,
+                    onOpenSettings = onOpenSettings,
                     onOpenModeGuide = { isModeGuideOpen = true },
                     onReconnect = onReconnect,
                     onRequestReauth = onRequestReauth,
@@ -873,6 +970,7 @@ private fun StudioMainWorkspace(
     onOpenMachineSheet: () -> Unit,
     onOpenAgentSwitcher: () -> Unit,
     onOpenAppearanceSheet: () -> Unit,
+    onOpenSettings: () -> Unit,
     onOpenModeGuide: () -> Unit,
     onReconnect: () -> Unit,
     onRequestReauth: (MachineEntity?) -> Unit,
@@ -909,6 +1007,7 @@ private fun StudioMainWorkspace(
             val isBotModeChats = uiState.currentDestination == TopLevelDestination.CHATS &&
                 uiState.preferences.appMode == AppExperienceMode.BOT_FIRST
             val showModeGuideButton = uiState.currentDestination == TopLevelDestination.CHATS
+            val showAgentAvatar = uiState.preferences.appMode == AppExperienceMode.CLASSIC
             val topBarSubtitle = if (isBotModeChats) {
                 "Bot Mode"
             } else {
@@ -924,11 +1023,11 @@ private fun StudioMainWorkspace(
                     .firstOrNull { it.profileName == uiState.activeProfileName }
                     ?.seedColorArgb,
                 centerTitleSymmetrically = centerHubTitleSymmetrically,
-                isBotModeChats = isBotModeChats,
+                showAgentAvatar = showAgentAvatar,
                 showModeGuideButton = showModeGuideButton,
                 onMachinePillClick = onOpenMachineSheet,
                 onAgentAvatarClick = onOpenAgentSwitcher,
-                onAppearanceClick = onOpenAppearanceSheet,
+                onSettingsClick = onOpenSettings,
                 onModeGuideClick = onOpenModeGuide,
                 modifier = Modifier.padding(horizontal = outerHorizontalPadding, vertical = 8.dp),
             )
@@ -1665,11 +1764,11 @@ private fun DetachedStudioTopBar(
     activeAgentShapeId: app.pixelmark.hylo.core.designsystem.component.AgentShapeId,
     activeAgentSeedColorArgb: Int?,
     centerTitleSymmetrically: Boolean,
-    isBotModeChats: Boolean,
+    showAgentAvatar: Boolean,
     showModeGuideButton: Boolean,
     onMachinePillClick: () -> Unit,
     onAgentAvatarClick: () -> Unit,
-    onAppearanceClick: () -> Unit,
+    onSettingsClick: () -> Unit,
     onModeGuideClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1682,12 +1781,16 @@ private fun DetachedStudioTopBar(
             .fillMaxWidth()
             .defaultMinSize(minHeight = 56.dp),
     ) {
-        val titleStartPadding = when {
-            !showModeGuideButton -> 56.dp
-            maxWidth < 330.dp -> 52.dp
-            else -> 100.dp
+        val trailingButtonCount = 1 +
+            (if (showModeGuideButton) 1 else 0) +
+            (if (showAgentAvatar) 1 else 0)
+        val trailingWidth = (trailingButtonCount * 48).dp
+        val titleEndPadding = trailingWidth + 4.dp
+        val titleStartPadding = if (maxWidth >= trailingWidth * 2 + 120.dp) {
+            titleEndPadding
+        } else {
+            52.dp
         }
-        val titleEndPadding = if (showModeGuideButton) 100.dp else 56.dp
 
         MachineConnectionPill(
             machineName = machineName,
@@ -1788,54 +1891,7 @@ private fun DetachedStudioTopBar(
                 }
             }
 
-            if (isBotModeChats) {
-                TooltipBox(
-                    positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
-                        positioning = TooltipAnchorPosition.Below,
-                    ),
-                    tooltip = {
-                        PlainTooltip {
-                            Text("Appearance & theme")
-                        }
-                    },
-                    state = rememberTooltipState(),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .defaultMinSize(
-                                minWidth = HyloMotion.MinimumTouchTarget,
-                                minHeight = HyloMotion.MinimumTouchTarget,
-                            )
-                            .clickable(
-                                role = Role.Button,
-                                onClick = {
-                                    haptics(HyloHapticEvent.TICK)
-                                    onAppearanceClick()
-                                },
-                            )
-                            .semantics(mergeDescendants = true) {
-                                contentDescription = "Appearance and theme"
-                            }
-                            .testTag(StudioDeckTestTags.TOP_BAR_APPEARANCE_BUTTON),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Surface(
-                            modifier = Modifier.size(40.dp),
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Palette,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-            } else {
+            if (showAgentAvatar) {
                 val (topBarAvatarContainer, topBarAvatarContent) = rememberAgentAvatarColors(
                     seedColorArgb = activeAgentSeedColorArgb,
                 )
@@ -1850,6 +1906,53 @@ private fun DetachedStudioTopBar(
                     contentColor = topBarAvatarContent,
                     onClick = onAgentAvatarClick,
                 )
+            }
+
+            TooltipBox(
+                positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
+                    positioning = TooltipAnchorPosition.Below,
+                ),
+                tooltip = {
+                    PlainTooltip {
+                        Text("Settings")
+                    }
+                },
+                state = rememberTooltipState(),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .defaultMinSize(
+                            minWidth = HyloMotion.MinimumTouchTarget,
+                            minHeight = HyloMotion.MinimumTouchTarget,
+                        )
+                        .clickable(
+                            role = Role.Button,
+                            onClick = {
+                                haptics(HyloHapticEvent.TICK)
+                                onSettingsClick()
+                            },
+                        )
+                        .semantics(mergeDescendants = true) {
+                            contentDescription = "Settings"
+                        }
+                        .testTag(StudioDeckTestTags.TOP_BAR_SETTINGS_BUTTON),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Surface(
+                        modifier = Modifier.size(40.dp),
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Settings,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                }
             }
         }
     }

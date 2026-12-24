@@ -253,21 +253,6 @@ fun AgentSwitcherSheet(
                 }
             }
 
-            Text(
-                text = "Appearance & motion",
-                style = MaterialTheme.typography.titleSmallEmphasized,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            AppearanceControlsSection(
-                preferences = preferences,
-                onThemeModeChange = onThemeModeChange,
-                onPaletteSourceChange = onPaletteSourceChange,
-                onAmoledDarkChange = onAmoledDarkChange,
-                onCalmerMotionChange = onCalmerMotionChange,
-                onLinkPreviewsChange = onLinkPreviewsChange,
-            )
-
             Spacer(modifier = Modifier.height(8.dp))
         }
     }

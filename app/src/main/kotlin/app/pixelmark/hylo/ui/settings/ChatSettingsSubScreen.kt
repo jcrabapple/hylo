@@ -1,6 +1,9 @@
 @file:OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 
-package app.pixelmark.hylo.ui.host
+package app.pixelmark.hylo.ui.settings
+
+import app.pixelmark.hylo.ui.host.ChatSettingsAction
+import app.pixelmark.hylo.ui.host.HostControlTestTags
 
 import androidx.activity.BackEventCompat
 import androidx.compose.foundation.BorderStroke

@@ -74,6 +74,8 @@ import app.pixelmark.hylo.core.security.InMemoryCredentialVault
 import app.pixelmark.hylo.ui.host.HostControlScreen
 import app.pixelmark.hylo.ui.host.HostControlTab
 import app.pixelmark.hylo.ui.host.HostControlTestTags
+import app.pixelmark.hylo.ui.settings.AppSettingsScreen
+import app.pixelmark.hylo.ui.settings.AppSettingsTestTags
 import app.pixelmark.hylo.ui.host.HostControlViewModel
 import java.io.File
 import java.net.InetAddress
@@ -411,28 +413,23 @@ class BotModeHubTest {
 
         composeTestRule.setContent {
             HyloExpressiveTheme {
-                val uiState by viewModel.uiState.collectAsStateWithLifecycle()
                 val prefs by preferencesRepository.preferences.collectAsStateWithLifecycle(UserPreferences())
-                HostControlScreen(
-                    uiState = uiState,
-                    viewModel = viewModel,
-                    appMode = prefs.appMode,
+                AppSettingsScreen(
+                    userPreferences = prefs,
+                    onBack = {},
+                    onOpenAppearanceSheet = {},
                     onAppModeChange = { mode ->
                         prefsScope.launch { preferencesRepository.setAppMode(mode) }
                     },
-                    onOpenAppearanceSheet = {},
-                    onOpenMachineSheet = {},
-                    onRequestAddMachine = {},
-                    onLaunchExternalUrl = {},
+                    onChatSettingsAction = {},
+                    onNotificationSettingsAction = {},
+                    onSystemReliabilityAction = {},
                 )
             }
         }
 
-        composeTestRule.onNodeWithTag("${HostControlTestTags.TAB_PREFIX}${HostControlTab.CONFIG.name}").performClick()
-        waitUntil { viewModel.uiState.value.configSchemaFields.isNotEmpty() }
         composeTestRule.waitForIdle()
-
-        composeTestRule.onNodeWithTag(HostControlTestTags.CONFIG_MENU_LIST)
+        composeTestRule.onNodeWithTag(AppSettingsTestTags.MENU_LIST)
             .performScrollToNode(hasTestTag(HostControlTestTags.APP_MODE_ROW))
         composeTestRule.onNodeWithTag(HostControlTestTags.APP_MODE_ROW).assertIsDisplayed().performClick()
 
