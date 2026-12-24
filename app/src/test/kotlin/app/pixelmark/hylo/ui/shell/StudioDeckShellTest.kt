@@ -1,9 +1,11 @@
 package app.pixelmark.hylo.ui.shell
 
+import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Looper
+import android.os.PowerManager
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
@@ -32,6 +34,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -65,8 +68,11 @@ import app.pixelmark.hylo.core.security.EndpointSecurityValidator
 import app.pixelmark.hylo.core.security.InMemoryCredentialVault
 import app.pixelmark.hylo.core.security.LoopbackPkceServer
 import app.pixelmark.hylo.system.intent.HyloSystemAction
+import app.pixelmark.hylo.ui.host.HostControlTestTags
 import app.pixelmark.hylo.ui.navigation.TopLevelDestination
 import app.pixelmark.hylo.ui.onboarding.OnboardingViewModel
+import app.pixelmark.hylo.ui.settings.AppSettingsSubScreen
+import app.pixelmark.hylo.ui.settings.AppSettingsTestTags
 import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
@@ -324,6 +330,12 @@ class StudioDeckShellTest {
             .assertHeightIsAtLeast(48.dp)
             .fetchSemanticsNode()
             .boundsInRoot
+        val settingsBounds = composeTestRule
+            .onNodeWithTag(StudioDeckTestTags.TOP_BAR_SETTINGS_BUTTON)
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .fetchSemanticsNode()
+            .boundsInRoot
 
         assertTrue(
             "Expected machine pill (${pillBounds.right}) not to overlap center hub title (${titleBounds.left})",
@@ -333,12 +345,95 @@ class StudioDeckShellTest {
             "Expected center hub title (${titleBounds.right}) not to overlap agent avatar (${avatarBounds.left})",
             titleBounds.right <= avatarBounds.left + 0.5f,
         )
-        val topBarCenter = (pillBounds.left + avatarBounds.right) / 2f
-        val titleCenter = titleBounds.center.x
         assertTrue(
-            "Expected hub title centered symmetrically on 360dp (topBarCenter=$topBarCenter, titleCenter=$titleCenter)",
-            kotlin.math.abs(topBarCenter - titleCenter) <= 1.5f,
+            "Expected agent avatar (${avatarBounds.right}) not to overlap settings button (${settingsBounds.left})",
+            avatarBounds.right <= settingsBounds.left + 0.5f,
         )
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w320dp-h700dp")
+    fun ultraCompact320dp_classicModeChatsWithThreeTrailingButtonsNeverOverlaps() {
+        val machine = runBlocking {
+            seedPrimaryMachineAndAgents(displayName = "studio-host")
+        }
+        val connectionFlow = MutableStateFlow<ConnectionStatus>(
+            ConnectionStatus.Connected(machineId = machine.machineId),
+        )
+        val viewModel = StudioDeckViewModel(
+            machineDao = database.machineDao(),
+            agentProfileDao = database.agentProfileDao(),
+            preferencesRepository = preferencesRepository,
+            connectionStateFlow = connectionFlow,
+            connectAction = {},
+            reconnectAction = {},
+        )
+
+        composeTestRule.setContent {
+            val state by viewModel.uiState.collectAsStateWithLifecycle()
+            HyloExpressiveTheme(animatePaletteTransition = false) {
+                StudioDeckShell(
+                    uiState = state,
+                    onSelectDestination = viewModel::selectDestination,
+                    onSelectAgentProfile = viewModel::selectAgentProfile,
+                    onOpenAgentSwitcher = viewModel::openAgentSwitcher,
+                    onDismissAgentSwitcher = viewModel::dismissAgentSwitcher,
+                    onOpenAppearanceSheet = viewModel::openAppearanceSheet,
+                    onDismissAppearanceSheet = viewModel::dismissAppearanceSheet,
+                    onOpenMachineSheet = viewModel::openMachineDiagnosticsSheet,
+                    onDismissMachineSheet = viewModel::dismissMachineDiagnosticsSheet,
+                    onOpenSettings = { viewModel.openSettings() },
+                    onSelectSettingsSubScreen = viewModel::selectSettingsSubScreen,
+                    onDismissSettings = viewModel::dismissSettings,
+                    onSelectPrimaryMachine = viewModel::switchPrimaryMachine,
+                    onThemeModeChange = viewModel::setThemeMode,
+                    onPaletteSourceChange = viewModel::setPaletteSource,
+                    onAmoledDarkChange = viewModel::setAmoledDark,
+                    onCalmerMotionChange = viewModel::setCalmerMotion,
+                    onLinkPreviewsChange = viewModel::setLinkPreviewsEnabled,
+                    onReconnect = viewModel::reconnect,
+                    onRequestReauth = {},
+                    onRequestAddMachine = {},
+                )
+            }
+        }
+
+        awaitMainLooper { viewModel.uiState.value.primaryMachine != null }
+
+        val pillBounds = composeTestRule
+            .onNodeWithTag(StudioDeckTestTags.MACHINE_CONNECTION_PILL)
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val titleBounds = composeTestRule
+            .onNodeWithTag(StudioDeckTestTags.HUB_TITLE)
+            .assertIsDisplayed()
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val guideBounds = composeTestRule
+            .onNodeWithTag(StudioDeckTestTags.TOP_BAR_MODE_GUIDE_BUTTON)
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val avatarBounds = composeTestRule
+            .onNodeWithTag(StudioDeckTestTags.TOP_BAR_AVATAR)
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val settingsBounds = composeTestRule
+            .onNodeWithTag(StudioDeckTestTags.TOP_BAR_SETTINGS_BUTTON)
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .fetchSemanticsNode()
+            .boundsInRoot
+
+        assertTrue(pillBounds.right <= titleBounds.left + 0.5f)
+        assertTrue(titleBounds.right <= guideBounds.left + 0.5f)
+        assertTrue(guideBounds.right <= avatarBounds.left + 0.5f)
+        assertTrue(avatarBounds.right <= settingsBounds.left + 0.5f)
     }
 
     @Test
@@ -398,7 +493,7 @@ class StudioDeckShellTest {
         composeTestRule.waitForIdle()
 
         composeTestRule
-            .onNodeWithTag(StudioDeckTestTags.RAIL_APPEARANCE_BUTTON)
+            .onNodeWithTag(StudioDeckTestTags.RAIL_SETTINGS_BUTTON)
             .assertIsDisplayed()
             .assertHasClickAction()
             .assertWidthIsAtLeast(48.dp)
@@ -416,11 +511,11 @@ class StudioDeckShellTest {
         composeTestRule
             .onNodeWithTag(StudioDeckTestTags.TOP_BAR_ACTIVE_AGENT_SUBTITLE)
             .assertIsDisplayed()
-        val avatarBounds = composeTestRule
-            .onNodeWithContentDescription("Active agent: Default. Switch agent")
+        val settingsBounds = composeTestRule
+            .onNodeWithTag(StudioDeckTestTags.TOP_BAR_SETTINGS_BUTTON)
             .fetchSemanticsNode()
             .boundsInRoot
-        val topBarCenter = (pillBounds.left + avatarBounds.right) / 2f
+        val topBarCenter = (pillBounds.left + settingsBounds.right) / 2f
         val titleCenter = titleBounds.center.x
         assertTrue(
             "Expected hub title centered symmetrically on 840dp (topBarCenter=$topBarCenter, titleCenter=$titleCenter)",
@@ -602,24 +697,13 @@ class StudioDeckShellTest {
             .onNodeWithTag(StudioDeckTestTags.AGENT_SWITCHER_SHEET_HEADER)
             .assertIsDisplayed()
 
-        // Toggle Calmer Motion inside the sheet's Appearance & Motion footer
+        // AgentSwitcherSheet is focused on agent switching — no Appearance & motion footer
+        composeTestRule
+            .onNodeWithText("Appearance & motion")
+            .assertDoesNotExist()
         composeTestRule
             .onNodeWithTag(StudioDeckTestTags.CALMER_MOTION_SWITCH)
-            .performScrollTo()
-            .assertHeightIsAtLeast(48.dp)
-            .performClick()
-
-        awaitMainLooper { viewModel.uiState.value.preferences.calmerMotion }
-        assertEquals(MotionScheme.standard(), observedMotionScheme)
-
-        assertTrue(viewModel.uiState.value.preferences.linkPreviewsEnabled)
-        composeTestRule
-            .onNodeWithTag(StudioDeckTestTags.LINK_PREVIEWS_SWITCH)
-            .performScrollTo()
-            .assertHeightIsAtLeast(48.dp)
-            .performClick()
-
-        awaitMainLooper { !viewModel.uiState.value.preferences.linkPreviewsEnabled }
+            .assertDoesNotExist()
 
         // Select sibling agent "researcher" (JadeCanopy HCT seed)
         composeTestRule
@@ -889,6 +973,8 @@ class StudioDeckShellTest {
                     onDismissAppearanceSheet = viewModel::dismissAppearanceSheet,
                     onOpenMachineSheet = viewModel::openMachineDiagnosticsSheet,
                     onDismissMachineSheet = viewModel::dismissMachineDiagnosticsSheet,
+                    onOpenSettings = viewModel::openSettings,
+                    onDismissSettings = viewModel::dismissSettings,
                     onSelectPrimaryMachine = viewModel::switchPrimaryMachine,
                     onThemeModeChange = viewModel::setThemeMode,
                     onPaletteSourceChange = viewModel::setPaletteSource,
@@ -908,13 +994,17 @@ class StudioDeckShellTest {
                 viewModel.uiState.value.profiles.size == 2
         }
 
-        // 1. Classic Mode on Chats: shows '?' mode guide button AND agent switcher avatar, hides appearance shortcut
+        // 1. Classic Mode on Chats: shows '?' mode guide, agent switcher avatar, and persistent Settings button
         composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_MODE_GUIDE_BUTTON)
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
             .assertWidthIsAtLeast(48.dp)
         composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_AVATAR)
             .assertIsDisplayed()
+        composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_SETTINGS_BUTTON)
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .assertWidthIsAtLeast(48.dp)
         composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_APPEARANCE_BUTTON)
             .assertDoesNotExist()
 
@@ -933,23 +1023,409 @@ class StudioDeckShellTest {
         awaitMainLooper { viewModel.uiState.value.preferences.appMode == AppExperienceMode.BOT_FIRST }
         composeTestRule.waitForIdle()
 
-        // 3. Bot Mode on Chats: single-agent switcher avatar is hidden; Appearance button + '?' guide button shown
+        // 3. Bot Mode on Chats: single-agent switcher avatar is hidden; persistent Settings + '?' guide shown
         composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_AVATAR).assertDoesNotExist()
+        composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_APPEARANCE_BUTTON).assertDoesNotExist()
         composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_MODE_GUIDE_BUTTON).assertIsDisplayed()
-        composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_APPEARANCE_BUTTON)
+        composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_SETTINGS_BUTTON)
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
             .assertWidthIsAtLeast(48.dp)
             .performClick()
         composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag(AppSettingsTestTags.ROOT).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(HostControlTestTags.APP_APPEARANCE_ROW).performClick()
+        composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag(StudioDeckTestTags.CALMER_MOTION_SWITCH).assertIsDisplayed()
 
-        // Dismiss Appearance sheet and switch to Agents tab while still in Bot Mode -> Agent Switcher returns
+        // Dismiss Appearance sheet and Settings, then switch to Agents tab while still in Bot Mode:
+        // Agent Switcher remains available on Agents/Routines/Host while persistent Settings stays visible
         viewModel.dismissAppearanceSheet()
+        viewModel.dismissSettings()
         viewModel.selectDestination(TopLevelDestination.AGENTS)
         awaitMainLooper { viewModel.uiState.value.currentDestination == TopLevelDestination.AGENTS }
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_AVATAR).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_SETTINGS_BUTTON).assertIsDisplayed()
         composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_MODE_GUIDE_BUTTON).assertDoesNotExist()
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w840dp-h900dp")
+    fun openSettingsWithSubScreen_rendersAndroid16SystemAndSelectDestinationClearsSubScreenAndError() {
+        val viewModel = StudioDeckViewModel(
+            machineDao = database.machineDao(),
+            agentProfileDao = database.agentProfileDao(),
+            preferencesRepository = preferencesRepository,
+            connectionStateFlow = MutableStateFlow<ConnectionStatus>(ConnectionStatus.Disconnected),
+            connectAction = {},
+            reconnectAction = {},
+            appContext = ApplicationProvider.getApplicationContext<Context>(),
+            startKeepAliveService = { false },
+        )
+
+        composeTestRule.setContent {
+            val state by viewModel.uiState.collectAsStateWithLifecycle()
+            HyloExpressiveTheme(animatePaletteTransition = false) {
+                StudioDeckShell(
+                    uiState = state,
+                    onSelectDestination = viewModel::selectDestination,
+                    onSelectAgentProfile = viewModel::selectAgentProfile,
+                    onOpenAgentSwitcher = viewModel::openAgentSwitcher,
+                    onDismissAgentSwitcher = viewModel::dismissAgentSwitcher,
+                    onOpenAppearanceSheet = viewModel::openAppearanceSheet,
+                    onDismissAppearanceSheet = viewModel::dismissAppearanceSheet,
+                    onOpenMachineSheet = viewModel::openMachineDiagnosticsSheet,
+                    onDismissMachineSheet = viewModel::dismissMachineDiagnosticsSheet,
+                    onOpenSettings = { viewModel.openSettings() },
+                    onSelectSettingsSubScreen = viewModel::selectSettingsSubScreen,
+                    onDismissSettings = viewModel::dismissSettings,
+                    onSystemReliabilityAction = viewModel::applySystemReliabilityAction,
+                    onClearSettingsError = viewModel::clearSettingsError,
+                    onSelectPrimaryMachine = viewModel::switchPrimaryMachine,
+                    onThemeModeChange = viewModel::setThemeMode,
+                    onPaletteSourceChange = viewModel::setPaletteSource,
+                    onAmoledDarkChange = viewModel::setAmoledDark,
+                    onCalmerMotionChange = viewModel::setCalmerMotion,
+                    onReconnect = viewModel::reconnect,
+                    onRequestReauth = {},
+                    onRequestAddMachine = {},
+                )
+            }
+        }
+
+        composeTestRule.runOnIdle {
+            viewModel.openSettings(AppSettingsSubScreen.ANDROID_16_SYSTEM)
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag(HostControlTestTags.ANDROID16_SYSTEM_SCREEN).assertIsDisplayed()
+
+        // Switching hub via rail closes Settings, resets subScreen, and clears error state
+        viewModel.applySystemReliabilityAction(
+            app.pixelmark.hylo.ui.host.SystemReliabilityAction.SetKeepTeammateAlertsLive(true),
+        )
+        awaitMainLooper { viewModel.uiState.value.settingsErrorMessage != null }
+        viewModel.selectDestination(TopLevelDestination.ROUTINES)
+        awaitMainLooper { !viewModel.uiState.value.isSettingsOpen }
+        assertEquals(null, viewModel.uiState.value.settingsSubScreen)
+        assertEquals(null, viewModel.uiState.value.settingsErrorMessage)
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w360dp-h800dp")
+    fun postConnectionPermissionPrompt_showsWhenMissingUpdatesOnResumeAndPersistsDismissal() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val app = context as Application
+        val powerManager = context.getSystemService(PowerManager::class.java)
+        Shadows.shadowOf(powerManager).setIgnoringBatteryOptimizations(context.packageName, false)
+        Shadows.shadowOf(app).denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+
+        val machine = runBlocking { seedPrimaryMachineAndAgents() }
+        val connectionFlow = MutableStateFlow<ConnectionStatus>(
+            ConnectionStatus.Connected(machineId = machine.machineId),
+        )
+        val viewModel = StudioDeckViewModel(
+            machineDao = database.machineDao(),
+            agentProfileDao = database.agentProfileDao(),
+            preferencesRepository = preferencesRepository,
+            connectionStateFlow = connectionFlow,
+            connectAction = {},
+            reconnectAction = {},
+        )
+
+        composeTestRule.setContent {
+            val state by viewModel.uiState.collectAsStateWithLifecycle()
+            HyloExpressiveTheme(
+                darkTheme = false,
+                paletteSource = state.resolvedPaletteSource,
+                amoledBlack = state.preferences.amoledDark,
+                calmerMotion = state.preferences.calmerMotion,
+                animatePaletteTransition = false,
+            ) {
+                StudioDeckShell(
+                    uiState = state,
+                    onSelectDestination = viewModel::selectDestination,
+                    onSelectAgentProfile = viewModel::selectAgentProfile,
+                    onOpenAgentSwitcher = viewModel::openAgentSwitcher,
+                    onDismissAgentSwitcher = viewModel::dismissAgentSwitcher,
+                    onOpenAppearanceSheet = viewModel::openAppearanceSheet,
+                    onDismissAppearanceSheet = viewModel::dismissAppearanceSheet,
+                    onOpenMachineSheet = viewModel::openMachineDiagnosticsSheet,
+                    onDismissMachineSheet = viewModel::dismissMachineDiagnosticsSheet,
+                    onSelectPrimaryMachine = viewModel::switchPrimaryMachine,
+                    onThemeModeChange = viewModel::setThemeMode,
+                    onPaletteSourceChange = viewModel::setPaletteSource,
+                    onAmoledDarkChange = viewModel::setAmoledDark,
+                    onCalmerMotionChange = viewModel::setCalmerMotion,
+                    onLinkPreviewsChange = viewModel::setLinkPreviewsEnabled,
+                    onReconnect = viewModel::reconnect,
+                    onRequestReauth = {},
+                    onRequestAddMachine = {},
+                    onDismissPermissionPrompt = viewModel::dismissPostConnectionPermissionPrompt,
+                )
+            }
+        }
+
+        awaitMainLooper { viewModel.uiState.value.primaryMachine != null }
+
+        // Pre-seeded paired machine does not show the prompt until onboarding completes
+        composeTestRule.onNodeWithTag(StudioDeckTestTags.POST_CONNECTION_PERMISSION_PROMPT).assertDoesNotExist()
+
+        viewModel.onOnboardingComplete()
+        awaitMainLooper { viewModel.uiState.value.preferences.postConnectionPermissionPromptPending }
+
+        composeTestRule.onNodeWithTag(StudioDeckTestTags.POST_CONNECTION_PERMISSION_PROMPT).assertIsDisplayed()
+        composeTestRule
+            .onNodeWithTag(StudioDeckTestTags.PERMISSION_PROMPT_NOTIFICATIONS_BUTTON)
+            .assertIsDisplayed()
+            .assertHasClickAction()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+        composeTestRule
+            .onNodeWithTag(StudioDeckTestTags.PERMISSION_PROMPT_BATTERY_BUTTON)
+            .assertIsDisplayed()
+            .assertHasClickAction()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+        composeTestRule
+            .onNodeWithTag(StudioDeckTestTags.PERMISSION_PROMPT_DISMISS_BUTTON)
+            .assertIsDisplayed()
+            .assertHasClickAction()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+
+        // Grant POST_NOTIFICATIONS and resume -> notifications CTA disappears while battery CTA remains
+        Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        composeTestRule.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)
+        composeTestRule.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag(StudioDeckTestTags.POST_CONNECTION_PERMISSION_PROMPT).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(StudioDeckTestTags.PERMISSION_PROMPT_NOTIFICATIONS_BUTTON).assertDoesNotExist()
+        composeTestRule.onNodeWithTag(StudioDeckTestTags.PERMISSION_PROMPT_BATTERY_BUTTON).assertIsDisplayed()
+
+        // Dismissing persists the preference and leaves hubs accessible
+        composeTestRule.onNodeWithTag(StudioDeckTestTags.PERMISSION_PROMPT_DISMISS_BUTTON).performClick()
+        awaitMainLooper { viewModel.uiState.value.preferences.postConnectionPermissionPromptDismissed }
+
+        composeTestRule.onNodeWithTag(StudioDeckTestTags.POST_CONNECTION_PERMISSION_PROMPT).assertDoesNotExist()
+
+        // Subsequent onboarding completion (e.g., adding another machine) does not re-show dismissed prompt
+        viewModel.onOnboardingComplete()
+        composeTestRule.waitForIdle()
+        assertFalse(runBlocking { preferencesRepository.preferences.first().postConnectionPermissionPromptPending })
+        assertFalse(viewModel.uiState.value.preferences.postConnectionPermissionPromptPending)
+        composeTestRule.onNodeWithTag(StudioDeckTestTags.POST_CONNECTION_PERMISSION_PROMPT).assertDoesNotExist()
+
+        composeTestRule
+            .onNodeWithTag("${StudioDeckTestTags.NAV_ITEM_PREFIX}${TopLevelDestination.AGENTS.name}")
+            .performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("2 profiles synced").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w360dp-h800dp")
+    fun postConnectionPermissionPrompt_hidesAutomaticallyWhenPermissionsGrantedOnResume() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val app = context as Application
+        val powerManager = context.getSystemService(PowerManager::class.java)
+        Shadows.shadowOf(powerManager).setIgnoringBatteryOptimizations(context.packageName, false)
+        Shadows.shadowOf(app).denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+
+        val machine = runBlocking { seedPrimaryMachineAndAgents() }
+        val connectionFlow = MutableStateFlow<ConnectionStatus>(
+            ConnectionStatus.Connected(machineId = machine.machineId),
+        )
+        val viewModel = StudioDeckViewModel(
+            machineDao = database.machineDao(),
+            agentProfileDao = database.agentProfileDao(),
+            preferencesRepository = preferencesRepository,
+            connectionStateFlow = connectionFlow,
+            connectAction = {},
+            reconnectAction = {},
+        )
+
+        composeTestRule.setContent {
+            val state by viewModel.uiState.collectAsStateWithLifecycle()
+            HyloExpressiveTheme(
+                darkTheme = false,
+                paletteSource = state.resolvedPaletteSource,
+                amoledBlack = state.preferences.amoledDark,
+                calmerMotion = state.preferences.calmerMotion,
+                animatePaletteTransition = false,
+            ) {
+                StudioDeckShell(
+                    uiState = state,
+                    onSelectDestination = viewModel::selectDestination,
+                    onSelectAgentProfile = viewModel::selectAgentProfile,
+                    onOpenAgentSwitcher = viewModel::openAgentSwitcher,
+                    onDismissAgentSwitcher = viewModel::dismissAgentSwitcher,
+                    onOpenAppearanceSheet = viewModel::openAppearanceSheet,
+                    onDismissAppearanceSheet = viewModel::dismissAppearanceSheet,
+                    onOpenMachineSheet = viewModel::openMachineDiagnosticsSheet,
+                    onDismissMachineSheet = viewModel::dismissMachineDiagnosticsSheet,
+                    onSelectPrimaryMachine = viewModel::switchPrimaryMachine,
+                    onThemeModeChange = viewModel::setThemeMode,
+                    onPaletteSourceChange = viewModel::setPaletteSource,
+                    onAmoledDarkChange = viewModel::setAmoledDark,
+                    onCalmerMotionChange = viewModel::setCalmerMotion,
+                    onLinkPreviewsChange = viewModel::setLinkPreviewsEnabled,
+                    onReconnect = viewModel::reconnect,
+                    onRequestReauth = {},
+                    onRequestAddMachine = {},
+                    onDismissPermissionPrompt = viewModel::dismissPostConnectionPermissionPrompt,
+                    onClearPermissionPromptPending = viewModel::clearPostConnectionPermissionPromptPending,
+                )
+            }
+        }
+
+        awaitMainLooper { viewModel.uiState.value.primaryMachine != null }
+        viewModel.onOnboardingComplete()
+        awaitMainLooper { viewModel.uiState.value.preferences.postConnectionPermissionPromptPending }
+        composeTestRule.onNodeWithTag(StudioDeckTestTags.POST_CONNECTION_PERMISSION_PROMPT).assertIsDisplayed()
+
+        // Grant both permissions and resume -> prompt hides and clears pending flag without marking dismissed
+        Shadows.shadowOf(powerManager).setIgnoringBatteryOptimizations(context.packageName, true)
+        Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        composeTestRule.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)
+        composeTestRule.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        composeTestRule.waitForIdle()
+
+        awaitMainLooper { !viewModel.uiState.value.preferences.postConnectionPermissionPromptPending }
+        composeTestRule.onNodeWithTag(StudioDeckTestTags.POST_CONNECTION_PERMISSION_PROMPT).assertDoesNotExist()
+        assertFalse(viewModel.uiState.value.preferences.postConnectionPermissionPromptDismissed)
+    }
+
+    @Test
+    @Config(sdk = [32], qualifiers = "w360dp-h800dp")
+    fun postConnectionPermissionPrompt_onApi32HidesAlertsButtonAndShowsBatteryOnly() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val powerManager = context.getSystemService(PowerManager::class.java)
+        Shadows.shadowOf(powerManager).setIgnoringBatteryOptimizations(context.packageName, false)
+
+        val machine = runBlocking { seedPrimaryMachineAndAgents() }
+        val connectionFlow = MutableStateFlow<ConnectionStatus>(
+            ConnectionStatus.Connected(machineId = machine.machineId),
+        )
+        val viewModel = StudioDeckViewModel(
+            machineDao = database.machineDao(),
+            agentProfileDao = database.agentProfileDao(),
+            preferencesRepository = preferencesRepository,
+            connectionStateFlow = connectionFlow,
+            connectAction = {},
+            reconnectAction = {},
+        )
+
+        composeTestRule.setContent {
+            val state by viewModel.uiState.collectAsStateWithLifecycle()
+            HyloExpressiveTheme(
+                darkTheme = false,
+                paletteSource = state.resolvedPaletteSource,
+                amoledBlack = state.preferences.amoledDark,
+                calmerMotion = state.preferences.calmerMotion,
+                animatePaletteTransition = false,
+            ) {
+                StudioDeckShell(
+                    uiState = state,
+                    onSelectDestination = viewModel::selectDestination,
+                    onSelectAgentProfile = viewModel::selectAgentProfile,
+                    onOpenAgentSwitcher = viewModel::openAgentSwitcher,
+                    onDismissAgentSwitcher = viewModel::dismissAgentSwitcher,
+                    onOpenAppearanceSheet = viewModel::openAppearanceSheet,
+                    onDismissAppearanceSheet = viewModel::dismissAppearanceSheet,
+                    onOpenMachineSheet = viewModel::openMachineDiagnosticsSheet,
+                    onDismissMachineSheet = viewModel::dismissMachineDiagnosticsSheet,
+                    onSelectPrimaryMachine = viewModel::switchPrimaryMachine,
+                    onThemeModeChange = viewModel::setThemeMode,
+                    onPaletteSourceChange = viewModel::setPaletteSource,
+                    onAmoledDarkChange = viewModel::setAmoledDark,
+                    onCalmerMotionChange = viewModel::setCalmerMotion,
+                    onLinkPreviewsChange = viewModel::setLinkPreviewsEnabled,
+                    onReconnect = viewModel::reconnect,
+                    onRequestReauth = {},
+                    onRequestAddMachine = {},
+                    onDismissPermissionPrompt = viewModel::dismissPostConnectionPermissionPrompt,
+                    onClearPermissionPromptPending = viewModel::clearPostConnectionPermissionPromptPending,
+                )
+            }
+        }
+
+        awaitMainLooper { viewModel.uiState.value.primaryMachine != null }
+        viewModel.onOnboardingComplete()
+        awaitMainLooper { viewModel.uiState.value.preferences.postConnectionPermissionPromptPending }
+
+        composeTestRule.onNodeWithTag(StudioDeckTestTags.POST_CONNECTION_PERMISSION_PROMPT).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(StudioDeckTestTags.PERMISSION_PROMPT_NOTIFICATIONS_BUTTON).assertDoesNotExist()
+        composeTestRule.onNodeWithTag(StudioDeckTestTags.PERMISSION_PROMPT_BATTERY_BUTTON)
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .assertWidthIsAtLeast(48.dp)
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w840dp-h900dp")
+    fun postConnectionPermissionPrompt_onExpandedTabletDisplaysResponsiveActions() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val app = context as Application
+        val powerManager = context.getSystemService(PowerManager::class.java)
+        Shadows.shadowOf(powerManager).setIgnoringBatteryOptimizations(context.packageName, false)
+        Shadows.shadowOf(app).denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+
+        val machine = runBlocking { seedPrimaryMachineAndAgents() }
+        val connectionFlow = MutableStateFlow<ConnectionStatus>(
+            ConnectionStatus.Connected(machineId = machine.machineId),
+        )
+        val viewModel = StudioDeckViewModel(
+            machineDao = database.machineDao(),
+            agentProfileDao = database.agentProfileDao(),
+            preferencesRepository = preferencesRepository,
+            connectionStateFlow = connectionFlow,
+            connectAction = {},
+            reconnectAction = {},
+        )
+
+        composeTestRule.setContent {
+            val state by viewModel.uiState.collectAsStateWithLifecycle()
+            HyloExpressiveTheme(
+                darkTheme = false,
+                paletteSource = state.resolvedPaletteSource,
+                amoledBlack = state.preferences.amoledDark,
+                calmerMotion = state.preferences.calmerMotion,
+                animatePaletteTransition = false,
+            ) {
+                StudioDeckShell(
+                    uiState = state,
+                    onSelectDestination = viewModel::selectDestination,
+                    onSelectAgentProfile = viewModel::selectAgentProfile,
+                    onOpenAgentSwitcher = viewModel::openAgentSwitcher,
+                    onDismissAgentSwitcher = viewModel::dismissAgentSwitcher,
+                    onOpenAppearanceSheet = viewModel::openAppearanceSheet,
+                    onDismissAppearanceSheet = viewModel::dismissAppearanceSheet,
+                    onOpenMachineSheet = viewModel::openMachineDiagnosticsSheet,
+                    onDismissMachineSheet = viewModel::dismissMachineDiagnosticsSheet,
+                    onSelectPrimaryMachine = viewModel::switchPrimaryMachine,
+                    onThemeModeChange = viewModel::setThemeMode,
+                    onPaletteSourceChange = viewModel::setPaletteSource,
+                    onAmoledDarkChange = viewModel::setAmoledDark,
+                    onCalmerMotionChange = viewModel::setCalmerMotion,
+                    onLinkPreviewsChange = viewModel::setLinkPreviewsEnabled,
+                    onReconnect = viewModel::reconnect,
+                    onRequestReauth = {},
+                    onRequestAddMachine = {},
+                    onDismissPermissionPrompt = viewModel::dismissPostConnectionPermissionPrompt,
+                    onClearPermissionPromptPending = viewModel::clearPostConnectionPermissionPromptPending,
+                )
+            }
+        }
+
+        awaitMainLooper { viewModel.uiState.value.primaryMachine != null }
+        viewModel.onOnboardingComplete()
+        awaitMainLooper { viewModel.uiState.value.preferences.postConnectionPermissionPromptPending }
+
+        composeTestRule.onNodeWithTag(StudioDeckTestTags.POST_CONNECTION_PERMISSION_PROMPT).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(StudioDeckTestTags.PERMISSION_PROMPT_NOTIFICATIONS_BUTTON).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(StudioDeckTestTags.PERMISSION_PROMPT_BATTERY_BUTTON).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(StudioDeckTestTags.PERMISSION_PROMPT_DISMISS_BUTTON).assertIsDisplayed()
     }
 }

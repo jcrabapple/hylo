@@ -33,7 +33,6 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
-import app.pixelmark.hylo.BuildConfig
 import app.pixelmark.hylo.core.protocol.HyloJson
 import app.pixelmark.hylo.core.database.dao.MachineDao
 import app.pixelmark.hylo.core.database.entity.MachineEntity
@@ -119,8 +118,6 @@ import app.pixelmark.hylo.core.protocol.SubagentRosterResult
 import app.pixelmark.hylo.core.protocol.SubagentSteerParams
 import app.pixelmark.hylo.core.protocol.SubagentSteerResult
 import app.pixelmark.hylo.core.protocol.SubagentTailResult
-import app.pixelmark.hylo.system.sync.HyloBackgroundSyncScheduler
-import app.pixelmark.hylo.system.sync.HyloTeammateKeepAliveService
 import app.pixelmark.hylo.ui.common.GatewayErrorMapper
 import app.pixelmark.hylo.ui.common.HubNotice
 import javax.inject.Inject
@@ -133,7 +130,6 @@ class HostControlViewModel private constructor(
     val browserStreamClientFactory: BrowserStreamClientFactory?,
     private val appContext: Context?,
     private val preferencesRepository: HyloPreferencesRepository?,
-    private val startKeepAliveService: (Context) -> Boolean = HyloTeammateKeepAliveService::start,
     @Suppress("UNUSED_PARAMETER") unusedConstructorTag: Boolean,
 ) : ViewModel() {
 
@@ -152,7 +148,6 @@ class HostControlViewModel private constructor(
         browserStreamClientFactory = browserStreamClientFactory,
         appContext = context,
         preferencesRepository = preferencesRepository,
-        startKeepAliveService = HyloTeammateKeepAliveService::start,
         unusedConstructorTag = false,
     )
 
@@ -162,7 +157,6 @@ class HostControlViewModel private constructor(
         gatewaySessionEngine: GatewaySessionEngine,
         appContext: Context? = null,
         preferencesRepository: HyloPreferencesRepository? = null,
-        startKeepAliveService: (Context) -> Boolean = HyloTeammateKeepAliveService::start,
     ) : this(
         machineDao = machineDao,
         restClient = restClient,
@@ -170,7 +164,6 @@ class HostControlViewModel private constructor(
         browserStreamClientFactory = null,
         appContext = appContext,
         preferencesRepository = preferencesRepository,
-        startKeepAliveService = startKeepAliveService,
         unusedConstructorTag = true,
     )
 
@@ -1979,13 +1972,7 @@ class HostControlViewModel private constructor(
                             isLoading = false,
                             configSchemaFields = schema.fields,
                             configCategoryOrder = categories,
-                            selectedConfigCategory = it.selectedConfigCategory?.takeIf { c ->
-                                c == APP_ANDROID16_CATEGORY_KEY ||
-                                    c == APP_CHAT_SETTINGS_CATEGORY_KEY ||
-                                    c == APP_NOTIFICATIONS_CATEGORY_KEY ||
-                                    c == APP_ABOUT_CATEGORY_KEY ||
-                                    c in categories
-                            },
+                            selectedConfigCategory = it.selectedConfigCategory?.takeIf { c -> c in categories },
                             configValues = config,
                             configIssues = issues,
                         )
@@ -2024,57 +2011,6 @@ class HostControlViewModel private constructor(
 
     fun selectConfigCategory(category: String?) {
         _state.update { it.copy(selectedConfigCategory = category) }
-        if (category == APP_NOTIFICATIONS_CATEGORY_KEY) {
-            refreshNotificationRoutines()
-        }
-    }
-
-    fun applySystemReliabilityAction(action: SystemReliabilityAction) {
-        viewModelScope.launch {
-            val epoch = coordinateEpoch.get()
-            when (action) {
-                is SystemReliabilityAction.SetKeepTeammateAlertsLive -> {
-                    if (!BuildConfig.ENABLE_KEEP_ALIVE_FGS) {
-                        runCatching { preferencesRepository?.setKeepTeammateAlertsLiveEnabled(false) }
-                        appContext?.let { HyloTeammateKeepAliveService.stop(it) }
-                        _state.update(epoch) {
-                            it.copy(
-                                notice = if (action.enabled) {
-                                    HubNotice.error("Persistent keep-alive service is not available in the Google Play build. Periodic background sync remains active.")
-                                } else {
-                                    null
-                                },
-                            )
-                        }
-                        return@launch
-                    }
-                    runCatching { preferencesRepository?.setKeepTeammateAlertsLiveEnabled(action.enabled) }
-                    val ctx = appContext ?: return@launch
-                    if (action.enabled) {
-                        val started = startKeepAliveService(ctx)
-                        if (started) {
-                            _state.update(epoch) { it.copy(notice = null) }
-                        } else {
-                            runCatching { preferencesRepository?.setKeepTeammateAlertsLiveEnabled(false) }
-                            _state.update(epoch) {
-                                it.copy(
-                                    notice = HubNotice.error("Could not start keep-alive service. Check Android background or notification restrictions."),
-                                )
-                            }
-                        }
-                    } else {
-                        HyloTeammateKeepAliveService.stop(ctx)
-                        _state.update(epoch) { it.copy(notice = null) }
-                    }
-                }
-
-                is SystemReliabilityAction.SetBackgroundPeriodicSyncEnabled -> {
-                    runCatching { preferencesRepository?.setBackgroundPeriodicSyncEnabled(action.enabled) }
-                    val ctx = appContext ?: return@launch
-                    runCatching { HyloBackgroundSyncScheduler.reconcile(ctx, action.enabled) }
-                }
-            }
-        }
     }
 
     fun refreshNotificationRoutines() {

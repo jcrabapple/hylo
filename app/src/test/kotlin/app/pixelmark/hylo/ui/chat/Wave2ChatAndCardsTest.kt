@@ -23,6 +23,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
@@ -95,6 +96,8 @@ import app.pixelmark.hylo.core.protocol.ReasoningEffortLadder
 import app.pixelmark.hylo.core.protocol.ValueResult
 import app.pixelmark.hylo.core.security.EndpointSecurityValidator
 import app.pixelmark.hylo.core.security.InMemoryCredentialVault
+import app.pixelmark.hylo.ui.host.HostControlTestTags
+import app.pixelmark.hylo.ui.settings.AppSettingsTestTags
 import app.pixelmark.hylo.ui.shell.StudioDeckShell
 import app.pixelmark.hylo.ui.shell.StudioDeckTestTags
 import app.pixelmark.hylo.ui.shell.StudioDeckViewModel
@@ -610,12 +613,15 @@ class Wave2ChatAndCardsTest {
                     onDismissAppearanceSheet = deckVm::dismissAppearanceSheet,
                     onOpenMachineSheet = deckVm::openMachineDiagnosticsSheet,
                     onDismissMachineSheet = deckVm::dismissMachineDiagnosticsSheet,
+                    onOpenSettings = deckVm::openSettings,
+                    onDismissSettings = deckVm::dismissSettings,
                     onSelectPrimaryMachine = deckVm::switchPrimaryMachine,
                     onThemeModeChange = deckVm::setThemeMode,
                     onPaletteSourceChange = deckVm::setPaletteSource,
                     onAmoledDarkChange = deckVm::setAmoledDark,
                     onCalmerMotionChange = deckVm::setCalmerMotion,
                     onLinkPreviewsChange = deckVm::setLinkPreviewsEnabled,
+                    onChatSettingsAction = deckVm::applyChatSettingsAction,
                     onReconnect = deckVm::reconnect,
                     onRequestReauth = {},
                     onRequestAddMachine = {},
@@ -2548,24 +2554,36 @@ class Wave2ChatAndCardsTest {
         composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_LINK_PREVIEW_PREFIX}0").assertIsDisplayed()
         composeTestRule.onNodeWithText("Jetpack Compose Docs").assertIsDisplayed()
 
-        // Toggle link previews OFF via AppearanceSheet
-        composeTestRule.runOnIdle { deckVm.openAppearanceSheet() }
-        awaitCondition("link preview toggle visible in appearance sheet") {
+        // Toggle link previews OFF via AppSettingsScreen -> Chat
+        composeTestRule.runOnIdle { deckVm.openSettings() }
+        awaitCondition("app settings screen visible") {
             runCatching {
-                composeTestRule.onNodeWithTag(StudioDeckTestTags.LINK_PREVIEWS_SWITCH).fetchSemanticsNode()
+                composeTestRule.onNodeWithTag(AppSettingsTestTags.MENU_LIST).fetchSemanticsNode()
                 true
             }.getOrDefault(false)
         }
         composeTestRule
-            .onNodeWithTag(StudioDeckTestTags.LINK_PREVIEWS_SWITCH)
-            .performScrollTo()
+            .onNodeWithTag(AppSettingsTestTags.MENU_LIST)
+            .performScrollToNode(androidx.compose.ui.test.hasTestTag(HostControlTestTags.APP_CHAT_SETTINGS_ROW))
+        composeTestRule.onNodeWithTag(HostControlTestTags.APP_CHAT_SETTINGS_ROW).performClick()
+        awaitCondition("chat settings screen visible") {
+            runCatching {
+                composeTestRule.onNodeWithTag(HostControlTestTags.CHAT_SETTINGS_SCREEN).fetchSemanticsNode()
+                true
+            }.getOrDefault(false)
+        }
+        composeTestRule
+            .onNodeWithTag(HostControlTestTags.CHAT_SETTINGS_SCREEN)
+            .performScrollToNode(androidx.compose.ui.test.hasTestTag(HostControlTestTags.CHAT_DEFAULT_LINKS_SWITCH))
+        composeTestRule
+            .onNodeWithTag(HostControlTestTags.CHAT_DEFAULT_LINKS_SWITCH)
             .assertHeightIsAtLeast(48.dp)
             .performClick()
 
         awaitCondition("linkPreviewsEnabled persisted as false") {
             !deckVm.uiState.value.preferences.linkPreviewsEnabled
         }
-        composeTestRule.runOnIdle { deckVm.dismissAppearanceSheet() }
+        composeTestRule.runOnIdle { deckVm.dismissSettings() }
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_LINK_PREVIEW_PREFIX}0").assertDoesNotExist()

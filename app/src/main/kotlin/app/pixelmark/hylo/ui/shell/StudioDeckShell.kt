@@ -1,11 +1,20 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 
 package app.pixelmark.hylo.ui.shell
 
+import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.os.Build
+import androidx.core.app.ActivityCompat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
@@ -18,6 +27,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -26,6 +38,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -45,9 +58,13 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BatteryAlert
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Dns
-import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -80,6 +97,7 @@ import androidx.compose.material3.rememberWideNavigationRailState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -105,6 +123,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.window.core.layout.WindowSizeClass
 import kotlinx.coroutines.CancellationException
@@ -138,6 +159,7 @@ import app.pixelmark.hylo.core.designsystem.type.HyloMonoFontFamily
 import app.pixelmark.hylo.core.genui.safety.GenUiSafetyFilter
 import app.pixelmark.hylo.core.network.ConnectionStatus
 import app.pixelmark.hylo.core.protocol.AuthKind
+import app.pixelmark.hylo.system.notifications.HyloLiveUpdateManager
 import app.pixelmark.hylo.ui.agents.AgentsStudioScreen
 import app.pixelmark.hylo.ui.agents.AgentsStudioUiState
 import app.pixelmark.hylo.ui.agents.AgentsStudioViewModel
@@ -164,17 +186,20 @@ import app.pixelmark.hylo.ui.host.HostControlScreen
 import app.pixelmark.hylo.ui.host.HostControlUiState
 import app.pixelmark.hylo.ui.host.HostControlViewModel
 import app.pixelmark.hylo.ui.host.NotificationSettingsAction
+import app.pixelmark.hylo.ui.host.SystemReliabilityAction
 import app.pixelmark.hylo.ui.navigation.TopLevelDestination
 import app.pixelmark.hylo.ui.routines.RoutinesHubScreen
 import app.pixelmark.hylo.ui.routines.RoutinesUiState
 import app.pixelmark.hylo.ui.routines.RoutinesViewModel
+import app.pixelmark.hylo.ui.settings.AppSettingsScreen
+import app.pixelmark.hylo.ui.settings.AppSettingsSubScreen
 
 /**
  * Adaptive four-hub Studio Deck shell (`D15`, `D16`, `docs/creative/DIRECTION-wave1-m3e.md` §5.B-§5.D).
  *
  * - Compact widths (`< 600dp`): bottom [ShortNavigationBar] (`studio_short_nav`).
  * - Medium & Expanded widths (`>= 600dp`): left [WideNavigationRail] (`studio_wide_rail`) with
- *   expand/collapse toggle and Appearance shortcut.
+ *   expand/collapse toggle and Settings shortcut.
  * - Detached 3-slot top bar safe down to `320dp` viewports with `>= 48.dp` accessible touch targets.
  * - Inline non-blocking tonal connection status banner keeping cached hubs interactive.
  */
@@ -189,6 +214,11 @@ fun StudioDeckShell(
     onDismissAppearanceSheet: () -> Unit,
     onOpenMachineSheet: () -> Unit,
     onDismissMachineSheet: () -> Unit,
+    onOpenSettings: () -> Unit = {},
+    onSelectSettingsSubScreen: ((AppSettingsSubScreen?) -> Unit)? = null,
+    onDismissSettings: () -> Unit = {},
+    onSystemReliabilityAction: (SystemReliabilityAction) -> Unit = {},
+    onClearSettingsError: () -> Unit = {},
     onSelectPrimaryMachine: (String) -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
     onPaletteSourceChange: (PaletteSourceMode) -> Unit,
@@ -228,6 +258,8 @@ fun StudioDeckShell(
         title: String,
         model: String,
     ) -> Boolean = { _, _, _, _, _ -> false },
+    onDismissPermissionPrompt: () -> Unit = {},
+    onClearPermissionPromptPending: () -> Unit = {},
 ) {
     val adaptiveInfo = currentWindowAdaptiveInfoV2()
     val useWideRail = adaptiveInfo.windowSizeClass.isWidthAtLeastBreakpoint(
@@ -273,6 +305,92 @@ fun StudioDeckShell(
     var isModeGuideOpen by remember { mutableStateOf(false) }
     val calmerMotion = LocalHyloCalmerMotion.current
     val spotlightMenuState = remember { HyloSpotlightMenuState() }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isIgnoringBatteryOptimizations by remember(context) {
+        mutableStateOf(HyloLiveUpdateManager.isIgnoringBatteryOptimizations(context))
+    }
+    var notificationsGranted by remember(context) {
+        mutableStateOf(HyloLiveUpdateManager.canPostNotifications(context))
+    }
+    var permissionPromptDismissedLocally by remember { mutableStateOf(false) }
+    var hadNotificationRationaleBeforeLaunch by remember { mutableStateOf(false) }
+    val notificationsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        val isNowGranted = granted || HyloLiveUpdateManager.canPostNotifications(context)
+        notificationsGranted = isNowGranted
+        if (!isNowGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val activity = context.findHostActivity()
+            val shouldShowAfter = activity != null &&
+                ActivityCompat.shouldShowRequestPermissionRationale(
+                    activity,
+                    Manifest.permission.POST_NOTIFICATIONS,
+                )
+            if (!hadNotificationRationaleBeforeLaunch && !shouldShowAfter) {
+                runCatching {
+                    context.startActivity(
+                        HyloLiveUpdateManager.buildAppNotificationsSettingsIntent(context),
+                    )
+                }
+            }
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                isIgnoringBatteryOptimizations =
+                    HyloLiveUpdateManager.isIgnoringBatteryOptimizations(context)
+                notificationsGranted =
+                    HyloLiveUpdateManager.canPostNotifications(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val needsBatteryOptimization = !isIgnoringBatteryOptimizations
+    val needsNotificationPermission =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notificationsGranted
+    LaunchedEffect(
+        uiState.hasPairedMachine,
+        uiState.preferences.postConnectionPermissionPromptPending,
+        needsBatteryOptimization,
+        needsNotificationPermission,
+    ) {
+        if (uiState.hasPairedMachine &&
+            uiState.preferences.postConnectionPermissionPromptPending &&
+            !needsBatteryOptimization &&
+            !needsNotificationPermission
+        ) {
+            onClearPermissionPromptPending()
+        }
+    }
+    val showPostConnectionPermissionPrompt =
+        uiState.hasPairedMachine &&
+            uiState.preferences.postConnectionPermissionPromptPending &&
+            !uiState.preferences.postConnectionPermissionPromptDismissed &&
+            !permissionPromptDismissedLocally &&
+            (needsBatteryOptimization || needsNotificationPermission)
+    val onRequestNotificationsPermission: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val activity = context.findHostActivity()
+            hadNotificationRationaleBeforeLaunch = activity != null &&
+                ActivityCompat.shouldShowRequestPermissionRationale(
+                    activity,
+                    Manifest.permission.POST_NOTIFICATIONS,
+                )
+            notificationsPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+    val onOpenBatteryOptimizationSettings: () -> Unit = {
+        HyloLiveUpdateManager.openBatteryOptimizationSettings(context)
+    }
+    val handleDismissPermissionPrompt: () -> Unit = {
+        permissionPromptDismissedLocally = true
+        onDismissPermissionPrompt()
+    }
 
     val activeThreadVm = chatThreadViewModel
     val compactHasActiveSession = if (
@@ -374,7 +492,7 @@ fun StudioDeckShell(
                     },
                 ) {
                     TopLevelDestination.entries.forEach { destination ->
-                        val selected = uiState.currentDestination == destination
+                        val selected = !uiState.isSettingsOpen && uiState.currentDestination == destination
                         WideNavigationRailItem(
                             selected = selected,
                             onClick = {
@@ -411,25 +529,77 @@ fun StudioDeckShell(
                     Spacer(modifier = Modifier.height(16.dp))
 
                     WideNavigationRailItem(
-                        selected = false,
-                        onClick = onOpenAppearanceSheet,
+                        selected = uiState.isSettingsOpen,
+                        onClick = {
+                            haptics(HyloHapticEvent.TICK)
+                            onOpenSettings()
+                        },
                         icon = {
                             Icon(
-                                imageVector = Icons.Default.Tune,
-                                contentDescription = "Appearance & motion",
+                                imageVector = if (uiState.isSettingsOpen) {
+                                    Icons.Rounded.Settings
+                                } else {
+                                    Icons.Outlined.Settings
+                                },
+                                contentDescription = "Settings",
                             )
                         },
                         label = {
                             Text(
-                                text = "Appearance",
-                                style = MaterialTheme.typography.labelLarge,
+                                text = "Settings",
+                                style = if (uiState.isSettingsOpen) {
+                                    MaterialTheme.typography.labelLargeEmphasized
+                                } else {
+                                    MaterialTheme.typography.labelLarge
+                                },
                             )
                         },
                         railExpanded = isRailExpanded,
-                        modifier = Modifier.testTag(StudioDeckTestTags.RAIL_APPEARANCE_BUTTON),
+                        modifier = Modifier.testTag(StudioDeckTestTags.RAIL_SETTINGS_BUTTON),
                     )
                 }
 
+                if (uiState.isSettingsOpen) {
+                    val hostSettingsState = if (hostControlViewModel != null) {
+                        val observed by hostControlViewModel.uiState.collectAsStateWithLifecycle()
+                        observed
+                    } else {
+                        null
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .windowInsetsPadding(WindowInsets.statusBars)
+                            .navigationBarsPadding(),
+                        contentAlignment = Alignment.TopCenter,
+                    ) {
+                        AppSettingsScreen(
+                            userPreferences = uiState.preferences,
+                            onBack = onDismissSettings,
+                            onOpenAppearanceSheet = onOpenAppearanceSheet,
+                            onAppModeChange = onAppModeChange,
+                            onChatSettingsAction = onChatSettingsAction,
+                            onNotificationSettingsAction = onNotificationSettingsAction,
+                            onSystemReliabilityAction = onSystemReliabilityAction,
+                            onLinkPreviewsChange = onLinkPreviewsChange,
+                            onCronNotificationsChange = onCronNotificationsChange,
+                            notificationCronJobs = hostSettingsState?.notificationCronJobs.orEmpty(),
+                            notificationEventTriggers = hostSettingsState?.notificationEventTriggers.orEmpty(),
+                            isLoadingNotificationRoutines = hostSettingsState?.isLoadingNotificationRoutines ?: false,
+                            onRefreshNotificationRoutines = {
+                                hostControlViewModel?.refreshNotificationRoutines()
+                            },
+                            errorMessage = uiState.settingsErrorMessage,
+                            onDismissError = onClearSettingsError,
+                            activeSubScreen = uiState.settingsSubScreen,
+                            onSelectSubScreen = onSelectSettingsSubScreen,
+                            modifier = Modifier
+                                .widthIn(max = 800.dp)
+                                .fillMaxSize(),
+                        )
+                    }
+                } else {
                 StudioMainWorkspace(
                     uiState = uiState,
                     useWideRail = true,
@@ -446,6 +616,7 @@ fun StudioDeckShell(
                     onOpenMachineSheet = onOpenMachineSheet,
                     onOpenAgentSwitcher = onOpenAgentSwitcher,
                     onOpenAppearanceSheet = onOpenAppearanceSheet,
+                    onOpenSettings = onOpenSettings,
                     onOpenModeGuide = { isModeGuideOpen = true },
                     onReconnect = onReconnect,
                     onRequestReauth = onRequestReauth,
@@ -464,11 +635,56 @@ fun StudioDeckShell(
                     starredMessages = starredMessages,
                     onUnstarMessage = onUnstarMessage,
                     onOpenAsBubble = onOpenAsBubble,
+                    showPostConnectionPermissionPrompt = showPostConnectionPermissionPrompt,
+                    needsBatteryOptimization = needsBatteryOptimization,
+                    needsNotificationPermission = needsNotificationPermission,
+                    onRequestNotificationsPermission = onRequestNotificationsPermission,
+                    onOpenBatteryOptimizationSettings = onOpenBatteryOptimizationSettings,
+                    onDismissPermissionPrompt = handleDismissPermissionPrompt,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight(),
                 )
+                }
             }
+        }
+    } else if (uiState.isSettingsOpen) {
+        val hostSettingsState = if (hostControlViewModel != null) {
+            val observed by hostControlViewModel.uiState.collectAsStateWithLifecycle()
+            observed
+        } else {
+            null
+        }
+        Surface(
+            modifier = modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ) {
+            AppSettingsScreen(
+                userPreferences = uiState.preferences,
+                onBack = onDismissSettings,
+                onOpenAppearanceSheet = onOpenAppearanceSheet,
+                onAppModeChange = onAppModeChange,
+                onChatSettingsAction = onChatSettingsAction,
+                onNotificationSettingsAction = onNotificationSettingsAction,
+                onSystemReliabilityAction = onSystemReliabilityAction,
+                onLinkPreviewsChange = onLinkPreviewsChange,
+                onCronNotificationsChange = onCronNotificationsChange,
+                notificationCronJobs = hostSettingsState?.notificationCronJobs.orEmpty(),
+                notificationEventTriggers = hostSettingsState?.notificationEventTriggers.orEmpty(),
+                isLoadingNotificationRoutines = hostSettingsState?.isLoadingNotificationRoutines ?: false,
+                onRefreshNotificationRoutines = {
+                    hostControlViewModel?.refreshNotificationRoutines()
+                },
+                errorMessage = uiState.settingsErrorMessage,
+                onDismissError = onClearSettingsError,
+                activeSubScreen = uiState.settingsSubScreen,
+                onSelectSubScreen = onSelectSettingsSubScreen,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .navigationBarsPadding(),
+            )
         }
     } else if (
         !useWideRail &&
@@ -712,6 +928,7 @@ fun StudioDeckShell(
                     onOpenMachineSheet = onOpenMachineSheet,
                     onOpenAgentSwitcher = onOpenAgentSwitcher,
                     onOpenAppearanceSheet = onOpenAppearanceSheet,
+                    onOpenSettings = onOpenSettings,
                     onOpenModeGuide = { isModeGuideOpen = true },
                     onReconnect = onReconnect,
                     onRequestReauth = onRequestReauth,
@@ -730,6 +947,12 @@ fun StudioDeckShell(
                     starredMessages = starredMessages,
                     onUnstarMessage = onUnstarMessage,
                     onOpenAsBubble = onOpenAsBubble,
+                    showPostConnectionPermissionPrompt = showPostConnectionPermissionPrompt,
+                    needsBatteryOptimization = needsBatteryOptimization,
+                    needsNotificationPermission = needsNotificationPermission,
+                    onRequestNotificationsPermission = onRequestNotificationsPermission,
+                    onOpenBatteryOptimizationSettings = onOpenBatteryOptimizationSettings,
+                    onDismissPermissionPrompt = handleDismissPermissionPrompt,
                     modifier = Modifier
                         .fillMaxSize()
                         .hyloBackdropSource(
@@ -875,6 +1098,7 @@ private fun StudioMainWorkspace(
     onOpenMachineSheet: () -> Unit,
     onOpenAgentSwitcher: () -> Unit,
     onOpenAppearanceSheet: () -> Unit,
+    onOpenSettings: () -> Unit,
     onOpenModeGuide: () -> Unit,
     onReconnect: () -> Unit,
     onRequestReauth: (MachineEntity?) -> Unit,
@@ -901,6 +1125,12 @@ private fun StudioMainWorkspace(
         title: String,
         model: String,
     ) -> Boolean = { _, _, _, _, _ -> false },
+    showPostConnectionPermissionPrompt: Boolean = false,
+    needsBatteryOptimization: Boolean = false,
+    needsNotificationPermission: Boolean = false,
+    onRequestNotificationsPermission: () -> Unit = {},
+    onOpenBatteryOptimizationSettings: () -> Unit = {},
+    onDismissPermissionPrompt: () -> Unit = {},
 ) {
     Column(
         modifier = modifier
@@ -911,6 +1141,7 @@ private fun StudioMainWorkspace(
             val isBotModeChats = uiState.currentDestination == TopLevelDestination.CHATS &&
                 uiState.preferences.appMode == AppExperienceMode.BOT_FIRST
             val showModeGuideButton = uiState.currentDestination == TopLevelDestination.CHATS
+            val showAgentAvatar = !isBotModeChats
             val topBarSubtitle = if (isBotModeChats) {
                 "Bot Mode"
             } else {
@@ -926,11 +1157,11 @@ private fun StudioMainWorkspace(
                     .firstOrNull { it.profileName == uiState.activeProfileName }
                     ?.seedColorArgb,
                 centerTitleSymmetrically = centerHubTitleSymmetrically,
-                isBotModeChats = isBotModeChats,
+                showAgentAvatar = showAgentAvatar,
                 showModeGuideButton = showModeGuideButton,
                 onMachinePillClick = onOpenMachineSheet,
                 onAgentAvatarClick = onOpenAgentSwitcher,
-                onAppearanceClick = onOpenAppearanceSheet,
+                onSettingsClick = onOpenSettings,
                 onModeGuideClick = onOpenModeGuide,
                 modifier = Modifier.padding(horizontal = outerHorizontalPadding, vertical = 8.dp),
             )
@@ -955,6 +1186,32 @@ private fun StudioMainWorkspace(
                 onReconnect = onReconnect,
                 onSignInAgain = { onRequestReauth(uiState.primaryMachine) },
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            )
+        }
+
+        val calmerMotion = LocalHyloCalmerMotion.current
+        AnimatedVisibility(
+            visible = !hideCompactChromeForRoom && showPostConnectionPermissionPrompt,
+            enter = if (calmerMotion) {
+                EnterTransition.None
+            } else {
+                expandVertically(animationSpec = HyloMotion.spatialDefault()) +
+                    fadeIn(animationSpec = HyloMotion.effectsFast())
+            },
+            exit = if (calmerMotion) {
+                ExitTransition.None
+            } else {
+                shrinkVertically(animationSpec = HyloMotion.spatialDefault()) +
+                    fadeOut(animationSpec = HyloMotion.effectsFast())
+            },
+        ) {
+            PostConnectionPermissionPromptBanner(
+                needsBatteryOptimization = needsBatteryOptimization,
+                needsNotificationPermission = needsNotificationPermission,
+                onRequestNotificationsPermission = onRequestNotificationsPermission,
+                onOpenBatteryOptimizationSettings = onOpenBatteryOptimizationSettings,
+                onDismiss = onDismissPermissionPrompt,
+                modifier = Modifier.padding(horizontal = outerHorizontalPadding, vertical = 4.dp),
             )
         }
 
@@ -1683,11 +1940,11 @@ private fun DetachedStudioTopBar(
     activeAgentShapeId: app.pixelmark.hylo.core.designsystem.component.AgentShapeId,
     activeAgentSeedColorArgb: Int?,
     centerTitleSymmetrically: Boolean,
-    isBotModeChats: Boolean,
+    showAgentAvatar: Boolean,
     showModeGuideButton: Boolean,
     onMachinePillClick: () -> Unit,
     onAgentAvatarClick: () -> Unit,
-    onAppearanceClick: () -> Unit,
+    onSettingsClick: () -> Unit,
     onModeGuideClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1700,12 +1957,16 @@ private fun DetachedStudioTopBar(
             .fillMaxWidth()
             .defaultMinSize(minHeight = 56.dp),
     ) {
-        val titleStartPadding = when {
-            !showModeGuideButton -> 56.dp
-            maxWidth < 330.dp -> 52.dp
-            else -> 100.dp
+        val trailingButtonCount = 1 +
+            (if (showModeGuideButton) 1 else 0) +
+            (if (showAgentAvatar) 1 else 0)
+        val trailingWidth = (trailingButtonCount * 48).dp
+        val titleEndPadding = trailingWidth + 4.dp
+        val titleStartPadding = if (maxWidth >= trailingWidth * 2 + 120.dp) {
+            titleEndPadding
+        } else {
+            52.dp
         }
-        val titleEndPadding = if (showModeGuideButton) 100.dp else 56.dp
 
         MachineConnectionPill(
             machineName = machineName,
@@ -1806,54 +2067,7 @@ private fun DetachedStudioTopBar(
                 }
             }
 
-            if (isBotModeChats) {
-                TooltipBox(
-                    positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
-                        positioning = TooltipAnchorPosition.Below,
-                    ),
-                    tooltip = {
-                        PlainTooltip {
-                            Text("Appearance & theme")
-                        }
-                    },
-                    state = rememberTooltipState(),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .defaultMinSize(
-                                minWidth = HyloMotion.MinimumTouchTarget,
-                                minHeight = HyloMotion.MinimumTouchTarget,
-                            )
-                            .clickable(
-                                role = Role.Button,
-                                onClick = {
-                                    haptics(HyloHapticEvent.TICK)
-                                    onAppearanceClick()
-                                },
-                            )
-                            .semantics(mergeDescendants = true) {
-                                contentDescription = "Appearance and theme"
-                            }
-                            .testTag(StudioDeckTestTags.TOP_BAR_APPEARANCE_BUTTON),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Surface(
-                            modifier = Modifier.size(40.dp),
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Palette,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-            } else {
+            if (showAgentAvatar) {
                 val (topBarAvatarContainer, topBarAvatarContent) = rememberAgentAvatarColors(
                     seedColorArgb = activeAgentSeedColorArgb,
                 )
@@ -1868,6 +2082,53 @@ private fun DetachedStudioTopBar(
                     contentColor = topBarAvatarContent,
                     onClick = onAgentAvatarClick,
                 )
+            }
+
+            TooltipBox(
+                positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
+                    positioning = TooltipAnchorPosition.Below,
+                ),
+                tooltip = {
+                    PlainTooltip {
+                        Text("Settings")
+                    }
+                },
+                state = rememberTooltipState(),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .defaultMinSize(
+                            minWidth = HyloMotion.MinimumTouchTarget,
+                            minHeight = HyloMotion.MinimumTouchTarget,
+                        )
+                        .clickable(
+                            role = Role.Button,
+                            onClick = {
+                                haptics(HyloHapticEvent.TICK)
+                                onSettingsClick()
+                            },
+                        )
+                        .semantics(mergeDescendants = true) {
+                            contentDescription = "Settings"
+                        }
+                        .testTag(StudioDeckTestTags.TOP_BAR_SETTINGS_BUTTON),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Surface(
+                        modifier = Modifier.size(40.dp),
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Settings,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -2075,6 +2336,147 @@ private fun InlineConnectionStatusBanner(
             }
         }
     }
+}
+
+@Composable
+private fun PostConnectionPermissionPromptBanner(
+    needsBatteryOptimization: Boolean,
+    needsNotificationPermission: Boolean,
+    onRequestNotificationsPermission: () -> Unit,
+    onOpenBatteryOptimizationSettings: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val subtitleText = when {
+        needsNotificationPermission && needsBatteryOptimization ->
+            "Allow alerts and set App Info → Battery → Unrestricted for reliable live updates."
+        needsNotificationPermission ->
+            "Enable live alerts for streaming replies, approvals, and routines."
+        else ->
+            "Open App Info → Battery → Unrestricted for reliable live alerts."
+    }
+    val actionButtonColors = ButtonDefaults.textButtonColors(
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+    )
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag(StudioDeckTestTags.POST_CONNECTION_PERMISSION_PROMPT),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = if (needsNotificationPermission) {
+                        Icons.Rounded.NotificationsActive
+                    } else {
+                        Icons.Rounded.BatteryAlert
+                    },
+                    contentDescription = null,
+                    modifier = Modifier
+                        .padding(top = 8.dp)
+                        .size(20.dp),
+                )
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(top = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = "Background setup",
+                        style = MaterialTheme.typography.labelLargeEmphasized,
+                    )
+                    Text(
+                        text = subtitleText,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .defaultMinSize(
+                            minWidth = HyloMotion.MinimumTouchTarget,
+                            minHeight = HyloMotion.MinimumTouchTarget,
+                        )
+                        .testTag(StudioDeckTestTags.PERMISSION_PROMPT_DISMISS_BUTTON),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Dismiss setup prompt",
+                    )
+                }
+            }
+            FlowRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 28.dp, end = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(0.dp),
+            ) {
+                if (needsNotificationPermission) {
+                    TextButton(
+                        onClick = onRequestNotificationsPermission,
+                        colors = actionButtonColors,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .defaultMinSize(
+                                minWidth = HyloMotion.MinimumTouchTarget,
+                                minHeight = HyloMotion.MinimumTouchTarget,
+                            )
+                            .semantics {
+                                contentDescription = "Enable notification alerts"
+                            }
+                            .testTag(StudioDeckTestTags.PERMISSION_PROMPT_NOTIFICATIONS_BUTTON),
+                    ) {
+                        Text(
+                            text = "Allow alerts",
+                            style = MaterialTheme.typography.labelLargeEmphasized,
+                        )
+                    }
+                }
+                if (needsBatteryOptimization) {
+                    TextButton(
+                        onClick = onOpenBatteryOptimizationSettings,
+                        colors = actionButtonColors,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .defaultMinSize(
+                                minWidth = HyloMotion.MinimumTouchTarget,
+                                minHeight = HyloMotion.MinimumTouchTarget,
+                            )
+                            .semantics {
+                                contentDescription = "Open battery optimization settings"
+                            }
+                            .testTag(StudioDeckTestTags.PERMISSION_PROMPT_BATTERY_BUTTON),
+                    ) {
+                        Text(
+                            text = "Battery settings",
+                            style = MaterialTheme.typography.labelLargeEmphasized,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private tailrec fun Context.findHostActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findHostActivity()
+    else -> null
 }
 
 @Composable

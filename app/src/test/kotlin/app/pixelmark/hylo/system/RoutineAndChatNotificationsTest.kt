@@ -69,9 +69,9 @@ import app.pixelmark.hylo.system.intent.HyloSystemIntents
 import app.pixelmark.hylo.system.notifications.HyloLiveUpdateManager
 import app.pixelmark.hylo.system.notifications.LiveTurnSnapshot
 import app.pixelmark.hylo.system.notifications.LiveTurnStage
-import app.pixelmark.hylo.ui.host.HostControlScreen
-import app.pixelmark.hylo.ui.host.HostControlTab
 import app.pixelmark.hylo.ui.host.HostControlTestTags
+import app.pixelmark.hylo.ui.settings.AppSettingsScreen
+import app.pixelmark.hylo.ui.settings.AppSettingsTestTags
 import app.pixelmark.hylo.ui.host.HostControlViewModel
 import app.pixelmark.hylo.ui.host.NotificationSettingsAction
 import app.pixelmark.hylo.ui.routines.RoutinesHubScreen
@@ -584,10 +584,15 @@ class RoutineAndChatNotificationsTest {
             HyloExpressiveTheme {
                 val uiState by viewModel.uiState.collectAsStateWithLifecycle()
                 val prefs by preferencesRepository.preferences.collectAsStateWithLifecycle(UserPreferences())
-                HostControlScreen(
-                    uiState = uiState,
-                    viewModel = viewModel,
+                AppSettingsScreen(
                     userPreferences = prefs,
+                    notificationCronJobs = uiState.notificationCronJobs,
+                    notificationEventTriggers = uiState.notificationEventTriggers,
+                    isLoadingNotificationRoutines = uiState.isLoadingNotificationRoutines,
+                    onBack = {},
+                    onOpenAppearanceSheet = {},
+                    onAppModeChange = {},
+                    onChatSettingsAction = {},
                     onNotificationSettingsAction = { action ->
                         prefsScope.launch {
                             when (action) {
@@ -608,17 +613,14 @@ class RoutineAndChatNotificationsTest {
                             }
                         }
                     },
-                    onOpenAppearanceSheet = {},
-                    onOpenMachineSheet = {},
-                    onRequestAddMachine = {},
-                    onLaunchExternalUrl = {},
+                    onSystemReliabilityAction = {},
+                    onRefreshNotificationRoutines = viewModel::refreshNotificationRoutines,
                 )
             }
         }
 
-        composeTestRule.onNodeWithTag("${HostControlTestTags.TAB_PREFIX}${HostControlTab.CONFIG.name}").performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag(HostControlTestTags.CONFIG_MENU_LIST)
+        composeTestRule.onNodeWithTag(AppSettingsTestTags.MENU_LIST)
             .performScrollToNode(hasTestTag(HostControlTestTags.APP_NOTIFICATIONS_ROW))
         composeTestRule.onNodeWithTag(HostControlTestTags.APP_NOTIFICATIONS_ROW).performClick()
         composeTestRule.onNodeWithTag(HostControlTestTags.NOTIFICATIONS_SETTINGS_SCREEN).assertIsDisplayed()

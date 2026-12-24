@@ -207,16 +207,6 @@ private fun HostControlTabContent(
         HostControlTab.CONFIG -> ConfigAndEnvPane(
             uiState = uiState,
             viewModel = viewModel,
-            onOpenAppearanceSheet = onOpenAppearanceSheet,
-            linkPreviewsEnabled = linkPreviewsEnabled,
-            onLinkPreviewsChange = onLinkPreviewsChange,
-            cronNotificationsEnabled = cronNotificationsEnabled,
-            onCronNotificationsChange = onCronNotificationsChange,
-            appMode = appMode,
-            onAppModeChange = onAppModeChange,
-            userPreferences = userPreferences,
-            onChatSettingsAction = onChatSettingsAction,
-            onNotificationSettingsAction = onNotificationSettingsAction,
         )
 
         HostControlTab.OPS -> OpsAndAnalyticsPane(

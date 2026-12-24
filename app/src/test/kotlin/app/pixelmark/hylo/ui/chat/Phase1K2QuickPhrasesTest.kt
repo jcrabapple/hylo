@@ -57,7 +57,7 @@ import app.pixelmark.hylo.core.protocol.CanonicalSnapshotInfo
 import app.pixelmark.hylo.core.security.EndpointSecurityValidator
 import app.pixelmark.hylo.core.security.InMemoryCredentialVault
 import app.pixelmark.hylo.ui.host.ChatSettingsAction
-import app.pixelmark.hylo.ui.host.ChatSettingsSubScreen
+import app.pixelmark.hylo.ui.settings.ChatSettingsSubScreen
 import app.pixelmark.hylo.ui.host.HostControlTestTags
 import java.io.File
 import java.net.InetAddress

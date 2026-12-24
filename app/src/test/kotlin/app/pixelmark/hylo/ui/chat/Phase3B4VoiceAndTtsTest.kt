@@ -54,7 +54,7 @@ import app.pixelmark.hylo.ui.chat.voice.SpeechRecognizerBackend
 import app.pixelmark.hylo.ui.chat.voice.TtsEngine
 import app.pixelmark.hylo.ui.chat.voice.TtsUiState
 import app.pixelmark.hylo.ui.host.ChatSettingsAction
-import app.pixelmark.hylo.ui.host.ChatSettingsSubScreen
+import app.pixelmark.hylo.ui.settings.ChatSettingsSubScreen
 import app.pixelmark.hylo.ui.host.HostControlTestTags
 import java.io.File
 import java.net.InetAddress

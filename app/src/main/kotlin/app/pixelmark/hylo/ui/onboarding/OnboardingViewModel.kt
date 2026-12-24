@@ -18,6 +18,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import app.pixelmark.hylo.core.database.dao.MachineDao
 import app.pixelmark.hylo.core.database.entity.MachineEntity
+import app.pixelmark.hylo.core.database.prefs.HyloPreferencesRepository
 import app.pixelmark.hylo.core.network.GatewayNetworkError
 import app.pixelmark.hylo.core.network.GatewayNetworkException
 import app.pixelmark.hylo.core.network.GatewaySessionEngine
@@ -60,12 +61,33 @@ class OnboardingViewModel private constructor(
     private val machineDao: MachineDao,
     private val gatewaySessionEngine: GatewaySessionEngine,
     portalClientHolder: PortalClientHolder,
+    private val preferencesRepository: HyloPreferencesRepository? = null,
 ) : ViewModel() {
 
     private val nousPortalClient: NousPortalClient? = portalClientHolder.client
 
     @Inject
     constructor(
+        restClient: HermesGatewayRestClient,
+        endpointSecurityValidator: EndpointSecurityValidator,
+        loopbackPkceServer: LoopbackPkceServer,
+        credentialVault: CredentialVault,
+        machineDao: MachineDao,
+        gatewaySessionEngine: GatewaySessionEngine,
+        nousPortalClient: NousPortalClient,
+        preferencesRepository: HyloPreferencesRepository,
+    ) : this(
+        restClient = restClient,
+        endpointSecurityValidator = endpointSecurityValidator,
+        loopbackPkceServer = loopbackPkceServer,
+        credentialVault = credentialVault,
+        machineDao = machineDao,
+        gatewaySessionEngine = gatewaySessionEngine,
+        portalClientHolder = PortalClientHolder(nousPortalClient),
+        preferencesRepository = preferencesRepository,
+    )
+
+    internal constructor(
         restClient: HermesGatewayRestClient,
         endpointSecurityValidator: EndpointSecurityValidator,
         loopbackPkceServer: LoopbackPkceServer,
@@ -81,6 +103,7 @@ class OnboardingViewModel private constructor(
         machineDao = machineDao,
         gatewaySessionEngine = gatewaySessionEngine,
         portalClientHolder = PortalClientHolder(nousPortalClient),
+        preferencesRepository = null,
     )
 
     internal constructor(
@@ -90,6 +113,7 @@ class OnboardingViewModel private constructor(
         credentialVault: CredentialVault,
         machineDao: MachineDao,
         gatewaySessionEngine: GatewaySessionEngine,
+        preferencesRepository: HyloPreferencesRepository? = null,
     ) : this(
         restClient = restClient,
         endpointSecurityValidator = endpointSecurityValidator,
@@ -98,6 +122,7 @@ class OnboardingViewModel private constructor(
         machineDao = machineDao,
         gatewaySessionEngine = gatewaySessionEngine,
         portalClientHolder = PortalClientHolder(null),
+        preferencesRepository = preferencesRepository,
     )
 
     private val _uiState = MutableStateFlow(OnboardingUiState())
@@ -128,6 +153,9 @@ class OnboardingViewModel private constructor(
     fun applyOverlayRequest(requestId: Long?, existingMachine: MachineEntity?) {
         if (appliedOverlayRequestId == requestId) return
         appliedOverlayRequestId = requestId
+        while (_effects.tryReceive().isSuccess) {
+            // Drain stale buffered effects so a prior first-run completion cannot auto-dismiss an overlay.
+        }
         configureForMachine(existingMachine)
     }
 
@@ -706,7 +734,10 @@ class OnboardingViewModel private constructor(
                             current.copy(
                                 isAuthenticating = false,
                                 activeAuthProvider = null,
-                                statusNotice = formatOAuthErrorNotice(callback),
+                                statusNotice = OnboardingStatusNotice(
+                                    message = formatOAuthErrorNotice(callback),
+                                    isRetryable = true,
+                                ),
                             )
                         }
                     }
@@ -719,16 +750,24 @@ class OnboardingViewModel private constructor(
                     current.copy(
                         isAuthenticating = false,
                         activeAuthProvider = null,
-                        statusNotice = SIGN_IN_CANCELLED_COPY,
+                        statusNotice = OnboardingStatusNotice(
+                            message = SIGN_IN_CANCELLED_COPY,
+                            isRetryable = true,
+                        ),
                     )
                 }
             } catch (_: LoopbackPkceClosedException) {
-                _uiState.update { current ->
-                    current.copy(
-                        isAuthenticating = false,
-                        activeAuthProvider = null,
-                        statusNotice = SIGN_IN_CANCELLED_COPY,
-                    )
+                if (activePkceSession === pkceSession) {
+                    _uiState.update { current ->
+                        current.copy(
+                            isAuthenticating = false,
+                            activeAuthProvider = null,
+                            statusNotice = OnboardingStatusNotice(
+                                message = SIGN_IN_CANCELLED_COPY,
+                                isRetryable = false,
+                            ),
+                        )
+                    }
                 }
             } catch (failure: Throwable) {
                 _uiState.update { current ->
@@ -903,6 +942,7 @@ class OnboardingViewModel private constructor(
             lastConnectedAtEpochMs = existing?.lastConnectedAtEpochMs,
             createdAtEpochMs = existing?.createdAtEpochMs ?: nowMs,
         )
+        preferencesRepository?.markPostConnectionPermissionPromptPending()
         machineDao.upsertAsPrimary(entity)
         gatewaySessionEngine.connect(machineId = machineId, force = true)
 
@@ -928,14 +968,21 @@ class OnboardingViewModel private constructor(
     private fun cancelActivePkceInternal(showNotice: Boolean) {
         val session = activePkceSession
         activePkceSession = null
-        session?.close()
         activePkceJob?.cancel()
         activePkceJob = null
+        session?.close()
         _uiState.update { current ->
             current.copy(
                 isAuthenticating = false,
                 activeAuthProvider = null,
-                statusNotice = if (showNotice) SIGN_IN_CANCELLED_COPY else current.statusNotice,
+                statusNotice = if (showNotice) {
+                    OnboardingStatusNotice(
+                        message = SIGN_IN_CANCELLED_COPY,
+                        isRetryable = false,
+                    )
+                } else {
+                    current.statusNotice
+                },
             )
         }
     }

@@ -2,15 +2,12 @@
 
 package app.pixelmark.hylo.ui.host
 
-import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.os.Build
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -18,7 +15,6 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
@@ -34,9 +30,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -53,8 +47,6 @@ import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.BatteryAlert
-import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -62,7 +54,6 @@ import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Computer
-import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.Dns
@@ -73,18 +64,14 @@ import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Hearing
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Hub
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Loop
 import androidx.compose.material.icons.rounded.MeetingRoom
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MonitorHeart
-import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Output
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Psychology
@@ -99,7 +86,6 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Stream
-import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.material.icons.rounded.Terminal
@@ -122,31 +108,25 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Slider
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -158,12 +138,8 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.roundToInt
-import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -171,13 +147,8 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
-import app.pixelmark.hylo.BuildConfig
-import app.pixelmark.hylo.core.database.prefs.AppExperienceMode
-import app.pixelmark.hylo.core.database.prefs.ChatStyle
-import app.pixelmark.hylo.core.database.prefs.UserPreferences
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
 import app.pixelmark.hylo.core.designsystem.component.HyloCategoryIconBadge
-import app.pixelmark.hylo.core.designsystem.component.HyloGroupedRowContainer
 import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedCardGroup
 import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedCardItem
 import app.pixelmark.hylo.core.designsystem.component.HyloSplitSwitchDivider
@@ -191,8 +162,6 @@ import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
 import app.pixelmark.hylo.core.designsystem.type.HyloMonoFontFamily
 import app.pixelmark.hylo.core.protocol.ConfigIssueItem
 import app.pixelmark.hylo.core.protocol.ConfigSchemaField
-import app.pixelmark.hylo.system.notifications.HyloLiveUpdateManager
-import app.pixelmark.hylo.system.widget.HyloWidgetUpdater
 
 private val CONFIG_SUPER_SECTIONS: List<Pair<String, List<String>>> = listOf(
     "Core" to listOf("general", "agent", "sessions", "display", "memory", "compression"),
@@ -216,20 +185,6 @@ internal fun ConfigAndEnvPane(
     uiState: HostControlUiState,
     viewModel: HostControlViewModel,
     modifier: Modifier = Modifier,
-    onOpenAppearanceSheet: () -> Unit = {},
-    linkPreviewsEnabled: Boolean = true,
-    onLinkPreviewsChange: (Boolean) -> Unit = {},
-    cronNotificationsEnabled: Boolean = true,
-    onCronNotificationsChange: (Boolean) -> Unit = {},
-    appMode: AppExperienceMode = AppExperienceMode.CLASSIC,
-    onAppModeChange: (AppExperienceMode) -> Unit = {},
-    userPreferences: UserPreferences = UserPreferences(
-        linkPreviewsEnabled = linkPreviewsEnabled,
-        cronNotificationsEnabled = cronNotificationsEnabled,
-        appMode = appMode,
-    ),
-    onChatSettingsAction: (ChatSettingsAction) -> Unit = {},
-    onNotificationSettingsAction: (NotificationSettingsAction) -> Unit = {},
 ) {
     Column(modifier = modifier.fillMaxSize()) {
         Row(
@@ -267,16 +222,6 @@ internal fun ConfigAndEnvPane(
             ConfigSubMode.SCHEMA -> SchemaConfigSubPane(
                 uiState = uiState,
                 viewModel = viewModel,
-                onOpenAppearanceSheet = onOpenAppearanceSheet,
-                linkPreviewsEnabled = linkPreviewsEnabled,
-                onLinkPreviewsChange = onLinkPreviewsChange,
-                cronNotificationsEnabled = cronNotificationsEnabled,
-                onCronNotificationsChange = onCronNotificationsChange,
-                appMode = appMode,
-                onAppModeChange = onAppModeChange,
-                userPreferences = userPreferences,
-                onChatSettingsAction = onChatSettingsAction,
-                onNotificationSettingsAction = onNotificationSettingsAction,
             )
             ConfigSubMode.RAW_YAML -> RawYamlConfigSubPane(uiState = uiState, viewModel = viewModel)
             ConfigSubMode.ENV -> EnvSecretsSubPane(uiState = uiState, viewModel = viewModel)
@@ -288,42 +233,15 @@ internal fun ConfigAndEnvPane(
 private fun SchemaConfigSubPane(
     uiState: HostControlUiState,
     viewModel: HostControlViewModel,
-    onOpenAppearanceSheet: () -> Unit,
-    linkPreviewsEnabled: Boolean,
-    onLinkPreviewsChange: (Boolean) -> Unit,
-    cronNotificationsEnabled: Boolean,
-    onCronNotificationsChange: (Boolean) -> Unit,
-    appMode: AppExperienceMode,
-    onAppModeChange: (AppExperienceMode) -> Unit,
-    userPreferences: UserPreferences,
-    onChatSettingsAction: (ChatSettingsAction) -> Unit,
-    onNotificationSettingsAction: (NotificationSettingsAction) -> Unit,
 ) {
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var showIssuesSheet by rememberSaveable { mutableStateOf(false) }
-    var showAppModeSheet by rememberSaveable { mutableStateOf(false) }
     var editingDotKey by rememberSaveable { mutableStateOf<String?>(null) }
 
     val haptics = rememberHyloHaptics()
-    val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
     val calmerMotion = LocalHyloCalmerMotion.current
     val trimmedQuery = searchQuery.trim()
     val activeCategory = uiState.selectedConfigCategory?.takeIf { trimmedQuery.isBlank() }
-
-    var batteryOptimizationIgnored by remember(context) {
-        mutableStateOf(HyloLiveUpdateManager.isIgnoringBatteryOptimizations(context))
-    }
-    DisposableEffect(lifecycleOwner, context) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                batteryOptimizationIgnored =
-                    HyloLiveUpdateManager.isIgnoringBatteryOptimizations(context)
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
 
     var categoryBackProgress by remember { mutableFloatStateOf(0f) }
     var categoryBackEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
@@ -392,80 +310,6 @@ private fun SchemaConfigSubPane(
         }
     }
 
-    val matchesAppAppearance = remember(trimmedQuery) {
-        trimmedQuery.isNotBlank() &&
-            "App settings Appearance Theme palette AMOLED dark mode & calmer motion color".contains(
-                trimmedQuery,
-                ignoreCase = true,
-            )
-    }
-
-    val matchesAppAndroid16 = remember(trimmedQuery) {
-        trimmedQuery.isNotBlank() &&
-            "App settings Android 16 System Live Updates Settings notifications alerts Pin Home Widget Pin Teammates widget Pin Living Brief widget Pin Quick Studio widget Pin Recent Chats widget Keep teammate alerts live Background widget inbox sync".contains(
-                trimmedQuery,
-                ignoreCase = true,
-            )
-    }
-
-    val matchesAppLinkPreviews = remember(trimmedQuery) {
-        trimmedQuery.isNotBlank() &&
-            "App settings Link previews in chat Show rich preview cards for HTTPS URLs shared in messages".contains(
-                trimmedQuery,
-                ignoreCase = true,
-            )
-    }
-
-    val matchesAppNotifications = remember(trimmedQuery) {
-        trimmedQuery.isNotBlank() &&
-            "App settings Notifications Alerts Chat replies Chat approvals Routine alerts Routine approvals Silent Cron triggers".contains(
-                trimmedQuery,
-                ignoreCase = true,
-            )
-    }
-
-    val matchesAppBatteryOptimization = remember(trimmedQuery) {
-        trimmedQuery.isNotBlank() &&
-            "App settings Battery optimization Unrestricted background Doze keep alive live connection recommended".contains(
-                trimmedQuery,
-                ignoreCase = true,
-            )
-    }
-
-    val matchesAppMode = remember(trimmedQuery) {
-        trimmedQuery.isNotBlank() &&
-            "App settings App Mode Bot Mode Classic Mode bot-first active agent chat list".contains(
-                trimmedQuery,
-                ignoreCase = true,
-            )
-    }
-
-    val matchesChatSettings = remember(trimmedQuery) {
-        trimmedQuery.isNotBlank() &&
-            "App settings Chat Style Standard Bubbles Keyboard Dismiss keyboard Header Workspace location project Replies Stream replies In New Chats Tool calls Thinking Fold finished turns Link previews Memory updates skills Open links in Hylo browser Activity emoji".contains(
-                trimmedQuery,
-                ignoreCase = true,
-            )
-    }
-
-    val matchesAppAbout = remember(trimmedQuery) {
-        trimmedQuery.isNotBlank() &&
-            "App settings About Hylo version privacy policy legal open source licenses fonts github mit".contains(
-                trimmedQuery,
-                ignoreCase = true,
-            )
-    }
-
-    val matchesAnyAppSetting =
-        matchesAppMode ||
-            matchesChatSettings ||
-            matchesAppAppearance ||
-            matchesAppAndroid16 ||
-            matchesAppLinkPreviews ||
-            matchesAppNotifications ||
-            matchesAppBatteryOptimization ||
-            matchesAppAbout
-
     val spatialSpec = HyloMotion.spatialDefault<IntOffset>()
     val fadeSpec = HyloMotion.effectsFast<Float>()
     AnimatedContent(
@@ -489,69 +333,7 @@ private fun SchemaConfigSubPane(
         label = "config_category_drilldown",
         modifier = Modifier.fillMaxSize(),
     ) { animatedCategory ->
-    if (animatedCategory == APP_ANDROID16_CATEGORY_KEY) {
-        Android16SystemSubScreen(
-            viewModel = viewModel,
-            userPreferences = userPreferences,
-            onBack = {
-                haptics(HyloHapticEvent.TICK)
-                viewModel.selectConfigCategory(null)
-            },
-            calmerMotion = calmerMotion,
-            categoryBackEdge = categoryBackEdge,
-            categoryBackProgress = categoryBackProgress,
-        )
-    } else if (animatedCategory == APP_CHAT_SETTINGS_CATEGORY_KEY) {
-        ChatSettingsSubScreen(
-            preferences = userPreferences,
-            onAction = { action ->
-                onChatSettingsAction(action)
-                if (action is ChatSettingsAction.SetDefaultLinkPreviews) {
-                    onLinkPreviewsChange(action.enabled)
-                }
-            },
-            onBack = {
-                haptics(HyloHapticEvent.TICK)
-                viewModel.selectConfigCategory(null)
-            },
-            calmerMotion = calmerMotion,
-            categoryBackEdge = categoryBackEdge,
-            categoryBackProgress = categoryBackProgress,
-        )
-    } else if (animatedCategory == APP_NOTIFICATIONS_CATEGORY_KEY) {
-        NotificationSettingsSubScreen(
-            preferences = userPreferences,
-            cronJobs = uiState.notificationCronJobs,
-            eventTriggers = uiState.notificationEventTriggers,
-            isLoadingRoutines = uiState.isLoadingNotificationRoutines,
-            onAction = { action ->
-                onNotificationSettingsAction(action)
-                if (action is NotificationSettingsAction.SetRoutineNotificationMode) {
-                    onCronNotificationsChange(
-                        action.mode != app.pixelmark.hylo.core.database.prefs.RoutineNotificationMode.OFF,
-                    )
-                }
-            },
-            onBack = {
-                haptics(HyloHapticEvent.TICK)
-                viewModel.selectConfigCategory(null)
-            },
-            calmerMotion = calmerMotion,
-            categoryBackEdge = categoryBackEdge,
-            categoryBackProgress = categoryBackProgress,
-        )
-    } else if (animatedCategory == APP_ABOUT_CATEGORY_KEY) {
-        AboutHyloSubScreen(
-            openLinksInApp = userPreferences.openLinksInApp,
-            onBack = {
-                haptics(HyloHapticEvent.TICK)
-                viewModel.selectConfigCategory(null)
-            },
-            calmerMotion = calmerMotion,
-            categoryBackEdge = categoryBackEdge,
-            categoryBackProgress = categoryBackProgress,
-        )
-    } else if (animatedCategory != null) {
+    if (animatedCategory != null) {
         val categoryFields = fieldsByCategory[animatedCategory].orEmpty()
         val detailScale = if (calmerMotion) 1f else 1f - 0.06f * categoryBackProgress
         val detailCornerDp = if (calmerMotion) 0.dp else (24f * categoryBackProgress).dp
@@ -810,47 +592,7 @@ private fun SchemaConfigSubPane(
             }
 
             if (trimmedQuery.isNotBlank()) {
-                if (matchesAnyAppSetting) {
-                    item(key = "app_settings_search") {
-                        AppSettingsGroup(
-                            showAppMode = matchesAppMode,
-                            appMode = appMode,
-                            showAppearance = matchesAppAppearance,
-                            showAndroid16 = matchesAppAndroid16,
-                            showLinkPreviews = matchesAppLinkPreviews,
-                            showChatSettings = matchesChatSettings,
-                            showNotifications = matchesAppNotifications,
-                            showBatteryOptimization = matchesAppBatteryOptimization,
-                            showAbout = matchesAppAbout,
-                            batteryOptimizationIgnored = batteryOptimizationIgnored,
-                            userPreferences = userPreferences,
-                            onOpenAppModeSheet = { showAppModeSheet = true },
-                            onOpenAppearanceSheet = onOpenAppearanceSheet,
-                            onOpenAndroid16System = {
-                                searchQuery = ""
-                                viewModel.selectConfigCategory(APP_ANDROID16_CATEGORY_KEY)
-                            },
-                            onOpenChatSettings = {
-                                searchQuery = ""
-                                viewModel.selectConfigCategory(APP_CHAT_SETTINGS_CATEGORY_KEY)
-                            },
-                            onOpenNotifications = {
-                                searchQuery = ""
-                                viewModel.selectConfigCategory(APP_NOTIFICATIONS_CATEGORY_KEY)
-                            },
-                            onOpenAbout = {
-                                searchQuery = ""
-                                viewModel.selectConfigCategory(APP_ABOUT_CATEGORY_KEY)
-                            },
-                            onOpenBatteryOptimizationSettings = {
-                                HyloLiveUpdateManager.openBatteryOptimizationSettings(context)
-                            },
-                            linkPreviewsEnabled = linkPreviewsEnabled,
-                            onLinkPreviewsChange = onLinkPreviewsChange,
-                        )
-                    }
-                }
-                if (searchMatches.isEmpty() && !matchesAnyAppSetting) {
+                if (searchMatches.isEmpty()) {
                     item(key = "config_search_empty") {
                         HyloSegmentedCardGroup {
                             HyloSegmentedCardItem {
@@ -908,40 +650,6 @@ private fun SchemaConfigSubPane(
                     }
                 }
             } else {
-                item(key = "app_settings_section") {
-                    AppSettingsGroup(
-                        showAppMode = true,
-                        appMode = appMode,
-                        showAppearance = true,
-                        showAndroid16 = true,
-                        showLinkPreviews = true,
-                        showChatSettings = true,
-                        showNotifications = true,
-                        showBatteryOptimization = true,
-                        showAbout = true,
-                        batteryOptimizationIgnored = batteryOptimizationIgnored,
-                        userPreferences = userPreferences,
-                        onOpenAppModeSheet = { showAppModeSheet = true },
-                        onOpenAppearanceSheet = onOpenAppearanceSheet,
-                        onOpenAndroid16System = {
-                            viewModel.selectConfigCategory(APP_ANDROID16_CATEGORY_KEY)
-                        },
-                        onOpenChatSettings = {
-                            viewModel.selectConfigCategory(APP_CHAT_SETTINGS_CATEGORY_KEY)
-                        },
-                        onOpenNotifications = {
-                            viewModel.selectConfigCategory(APP_NOTIFICATIONS_CATEGORY_KEY)
-                        },
-                        onOpenAbout = {
-                            viewModel.selectConfigCategory(APP_ABOUT_CATEGORY_KEY)
-                        },
-                        onOpenBatteryOptimizationSettings = {
-                            HyloLiveUpdateManager.openBatteryOptimizationSettings(context)
-                        },
-                        linkPreviewsEnabled = linkPreviewsEnabled,
-                        onLinkPreviewsChange = onLinkPreviewsChange,
-                    )
-                }
                 if (groupedSections.isEmpty()) {
                     item(key = "config_menu_empty") {
                         HyloSegmentedCardGroup {
@@ -1006,17 +714,6 @@ private fun SchemaConfigSubPane(
         )
     }
 
-    if (showAppModeSheet) {
-        AppModePickerSheet(
-            appMode = appMode,
-            onSelectMode = { mode ->
-                showAppModeSheet = false
-                onAppModeChange(mode)
-            },
-            onDismiss = { showAppModeSheet = false },
-        )
-    }
-
     val targetKey = editingDotKey
     val targetField = targetKey?.let { uiState.configSchemaFields[it] }
     if (targetKey != null && targetField != null) {
@@ -1031,650 +728,6 @@ private fun SchemaConfigSubPane(
             },
             onDismiss = { editingDotKey = null },
         )
-    }
-}
-
-@Composable
-private fun AppSettingsGroup(
-    showAppMode: Boolean,
-    appMode: AppExperienceMode,
-    showAppearance: Boolean,
-    showAndroid16: Boolean,
-    showLinkPreviews: Boolean,
-    showChatSettings: Boolean,
-    showNotifications: Boolean,
-    showBatteryOptimization: Boolean,
-    showAbout: Boolean = false,
-    batteryOptimizationIgnored: Boolean,
-    userPreferences: UserPreferences,
-    onOpenAppModeSheet: () -> Unit,
-    onOpenAppearanceSheet: () -> Unit,
-    onOpenAndroid16System: () -> Unit,
-    onOpenChatSettings: () -> Unit,
-    onOpenNotifications: () -> Unit,
-    onOpenAbout: () -> Unit = {},
-    onOpenBatteryOptimizationSettings: () -> Unit,
-    linkPreviewsEnabled: Boolean,
-    onLinkPreviewsChange: (Boolean) -> Unit,
-) {
-    val haptics = rememberHyloHaptics()
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(
-            text = "APP SETTINGS",
-            style = MaterialTheme.typography.labelSmallEmphasized,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(start = 4.dp),
-        )
-        HyloSegmentedCardGroup {
-            if (showAppMode) {
-                HyloSegmentedCardItem {
-                    AppSettingsNavigationRow(
-                        categoryKey = "agent",
-                        icon = Icons.Rounded.SmartToy,
-                        title = "App Mode",
-                        subtitle = if (appMode == AppExperienceMode.BOT_FIRST) {
-                            "Bot Mode — All bots with recent sessions"
-                        } else {
-                            "Classic Mode — Active agent chat list"
-                        },
-                        onClick = {
-                            haptics(HyloHapticEvent.TICK)
-                            onOpenAppModeSheet()
-                        },
-                        modifier = Modifier.testTag(HostControlTestTags.APP_MODE_ROW),
-                    )
-                }
-            }
-            if (showAppearance) {
-                HyloSegmentedCardItem {
-                    AppSettingsNavigationRow(
-                        categoryKey = "display",
-                        icon = Icons.Rounded.Palette,
-                        title = "Appearance",
-                        subtitle = "Theme, palette, AMOLED dark & calmer motion",
-                        onClick = {
-                            haptics(HyloHapticEvent.TICK)
-                            onOpenAppearanceSheet()
-                        },
-                        modifier = Modifier.testTag(HostControlTestTags.APP_APPEARANCE_ROW),
-                    )
-                }
-            }
-            if (showAndroid16) {
-                HyloSegmentedCardItem {
-                    AppSettingsNavigationRow(
-                        categoryKey = "updates",
-                        icon = Icons.Rounded.NotificationsActive,
-                        title = "Android 16 System",
-                        subtitle = "Live Updates, alerts & home widgets",
-                        onClick = {
-                            haptics(HyloHapticEvent.TICK)
-                            onOpenAndroid16System()
-                        },
-                        modifier = Modifier.testTag(HostControlTestTags.APP_ANDROID16_ROW),
-                    )
-                }
-            }
-            if (showBatteryOptimization) {
-                HyloSegmentedCardItem {
-                    BatteryOptimizationSettingsRow(
-                        batteryOptimizationIgnored = batteryOptimizationIgnored,
-                        onClick = {
-                            haptics(HyloHapticEvent.TICK)
-                            onOpenBatteryOptimizationSettings()
-                        },
-                        modifier = Modifier.testTag(HostControlTestTags.APP_BATTERY_OPTIMIZATION_ROW),
-                    )
-                }
-            }
-            if (showLinkPreviews) {
-                HyloSegmentedCardItem {
-                    AppSettingsSwitchRow(
-                        categoryKey = "general",
-                        icon = Icons.Rounded.Link,
-                        title = "Link previews in chat",
-                        subtitle = "Show rich preview cards for HTTPS links shared in messages",
-                        checked = linkPreviewsEnabled,
-                        onCheckedChange = onLinkPreviewsChange,
-                        testTag = HostControlTestTags.APP_LINK_PREVIEWS_SWITCH,
-                    )
-                }
-            }
-            if (showChatSettings) {
-                HyloSegmentedCardItem {
-                    val chatStyleSummary = if (userPreferences.chatStyle == ChatStyle.BUBBLES) {
-                        "Bubbles"
-                    } else {
-                        "Standard"
-                    }
-                    val repliesSummary = if (userPreferences.streamReplies) {
-                        "Streaming"
-                    } else {
-                        "Full replies"
-                    }
-                    AppSettingsNavigationRow(
-                        categoryKey = "general",
-                        icon = Icons.Rounded.Forum,
-                        title = "Chat",
-                        subtitle = "$chatStyleSummary · $repliesSummary",
-                        onClick = {
-                            haptics(HyloHapticEvent.TICK)
-                            onOpenChatSettings()
-                        },
-                        modifier = Modifier.testTag(HostControlTestTags.APP_CHAT_SETTINGS_ROW),
-                    )
-                }
-            }
-            if (showNotifications) {
-                HyloSegmentedCardItem {
-                    AppSettingsNavigationRow(
-                        categoryKey = "updates",
-                        icon = Icons.Rounded.Notifications,
-                        title = "Notifications",
-                        subtitle = formatNotificationSettingsSummary(userPreferences),
-                        onClick = {
-                            haptics(HyloHapticEvent.TICK)
-                            onOpenNotifications()
-                        },
-                        modifier = Modifier.testTag(HostControlTestTags.APP_NOTIFICATIONS_ROW),
-                    )
-                }
-            }
-            if (showAbout) {
-                HyloSegmentedCardItem {
-                    AppSettingsNavigationRow(
-                        categoryKey = "display",
-                        icon = Icons.Rounded.Info,
-                        title = "About Hylo",
-                        subtitle = "Version ${BuildConfig.VERSION_NAME} · Privacy & licenses",
-                        onClick = {
-                            haptics(HyloHapticEvent.TICK)
-                            onOpenAbout()
-                        },
-                        modifier = Modifier.testTag(HostControlTestTags.APP_ABOUT_ROW),
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun AppSettingsSwitchRow(
-    categoryKey: String,
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    testTag: String,
-) {
-    val haptics = rememberHyloHaptics()
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = 60.dp)
-            .toggleable(
-                value = checked,
-                role = Role.Switch,
-                onValueChange = { next ->
-                    haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
-                    onCheckedChange(next)
-                },
-            )
-            .padding(horizontal = 14.dp, vertical = 12.dp)
-            .testTag(testTag),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        HyloCategoryIconBadge(
-            categoryKey = categoryKey,
-            icon = icon,
-            size = 36.dp,
-        )
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmallEmphasized,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        HyloSplitSwitchDivider()
-        Switch(
-            checked = checked,
-            onCheckedChange = null,
-        )
-    }
-}
-
-@Composable
-private fun Android16SystemSubScreen(
-    viewModel: HostControlViewModel,
-    userPreferences: UserPreferences,
-    onBack: () -> Unit,
-    calmerMotion: Boolean,
-    categoryBackEdge: Int,
-    categoryBackProgress: Float,
-) {
-    val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val haptics = rememberHyloHaptics()
-    val snackbarHostState = remember { SnackbarHostState() }
-    val coroutineScope = rememberCoroutineScope()
-    var notificationsGranted by remember {
-        mutableStateOf(HyloLiveUpdateManager.canPostNotifications(context))
-    }
-    var batteryOptimizationIgnored by remember(context) {
-        mutableStateOf(HyloLiveUpdateManager.isIgnoringBatteryOptimizations(context))
-    }
-    DisposableEffect(lifecycleOwner, context) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                notificationsGranted = HyloLiveUpdateManager.canPostNotifications(context)
-                batteryOptimizationIgnored =
-                    HyloLiveUpdateManager.isIgnoringBatteryOptimizations(context)
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-    val notifPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        notificationsGranted = granted
-    }
-
-    val showPinFallback: () -> Unit = {
-        coroutineScope.launch {
-            snackbarHostState.showSnackbar(
-                "Your launcher does not support in-app widget pinning. Long-press your home screen and choose Widgets -> Hylo.",
-            )
-        }
-    }
-
-    val keepLiveSubtitle = if (userPreferences.keepTeammateAlertsLiveEnabled) {
-        val base = "Active · Low-priority notification keeps teammate alerts and browser handoffs instant in the background."
-        if (!batteryOptimizationIgnored) "$base (Unrestricted battery above recommended.)" else base
-    } else {
-        "Runs a quiet low-priority notification to keep the gateway socket open for instant approvals, browser handoffs, and routine alerts."
-    }
-
-    val detailScale = if (calmerMotion) 1f else 1f - 0.06f * categoryBackProgress
-    val detailCornerDp = if (calmerMotion) 0.dp else (24f * categoryBackProgress).dp
-
-    Box(modifier = Modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    if (!calmerMotion && categoryBackProgress > 0f) {
-                        val direction = if (categoryBackEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
-                        translationX = direction * size.width * 0.08f * categoryBackProgress
-                        scaleX = detailScale
-                        scaleY = detailScale
-                        shape = RoundedCornerShape(detailCornerDp)
-                        clip = true
-                    }
-                },
-        ) {
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 6.dp, end = 16.dp, top = 2.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier
-                            .defaultMinSize(
-                                minWidth = HyloMotion.MinimumTouchTarget,
-                                minHeight = HyloMotion.MinimumTouchTarget,
-                            )
-                            .testTag(HostControlTestTags.CONFIG_CATEGORY_BACK),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Back to settings categories",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                    HyloCategoryIconBadge(
-                        categoryKey = "updates",
-                        icon = Icons.Rounded.NotificationsActive,
-                        size = 34.dp,
-                    )
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(start = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(1.dp),
-                    ) {
-                        Text(
-                            text = "Android 16 System",
-                            style = MaterialTheme.typography.titleLargeEmphasized,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = "Live Updates, alerts & home widgets",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-
-            LazyColumn(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .testTag(HostControlTestTags.ANDROID16_SYSTEM_SCREEN),
-                contentPadding = PaddingValues(
-                    start = 16.dp,
-                    top = 8.dp,
-                    end = 16.dp,
-                    bottom = 8.dp + LocalHyloFloatingBarInset.current,
-                ),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                item(key = "android16_notifications") {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "NOTIFICATIONS & LIVE UPDATES",
-                            style = MaterialTheme.typography.labelSmallEmphasized,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(start = 4.dp),
-                        )
-                        HyloSegmentedCardGroup {
-                            HyloSegmentedCardItem {
-                                if (!notificationsGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                    AppSettingsNavigationRow(
-                                        categoryKey = "security",
-                                        icon = Icons.Rounded.NotificationsActive,
-                                        title = "Enable Notifications",
-                                        subtitle = "Allow Android 16 Live Updates and background approval alerts",
-                                        onClick = {
-                                            haptics(HyloHapticEvent.TICK)
-                                            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                        },
-                                    )
-                                } else {
-                                    AppSettingsNavigationRow(
-                                        categoryKey = "security",
-                                        icon = Icons.Rounded.NotificationsActive,
-                                        title = "Notifications",
-                                        subtitle = "Enabled for Live Updates and background approval alerts",
-                                        onClick = null,
-                                        trailingIcon = Icons.Rounded.Check,
-                                        trailingTint = MaterialTheme.colorScheme.primary,
-                                    )
-                                }
-                            }
-                            HyloSegmentedCardItem {
-                                AppSettingsNavigationRow(
-                                    categoryKey = "updates",
-                                    icon = Icons.Rounded.NotificationsActive,
-                                    title = "Live Updates Settings",
-                                    subtitle = "Manage promoted Live Updates in Android system settings",
-                                    onClick = {
-                                        haptics(HyloHapticEvent.TICK)
-                                        runCatching {
-                                            context.startActivity(
-                                                HyloLiveUpdateManager.buildPromotedNotificationsSettingsIntent(context),
-                                            )
-                                        }
-                                    },
-                                    modifier = Modifier.testTag(HostControlTestTags.APP_LIVE_UPDATES_ROW),
-                                )
-                            }
-                        }
-                    }
-                }
-
-                item(key = "android16_reliability") {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "BACKGROUND RELIABILITY",
-                            style = MaterialTheme.typography.labelSmallEmphasized,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(start = 4.dp),
-                        )
-                        HyloSegmentedCardGroup {
-                            HyloSegmentedCardItem {
-                                BatteryOptimizationSettingsRow(
-                                    batteryOptimizationIgnored = batteryOptimizationIgnored,
-                                    onClick = {
-                                        haptics(HyloHapticEvent.TICK)
-                                        HyloLiveUpdateManager.openBatteryOptimizationSettings(context)
-                                    },
-                                    modifier = Modifier.testTag(HostControlTestTags.APP_SYSTEM_BATTERY_OPTIMIZATION_ROW),
-                                )
-                            }
-                            if (BuildConfig.ENABLE_KEEP_ALIVE_FGS) {
-                                HyloSegmentedCardItem {
-                                    AppSettingsSwitchRow(
-                                        categoryKey = "updates",
-                                        icon = Icons.Rounded.NotificationsActive,
-                                        title = "Keep teammate alerts live",
-                                        subtitle = keepLiveSubtitle,
-                                        checked = userPreferences.keepTeammateAlertsLiveEnabled,
-                                        onCheckedChange = { next ->
-                                            viewModel.applySystemReliabilityAction(
-                                                SystemReliabilityAction.SetKeepTeammateAlertsLive(next),
-                                            )
-                                        },
-                                        testTag = HostControlTestTags.APP_KEEP_ALERTS_LIVE_SWITCH,
-                                    )
-                                }
-                            } else {
-                                HyloSegmentedCardItem {
-                                    AppSettingsNavigationRow(
-                                        categoryKey = "updates",
-                                        icon = Icons.Rounded.NotificationsActive,
-                                        title = "Keep teammate alerts live",
-                                        subtitle = "Unavailable in Google Play builds. Background widget & inbox sync below keeps alerts updated periodically.",
-                                        onClick = null,
-                                        trailingIcon = null,
-                                        modifier = Modifier.testTag(HostControlTestTags.APP_KEEP_ALERTS_LIVE_UNAVAILABLE_ROW),
-                                    )
-                                }
-                            }
-                            HyloSegmentedCardItem {
-                                AppSettingsSwitchRow(
-                                    categoryKey = "sessions",
-                                    icon = Icons.Rounded.Sync,
-                                    title = "Background widget & inbox sync",
-                                    subtitle = "Refreshes pinned Living Brief widgets and routine inbox roughly every 15 minutes when idle.",
-                                    checked = userPreferences.backgroundPeriodicSyncEnabled,
-                                    onCheckedChange = { next ->
-                                        viewModel.applySystemReliabilityAction(
-                                            SystemReliabilityAction.SetBackgroundPeriodicSyncEnabled(next),
-                                        )
-                                    },
-                                    testTag = HostControlTestTags.APP_BACKGROUND_SYNC_SWITCH,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                item(key = "android16_widgets") {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "HOME SCREEN",
-                            style = MaterialTheme.typography.labelSmallEmphasized,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(start = 4.dp),
-                        )
-                        HyloSegmentedCardGroup {
-                            HyloSegmentedCardItem {
-                                AppSettingsNavigationRow(
-                                    categoryKey = "agent",
-                                    icon = Icons.Rounded.Group,
-                                    title = "Pin Teammates widget",
-                                    subtitle = "Up to 4 teammates with live status dots and unread counts.",
-                                    onClick = {
-                                        haptics(HyloHapticEvent.TICK)
-                                        if (!HyloWidgetUpdater.requestPinTeammatesWidget(context)) showPinFallback()
-                                    },
-                                    modifier = Modifier.testTag(HostControlTestTags.APP_PIN_TEAMMATES_WIDGET_ROW),
-                                )
-                            }
-                            HyloSegmentedCardItem {
-                                AppSettingsNavigationRow(
-                                    categoryKey = "updates",
-                                    icon = Icons.Rounded.Dashboard,
-                                    title = "Pin Living Brief widget",
-                                    subtitle = "Cached KPIs and checklist lines from your pinned board.",
-                                    onClick = {
-                                        haptics(HyloHapticEvent.TICK)
-                                        if (!HyloWidgetUpdater.requestPinLivingBriefWidget(context)) showPinFallback()
-                                    },
-                                    modifier = Modifier.testTag(HostControlTestTags.APP_PIN_LIVING_BRIEF_WIDGET_ROW),
-                                )
-                            }
-                            HyloSegmentedCardItem {
-                                AppSettingsNavigationRow(
-                                    categoryKey = "general",
-                                    icon = Icons.Rounded.Widgets,
-                                    title = "Pin Quick Studio widget",
-                                    subtitle = "One-tap launcher for new chats, Agents, Routines, and Host.",
-                                    onClick = {
-                                        haptics(HyloHapticEvent.TICK)
-                                        if (!HyloWidgetUpdater.requestPinQuickWidget(context)) showPinFallback()
-                                    },
-                                    modifier = Modifier.testTag(HostControlTestTags.APP_PIN_WIDGET_ROW),
-                                )
-                            }
-                            HyloSegmentedCardItem {
-                                AppSettingsNavigationRow(
-                                    categoryKey = "general",
-                                    icon = Icons.Rounded.Forum,
-                                    title = "Pin Recent Chats widget",
-                                    subtitle = "Resume your 3 latest conversations from the home screen.",
-                                    onClick = {
-                                        haptics(HyloHapticEvent.TICK)
-                                        if (!HyloWidgetUpdater.requestPinRecentChatsWidget(context)) showPinFallback()
-                                    },
-                                    modifier = Modifier.testTag(HostControlTestTags.APP_PIN_RECENT_CHATS_WIDGET_ROW),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        SnackbarHost(
-            hostState = snackbarHostState,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding(),
-        )
-    }
-}
-
-@Composable
-private fun BatteryOptimizationSettingsRow(
-    batteryOptimizationIgnored: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    AppSettingsNavigationRow(
-        categoryKey = if (batteryOptimizationIgnored) "updates" else "security",
-        icon = if (batteryOptimizationIgnored) {
-            Icons.Rounded.BatteryChargingFull
-        } else {
-            Icons.Rounded.BatteryAlert
-        },
-        title = "Battery optimization",
-        subtitle = if (batteryOptimizationIgnored) {
-            "Unrestricted — recommended for reliable live gateway sessions"
-        } else {
-            "Recommended: open App Info → Battery → Unrestricted for reliable live alerts"
-        },
-        onClick = onClick,
-        trailingIcon = if (batteryOptimizationIgnored) {
-            Icons.Rounded.Check
-        } else {
-            Icons.AutoMirrored.Filled.KeyboardArrowRight
-        },
-        trailingTint = if (batteryOptimizationIgnored) {
-            MaterialTheme.colorScheme.primary
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
-        },
-        modifier = modifier,
-    )
-}
-
-@Composable
-private fun AppSettingsNavigationRow(
-    categoryKey: String,
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    onClick: (() -> Unit)?,
-    modifier: Modifier = Modifier,
-    trailingIcon: ImageVector? = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-    trailingTint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
-) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .then(
-                if (onClick != null) {
-                    Modifier.clickable(role = Role.Button, onClick = onClick)
-                } else {
-                    Modifier
-                },
-            )
-            .defaultMinSize(minHeight = 60.dp)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        HyloCategoryIconBadge(
-            categoryKey = categoryKey,
-            icon = icon,
-            size = 36.dp,
-        )
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmallEmphasized,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        if (trailingIcon != null) {
-            Icon(
-                imageVector = trailingIcon,
-                contentDescription = null,
-                tint = trailingTint,
-            )
-        }
     }
 }
 
@@ -2278,190 +1331,6 @@ private fun EditSchemaSettingSheet(
     }
 }
 }
-}
-
-@Composable
-private fun AppModePickerSheet(
-    appMode: AppExperienceMode,
-    onSelectMode: (AppExperienceMode) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val haptics = rememberHyloHaptics()
-    val sheetState = rememberBottomSheetState(
-        initialValue = SheetValue.Hidden,
-        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
-    )
-
-    HyloBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 8.dp)
-                .testTag(HostControlTestTags.APP_MODE_SHEET),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(
-                text = "App Mode",
-                style = MaterialTheme.typography.titleLargeEmphasized,
-            )
-            Text(
-                text = "Choose how the Chats tab organizes your agents and conversations.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                AppModePreviewCard(
-                    title = "Classic Mode",
-                    subtitle = "Active agent chat list & quick teammates strip",
-                    selected = appMode == AppExperienceMode.CLASSIC,
-                    isBotPreview = false,
-                    onClick = {
-                        haptics(HyloHapticEvent.TOGGLE_ON)
-                        onSelectMode(AppExperienceMode.CLASSIC)
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag(HostControlTestTags.APP_MODE_CLASSIC_CARD),
-                )
-                AppModePreviewCard(
-                    title = "Bot Mode",
-                    subtitle = "All bots upfront with recent sessions & pin/hide",
-                    selected = appMode == AppExperienceMode.BOT_FIRST,
-                    isBotPreview = true,
-                    onClick = {
-                        haptics(HyloHapticEvent.TOGGLE_ON)
-                        onSelectMode(AppExperienceMode.BOT_FIRST)
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag(HostControlTestTags.APP_MODE_BOT_CARD),
-                )
-            }
-            Spacer(modifier = Modifier.height(12.dp))
-        }
-    }
-}
-
-@Composable
-private fun AppModePreviewCard(
-    title: String,
-    subtitle: String,
-    selected: Boolean,
-    isBotPreview: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colorScheme = MaterialTheme.colorScheme
-    val borderColor = if (selected) colorScheme.primary else colorScheme.outlineVariant
-    val containerColor = if (selected) colorScheme.surfaceContainerHigh else colorScheme.surfaceContainerLow
-
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = containerColor,
-        border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor),
-        onClick = onClick,
-        modifier = modifier,
-    ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = colorScheme.surface,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(68.dp),
-            ) {
-                Column(
-                    modifier = Modifier.padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    if (isBotPreview) {
-                        repeat(2) { idx ->
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(10.dp)
-                                        .clip(CircleShape)
-                                        .background(if (idx == 0) colorScheme.primary else colorScheme.tertiary),
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .width(if (idx == 0) 48.dp else 40.dp)
-                                        .height(6.dp)
-                                        .clip(HyloShapeTokens.Full)
-                                        .background(colorScheme.onSurface.copy(alpha = 0.7f)),
-                                )
-                            }
-                            if (idx == 0) {
-                                repeat(2) {
-                                    Box(
-                                        modifier = Modifier
-                                            .padding(start = 16.dp)
-                                            .fillMaxWidth(0.75f)
-                                            .height(5.dp)
-                                            .clip(HyloShapeTokens.Full)
-                                            .background(colorScheme.onSurfaceVariant.copy(alpha = 0.45f)),
-                                    )
-                                }
-                            }
-                        }
-                    } else {
-                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            repeat(3) { chipIdx ->
-                                Box(
-                                    modifier = Modifier
-                                        .width(24.dp)
-                                        .height(10.dp)
-                                        .clip(HyloShapeTokens.Full)
-                                        .background(
-                                            if (chipIdx == 0) colorScheme.primaryContainer else colorScheme.surfaceContainerHighest,
-                                        ),
-                                )
-                            }
-                        }
-                        repeat(3) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(if (it == 1) 0.7f else 0.9f)
-                                    .height(7.dp)
-                                    .clip(HyloShapeTokens.Full)
-                                    .background(colorScheme.onSurfaceVariant.copy(alpha = 0.45f)),
-                            )
-                        }
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmallEmphasized,
-                    modifier = Modifier.weight(1f),
-                )
-                RadioButton(
-                    selected = selected,
-                    onClick = null,
-                )
-            }
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.labelSmall,
-                color = colorScheme.onSurfaceVariant,
-            )
-        }
-    }
 }
 
 private fun humanizeConfigToken(raw: String): String {
