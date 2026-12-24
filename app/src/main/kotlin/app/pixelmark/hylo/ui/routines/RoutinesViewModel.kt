@@ -26,7 +26,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import app.pixelmark.hylo.core.database.dao.AgentProfileDao
 import app.pixelmark.hylo.core.database.dao.MachineDao
-import app.pixelmark.hylo.core.database.entity.AgentProfileEntity
 import app.pixelmark.hylo.core.database.entity.MachineEntity
 import app.pixelmark.hylo.core.database.prefs.HyloPreferencesRepository
 import app.pixelmark.hylo.core.database.prefs.RoutineAlertOverride
