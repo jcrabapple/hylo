@@ -1,22 +1,28 @@
 package app.pixelmark.hylo.ui.inbox
 
 import android.content.Context
+import androidx.room.Room
+import androidx.room.RoomDatabase
 import androidx.test.core.app.ApplicationProvider
 import app.pixelmark.hylo.core.database.HyloDatabase
 import app.pixelmark.hylo.core.database.dao.HermesInboxDao
 import app.pixelmark.hylo.core.database.dao.MachineDao
 import app.pixelmark.hylo.core.database.entity.InboxItemEntity
+import app.pixelmark.hylo.core.database.entity.InboxJobRuleEntity
 import app.pixelmark.hylo.core.database.entity.InboxServerEntity
 import app.pixelmark.hylo.core.database.entity.MachineEntity
 import app.pixelmark.hylo.core.network.inbox.HermesInboxApiClient
 import app.pixelmark.hylo.core.network.inbox.HermesInboxJson
 import app.pixelmark.hylo.core.network.inbox.HermesInboxSseClient
+import app.pixelmark.hylo.core.network.inbox.InboxJobRuleUpdateRequest
 import app.pixelmark.hylo.core.protocol.AuthKind
 import app.pixelmark.hylo.core.security.InMemoryCredentialVault
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -43,8 +49,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.net.InetAddress
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -675,5 +684,379 @@ class HermesInboxRepositoryAndViewModelTest {
         assertTrue(routinePrompt.contains("pg_dump: connection to server failed"))
         assertTrue(routinePrompt.contains("Starting backup for db_prod"))
         assertTrue(routinePrompt.contains("root cause"))
+    }
+
+    @Test
+    fun syncNow_200ItemPageIssuesSingleBatchLookupAndPreservesCachedDetailFields() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val recording = AtomicBoolean(false)
+        val recordedSql = CopyOnWriteArrayList<String>()
+        val countingDb = Room.inMemoryDatabaseBuilder(context, HyloDatabase::class.java)
+            .addMigrations(
+                HyloDatabase.MIGRATION_1_2,
+                HyloDatabase.MIGRATION_2_3,
+                HyloDatabase.MIGRATION_3_4,
+                HyloDatabase.MIGRATION_4_5,
+                HyloDatabase.MIGRATION_5_6,
+            )
+            .setQueryCallback(
+                RoomDatabase.QueryCallback { sqlQuery, _ ->
+                    if (recording.get()) {
+                        recordedSql.add(sqlQuery)
+                    }
+                },
+                Executor { it.run() },
+            )
+            .allowMainThreadQueries()
+            .build()
+
+        try {
+            val countingDao = countingDb.hermesInboxDao()
+            val localVault = InMemoryCredentialVault()
+            val baseOkHttp = OkHttpClient.Builder()
+                .connectTimeout(3, TimeUnit.SECONDS)
+                .readTimeout(3, TimeUnit.SECONDS)
+                .writeTimeout(3, TimeUnit.SECONDS)
+                .build()
+            val localRepo = HermesInboxRepository(
+                dao = countingDao,
+                credentialVault = localVault,
+                apiClient = HermesInboxApiClient(baseOkHttpClient = baseOkHttp),
+                sseClient = HermesInboxSseClient(baseOkHttpClient = baseOkHttp, readTimeoutMs = 3_000L),
+                nowEpochMs = { fakeClockMs.get() },
+            )
+
+            countingDb.machineDao().upsertAsPrimary(
+                MachineEntity(
+                    machineId = "m-batch-sync",
+                    displayName = "Batch Host",
+                    baseUrl = serverBaseUrl(),
+                    authKind = AuthKind.SESSION_TOKEN,
+                    authProviderName = "Session",
+                    allowPrivateCleartext = true,
+                    isPrimary = true,
+                    createdAtEpochMs = fakeClockMs.get(),
+                ),
+            )
+            localVault.saveInboxDeviceToken("m-batch-sync", "hi_batch_token")
+            countingDao.upsertServer(
+                InboxServerEntity(
+                    machineId = "m-batch-sync",
+                    serverUrl = serverBaseUrl(),
+                    deviceId = "dev-batch",
+                    deviceName = "Batch Device",
+                    allowInsecureLanHttp = true,
+                    lastSyncRev = 0L,
+                ),
+            )
+
+            // Pre-seed 100 items with cached detail fields that must survive delta sync.
+            countingDao.upsertItems(
+                (1L..100L).map { id ->
+                    InboxItemEntity(
+                        machineId = "m-batch-sync",
+                        remoteId = id,
+                        source = "cron",
+                        sourceRef = "cron://job/$id",
+                        lane = InboxItemEntity.LANE_RESULTS,
+                        category = "cron",
+                        title = "Cached Title $id",
+                        summary = "Old summary $id",
+                        body = "Detailed cached markdown body for item $id",
+                        bodyContentType = InboxItemEntity.BODY_TYPE_MARKDOWN,
+                        tokensIn = 1000L + id,
+                        tokensOut = 200L + id,
+                        diffJson = """{"added":$id,"removed":0}""",
+                        tsEpochSec = 1_797_990_000.0 + id,
+                        rev = id,
+                        hasFullBody = true,
+                    )
+                },
+            )
+            val originalLocalIds = countingDao.getItemsByRemoteIds("m-batch-sync", (1L..100L).toList())
+                .associate { it.remoteId to it.localId }
+
+            val itemsJson = (1L..200L).joinToString(separator = ",") { id ->
+                """{"id":$id,"source":"cron","lane":"results","title":"Synced Title $id","summary":"Fresh summary $id","status":"ok","attention":0,"noise":0,"group_key":"g1","group_label":"Group 1","profile":"default","ts":${1798000000.0 + id},"read":0,"starred":0,"archived":0,"rev":${500 + id},"touch_at":${1798000000.0 + id},"extra":{}}"""
+            }
+            mockServer.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val path = request.path.orEmpty()
+                    return when {
+                        path.startsWith("/api/sync") -> MockResponse().setResponseCode(200)
+                            .setBody("""{"items":[$itemsJson],"gone":[],"next_rev":700,"more":false,"rules_version":1,"now":1798000500.0}""")
+                        path.startsWith("/api/summary") -> MockResponse().setResponseCode(200)
+                            .setBody("""{"views":{"inbox":200,"results":200,"activity":0,"attention":0,"attention_total":0,"starred":0,"snoozed":0,"archive":0},"notify":{"enabled":true,"dnd_active":false,"dnd_hard":false,"muted_all":false,"held":0,"held_quiet":0,"held_digest":0}}""")
+                        else -> MockResponse().setResponseCode(404)
+                    }
+                }
+            }
+
+            recordedSql.clear()
+            recording.set(true)
+            val result = localRepo.syncNow("m-batch-sync", includeRulesAndEvents = false)
+            recording.set(false)
+
+            assertTrue("Expected syncNow to succeed, got: ${result.exceptionOrNull()}", result.isSuccess)
+
+            val itemSelects = recordedSql.filter {
+                it.trimStart().startsWith("SELECT", ignoreCase = true) &&
+                    it.contains("FROM inbox_items", ignoreCase = true)
+            }
+            // Exactly 2 SELECTs on inbox_items: 1 batch SELECT * in syncNow + 1 batch SELECT remoteId, localId in upsertItems.
+            assertEquals("Expected 2 batch SELECTs instead of 400 per-item SELECTs, got: $itemSelects", 2, itemSelects.size)
+            assertTrue(itemSelects.all { it.contains("remoteId IN (", ignoreCase = true) })
+            assertTrue(itemSelects.none { it.contains("LIMIT 1", ignoreCase = true) })
+
+            // Verify cached detail fields and localId survived on updated rows.
+            val updated42 = countingDao.getItemByRemoteId("m-batch-sync", 42L)
+            assertNotNull(updated42)
+            assertEquals(originalLocalIds[42L], updated42!!.localId)
+            assertEquals("Synced Title 42", updated42.title)
+            assertEquals("Fresh summary 42", updated42.summary)
+            assertEquals("Detailed cached markdown body for item 42", updated42.body)
+            assertEquals("""{"added":42,"removed":0}""", updated42.diffJson)
+            assertEquals(1042L, updated42.tokensIn)
+            assertEquals(242L, updated42.tokensOut)
+            assertEquals("cron://job/42", updated42.sourceRef)
+            assertTrue(updated42.hasFullBody)
+
+            // Verify newly inserted rows exist.
+            val inserted150 = countingDao.getItemByRemoteId("m-batch-sync", 150L)
+            assertNotNull(inserted150)
+            assertEquals("Synced Title 150", inserted150!!.title)
+            assertFalse(inserted150.hasFullBody)
+        } finally {
+            countingDb.close()
+        }
+    }
+
+    @Test
+    fun syncNow_postDeltaMetadataFetchesOverlapConcurrentlyAndFinishUnder350ms() = runBlocking {
+        seedPrimaryMachine("m-parallel")
+        vault.saveInboxDeviceToken("m-parallel", "hi_parallel_token")
+        inboxDao.upsertServer(
+            InboxServerEntity(
+                machineId = "m-parallel",
+                serverUrl = serverBaseUrl(),
+                deviceId = "dev-parallel",
+                deviceName = "Parallel Device",
+                allowInsecureLanHttp = true,
+                lastSyncRev = 0L,
+            ),
+        )
+
+        val inFlight = AtomicInteger(0)
+        val maxConcurrent = AtomicInteger(0)
+        val endpointDelayMs = 150L
+
+        mockServer.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                if (path.startsWith("/api/sync")) {
+                    return MockResponse().setResponseCode(200)
+                        .setBody("""{"items":[],"gone":[],"next_rev":1,"more":false,"rules_version":2,"now":1798000000.0}""")
+                }
+                val current = inFlight.incrementAndGet()
+                maxConcurrent.accumulateAndGet(current, ::maxOf)
+                try {
+                    Thread.sleep(endpointDelayMs)
+                    return when {
+                        path.startsWith("/api/summary") -> MockResponse().setResponseCode(200).setBody(
+                            """{"views":{"inbox":0,"results":0,"activity":0,"attention":0,"attention_total":0,"starred":0,"snoozed":0,"archive":0},"notify":{"enabled":true,"dnd_active":false,"dnd_hard":false,"muted_all":false,"held":0,"held_quiet":3,"held_digest":4,"digest_next_at":1798010000.0}}""",
+                        )
+                        path.startsWith("/api/rules") -> MockResponse().setResponseCode(200).setBody(
+                            """{"version":2,"global":{"enabled":true,"quiet_breakthrough":"critical"},"schedules":[],"sources":[],"jobs":[{"profile":"default","job_id":"job-1","class_override":"critical","mode":"digest","always_push_failures":true,"collapse_repeat_alerts":true,"exclude_noise":true}],"dnd":{"hard":false}}""",
+                        )
+                        path.startsWith("/api/jobs") -> MockResponse().setResponseCode(200).setBody(
+                            """{"jobs":[{"id":"job-1","name":"Nightly Check","profile":"default","schedule_display":"0 2 * * *","deliver_display":"inbox","inferred_class":"routine","mode":"failures","runs_24h":2,"failed_24h":0}]}""",
+                        )
+                        path.startsWith("/api/notifications") -> MockResponse().setResponseCode(200).setBody(
+                            """{"events":[{"id":77,"item_id":10,"profile":"default","job_id":"job-1","source":"cron","kind":"item","severity":"info","title":"Check OK","channel":"push","decision":"pushed","reason":"ok","created_at":1798000000.0}],"next_cursor":77,"now":1798000000.0}""",
+                        )
+                        else -> MockResponse().setResponseCode(404)
+                    }
+                } finally {
+                    inFlight.decrementAndGet()
+                }
+            }
+        }
+
+        val startNs = System.nanoTime()
+        val result = repository.syncNow("m-parallel", includeRulesAndEvents = true)
+        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+
+        assertTrue("Expected syncNow to succeed, got: ${result.exceptionOrNull()}", result.isSuccess)
+        assertEquals(
+            "Expected all 4 metadata requests to overlap concurrently",
+            4,
+            maxConcurrent.get(),
+        )
+        assertTrue(
+            "Expected concurrent metadata fetch to finish under 350 ms (was ${elapsedMs} ms)",
+            elapsedMs < 350L,
+        )
+
+        // Verify deterministic persistence order preserved rulesByJobKey override and jobNamesByKey label.
+        val jobRule = inboxDao.getJobRule("m-parallel", "default", "job-1")
+        assertNotNull(jobRule)
+        assertEquals("critical", jobRule!!.classOverride)
+        val events = inboxDao.observeNotificationEvents("m-parallel").first()
+        assertEquals(1, events.size)
+        assertEquals("Nightly Check", events.single().jobLabel)
+    }
+
+    @Test
+    fun syncNow_releasesSyncMutexDuringPostDeltaAndGuardsQueuedMuteAndJobRuleMutations() = runBlocking {
+        val machineId = "m-concurrency"
+        seedPrimaryMachine(machineId)
+        vault.saveInboxDeviceToken(machineId, "hi_concurrency_token")
+        inboxDao.upsertServer(
+            InboxServerEntity(
+                machineId = machineId,
+                serverUrl = serverBaseUrl(),
+                deviceId = "dev-conc",
+                deviceName = "Conc Device",
+                allowInsecureLanHttp = true,
+                lastSyncRev = 0L,
+            ),
+        )
+        inboxDao.upsertItems(
+            listOf(
+                InboxItemEntity(
+                    machineId = machineId,
+                    remoteId = 101L,
+                    source = "cron",
+                    title = "Concurrent Item",
+                    tsEpochSec = 1_798_000_000.0,
+                ),
+            ),
+        )
+        inboxDao.replaceJobRules(
+            machineId,
+            listOf(
+                InboxJobRuleEntity(
+                    machineId = machineId,
+                    profileName = "default",
+                    jobId = "job-1",
+                    jobName = "Nightly Job",
+                    mode = InboxJobRuleEntity.MODE_FAILURES,
+                ),
+            ),
+        )
+
+        val metadataInFlightLatch = CountDownLatch(4)
+        val releaseMetadataLatch = CountDownLatch(1)
+        val itemPatchCompletedWhileMetadataInFlight = AtomicBoolean(false)
+
+        mockServer.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when {
+                    path.startsWith("/api/sync") -> MockResponse().setResponseCode(200)
+                        .setBody("""{"items":[],"gone":[],"next_rev":2,"more":false,"rules_version":1,"now":1798000000.0}""")
+                    path.startsWith("/api/items/101") -> {
+                        // Record that outbox flush acquired syncMutex and hit the server BEFORE metadata released!
+                        if (releaseMetadataLatch.count > 0L) {
+                            itemPatchCompletedWhileMetadataInFlight.set(true)
+                        }
+                        MockResponse().setResponseCode(200).setBody("""{"ok":true}""")
+                    }
+                    path.startsWith("/api/rules/mute-all") || path.startsWith("/api/rules/jobs") -> {
+                        // Return 503 so KIND_MUTE_ALL and KIND_JOB_RULE remain queued in inbox_pending_mutations.
+                        MockResponse().setResponseCode(503).setBody("""{"error":"transient_unavailable"}""")
+                    }
+                    path.startsWith("/api/summary") -> {
+                        metadataInFlightLatch.countDown()
+                        releaseMetadataLatch.await(5, TimeUnit.SECONDS)
+                        // Stale response with mute_all_until = null
+                        MockResponse().setResponseCode(200).setBody(
+                            """{"views":{"inbox":1,"results":1,"activity":0,"attention":0,"attention_total":0,"starred":0,"snoozed":0,"archive":0},"notify":{"enabled":true,"dnd_active":false,"dnd_hard":false,"muted_all":false,"mute_all_until":null,"held":0,"held_quiet":5,"held_digest":1}}""",
+                        )
+                    }
+                    path.startsWith("/api/rules") -> {
+                        metadataInFlightLatch.countDown()
+                        releaseMetadataLatch.await(5, TimeUnit.SECONDS)
+                        // Stale response with mute_all_until = null and job-1 mode = "failures"
+                        MockResponse().setResponseCode(200).setBody(
+                            """{"version":1,"global":{"enabled":true,"quiet_breakthrough":"critical"},"schedules":[],"sources":[],"jobs":[{"profile":"default","job_id":"job-1","mode":"failures"}],"dnd":{"hard":false}}""",
+                        )
+                    }
+                    path.startsWith("/api/jobs") -> {
+                        metadataInFlightLatch.countDown()
+                        releaseMetadataLatch.await(5, TimeUnit.SECONDS)
+                        MockResponse().setResponseCode(200).setBody(
+                            """{"jobs":[{"id":"job-1","name":"Nightly Job","profile":"default","schedule_display":"0 2 * * *","deliver_display":"inbox","inferred_class":"routine","mode":"failures","runs_24h":3,"failed_24h":0}]}""",
+                        )
+                    }
+                    path.startsWith("/api/notifications") -> {
+                        metadataInFlightLatch.countDown()
+                        releaseMetadataLatch.await(5, TimeUnit.SECONDS)
+                        MockResponse().setResponseCode(200).setBody(
+                            """{"events":[{"id":88,"item_id":101,"profile":"default","job_id":"job-1","source":"cron","kind":"item","severity":"info","title":"Nightly OK","channel":"push","decision":"pushed","reason":"ok","created_at":1798000000.0}],"next_cursor":88,"now":1798000000.0}""",
+                        )
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        val syncDeferred = async(Dispatchers.IO) {
+            repository.syncNow(machineId, includeRulesAndEvents = true)
+        }
+
+        // Wait until all 4 post-delta HTTP calls are actively in flight.
+        assertTrue(
+            "Timed out waiting for post-delta metadata calls to start",
+            metadataInFlightLatch.await(5, TimeUnit.SECONDS),
+        )
+
+        // 1. Verify tryFlushPendingMutations can acquire syncMutexFor(machineId) while metadata HTTP is in flight.
+        val readResult = repository.setItemRead(machineId, 101L, true)
+        assertTrue(readResult.isSuccess)
+        assertTrue(
+            "Expected tryFlushPendingMutations to replay PATCH /api/items/101 while metadata HTTP calls were in flight",
+            itemPatchCompletedWhileMetadataInFlight.get(),
+        )
+
+        // 2. Enqueue KIND_MUTE_ALL and KIND_JOB_RULE (server returns 503 so they stay queued in Room).
+        val muteResult = repository.muteAll(machineId, durationSeconds = 3600.0)
+        assertTrue(muteResult.isSuccess)
+        val expectedMuteUntil = inboxDao.getServer(machineId)?.muteAllUntilEpochSec
+        assertNotNull("Expected optimistic muteAllUntilEpochSec to be set", expectedMuteUntil)
+
+        val ruleResult = repository.updateJobRule(
+            machineId = machineId,
+            profileName = "default",
+            jobId = "job-1",
+            update = InboxJobRuleUpdateRequest(mode = InboxJobRuleEntity.MODE_QUIET),
+        )
+        assertTrue(ruleResult.isSuccess)
+
+        // 3. Release the stale metadata HTTP responses and await syncNow completion.
+        releaseMetadataLatch.countDown()
+        val syncResult = syncDeferred.await()
+        assertTrue("Expected syncNow to succeed, got: ${syncResult.exceptionOrNull()}", syncResult.isSuccess)
+
+        // 4. Verify stale metadata responses did NOT overwrite queued local mute or job rule changes.
+        val serverAfterSync = inboxDao.getServer(machineId)!!
+        assertEquals(
+            "Stale /api/summary and /api/rules must not overwrite queued KIND_MUTE_ALL",
+            expectedMuteUntil,
+            serverAfterSync.muteAllUntilEpochSec,
+        )
+        assertEquals("Non-conflicting summary fields should still update", 5, serverAfterSync.heldQuietCount)
+
+        val jobRuleAfterSync = inboxDao.getJobRule(machineId, "default", "job-1")!!
+        assertEquals(
+            "Stale /api/jobs and /api/rules must not overwrite queued KIND_JOB_RULE",
+            InboxJobRuleEntity.MODE_QUIET,
+            jobRuleAfterSync.mode,
+        )
+
+        // 5. Verify notification events still received jobNamesByKey label even when job rules replacement was skipped.
+        val events = inboxDao.observeNotificationEvents(machineId).first()
+        assertEquals(1, events.size)
+        assertEquals("Nightly Job", events.single().jobLabel)
     }
 }
