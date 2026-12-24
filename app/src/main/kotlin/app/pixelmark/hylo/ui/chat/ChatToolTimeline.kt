@@ -3,8 +3,6 @@
 package app.pixelmark.hylo.ui.chat
 
 import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -79,6 +77,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -89,8 +88,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.toClipEntry
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -101,6 +101,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
 import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
@@ -119,15 +120,6 @@ private const val INLINE_TOOL_OUTPUT_MAX_LINES = 24
 internal fun isLongToolOutput(text: String): Boolean =
     text.length > LONG_TOOL_OUTPUT_CHAR_THRESHOLD ||
         text.lineSequence().count() > LONG_TOOL_OUTPUT_LINE_THRESHOLD
-
-private fun copyToolTextToClipboard(
-    context: Context,
-    label: String,
-    text: String,
-) {
-    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-    clipboard?.setPrimaryClip(ClipData.newPlainText(label, text))
-}
 
 /**
  * Critically damped expand/collapse transitions for in-chat accordions so disclosures glide
@@ -474,7 +466,8 @@ internal fun ToolDetailsSheet(
     var expandedIds by rememberSaveable(initialToolId) { mutableStateOf(listOf(initialToolId)) }
     var viewerToolId by rememberSaveable(initialToolId) { mutableStateOf<String?>(null) }
     var viewerSection by rememberSaveable(initialToolId) { mutableStateOf<String?>(null) }
-    val context = LocalContext.current
+    val clipboard = LocalClipboard.current
+    val coroutineScope = rememberCoroutineScope()
 
     HyloBottomSheet(
         onDismissRequest = onDismiss,
@@ -635,7 +628,13 @@ internal fun ToolDetailsSheet(
                                             label = "Input",
                                             text = inputContent,
                                             openFullViewerTestTag = "${ChatTestTags.TOOL_OPEN_FULL_VIEWER_PREFIX}${tool.id}_input",
-                                            onCopy = { copyToolTextToClipboard(context, "Input", inputContent) },
+                                            onCopy = {
+                                                coroutineScope.launch {
+                                                    clipboard.setClipEntry(
+                                                        ClipData.newPlainText("Tool input", inputContent).toClipEntry(),
+                                                    )
+                                                }
+                                            },
                                             onOpenFullView = {
                                                 viewerToolId = tool.id
                                                 viewerSection = "Input"
@@ -648,7 +647,13 @@ internal fun ToolDetailsSheet(
                                             label = "Diff",
                                             text = diffContent,
                                             openFullViewerTestTag = "${ChatTestTags.TOOL_OPEN_FULL_VIEWER_PREFIX}${tool.id}_diff",
-                                            onCopy = { copyToolTextToClipboard(context, "Diff", diffContent) },
+                                            onCopy = {
+                                                coroutineScope.launch {
+                                                    clipboard.setClipEntry(
+                                                        ClipData.newPlainText("Tool diff", diffContent).toClipEntry(),
+                                                    )
+                                                }
+                                            },
                                             onOpenFullView = {
                                                 viewerToolId = tool.id
                                                 viewerSection = "Diff"
@@ -669,7 +674,16 @@ internal fun ToolDetailsSheet(
                                             isLoadingFullOutput = tool.isLoadingFullOutput,
                                             fullOutputError = tool.fullOutputError,
                                             onLoadFullOutput = onLoadFullToolOutput?.let { callback -> { callback(tool) } },
-                                            onCopy = { copyToolTextToClipboard(context, outputLabel, outputContent) },
+                                            onCopy = {
+                                                coroutineScope.launch {
+                                                    clipboard.setClipEntry(
+                                                        ClipData.newPlainText(
+                                                            if (tool.status == ToolExecutionStatus.FAILED) "Tool error" else "Tool output",
+                                                            outputContent,
+                                                        ).toClipEntry(),
+                                                    )
+                                                }
+                                            },
                                             onOpenFullView = {
                                                 viewerToolId = tool.id
                                                 viewerSection = outputLabel
@@ -933,7 +947,8 @@ internal fun FullToolOutputSheet(
         enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
     )
     val colorScheme = MaterialTheme.colorScheme
-    val context = LocalContext.current
+    val clipboard = LocalClipboard.current
+    val coroutineScope = rememberCoroutineScope()
     var wrapLines by rememberSaveable(toolName, sectionLabel, initialWrapLines) {
         mutableStateOf(initialWrapLines)
     }
@@ -1002,7 +1017,11 @@ internal fun FullToolOutputSheet(
                 IconButton(
                     onClick = {
                         copied = true
-                        copyToolTextToClipboard(context, "$toolName $sectionLabel", text)
+                        coroutineScope.launch {
+                            clipboard.setClipEntry(
+                                ClipData.newPlainText("$toolName $sectionLabel", text).toClipEntry(),
+                            )
+                        }
                     },
                     modifier = Modifier.size(HyloMotion.MinimumTouchTarget),
                 ) {
@@ -1179,7 +1198,8 @@ internal fun LongSectionDetailsSheet(
         enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
     )
     val colorScheme = MaterialTheme.colorScheme
-    val context = LocalContext.current
+    val clipboard = LocalClipboard.current
+    val coroutineScope = rememberCoroutineScope()
     var copied by remember(markdownBody) { mutableStateOf(false) }
     LaunchedEffect(copied) {
         if (copied) {
@@ -1227,7 +1247,11 @@ internal fun LongSectionDetailsSheet(
                 IconButton(
                     onClick = {
                         copied = true
-                        copyToolTextToClipboard(context, title, markdownBody)
+                        coroutineScope.launch {
+                            clipboard.setClipEntry(
+                                ClipData.newPlainText(title, markdownBody).toClipEntry(),
+                            )
+                        }
                     },
                     modifier = Modifier.size(HyloMotion.MinimumTouchTarget),
                 ) {
