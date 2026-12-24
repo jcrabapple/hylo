@@ -2,6 +2,21 @@
 
 All notable changes to Hylo are documented in this file.
 
+## [1.17.0] - 2026-12-24
+
+Feature release adding context-aware direct actions and general alert chats across Hylo's Inbox (supporting both paired `hermes-inbox` servers and the built-in Hermes Agent Gateway inbox), including pre-filled multi-board Kanban card creation from PR and alert items, 1-tap Kanban card jump, routine run/resume actions, and targeted + open-ended chat triggers.
+
+### Added
+- **Context-Aware Direct Inbox Actions (`InboxItemActions`, `InboxItemActionResolver`, `InboxCreateKanbanCardSheet`)**:
+  - **PR & Stitch PR Alerts**: Automatically detects GitHub PR URLs and PR/Stitch alerts to surface **Open Kanban Card for PR** (pre-filled multi-board Kanban card creation sheet with PR #, URL, summary, assignee, High priority, and **Create** / **Create & Open**), **Open PR #N**, **Review PR #N in Chat**, and **Chat about this alert**.
+  - **Kanban Run Alerts**: Surfaces **Open Kanban Card** jumping directly to `Routines → Kanban`, switching to the card's board, and opening its task detail sheet, plus **Unblock Task in Chat** on blocked/failed runs.
+  - **Scheduler / Cron & Delegation Alerts**: Surfaces **Resume Routine** / **Run Routine Now** directly against matching host cron jobs, and **Open Source Chat** for delegation and chat-artifact items.
+  - **Universal Alert Actions**: Every inbox item (including built-in Gateway routine deliveries) supports 1-tap **Create Kanban Card** and **Chat about this alert**.
+- **Multi-Board Kanban Helpers (`RoutinesViewModel`)**:
+  - Added `ensureKanbanBoardsLoaded()`, `openKanbanCardFromInbox(boardSlug, taskId)`, and `boardOverride` + `openAfterCreate` on `createKanbanTask(...)`.
+- **Reader Strip, Dock Quick Button & Actionable Feed Card Pills (`InboxItemReaderScreen`, `HermesInboxWorkspace`, `RoutinesHubScreen`)**:
+  - Added a scrollable **Quick actions** strip inside the Inbox Reader, a quick **Kanban** icon button + smart primary chat button in the floating bottom dock, and compact inline quick-action pills directly on actionable inbox cards.
+
 ## [1.16.1] - 2026-12-24
 
 Usability and compatibility patch release making the out-of-the-box Hermes Agent Gateway Routine Inbox a clean, first-class default (with a 1-tap switcher even when paired) and supporting both single-use `hp_...` pairing codes and web-login master token exchange during Hermes Inbox server pairing.

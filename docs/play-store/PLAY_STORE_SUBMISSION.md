@@ -1,4 +1,4 @@
-# Hylo Play Store Submission Guide (`v1.16.1` / `versionCode 31`)
+# Hylo Play Store Submission Guide (`v1.17.0` / `versionCode 32`)
 
 *Package ID:* `app.pixelmark.hylo`  
 *Target SDK:* Android 16 (API 36), Min SDK: Android 10 (API 29), Compile SDK: Android 17 (API 37)<br>
@@ -51,11 +51,11 @@
   Privacy & Security First
   Hylo includes zero third-party analytics, ads, or trackers. Tokens are encrypted at rest in the Android Keystore, cloud backups of local data are disabled, and HTTPS/WSS is enforced by default (with explicit opt-in required for private LAN or Tailscale hosts).
   ```
-- **What's New (`v1.16.1` Release Notes):**
+- **What's New (`v1.17.0` Release Notes):**
   ```text
-  • Made the built-in Hermes Agent Gateway Routine Inbox the clean, first-class default when no external Hermes Inbox server is paired — complete with pull-to-refresh, All/Unread filters, Chats unread strip surfacing, and streamlined Notification Settings.
-  • Added a 1-tap Built-in Gateway Inbox switcher for paired Hermes Inbox server users, and added support for pairing with either a single-use hp_... pairing code or a Hermes Inbox web login token (exchanged once for a scoped device token).
-  • Includes all v1.16.0 Hermes Inbox features: sandboxed HTML/Markdown digest reader, offline FTS4 search, 24h Quiet Hours & Digest windows, per-job rules, and Delivery Audit Log.
+  • Added context-aware direct actions on Inbox alerts and deliveries across both paired Hermes Inbox servers and the built-in Hermes Agent Gateway inbox.
+  • PR and Stitch PR alerts now offer 1-tap "Open Kanban Card for PR" (with a pre-filled multi-board Kanban card sheet), "Open PR #N", targeted "Review PR #N in Chat", and general "Chat about this alert".
+  • Kanban run, scheduler/cron, delegation, and artifact alerts now surface direct 1-tap actions to open existing Kanban cards, resume/run routines, jump to source chats, or start a general alert chat right from inbox cards and the reader.
   ```
 
 ---
