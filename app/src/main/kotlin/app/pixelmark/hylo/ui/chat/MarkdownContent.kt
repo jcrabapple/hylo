@@ -3,12 +3,10 @@ package app.pixelmark.hylo.ui.chat
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
 import androidx.core.net.toUri
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -24,7 +22,6 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -37,7 +34,6 @@ import androidx.compose.material.icons.automirrored.rounded.TextSnippet
 import androidx.compose.material.icons.automirrored.rounded.WrapText
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Mail
 import androidx.compose.material.icons.rounded.TableRows
@@ -73,7 +69,6 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -136,7 +131,6 @@ import app.pixelmark.hylo.core.designsystem.color.HyloSyntaxPalette
 import app.pixelmark.hylo.core.designsystem.color.rememberHyloSyntaxPalette
 import app.pixelmark.hylo.core.designsystem.component.ExtractedMarkdownMath
 import app.pixelmark.hylo.core.designsystem.component.HyloCenteredSegmentedMenu
-import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator
 import app.pixelmark.hylo.core.designsystem.component.HyloMathBlockCard
 import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedMenuItem
 import app.pixelmark.hylo.core.designsystem.component.appendLatexInlineMath

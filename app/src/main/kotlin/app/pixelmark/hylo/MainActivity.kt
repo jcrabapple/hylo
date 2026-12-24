@@ -88,7 +88,6 @@ import app.pixelmark.hylo.ui.onboarding.OnboardingViewModel
 import app.pixelmark.hylo.ui.routines.RoutinesHubTab
 import app.pixelmark.hylo.ui.routines.RoutinesViewModel
 import app.pixelmark.hylo.ui.shell.OnboardingOverlayRequest
-import app.pixelmark.hylo.ui.shell.PendingSystemActionEvent
 import app.pixelmark.hylo.ui.shell.routePhaseFiveAction
 import app.pixelmark.hylo.ui.shell.StudioDeckShell
 import app.pixelmark.hylo.ui.shell.StudioDeckViewModel

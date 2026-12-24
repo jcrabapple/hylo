@@ -130,9 +130,7 @@ import app.pixelmark.hylo.core.protocol.GroupsStopParams
 import app.pixelmark.hylo.core.protocol.GroupsStopResult
 import app.pixelmark.hylo.core.protocol.InstalledSkillItem
 import app.pixelmark.hylo.core.protocol.McpOAuthFlowSnapshot
-import app.pixelmark.hylo.core.protocol.McpServerConfigItem
 import app.pixelmark.hylo.core.protocol.McpServerCreateRequest
-import app.pixelmark.hylo.core.protocol.McpServerLiveStatusItem
 import app.pixelmark.hylo.core.protocol.McpServersStatusParams
 import app.pixelmark.hylo.core.protocol.McpServersStatusResult
 import app.pixelmark.hylo.core.protocol.MoaConfigResponse

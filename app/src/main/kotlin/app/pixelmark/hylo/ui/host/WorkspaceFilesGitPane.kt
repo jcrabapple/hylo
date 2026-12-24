@@ -30,7 +30,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
@@ -91,7 +90,6 @@ import app.pixelmark.hylo.core.designsystem.component.hyloMarquee
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
 import app.pixelmark.hylo.core.designsystem.type.HyloMonoFontFamily
-import app.pixelmark.hylo.core.protocol.FsListEntry
 import app.pixelmark.hylo.core.protocol.FsReadTextResponse
 
 private const val MAX_INLINE_EDIT_BYTES: Long = 256L * 1024L

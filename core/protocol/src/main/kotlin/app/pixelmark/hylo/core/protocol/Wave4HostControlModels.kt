@@ -2,9 +2,7 @@ package app.pixelmark.hylo.core.protocol
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
 
 // ── Wave 4 Pillar 3: Host Workspace Files (`/api/fs/*`, `/api/files/*`) ──────────────────────────
 

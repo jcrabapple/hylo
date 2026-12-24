@@ -72,7 +72,6 @@ import app.pixelmark.hylo.core.network.BrowserStreamClientFactory
 import app.pixelmark.hylo.core.network.ConnectionStatus
 import app.pixelmark.hylo.core.network.GatewaySessionEngine
 import app.pixelmark.hylo.core.network.HermesGatewayRestClient
-import app.pixelmark.hylo.core.network.PendingServerRequest
 import app.pixelmark.hylo.core.network.di.GatewayEngineScope
 import app.pixelmark.hylo.core.network.getGatewayConfig
 import app.pixelmark.hylo.core.network.sendRpc

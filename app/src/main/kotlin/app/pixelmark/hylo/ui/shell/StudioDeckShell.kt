@@ -47,7 +47,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -168,7 +167,6 @@ import app.pixelmark.hylo.core.network.ConnectionStatus
 import app.pixelmark.hylo.core.protocol.AuthKind
 import app.pixelmark.hylo.system.notifications.HyloLiveUpdateManager
 import app.pixelmark.hylo.ui.agents.AgentsStudioScreen
-import app.pixelmark.hylo.ui.agents.AgentsStudioUiState
 import app.pixelmark.hylo.ui.agents.AgentsStudioViewModel
 import app.pixelmark.hylo.ui.chat.ChatThreadScreen
 import app.pixelmark.hylo.ui.chat.ChatThreadUiState
@@ -192,7 +190,6 @@ import app.pixelmark.hylo.ui.chat.openSafeHyloUrl
 import app.pixelmark.hylo.ui.chat.rememberAgentAvatarColors
 import app.pixelmark.hylo.ui.host.ChatSettingsAction
 import app.pixelmark.hylo.ui.host.HostControlScreen
-import app.pixelmark.hylo.ui.host.HostControlUiState
 import app.pixelmark.hylo.ui.host.HostControlViewModel
 import app.pixelmark.hylo.ui.host.NotificationSettingsAction
 import app.pixelmark.hylo.ui.host.SystemReliabilityAction
@@ -200,7 +197,6 @@ import app.pixelmark.hylo.ui.inbox.InboxHubBindings
 import app.pixelmark.hylo.ui.navigation.TopLevelDestination
 import app.pixelmark.hylo.ui.routines.RoutinesHubScreen
 import app.pixelmark.hylo.ui.routines.RoutinesHubTab
-import app.pixelmark.hylo.ui.routines.RoutinesUiState
 import app.pixelmark.hylo.ui.routines.RoutinesViewModel
 import app.pixelmark.hylo.ui.settings.AppSettingsScreen
 import app.pixelmark.hylo.ui.settings.AppSettingsSubScreen
