@@ -21,18 +21,24 @@ import app.pixelmark.hylo.core.network.inbox.InboxItemListDto
 import app.pixelmark.hylo.core.network.inbox.InboxJobDto
 import app.pixelmark.hylo.core.network.inbox.InboxJobRuleDto
 import app.pixelmark.hylo.core.network.inbox.InboxJobRuleUpdateRequest
+import app.pixelmark.hylo.core.network.inbox.InboxJobsResponse
 import app.pixelmark.hylo.core.network.inbox.InboxMuteRequest
 import app.pixelmark.hylo.core.network.inbox.InboxMutationRequest
 import app.pixelmark.hylo.core.network.inbox.InboxNotificationEventDto
+import app.pixelmark.hylo.core.network.inbox.InboxNotificationsResponse
+import app.pixelmark.hylo.core.network.inbox.InboxRulesResponse
 import app.pixelmark.hylo.core.network.inbox.InboxRulesUpdateRequest
 import app.pixelmark.hylo.core.network.inbox.InboxScheduleDto
 import app.pixelmark.hylo.core.network.inbox.InboxSecretRedactor
 import app.pixelmark.hylo.core.network.inbox.InboxServerConfig
+import app.pixelmark.hylo.core.network.inbox.InboxSummaryResponse
 import app.pixelmark.hylo.core.network.inbox.InboxSyncHintKind
 import app.pixelmark.hylo.core.security.CredentialVault
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -57,6 +63,13 @@ private data class PendingJobRuleMutationPayload(
     val profileName: String,
     val jobId: String,
     val update: InboxJobRuleUpdateRequest,
+)
+
+private data class PostDeltaMetadata(
+    val summary: InboxSummaryResponse?,
+    val rules: InboxRulesResponse?,
+    val jobs: InboxJobsResponse?,
+    val notifications: InboxNotificationsResponse?,
 )
 
 /**
@@ -342,93 +355,147 @@ class HermesInboxRepository internal constructor(
     suspend fun syncNow(
         machineId: String,
         includeRulesAndEvents: Boolean = true,
-    ): Result<Unit> = syncMutexFor(machineId).withLock {
-        val server = dao.getServer(machineId)
-            ?: return@withLock Result.failure(
-                IllegalStateException("Hermes Inbox is not paired for machine $machineId"),
-            )
-        val config = buildServerConfig(machineId, server)
-        if (config.bearerToken.isNullOrBlank()) {
-            val err = HermesInboxApiException.Unauthorized(
-                message = "Hermes Inbox device token is missing; pair again",
-            )
-            recordSyncError(server, err)
-            return@withLock Result.failure(err)
-        }
-
-        try {
-            // 1. Flush crash-durable offline mutation outbox before pulling deltas.
-            flushPendingMutationsLocked(machineId, config)
-
-            // 2. Bounded delta sync loop over GET /api/sync?since_rev=...
-            var cursorRev = server.lastSyncRev
-            var rulesVersion = server.rulesVersion
-            var pages = 0
-            while (pages < MAX_SYNC_PAGES) {
-                pages++
-                val response = apiClient.sync(
-                    sinceRev = cursorRev,
-                    limit = SYNC_PAGE_LIMIT,
-                    serverConfig = config,
+    ): Result<Unit> {
+        val (server, config) = syncMutexFor(machineId).withLock {
+            val server = dao.getServer(machineId)
+                ?: return Result.failure(
+                    IllegalStateException("Hermes Inbox is not paired for machine $machineId"),
                 )
-                if (response.items.isNotEmpty()) {
-                    val mapped = response.items.map { dto ->
-                        val existing = dao.getItemByRemoteId(machineId, dto.id)
-                        mapListDtoToEntity(
-                            machineId = machineId,
-                            dto = dto,
-                            existing = existing,
-                        )
-                    }
-                    dao.upsertItems(mapped)
-                }
-                if (response.gone.isNotEmpty()) {
-                    dao.deleteItemsByRemoteIds(machineId, response.gone)
-                }
-
-                val advancedRev = maxOf(cursorRev, response.nextRev)
-                rulesVersion = response.rulesVersion
-                val stalled = response.more &&
-                    advancedRev == cursorRev &&
-                    response.items.isEmpty() &&
-                    response.gone.isEmpty()
-                cursorRev = advancedRev
-                if (!response.more || stalled) {
-                    break
-                }
+            val config = buildServerConfig(machineId, server)
+            if (config.bearerToken.isNullOrBlank()) {
+                val err = HermesInboxApiException.Unauthorized(
+                    message = "Hermes Inbox device token is missing; pair again",
+                )
+                recordSyncError(server, err)
+                return Result.failure(err)
             }
 
-            dao.updateSyncCursor(
-                machineId = machineId,
-                lastSyncRev = cursorRev,
-                rulesVersion = rulesVersion,
-                lastSyncedAtEpochMs = nowEpochMs(),
-                lastSyncError = null,
-            )
+            try {
+                // 1. Flush crash-durable offline mutation outbox before pulling deltas.
+                flushPendingMutationsLocked(machineId, config)
 
-            // 3. Refresh /api/summary notify state (best-effort).
-            var currentServer = dao.getServer(machineId) ?: server
-            val summary = tryOptionalApi { apiClient.getSummary(serverConfig = config) }
-            summary?.notify?.let { notify ->
+                // 2. Bounded delta sync loop over GET /api/sync?since_rev=...
+                var cursorRev = server.lastSyncRev
+                var rulesVersion = server.rulesVersion
+                var pages = 0
+                while (pages < MAX_SYNC_PAGES) {
+                    pages++
+                    val response = apiClient.sync(
+                        sinceRev = cursorRev,
+                        limit = SYNC_PAGE_LIMIT,
+                        serverConfig = config,
+                    )
+                    if (response.items.isNotEmpty()) {
+                        val existingByRemoteId = dao.getItemsByRemoteIds(
+                            machineId = machineId,
+                            remoteIds = response.items.map { it.id },
+                        ).associateBy { it.remoteId }
+                        val mapped = response.items.map { dto ->
+                            mapListDtoToEntity(
+                                machineId = machineId,
+                                dto = dto,
+                                existing = existingByRemoteId[dto.id],
+                            )
+                        }
+                        dao.upsertItems(mapped)
+                    }
+                    if (response.gone.isNotEmpty()) {
+                        dao.deleteItemsByRemoteIds(machineId, response.gone)
+                    }
+
+                    val advancedRev = maxOf(cursorRev, response.nextRev)
+                    rulesVersion = response.rulesVersion
+                    val stalled = response.more &&
+                        advancedRev == cursorRev &&
+                        response.items.isEmpty() &&
+                        response.gone.isEmpty()
+                    cursorRev = advancedRev
+                    if (!response.more || stalled) {
+                        break
+                    }
+                }
+
+                dao.updateSyncCursor(
+                    machineId = machineId,
+                    lastSyncRev = cursorRev,
+                    rulesVersion = rulesVersion,
+                    lastSyncedAtEpochMs = nowEpochMs(),
+                    lastSyncError = null,
+                )
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (throwable: Throwable) {
+                recordSyncError(server, throwable)
+                return Result.failure(throwable)
+            }
+
+            server to config
+        }
+
+        // 3. Concurrent post-delta metadata fan-out outside syncMutexFor(machineId) so offline
+        // outbox flushes in tryFlushPendingMutations do not block behind optional HTTP fetches.
+        return try {
+            val metadata = coroutineScope {
+                val summaryDeferred = async {
+                    tryOptionalApi { apiClient.getSummary(serverConfig = config) }
+                }
+                val rulesDeferred = if (includeRulesAndEvents) {
+                    async { tryOptionalApi { apiClient.getRules(serverConfig = config) } }
+                } else {
+                    null
+                }
+                val jobsDeferred = if (includeRulesAndEvents) {
+                    async { tryOptionalApi { apiClient.getJobs(serverConfig = config) } }
+                } else {
+                    null
+                }
+                val notificationsDeferred = if (includeRulesAndEvents) {
+                    async {
+                        tryOptionalApi {
+                            apiClient.getNotifications(since = 0L, limit = 100, serverConfig = config)
+                        }
+                    }
+                } else {
+                    null
+                }
+                PostDeltaMetadata(
+                    summary = summaryDeferred.await(),
+                    rules = rulesDeferred?.await(),
+                    jobs = jobsDeferred?.await(),
+                    notifications = notificationsDeferred?.await(),
+                )
+            }
+
+            // Skip persistence if the server was unpaired while post-delta HTTP calls were in flight.
+            var currentServer = dao.getServer(machineId) ?: return Result.success(Unit)
+
+            // 4. Persist fetched metadata in deterministic order: summary -> jobs -> rules/schedules -> notifications.
+            metadata.summary?.notify?.let { notify ->
+                val hasPendingMuteAll = dao.hasPendingMutationOfKind(
+                    machineId = machineId,
+                    kind = InboxPendingMutationEntity.KIND_MUTE_ALL,
+                )
+                val latestServer = dao.getServer(machineId) ?: currentServer
                 dao.updateNotifySummary(
                     machineId = machineId,
-                    muteAllUntilEpochSec = notify.muteAllUntil,
+                    muteAllUntilEpochSec = if (hasPendingMuteAll) {
+                        latestServer.muteAllUntilEpochSec
+                    } else {
+                        notify.muteAllUntil
+                    },
                     dndHard = notify.dndHard,
-                    quietBreakthrough = currentServer.quietBreakthrough,
+                    quietBreakthrough = latestServer.quietBreakthrough,
                     heldQuietCount = notify.heldQuiet,
                     heldDigestCount = notify.heldDigest,
                     nextDigestAtEpochSec = notify.digestNextAt,
                 )
-                currentServer = dao.getServer(machineId) ?: currentServer
+                currentServer = dao.getServer(machineId) ?: latestServer
             }
 
-            // 4. Optionally refresh jobs, rules/schedules, and notification gate log.
             if (includeRulesAndEvents) {
-                val rulesResponse = tryOptionalApi { apiClient.getRules(serverConfig = config) }
-                val jobsResponse = tryOptionalApi { apiClient.getJobs(serverConfig = config) }
-                val notificationsResponse = tryOptionalApi {
-                    apiClient.getNotifications(since = 0L, limit = 100, serverConfig = config)
-                }
+                val rulesResponse = metadata.rules
+                val jobsResponse = metadata.jobs
+                val notificationsResponse = metadata.notifications
 
                 val rulesByJobKey: Map<Pair<String, String>, InboxJobRuleDto> = rulesResponse
                     ?.jobs
@@ -450,7 +517,13 @@ class HermesInboxRepository internal constructor(
                             nowMs = nowMs,
                         )
                     }
-                    dao.replaceJobRules(machineId, mappedJobs)
+                    val hasPendingJobRule = dao.hasPendingMutationOfKind(
+                        machineId = machineId,
+                        kind = InboxPendingMutationEntity.KIND_JOB_RULE,
+                    )
+                    if (!hasPendingJobRule) {
+                        dao.replaceJobRules(machineId, mappedJobs)
+                    }
                 }
 
                 if (rulesResponse != null) {
@@ -459,10 +532,18 @@ class HermesInboxRepository internal constructor(
                     }
                     dao.replaceSchedules(machineId, mappedSchedules)
 
+                    val hasPendingMuteAll = dao.hasPendingMutationOfKind(
+                        machineId = machineId,
+                        kind = InboxPendingMutationEntity.KIND_MUTE_ALL,
+                    )
                     val latestServer = dao.getServer(machineId) ?: currentServer
                     dao.updateNotifySummary(
                         machineId = machineId,
-                        muteAllUntilEpochSec = rulesResponse.muteAllUntil ?: latestServer.muteAllUntilEpochSec,
+                        muteAllUntilEpochSec = if (hasPendingMuteAll) {
+                            latestServer.muteAllUntilEpochSec
+                        } else {
+                            rulesResponse.muteAllUntil ?: latestServer.muteAllUntilEpochSec
+                        },
                         dndHard = rulesResponse.dnd.hard,
                         quietBreakthrough = rulesResponse.global.quietBreakthrough.ifBlank {
                             latestServer.quietBreakthrough

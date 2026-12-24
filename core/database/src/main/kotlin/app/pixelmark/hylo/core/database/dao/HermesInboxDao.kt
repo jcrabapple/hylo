@@ -18,6 +18,12 @@ import kotlinx.coroutines.flow.Flow
 
 private val FTS_TOKEN_DELIMITER_REGEX: Regex = Regex("[^\\p{L}\\p{N}]+")
 private const val FTS_MAX_QUERY_TOKENS: Int = 16
+private const val IN_CLAUSE_CHUNK_SIZE: Int = 500
+
+data class InboxItemLocalIdMapping(
+    val remoteId: Long,
+    val localId: Long,
+)
 
 /**
  * Sanitizes free-form user search text into a safe SQLite FTS4 `MATCH` expression.
@@ -248,6 +254,31 @@ interface HermesInboxDao {
 
     @Query(
         "SELECT * FROM inbox_items " +
+            "WHERE machineId = :machineId AND remoteId IN (:remoteIds)",
+    )
+    suspend fun getItemsByRemoteIdsChunk(
+        machineId: String,
+        remoteIds: List<Long>,
+    ): List<InboxItemEntity>
+
+    suspend fun getItemsByRemoteIds(
+        machineId: String,
+        remoteIds: List<Long>,
+    ): List<InboxItemEntity> {
+        if (remoteIds.isEmpty()) return emptyList()
+        val distinctIds = remoteIds.distinct()
+        if (distinctIds.size <= IN_CLAUSE_CHUNK_SIZE) {
+            return getItemsByRemoteIdsChunk(machineId, distinctIds)
+        }
+        val results = ArrayList<InboxItemEntity>(distinctIds.size)
+        for (chunk in distinctIds.chunked(IN_CLAUSE_CHUNK_SIZE)) {
+            results.addAll(getItemsByRemoteIdsChunk(machineId, chunk))
+        }
+        return results
+    }
+
+    @Query(
+        "SELECT * FROM inbox_items " +
             "WHERE machineId = :machineId AND remoteId = :remoteId " +
             "LIMIT 1",
     )
@@ -266,11 +297,26 @@ interface HermesInboxDao {
         remoteId: Long,
     ): Long?
 
+    @Query(
+        "SELECT remoteId, localId FROM inbox_items " +
+            "WHERE machineId = :machineId AND remoteId IN (:remoteIds)",
+    )
+    suspend fun findLocalIdsChunk(
+        machineId: String,
+        remoteIds: List<Long>,
+    ): List<InboxItemLocalIdMapping>
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertItemInternal(item: InboxItemEntity): Long
 
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertItemsInternal(items: List<InboxItemEntity>): List<Long>
+
     @Update
     suspend fun updateItemInternal(item: InboxItemEntity)
+
+    @Update
+    suspend fun updateItemsInternal(items: List<InboxItemEntity>)
 
     /**
      * Upserts items keyed by `(machineId, remoteId)` while preserving each existing row's `localId`
@@ -279,13 +325,43 @@ interface HermesInboxDao {
      */
     @Transaction
     suspend fun upsertItems(items: List<InboxItemEntity>) {
+        if (items.isEmpty()) return
+
+        // Group by machineId and deduplicate by remoteId (last-write-wins) so batch INSERT
+        // with OnConflictStrategy.ABORT matches sequential upsert semantics.
+        val itemsByMachine = LinkedHashMap<String, LinkedHashMap<Long, InboxItemEntity>>()
         for (item in items) {
-            val existingLocalId = findLocalId(item.machineId, item.remoteId)
-            if (existingLocalId != null) {
-                updateItemInternal(item.copy(localId = existingLocalId))
-            } else {
-                insertItemInternal(item.copy(localId = 0L))
+            val machineItems = itemsByMachine.getOrPut(item.machineId) { LinkedHashMap() }
+            machineItems[item.remoteId] = item
+        }
+
+        val toUpdate = ArrayList<InboxItemEntity>()
+        val toInsert = ArrayList<InboxItemEntity>()
+
+        for ((machineId, byRemoteId) in itemsByMachine) {
+            val remoteIds = byRemoteId.keys.toList()
+            val existingLocalIds = HashMap<Long, Long>(remoteIds.size)
+            for (chunk in remoteIds.chunked(IN_CLAUSE_CHUNK_SIZE)) {
+                for (mapping in findLocalIdsChunk(machineId, chunk)) {
+                    existingLocalIds[mapping.remoteId] = mapping.localId
+                }
             }
+
+            for (item in byRemoteId.values) {
+                val existingLocalId = existingLocalIds[item.remoteId]
+                if (existingLocalId != null) {
+                    toUpdate.add(item.copy(localId = existingLocalId))
+                } else {
+                    toInsert.add(item.copy(localId = 0L))
+                }
+            }
+        }
+
+        if (toUpdate.isNotEmpty()) {
+            updateItemsInternal(toUpdate)
+        }
+        if (toInsert.isNotEmpty()) {
+            insertItemsInternal(toInsert)
         }
     }
 
@@ -305,7 +381,7 @@ interface HermesInboxDao {
         remoteIds: List<Long>,
     ) {
         if (remoteIds.isEmpty()) return
-        remoteIds.chunked(500).forEach { chunk ->
+        remoteIds.chunked(IN_CLAUSE_CHUNK_SIZE).forEach { chunk ->
             deleteItemsByRemoteIdsChunk(machineId, chunk)
         }
     }
@@ -478,6 +554,17 @@ interface HermesInboxDao {
 
     @Query("SELECT COUNT(*) FROM inbox_pending_mutations WHERE machineId = :machineId")
     fun observePendingMutationCount(machineId: String): Flow<Int>
+
+    @Query(
+        "SELECT EXISTS(" +
+            "SELECT 1 FROM inbox_pending_mutations " +
+            "WHERE machineId = :machineId AND kind = :kind" +
+            ")",
+    )
+    suspend fun hasPendingMutationOfKind(
+        machineId: String,
+        kind: String,
+    ): Boolean
 
     @Query("DELETE FROM inbox_pending_mutations WHERE mutationId = :mutationId")
     suspend fun deleteMutation(mutationId: Long)

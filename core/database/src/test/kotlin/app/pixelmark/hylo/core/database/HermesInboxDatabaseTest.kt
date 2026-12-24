@@ -1,6 +1,8 @@
 package app.pixelmark.hylo.core.database
 
 import android.content.Context
+import androidx.room.Room
+import androidx.room.RoomDatabase
 import androidx.sqlite.execSQL
 import androidx.test.core.app.ApplicationProvider
 import app.cash.turbine.test
@@ -17,10 +19,14 @@ import app.pixelmark.hylo.core.database.entity.InboxServerEntity
 import app.pixelmark.hylo.core.database.entity.MachineEntity
 import app.pixelmark.hylo.core.protocol.AuthKind
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -691,6 +697,169 @@ class HermesInboxDatabaseTest {
         } finally {
             migratedDb.close()
         }
+    }
+
+    @Test
+    fun upsertItems_batches200ItemPageInSingleTransactionPreservesLocalIdAndRefreshesFts4() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val recording = AtomicBoolean(false)
+        val recordedSql = CopyOnWriteArrayList<String>()
+        val queryDb = Room.inMemoryDatabaseBuilder(context, HyloDatabase::class.java)
+            .addMigrations(
+                HyloDatabase.MIGRATION_1_2,
+                HyloDatabase.MIGRATION_2_3,
+                HyloDatabase.MIGRATION_3_4,
+                HyloDatabase.MIGRATION_4_5,
+                HyloDatabase.MIGRATION_5_6,
+            )
+            .setQueryCallback(
+                RoomDatabase.QueryCallback { sqlQuery, _ ->
+                    if (recording.get()) {
+                        recordedSql.add(sqlQuery)
+                    }
+                },
+                Executor { it.run() },
+            )
+            .allowMainThreadQueries()
+            .build()
+
+        try {
+            val dao = queryDb.hermesInboxDao()
+            queryDb.machineDao().upsert(sampleMachine(id = "machine-batch", isPrimary = true))
+
+            // Seed 100 existing items (remoteId 1..100).
+            val initialItems = (1L..100L).map { id ->
+                InboxItemEntity(
+                    machineId = "machine-batch",
+                    remoteId = id,
+                    source = "cron",
+                    title = "LegacyTitleToken$id",
+                    summary = "Old summary $id",
+                    body = "Original body $id",
+                    tsEpochSec = 100.0 + id,
+                )
+            }
+            dao.upsertItems(initialItems)
+            val originalLocalIds = dao.getItemsByRemoteIds("machine-batch", (1L..100L).toList())
+                .associate { it.remoteId to it.localId }
+            assertEquals(100, originalLocalIds.size)
+
+            // Upsert a 200-item page: 100 updates (1..100) + 100 inserts (101..200).
+            val mixedPage = (1L..200L).map { id ->
+                InboxItemEntity(
+                    machineId = "machine-batch",
+                    remoteId = id,
+                    source = "cron",
+                    title = if (id <= 100L) "RefreshedTitleToken$id" else "InsertedTitleToken$id",
+                    summary = "Page summary $id",
+                    body = "Page body $id",
+                    tsEpochSec = 500.0 + id,
+                )
+            }
+
+            recordedSql.clear()
+            recording.set(true)
+            dao.upsertItems(mixedPage)
+            recording.set(false)
+
+            val localIdSelects = recordedSql.filter {
+                it.trimStart().startsWith("SELECT", ignoreCase = true) &&
+                    it.contains("FROM inbox_items", ignoreCase = true)
+            }
+            assertEquals("Expected exactly 1 chunked SELECT for existing localIds", 1, localIdSelects.size)
+            assertTrue(
+                "Expected IN clause batch lookup, got: ${localIdSelects.single()}",
+                localIdSelects.single().contains("remoteId IN (", ignoreCase = true),
+            )
+
+            // Outer @Transaction + at most 1 batch @Update + 1 batch @Insert (plus Room invalidation tracker),
+            // compared to 201 nested transactions in the previous per-item loop.
+            val beginCount = recordedSql.count {
+                it.trimStart().startsWith("BEGIN", ignoreCase = true)
+            }
+            assertTrue("Expected <= 4 BEGIN callbacks (1 outer + 1 batch UPDATE + 1 batch INSERT), got $beginCount", beginCount in 1..4)
+
+            // Verify every updated item preserved its exact localId.
+            val updatedItems = dao.getItemsByRemoteIds("machine-batch", (1L..100L).toList())
+            assertEquals(100, updatedItems.size)
+            for (item in updatedItems) {
+                assertEquals(
+                    "localId must stay stable for remoteId=${item.remoteId}",
+                    originalLocalIds[item.remoteId],
+                    item.localId,
+                )
+            }
+
+            // Verify FTS4 index refreshed cleanly: old token gone, updated and inserted tokens searchable.
+            assertTrue(dao.searchItemsFts("machine-batch", buildSafeFtsQuery("LegacyTitleToken42")).isEmpty())
+            assertEquals(
+                listOf(42L),
+                dao.searchItemsFts("machine-batch", buildSafeFtsQuery("RefreshedTitleToken42")).map { it.remoteId },
+            )
+            assertEquals(
+                listOf(155L),
+                dao.searchItemsFts("machine-batch", buildSafeFtsQuery("InsertedTitleToken155")).map { it.remoteId },
+            )
+        } finally {
+            queryDb.close()
+        }
+    }
+
+    @Test
+    fun getItemsByRemoteIds_andUpsertItems_chunkOver500AndHandleDuplicateRemoteIds() = runTest {
+        machineDao.upsert(sampleMachine(id = "machine-chunk", isPrimary = true))
+
+        // Empty list short-circuit
+        assertTrue(inboxDao.getItemsByRemoteIds("machine-chunk", emptyList()).isEmpty())
+        inboxDao.upsertItems(emptyList())
+
+        // >500 items (620 items) plus duplicate remoteId within the same batch (last-write-wins)
+        val batchWithDupes = (1L..620L).map { id ->
+            InboxItemEntity(
+                machineId = "machine-chunk",
+                remoteId = id,
+                source = "cron",
+                title = "Item $id",
+                tsEpochSec = id.toDouble(),
+            )
+        } + InboxItemEntity(
+            machineId = "machine-chunk",
+            remoteId = 10L,
+            source = "cron",
+            title = "Item 10 Final",
+            tsEpochSec = 999.0,
+        )
+
+        inboxDao.upsertItems(batchWithDupes)
+
+        val fetched = inboxDao.getItemsByRemoteIds("machine-chunk", (1L..620L).toList())
+        assertEquals(620, fetched.size)
+        assertEquals("Item 10 Final", fetched.first { it.remoteId == 10L }.title)
+    }
+
+    @Test
+    fun hasPendingMutationOfKind_filtersByMachineAndKind() = runTest {
+        machineDao.upsert(sampleMachine(id = "machine-a", isPrimary = true))
+        machineDao.upsert(sampleMachine(id = "machine-b", isPrimary = false))
+
+        assertFalse(inboxDao.hasPendingMutationOfKind("machine-a", InboxPendingMutationEntity.KIND_MUTE_ALL))
+        assertFalse(inboxDao.hasPendingMutationOfKind("machine-a", InboxPendingMutationEntity.KIND_JOB_RULE))
+
+        val id = inboxDao.enqueueMutation(
+            InboxPendingMutationEntity(
+                machineId = "machine-a",
+                kind = InboxPendingMutationEntity.KIND_MUTE_ALL,
+                payloadJson = """{"for_seconds":3600}""",
+                createdAtEpochMs = 1_000L,
+            ),
+        )
+
+        assertTrue(inboxDao.hasPendingMutationOfKind("machine-a", InboxPendingMutationEntity.KIND_MUTE_ALL))
+        assertFalse(inboxDao.hasPendingMutationOfKind("machine-a", InboxPendingMutationEntity.KIND_JOB_RULE))
+        assertFalse(inboxDao.hasPendingMutationOfKind("machine-b", InboxPendingMutationEntity.KIND_MUTE_ALL))
+
+        inboxDao.deleteMutation(id)
+        assertFalse(inboxDao.hasPendingMutationOfKind("machine-a", InboxPendingMutationEntity.KIND_MUTE_ALL))
     }
 
     private fun sampleMachine(
