@@ -28,6 +28,7 @@ import app.pixelmark.hylo.core.database.prefs.HyloPreferencesRepository
 import app.pixelmark.hylo.core.network.di.GatewayEngineScope
 import app.pixelmark.hylo.system.intent.HyloSystemIntents
 import app.pixelmark.hylo.system.notifications.HyloLiveUpdateManager
+import app.pixelmark.hylo.system.notifications.InboxNotificationChannels
 import app.pixelmark.hylo.system.sync.HyloBackgroundSyncScheduler
 import app.pixelmark.hylo.system.sync.HyloTeammateKeepAliveService
 import app.pixelmark.hylo.system.widget.HyloWidgetUpdater
@@ -67,6 +68,7 @@ class HyloApplication : Application(), SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
+        InboxNotificationChannels.registerAll(this)
         registerActivityLifecycleCallbacks(
             ForegroundActivityTracker { inForeground ->
                 if (::liveUpdateManagerProvider.isInitialized) {

@@ -12,6 +12,7 @@ import kotlinx.coroutines.launch
 import app.pixelmark.hylo.MainActivity
 import app.pixelmark.hylo.core.database.prefs.ChatDraftsRepository
 import app.pixelmark.hylo.system.notifications.HyloNotificationActionReceiver
+import app.pixelmark.hylo.system.notifications.InboxNotificationPoster
 import app.pixelmark.hylo.ui.chat.HyloBubbleChatActivity
 import app.pixelmark.hylo.ui.navigation.TopLevelDestination
 import java.security.MessageDigest
@@ -68,6 +69,16 @@ sealed interface HyloSystemAction {
         val profileName: String,
         val blockId: String,
         val isTodayBoard: Boolean = false,
+    ) : HyloSystemAction
+
+    data class OpenHermesInbox(
+        val machineId: String = "",
+        val remoteItemId: Long? = null,
+        val lane: String? = null,
+    ) : HyloSystemAction
+
+    data class PairHermesInbox(
+        val rawPairUri: String,
     ) : HyloSystemAction
 }
 
@@ -510,6 +521,29 @@ object HyloSystemIntents {
                 }
             }
 
+            InboxNotificationPoster.ACTION_OPEN_INBOX -> {
+                if (!hasValidInternalToken(context, intent)) return null
+                val remoteId = intent.getLongExtra(InboxNotificationPoster.EXTRA_OPEN_INBOX_ITEM_ID, -1L)
+                    .takeIf { it > 0L }
+                HyloSystemAction.OpenHermesInbox(
+                    machineId = intent.getStringExtra(InboxNotificationPoster.EXTRA_OPEN_INBOX_MACHINE_ID)?.trim().orEmpty(),
+                    remoteItemId = remoteId,
+                    lane = intent.getStringExtra(InboxNotificationPoster.EXTRA_OPEN_INBOX_LANE)?.trim()?.takeIf { it.isNotEmpty() },
+                )
+            }
+
+            Intent.ACTION_VIEW -> {
+                val uri = intent.data
+                if (uri != null &&
+                    uri.scheme.equals("hermesinbox", ignoreCase = true) &&
+                    uri.host.equals("pair", ignoreCase = true)
+                ) {
+                    HyloSystemAction.PairHermesInbox(rawPairUri = uri.toString())
+                } else {
+                    null
+                }
+            }
+
             Intent.ACTION_SEND -> parseShareSendIntent(context, intent)
             Intent.ACTION_SEND_MULTIPLE -> parseShareMultipleIntent(context, intent)
             Intent.ACTION_PROCESS_TEXT -> parseProcessTextIntent(intent)
@@ -526,6 +560,7 @@ object HyloSystemIntents {
             ACTION_OPEN_BROWSER_HANDOFF,
             ACTION_OPEN_TEAMMATE,
             ACTION_OPEN_BOARD,
+            InboxNotificationPoster.ACTION_OPEN_INBOX,
             Intent.ACTION_SEND,
             Intent.ACTION_SEND_MULTIPLE,
             Intent.ACTION_PROCESS_TEXT,
@@ -545,6 +580,10 @@ object HyloSystemIntents {
                 intent.removeExtra(EXTRA_CANONICAL_SESSION_ID)
                 intent.removeExtra(EXTRA_BLOCK_ID)
                 intent.removeExtra(EXTRA_IS_TODAY_BOARD)
+                intent.removeExtra(InboxNotificationPoster.EXTRA_OPEN_INBOX_MACHINE_ID)
+                intent.removeExtra(InboxNotificationPoster.EXTRA_OPEN_INBOX_ITEM_ID)
+                intent.removeExtra(InboxNotificationPoster.EXTRA_OPEN_INBOX_LANE)
+                intent.removeExtra(InboxNotificationPoster.EXTRA_OPEN_INBOX_BATCH_ID)
                 intent.removeExtra(Intent.EXTRA_TEXT)
                 intent.removeExtra(Intent.EXTRA_SUBJECT)
                 intent.removeExtra(Intent.EXTRA_STREAM)

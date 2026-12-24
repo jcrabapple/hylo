@@ -206,6 +206,9 @@ class KeystoreCredentialVault(
     override suspend fun deleteCredentials(machineId: String) {
         mutateLocked { map ->
             map.remove(machineId)
+            if (!machineId.startsWith(CredentialVault.INTERNAL_KEY_PREFIX)) {
+                map.remove(CredentialVault.inboxVaultKey(machineId))
+            }
         }
     }
 

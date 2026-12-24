@@ -48,6 +48,14 @@
                     android:host="auth-complete"
                     android:scheme="hylo" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:host="pair"
+                    android:scheme="hermesinbox" />
+            </intent-filter>
             <!-- Android Share Sheet targets: share text, URLs, or images directly into Hylo -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
@@ -144,6 +152,10 @@
 
         <receiver
             android:name=".system.notifications.HyloNotificationActionReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".system.notifications.InboxNotificationActionReceiver"
             android:exported="false" />
 
         <provider

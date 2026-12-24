@@ -1,0 +1,846 @@
+package app.pixelmark.hylo.ui.inbox
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import app.pixelmark.hylo.core.database.dao.MachineDao
+import app.pixelmark.hylo.core.database.entity.InboxItemEntity
+import app.pixelmark.hylo.core.database.entity.InboxJobRuleEntity
+import app.pixelmark.hylo.core.database.entity.InboxNotificationEventEntity
+import app.pixelmark.hylo.core.database.entity.InboxScheduleEntity
+import app.pixelmark.hylo.core.database.entity.InboxServerEntity
+import app.pixelmark.hylo.core.network.inbox.InboxDigestFlushResponse
+import app.pixelmark.hylo.core.network.inbox.InboxJobRuleUpdateRequest
+import app.pixelmark.hylo.core.network.inbox.InboxSecretRedactor
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.util.Locale
+import javax.inject.Inject
+
+enum class InboxFilterChip(val label: String) {
+    ALL("All"),
+    ATTENTION("Attention"),
+    KANBAN("Kanban"),
+    FILES("Files"),
+    STARRED("Starred"),
+    SNOOZED("Snoozed"),
+    ARCHIVE("Archive"),
+}
+
+enum class DigestCategoryChip(val label: String) {
+    ALL("All"),
+    DIGESTS("Digests"),
+    REPORTS("Reports"),
+    BRIEFINGS("Briefings"),
+    STARRED("Starred"),
+    ARCHIVE("Archive"),
+}
+
+data class HermesInboxUiState(
+    val machineId: String? = null,
+    val server: InboxServerEntity? = null,
+    val isPaired: Boolean = false,
+    val selectedLane: InboxWorkspaceLane = InboxWorkspaceLane.INBOX,
+    val inboxFilter: InboxFilterChip = InboxFilterChip.ALL,
+    val digestFilter: DigestCategoryChip = DigestCategoryChip.ALL,
+    val activityLatestPerJob: Boolean = true,
+    val selectedProfile: String? = null,
+    val availableProfiles: List<String> = emptyList(),
+    val searchQuery: String = "",
+    val items: List<InboxItemEntity> = emptyList(),
+    val unreadInboxCount: Int = 0,
+    val unreadDigestsCount: Int = 0,
+    val unreadAttentionCount: Int = 0,
+    val selectedItem: InboxItemEntity? = null,
+    val isLoadingItemDetail: Boolean = false,
+    val jobRules: List<InboxJobRuleEntity> = emptyList(),
+    val schedules: List<InboxScheduleEntity> = emptyList(),
+    val notificationEvents: List<InboxNotificationEventEntity> = emptyList(),
+    val pendingMutationCount: Int = 0,
+    val isSyncing: Boolean = false,
+    val isBusy: Boolean = false,
+    val statusMessage: String? = null,
+    val errorMessage: String? = null,
+)
+
+private data class InboxControlsState(
+    val selectedLane: InboxWorkspaceLane = InboxWorkspaceLane.INBOX,
+    val inboxFilter: InboxFilterChip = InboxFilterChip.ALL,
+    val digestFilter: DigestCategoryChip = DigestCategoryChip.ALL,
+    val activityLatestPerJob: Boolean = true,
+    val selectedProfile: String? = null,
+    val searchQuery: String = "",
+)
+
+private data class InboxTransientState(
+    val isLoadingItemDetail: Boolean = false,
+    val isSyncing: Boolean = false,
+    val isBusy: Boolean = false,
+    val statusMessage: String? = null,
+    val errorMessage: String? = null,
+)
+
+private data class InboxCountsSnapshot(
+    val unreadInboxCount: Int = 0,
+    val unreadDigestsCount: Int = 0,
+    val unreadAttentionCount: Int = 0,
+    val pendingMutationCount: Int = 0,
+)
+
+private data class InboxRulesSnapshot(
+    val jobRules: List<InboxJobRuleEntity> = emptyList(),
+    val schedules: List<InboxScheduleEntity> = emptyList(),
+    val notificationEvents: List<InboxNotificationEventEntity> = emptyList(),
+)
+
+private data class InboxMachineDataSnapshot(
+    val machineId: String? = null,
+    val server: InboxServerEntity? = null,
+    val items: List<InboxItemEntity> = emptyList(),
+    val counts: InboxCountsSnapshot = InboxCountsSnapshot(),
+    val rules: InboxRulesSnapshot = InboxRulesSnapshot(),
+    val selectedItem: InboxItemEntity? = null,
+)
+
+private sealed interface InboxUndoAction {
+    val machineId: String
+    val remoteId: Long
+
+    data class Read(
+        override val machineId: String,
+        override val remoteId: Long,
+        val previousRead: Boolean,
+    ) : InboxUndoAction
+
+    data class Starred(
+        override val machineId: String,
+        override val remoteId: Long,
+        val previousStarred: Boolean,
+    ) : InboxUndoAction
+
+    data class Archived(
+        override val machineId: String,
+        override val remoteId: Long,
+        val previousArchived: Boolean,
+    ) : InboxUndoAction
+
+    data class Snoozed(
+        override val machineId: String,
+        override val remoteId: Long,
+        val previousSnoozedUntilEpochSec: Double?,
+    ) : InboxUndoAction
+}
+
+private data class SseTarget(
+    val machineId: String,
+    val serverUrl: String,
+    val deviceId: String,
+)
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@HiltViewModel
+class HermesInboxViewModel @Inject constructor(
+    private val machineDao: MachineDao,
+    private val repository: HermesInboxRepository,
+) : ViewModel() {
+
+    private val controlsState = MutableStateFlow(InboxControlsState())
+    private val transientState = MutableStateFlow(InboxTransientState())
+    private val selectedItemRemoteId = MutableStateFlow<Long?>(null)
+    private val isForegrounded = MutableStateFlow(false)
+    private val latestPrimaryMachineId = MutableStateFlow<String?>(null)
+
+    private var detailLoadJob: Job? = null
+    private var sseJob: Job? = null
+    private var activeSseTarget: SseTarget? = null
+    private var lastUndoAction: InboxUndoAction? = null
+
+    private val activeMachineIdFlow: Flow<String?> = machineDao.observePrimaryMachine()
+        .map { it?.machineId }
+        .distinctUntilChanged()
+
+    private val machineDataFlow: Flow<InboxMachineDataSnapshot> = activeMachineIdFlow
+        .flatMapLatest { machineId ->
+            if (machineId == null) {
+                flowOf(InboxMachineDataSnapshot())
+            } else {
+                val serverFlow = repository.observeServer(machineId)
+                val itemsFlow = controlsState.flatMapLatest { controls ->
+                    repository.observeItems(
+                        machineId = machineId,
+                        lane = controls.selectedLane.toRepositoryLane(),
+                        filter = controls.activeFilterKey(),
+                        profile = controls.selectedProfile,
+                        searchQuery = controls.searchQuery,
+                    ).map { items ->
+                        if (controls.selectedLane == InboxWorkspaceLane.ACTIVITY && controls.activityLatestPerJob) {
+                            collapseActivityLatestPerJob(items)
+                        } else {
+                            items
+                        }
+                    }
+                }
+                val countsFlow = combine(
+                    repository.observeUnreadInboxCount(machineId),
+                    repository.observeUnreadDigestsCount(machineId),
+                    repository.observeUnreadAttentionCount(machineId),
+                    repository.observePendingMutationCount(machineId),
+                ) { unreadInbox, unreadDigests, unreadAttention, pendingMutations ->
+                    InboxCountsSnapshot(
+                        unreadInboxCount = unreadInbox,
+                        unreadDigestsCount = unreadDigests,
+                        unreadAttentionCount = unreadAttention,
+                        pendingMutationCount = pendingMutations,
+                    )
+                }
+                val rulesFlow = combine(
+                    repository.observeJobRules(machineId),
+                    repository.observeSchedules(machineId),
+                    repository.observeNotificationEvents(machineId),
+                ) { jobRules, schedules, events ->
+                    InboxRulesSnapshot(
+                        jobRules = jobRules,
+                        schedules = schedules,
+                        notificationEvents = events,
+                    )
+                }
+                val selectedItemFlow = selectedItemRemoteId.flatMapLatest { remoteId ->
+                    if (remoteId == null) {
+                        flowOf(null)
+                    } else {
+                        repository.observeItemDetail(machineId, remoteId)
+                    }
+                }
+
+                combine(
+                    serverFlow,
+                    itemsFlow,
+                    countsFlow,
+                    rulesFlow,
+                    selectedItemFlow,
+                ) { server, items, counts, rules, selectedItem ->
+                    InboxMachineDataSnapshot(
+                        machineId = machineId,
+                        server = server,
+                        items = items,
+                        counts = counts,
+                        rules = rules,
+                        selectedItem = selectedItem,
+                    )
+                }
+            }
+        }
+
+    val uiState: StateFlow<HermesInboxUiState> = combine(
+        machineDataFlow,
+        controlsState,
+        transientState,
+    ) { data, controls, transient ->
+        val profiles = buildSet {
+            data.items.forEach { item ->
+                item.profileName.trim().takeIf { it.isNotEmpty() }?.let(::add)
+            }
+            data.rules.jobRules.forEach { rule ->
+                rule.profileName.trim().takeIf { it.isNotEmpty() }?.let(::add)
+            }
+            controls.selectedProfile?.trim()?.takeIf { it.isNotEmpty() }?.let(::add)
+        }.sorted()
+
+        HermesInboxUiState(
+            machineId = data.machineId,
+            server = data.server,
+            isPaired = data.server != null,
+            selectedLane = controls.selectedLane,
+            inboxFilter = controls.inboxFilter,
+            digestFilter = controls.digestFilter,
+            activityLatestPerJob = controls.activityLatestPerJob,
+            selectedProfile = controls.selectedProfile,
+            availableProfiles = profiles,
+            searchQuery = controls.searchQuery,
+            items = data.items,
+            unreadInboxCount = data.counts.unreadInboxCount,
+            unreadDigestsCount = data.counts.unreadDigestsCount,
+            unreadAttentionCount = data.counts.unreadAttentionCount,
+            selectedItem = data.selectedItem,
+            isLoadingItemDetail = transient.isLoadingItemDetail,
+            jobRules = data.rules.jobRules,
+            schedules = data.rules.schedules,
+            notificationEvents = data.rules.notificationEvents,
+            pendingMutationCount = data.counts.pendingMutationCount,
+            isSyncing = transient.isSyncing,
+            isBusy = transient.isBusy,
+            statusMessage = transient.statusMessage,
+            errorMessage = transient.errorMessage,
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = HermesInboxUiState(),
+    )
+
+    init {
+        viewModelScope.launch {
+            activeMachineIdFlow.collectLatest { machineId ->
+                val previous = latestPrimaryMachineId.value
+                latestPrimaryMachineId.value = machineId
+                if (previous != null && previous != machineId) {
+                    closeItem()
+                }
+            }
+        }
+
+        // Automatically attach/detach foreground SSE as foreground state or paired server changes.
+        viewModelScope.launch {
+            combine(
+                isForegrounded,
+                activeMachineIdFlow.flatMapLatest { machineId ->
+                    if (machineId == null) {
+                        flowOf(null)
+                    } else {
+                        repository.observeServer(machineId).map { server ->
+                            server?.let {
+                                SseTarget(
+                                    machineId = machineId,
+                                    serverUrl = it.serverUrl,
+                                    deviceId = it.deviceId,
+                                )
+                            }
+                        }
+                    }
+                },
+            ) { foreground, target ->
+                if (foreground) target else null
+            }
+                .distinctUntilChanged()
+                .collect { desiredTarget ->
+                    updateSseConnection(desiredTarget)
+                }
+        }
+    }
+
+    // ── Navigation, Filtering & Search ────────────────────────────────────
+
+    fun selectLane(lane: InboxWorkspaceLane) {
+        controlsState.update { it.copy(selectedLane = lane) }
+    }
+
+    fun selectInboxFilter(filter: InboxFilterChip) {
+        controlsState.update {
+            it.copy(
+                selectedLane = InboxWorkspaceLane.INBOX,
+                inboxFilter = filter,
+            )
+        }
+    }
+
+    fun selectDigestFilter(filter: DigestCategoryChip) {
+        controlsState.update {
+            it.copy(
+                selectedLane = InboxWorkspaceLane.DIGESTS,
+                digestFilter = filter,
+            )
+        }
+    }
+
+    fun setActivityLatestPerJob(enabled: Boolean) {
+        controlsState.update { it.copy(activityLatestPerJob = enabled) }
+    }
+
+    fun selectProfile(profile: String?) {
+        val normalized = profile?.trim()?.takeIf { it.isNotEmpty() && !it.equals("all", ignoreCase = true) }
+        controlsState.update { it.copy(selectedProfile = normalized) }
+    }
+
+    fun updateSearchQuery(query: String) {
+        controlsState.update { it.copy(searchQuery = query) }
+    }
+
+    fun clearSearch() {
+        controlsState.update { it.copy(searchQuery = "") }
+    }
+
+    // ── Reader Lifecycle ──────────────────────────────────────────────────
+
+    fun openItem(remoteId: Long) {
+        selectedItemRemoteId.value = remoteId
+        detailLoadJob?.cancel()
+        detailLoadJob = viewModelScope.launch {
+            val machineId = resolveActiveMachineId() ?: return@launch
+            val currentItem = uiState.value.items.firstOrNull { it.remoteId == remoteId }
+                ?: uiState.value.selectedItem?.takeIf { it.remoteId == remoteId }
+
+            if (currentItem != null && !currentItem.read) {
+                repository.setItemRead(machineId, remoteId, read = true)
+            }
+
+            if (currentItem == null || !currentItem.hasFullBody) {
+                transientState.update { it.copy(isLoadingItemDetail = true, errorMessage = null) }
+                val result = repository.fetchItemDetail(machineId, remoteId)
+                val fetched = result.getOrNull()
+                if (currentItem == null && fetched != null && !fetched.read) {
+                    repository.setItemRead(machineId, remoteId, read = true)
+                }
+                transientState.update { current ->
+                    current.copy(
+                        isLoadingItemDetail = false,
+                        errorMessage = result.exceptionOrNull()?.let(::formatError) ?: current.errorMessage,
+                    )
+                }
+            }
+        }
+    }
+
+    fun closeItem() {
+        detailLoadJob?.cancel()
+        detailLoadJob = null
+        selectedItemRemoteId.value = null
+        transientState.update { it.copy(isLoadingItemDetail = false) }
+    }
+
+    // ── Pairing & Sync ────────────────────────────────────────────────────
+
+    fun pairServer(
+        serverUrl: String,
+        pairCode: String,
+        deviceName: String,
+        allowInsecureLanHttp: Boolean = false,
+        cfAccessId: String? = null,
+        cfAccessSecret: String? = null,
+        onSuccess: (() -> Unit)? = null,
+    ) {
+        viewModelScope.launch {
+            val machineId = resolveActiveMachineId()
+            if (machineId == null) {
+                transientState.update { it.copy(errorMessage = "Select a machine before pairing Hermes Inbox") }
+                return@launch
+            }
+            transientState.update { it.copy(isBusy = true, errorMessage = null, statusMessage = null) }
+            val result = repository.pairServer(
+                machineId = machineId,
+                serverUrl = serverUrl,
+                pairCode = pairCode,
+                deviceName = deviceName,
+                allowInsecureLanHttp = allowInsecureLanHttp,
+                cfAccessId = cfAccessId,
+                cfAccessSecret = cfAccessSecret,
+            )
+            result.fold(
+                onSuccess = {
+                    transientState.update {
+                        it.copy(
+                            isBusy = false,
+                            statusMessage = "Hermes Inbox paired",
+                            errorMessage = null,
+                        )
+                    }
+                    onSuccess?.invoke()
+                },
+                onFailure = { error ->
+                    transientState.update {
+                        it.copy(
+                            isBusy = false,
+                            errorMessage = formatError(error),
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    fun unpairServer() {
+        viewModelScope.launch {
+            val machineId = resolveActiveMachineId() ?: return@launch
+            closeItem()
+            stopSseConnection()
+            transientState.update { it.copy(isBusy = true, errorMessage = null, statusMessage = null) }
+            val result = repository.unpairServer(machineId)
+            result.fold(
+                onSuccess = {
+                    transientState.update {
+                        it.copy(
+                            isBusy = false,
+                            statusMessage = "Hermes Inbox unpaired",
+                            errorMessage = null,
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    transientState.update {
+                        it.copy(
+                            isBusy = false,
+                            errorMessage = formatError(error),
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    fun syncNow(includeRulesAndEvents: Boolean = true) {
+        viewModelScope.launch {
+            val machineId = resolveActiveMachineId() ?: return@launch
+            transientState.update { it.copy(isSyncing = true, errorMessage = null) }
+            val result = repository.syncNow(
+                machineId = machineId,
+                includeRulesAndEvents = includeRulesAndEvents,
+            )
+            result.fold(
+                onSuccess = {
+                    transientState.update { it.copy(isSyncing = false) }
+                },
+                onFailure = { error ->
+                    transientState.update {
+                        it.copy(
+                            isSyncing = false,
+                            errorMessage = formatError(error),
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    // ── Offline-First Item Actions & Undo ─────────────────────────────────
+
+    fun setItemRead(remoteId: Long, read: Boolean) {
+        viewModelScope.launch {
+            val machineId = resolveActiveMachineId() ?: return@launch
+            val existing = findCachedItem(remoteId)
+            lastUndoAction = InboxUndoAction.Read(
+                machineId = machineId,
+                remoteId = remoteId,
+                previousRead = existing?.read ?: !read,
+            )
+            val result = repository.setItemRead(machineId, remoteId, read)
+            handleActionResult(
+                result = result,
+                successMessage = if (read) "Marked read" else "Marked unread",
+            )
+        }
+    }
+
+    fun setItemStarred(remoteId: Long, starred: Boolean) {
+        viewModelScope.launch {
+            val machineId = resolveActiveMachineId() ?: return@launch
+            val existing = findCachedItem(remoteId)
+            lastUndoAction = InboxUndoAction.Starred(
+                machineId = machineId,
+                remoteId = remoteId,
+                previousStarred = existing?.starred ?: !starred,
+            )
+            val result = repository.setItemStarred(machineId, remoteId, starred)
+            handleActionResult(
+                result = result,
+                successMessage = if (starred) "Starred" else "Removed star",
+            )
+        }
+    }
+
+    fun setItemArchived(remoteId: Long, archived: Boolean) {
+        viewModelScope.launch {
+            val machineId = resolveActiveMachineId() ?: return@launch
+            val existing = findCachedItem(remoteId)
+            lastUndoAction = InboxUndoAction.Archived(
+                machineId = machineId,
+                remoteId = remoteId,
+                previousArchived = existing?.archived ?: !archived,
+            )
+            if (archived && selectedItemRemoteId.value == remoteId) {
+                closeItem()
+            }
+            val result = repository.setItemArchived(machineId, remoteId, archived)
+            handleActionResult(
+                result = result,
+                successMessage = if (archived) "Archived" else "Restored from archive",
+            )
+        }
+    }
+
+    fun snoozeItem(remoteId: Long, snoozedUntilEpochSec: Double?) {
+        viewModelScope.launch {
+            val machineId = resolveActiveMachineId() ?: return@launch
+            val existing = findCachedItem(remoteId)
+            lastUndoAction = InboxUndoAction.Snoozed(
+                machineId = machineId,
+                remoteId = remoteId,
+                previousSnoozedUntilEpochSec = existing?.snoozedUntilEpochSec,
+            )
+            if (snoozedUntilEpochSec != null && snoozedUntilEpochSec > 0.0 && selectedItemRemoteId.value == remoteId) {
+                closeItem()
+            }
+            val result = repository.snoozeItem(machineId, remoteId, snoozedUntilEpochSec)
+            handleActionResult(
+                result = result,
+                successMessage = if (snoozedUntilEpochSec != null && snoozedUntilEpochSec > 0.0) {
+                    "Snoozed"
+                } else {
+                    "Snooze cleared"
+                },
+            )
+        }
+    }
+
+    fun undoLastItemAction() {
+        val action = lastUndoAction ?: return
+        lastUndoAction = null
+        viewModelScope.launch {
+            val result = when (action) {
+                is InboxUndoAction.Read ->
+                    repository.setItemRead(action.machineId, action.remoteId, action.previousRead)
+                is InboxUndoAction.Starred ->
+                    repository.setItemStarred(action.machineId, action.remoteId, action.previousStarred)
+                is InboxUndoAction.Archived ->
+                    repository.setItemArchived(action.machineId, action.remoteId, action.previousArchived)
+                is InboxUndoAction.Snoozed ->
+                    repository.snoozeItem(action.machineId, action.remoteId, action.previousSnoozedUntilEpochSec)
+            }
+            handleActionResult(result = result, successMessage = "Undone")
+        }
+    }
+
+    fun markAllRead(lane: InboxWorkspaceLane = controlsState.value.selectedLane) {
+        viewModelScope.launch {
+            val machineId = resolveActiveMachineId() ?: return@launch
+            val result = repository.markAllReadInLane(machineId, lane.toRepositoryLane())
+            handleActionResult(
+                result = result,
+                successMessage = "Marked all ${lane.label.lowercase(Locale.ROOT)} items read",
+            )
+        }
+    }
+
+    // ── Notification Rules & Digests ──────────────────────────────────────
+
+    fun muteAll(durationSeconds: Double?) {
+        viewModelScope.launch {
+            val machineId = resolveActiveMachineId() ?: return@launch
+            val result = repository.muteAll(machineId, durationSeconds)
+            handleActionResult(
+                result = result,
+                successMessage = if (durationSeconds != null && durationSeconds > 0.0) {
+                    "Notifications muted"
+                } else {
+                    "Notifications unmuted"
+                },
+            )
+        }
+    }
+
+    fun setHardDnd(enabled: Boolean) {
+        viewModelScope.launch {
+            val machineId = resolveActiveMachineId() ?: return@launch
+            transientState.update { it.copy(isBusy = true, errorMessage = null) }
+            val result = repository.setHardDnd(machineId, enabled)
+            transientState.update { it.copy(isBusy = false) }
+            handleActionResult(
+                result = result,
+                successMessage = if (enabled) "Hard Do Not Disturb enabled" else "Hard Do Not Disturb disabled",
+            )
+        }
+    }
+
+    fun setQuietBreakthrough(level: String) {
+        viewModelScope.launch {
+            val machineId = resolveActiveMachineId() ?: return@launch
+            transientState.update { it.copy(isBusy = true, errorMessage = null) }
+            val result = repository.setQuietBreakthrough(machineId, level)
+            transientState.update { it.copy(isBusy = false) }
+            handleActionResult(
+                result = result,
+                successMessage = "Quiet hours breakthrough updated",
+            )
+        }
+    }
+
+    fun updateSchedules(schedules: List<InboxScheduleEntity>) {
+        viewModelScope.launch {
+            val machineId = resolveActiveMachineId() ?: return@launch
+            val result = repository.updateSchedules(machineId, schedules)
+            handleActionResult(
+                result = result,
+                successMessage = "Schedules updated",
+            )
+        }
+    }
+
+    fun flushDigestNow(onFlushed: ((InboxDigestFlushResponse) -> Unit)? = null) {
+        viewModelScope.launch {
+            val machineId = resolveActiveMachineId() ?: return@launch
+            transientState.update { it.copy(isBusy = true, errorMessage = null) }
+            val result = repository.flushDigestNow(machineId)
+            result.fold(
+                onSuccess = { response ->
+                    transientState.update {
+                        it.copy(
+                            isBusy = false,
+                            statusMessage = if (response.flushed > 0) {
+                                "Flushed ${response.flushed} held digest item(s)"
+                            } else {
+                                "No held digest items to flush"
+                            },
+                            errorMessage = null,
+                        )
+                    }
+                    onFlushed?.invoke(response)
+                },
+                onFailure = { error ->
+                    transientState.update {
+                        it.copy(
+                            isBusy = false,
+                            errorMessage = formatError(error),
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    fun updateJobRule(
+        profileName: String,
+        jobId: String,
+        update: InboxJobRuleUpdateRequest,
+    ) {
+        viewModelScope.launch {
+            val machineId = resolveActiveMachineId() ?: return@launch
+            val result = repository.updateJobRule(
+                machineId = machineId,
+                profileName = profileName,
+                jobId = jobId,
+                update = update,
+            )
+            handleActionResult(
+                result = result,
+                successMessage = "Routine notification rule updated",
+            )
+        }
+    }
+
+    fun dismissStatusMessage() {
+        transientState.update { it.copy(statusMessage = null) }
+    }
+
+    fun dismissErrorMessage() {
+        transientState.update { it.copy(errorMessage = null) }
+    }
+
+    // ── Foreground / Background SSE Lifecycle ─────────────────────────────
+
+    fun onAppForegrounded() {
+        isForegrounded.value = true
+    }
+
+    fun onAppBackgrounded() {
+        isForegrounded.value = false
+        stopSseConnection()
+    }
+
+    override fun onCleared() {
+        stopSseConnection()
+        super.onCleared()
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────
+
+    private suspend fun resolveActiveMachineId(): String? =
+        latestPrimaryMachineId.value ?: machineDao.getPrimaryMachine()?.machineId
+
+    private fun findCachedItem(remoteId: Long): InboxItemEntity? =
+        uiState.value.selectedItem?.takeIf { it.remoteId == remoteId }
+            ?: uiState.value.items.firstOrNull { it.remoteId == remoteId }
+
+    private fun handleActionResult(
+        result: Result<Unit>,
+        successMessage: String?,
+    ) {
+        result.fold(
+            onSuccess = {
+                transientState.update {
+                    it.copy(
+                        statusMessage = successMessage,
+                        errorMessage = null,
+                    )
+                }
+            },
+            onFailure = { error ->
+                transientState.update {
+                    it.copy(errorMessage = formatError(error))
+                }
+            },
+        )
+    }
+
+    private fun updateSseConnection(desiredTarget: SseTarget?) {
+        if (desiredTarget == activeSseTarget && sseJob?.isActive == true) {
+            return
+        }
+        stopSseConnection()
+        if (desiredTarget != null) {
+            activeSseTarget = desiredTarget
+            sseJob = repository.startForegroundSse(
+                machineId = desiredTarget.machineId,
+                scope = viewModelScope,
+            )
+        }
+    }
+
+    private fun stopSseConnection() {
+        sseJob?.cancel()
+        sseJob = null
+        activeSseTarget = null
+    }
+
+    private fun formatError(error: Throwable): String {
+        val raw = error.message?.takeIf { it.isNotBlank() } ?: error::class.java.simpleName
+        return InboxSecretRedactor.redact(raw)
+    }
+
+    private fun InboxWorkspaceLane.toRepositoryLane(): String = when (this) {
+        InboxWorkspaceLane.INBOX -> InboxItemEntity.LANE_RESULTS
+        InboxWorkspaceLane.DIGESTS -> InboxItemEntity.LANE_DELIVERY
+        InboxWorkspaceLane.ACTIVITY -> InboxItemEntity.LANE_ACTIVITY
+    }
+
+    private fun InboxControlsState.activeFilterKey(): String = when (selectedLane) {
+        InboxWorkspaceLane.INBOX -> when (inboxFilter) {
+            InboxFilterChip.ALL -> HermesInboxRepository.FILTER_ALL
+            InboxFilterChip.ATTENTION -> HermesInboxRepository.FILTER_ATTENTION
+            InboxFilterChip.KANBAN -> HermesInboxRepository.FILTER_KANBAN
+            InboxFilterChip.FILES -> HermesInboxRepository.FILTER_FILES
+            InboxFilterChip.STARRED -> HermesInboxRepository.FILTER_STARRED
+            InboxFilterChip.SNOOZED -> HermesInboxRepository.FILTER_SNOOZED
+            InboxFilterChip.ARCHIVE -> HermesInboxRepository.FILTER_ARCHIVE
+        }
+
+        InboxWorkspaceLane.DIGESTS -> when (digestFilter) {
+            DigestCategoryChip.ALL -> HermesInboxRepository.FILTER_ALL
+            DigestCategoryChip.DIGESTS -> HermesInboxRepository.FILTER_DIGESTS
+            DigestCategoryChip.REPORTS -> HermesInboxRepository.FILTER_REPORTS
+            DigestCategoryChip.BRIEFINGS -> HermesInboxRepository.FILTER_BRIEFINGS
+            DigestCategoryChip.STARRED -> HermesInboxRepository.FILTER_STARRED
+            DigestCategoryChip.ARCHIVE -> HermesInboxRepository.FILTER_ARCHIVE
+        }
+
+        InboxWorkspaceLane.ACTIVITY -> HermesInboxRepository.FILTER_ALL
+    }
+
+    private fun collapseActivityLatestPerJob(items: List<InboxItemEntity>): List<InboxItemEntity> {
+        val seenKeys = HashSet<String>(items.size)
+        return items.filter { item ->
+            val jobKey = "${item.profileName}:${item.groupKey.ifBlank { item.title }}"
+            seenKeys.add(jobKey)
+        }
+    }
+}
