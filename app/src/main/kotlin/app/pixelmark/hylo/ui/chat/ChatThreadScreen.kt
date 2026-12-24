@@ -8,6 +8,7 @@ package app.pixelmark.hylo.ui.chat
 
 import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -204,12 +205,13 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.toClipEntry
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -227,7 +229,6 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -529,7 +530,7 @@ fun ChatThreadScreen(
             },
         )
     }
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
     val density = LocalDensity.current
 
     var showRenameDialog by rememberSaveable { mutableStateOf(false) }
@@ -1310,7 +1311,11 @@ fun ChatThreadScreen(
                                                     linkPreviewsEnabled = effectiveDisplay.showLinkPreviews,
                                                     isStarred = itemMessageId != null && itemMessageId in uiState.starredMessageIds,
                                                     onCopy = {
-                                                        clipboard.setText(AnnotatedString(item.text))
+                                                        coroutineScope.launch {
+                                                            clipboard.setClipEntry(
+                                                                ClipData.newPlainText("Message", item.text).toClipEntry(),
+                                                            )
+                                                        }
                                                     },
                                                     onToggleStar = { onToggleStarMessage(item.itemKey) },
                                                     onEditAndRewind = { rowId ->
@@ -1344,7 +1349,11 @@ fun ChatThreadScreen(
                                                     displaySettings = effectiveDisplay,
                                                     isStarred = itemMessageId != null && itemMessageId in uiState.starredMessageIds,
                                                     onCopyTurn = { text ->
-                                                        clipboard.setText(AnnotatedString(text))
+                                                        coroutineScope.launch {
+                                                            clipboard.setClipEntry(
+                                                                ClipData.newPlainText("Message", text).toClipEntry(),
+                                                            )
+                                                        }
                                                     },
                                                     onToggleStar = { onToggleStarMessage(item.itemKey) },
                                                     isSpeakingThisTurn = ttsState.activeTurnKey == item.itemKey &&

@@ -1,5 +1,7 @@
 package app.pixelmark.hylo.ui.chat
 
+import android.content.ClipboardManager
+import android.content.Context
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
@@ -811,5 +813,154 @@ class ChatUxRefreshTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag(ChatTestTags.CHAT_SUBAGENT_INSPECTOR_SHEET).assertIsDisplayed()
         composeTestRule.onNodeWithText("Running smartctl on /dev/sdb: PASSED").assertIsDisplayed()
+    }
+
+    @Test
+    fun chatThreadCopyActions_writePlainTextViaLocalClipboard() {
+        val boardRepo = GenUiBoardRepository(restClient = restClient, scope = boardScope)
+        val livingRegistry = GenUiLivingBoardRegistry()
+        val clipboardManager = composeTestRule.activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+
+        composeTestRule.setContent {
+            HyloExpressiveTheme(darkTheme = true) {
+                ChatThreadScreen(
+                    uiState = ChatThreadUiState(
+                        machineId = "m1",
+                        profileName = "default",
+                        activeSessionId = "sess-copy",
+                        timeline = listOf(
+                            TimelineItem.UserMessage(
+                                itemKey = "u1",
+                                rowId = 1L,
+                                text = "Check disk usage on NAS",
+                            ),
+                            TimelineItem.AssistantTurn(
+                                itemKey = "a1",
+                                turnId = "a1",
+                                parts = listOf(
+                                    AssistantTurnPart.ProseSegment(
+                                        partId = "p1",
+                                        segmentIndex = 0,
+                                        rawText = "The NAS share is at 100%.",
+                                        isSealed = true,
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                    genUiRepository = boardRepo,
+                    genUiLivingRegistry = livingRegistry,
+                    isExpandedWidth = false,
+                    showBackButton = true,
+                    onNavigateBack = {},
+                    onDraftChanged = {},
+                    onSendPrompt = { _, _ -> },
+                    onRetryOutbox = {},
+                    onStopTurn = {},
+                    onSteerTurn = {},
+                    onUndoLastTurn = {},
+                    onLoadOlderTranscript = {},
+                    onSteerQueuedAdmission = {},
+                    onReplaceQueuedAdmission = { _, _ -> },
+                    onResumeHeldQueue = {},
+                    onAttachPhotos = {},
+                    onRemoveAttachment = {},
+                    onRenameSession = {},
+                    onArchiveSession = {},
+                    onDeleteSession = {},
+                    onOpenAgentSwitcher = {},
+                    onRespondApproval = { _, _ -> },
+                    onRespondClarify = { _, _ -> },
+                    onRespondSecret = { _, _ -> },
+                    onRejectSecret = {},
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_USER_CAPSULE_PREFIX}u1").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_COPY_MESSAGE_PREFIX}u1").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(
+            "Check disk usage on NAS",
+            clipboardManager.primaryClip?.getItemAt(0)?.text?.toString(),
+        )
+
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_COPY_MESSAGE_PREFIX}a1").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(
+            "The NAS share is at 100%.",
+            clipboardManager.primaryClip?.getItemAt(0)?.text?.toString(),
+        )
+    }
+
+    @Test
+    fun toolAndLongSectionSheets_copyActionsWritePlainTextViaLocalClipboard() {
+        val clipboardManager = composeTestRule.activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val showToolSheet = mutableStateOf(true)
+        val showReasoningSheet = mutableStateOf(false)
+
+        composeTestRule.setContent {
+            HyloExpressiveTheme(darkTheme = true) {
+                if (showToolSheet.value) {
+                    ToolDetailsSheet(
+                        tools = listOf(
+                            ToolCallItem(
+                                id = "call-copy",
+                                name = "edit_file",
+                                argSummary = "README.md",
+                                status = ToolExecutionStatus.COMPLETED,
+                                inputText = "{\"path\":\"README.md\"}",
+                                inlineDiff = "-old line\n+new line",
+                                outputPreview = "Updated README.md",
+                            ),
+                        ),
+                        initialToolId = "call-copy",
+                        onDismiss = { showToolSheet.value = false },
+                    )
+                }
+                if (showReasoningSheet.value) {
+                    LongSectionDetailsSheet(
+                        title = "Reasoning",
+                        markdownBody = "Step 1: Verify clipboard entry.",
+                        onDismiss = { showReasoningSheet.value = false },
+                    )
+                }
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithContentDescription("Copy Input").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(
+            "{\"path\":\"README.md\"}",
+            clipboardManager.primaryClip?.getItemAt(0)?.text?.toString(),
+        )
+
+        composeTestRule.onNodeWithContentDescription("Copy Diff").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(
+            "-old line\n+new line",
+            clipboardManager.primaryClip?.getItemAt(0)?.text?.toString(),
+        )
+
+        composeTestRule.onNodeWithContentDescription("Copy Output").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(
+            "Updated README.md",
+            clipboardManager.primaryClip?.getItemAt(0)?.text?.toString(),
+        )
+
+        composeTestRule.runOnIdle {
+            showToolSheet.value = false
+            showReasoningSheet.value = true
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithContentDescription("Copy text").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(
+            "Step 1: Verify clipboard entry.",
+            clipboardManager.primaryClip?.getItemAt(0)?.text?.toString(),
+        )
     }
 }

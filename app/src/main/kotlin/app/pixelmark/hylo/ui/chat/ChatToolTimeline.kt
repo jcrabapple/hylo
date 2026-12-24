@@ -2,6 +2,7 @@
 
 package app.pixelmark.hylo.ui.chat
 
+import android.content.ClipData
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -68,6 +69,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -78,19 +80,20 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.toClipEntry
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.motion.LocalHyloCalmerMotion
@@ -442,7 +445,8 @@ internal fun ToolDetailsSheet(
     val offsets = remember(tools) { computeToolTimelineOffsets(tools) }
     val showOffsets = remember(offsets) { offsets.any { it != null } }
     var expandedIds by rememberSaveable(initialToolId) { mutableStateOf(listOf(initialToolId)) }
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
+    val coroutineScope = rememberCoroutineScope()
 
     HyloBottomSheet(
         onDismissRequest = onDismiss,
@@ -602,7 +606,13 @@ internal fun ToolDetailsSheet(
                                         ToolDetailCodeSection(
                                             label = "Input",
                                             text = inputContent,
-                                            onCopy = { clipboard.setText(AnnotatedString(inputContent)) },
+                                            onCopy = {
+                                                coroutineScope.launch {
+                                                    clipboard.setClipEntry(
+                                                        ClipData.newPlainText("Tool input", inputContent).toClipEntry(),
+                                                    )
+                                                }
+                                            },
                                         )
                                     }
                                     val diffContent = tool.inlineDiff?.takeIf { it.isNotBlank() }
@@ -610,7 +620,13 @@ internal fun ToolDetailsSheet(
                                         ToolDetailCodeSection(
                                             label = "Diff",
                                             text = diffContent,
-                                            onCopy = { clipboard.setText(AnnotatedString(diffContent)) },
+                                            onCopy = {
+                                                coroutineScope.launch {
+                                                    clipboard.setClipEntry(
+                                                        ClipData.newPlainText("Tool diff", diffContent).toClipEntry(),
+                                                    )
+                                                }
+                                            },
                                         )
                                     }
                                     val outputContent = tool.outputPreview?.takeIf { it.isNotBlank() }
@@ -619,7 +635,16 @@ internal fun ToolDetailsSheet(
                                             label = if (tool.status == ToolExecutionStatus.FAILED) "Error" else "Output",
                                             text = outputContent,
                                             isError = tool.status == ToolExecutionStatus.FAILED,
-                                            onCopy = { clipboard.setText(AnnotatedString(outputContent)) },
+                                            onCopy = {
+                                                coroutineScope.launch {
+                                                    clipboard.setClipEntry(
+                                                        ClipData.newPlainText(
+                                                            if (tool.status == ToolExecutionStatus.FAILED) "Tool error" else "Tool output",
+                                                            outputContent,
+                                                        ).toClipEntry(),
+                                                    )
+                                                }
+                                            },
                                         )
                                     }
                                     if (inputContent == null && diffContent == null && outputContent == null) {
@@ -819,7 +844,8 @@ internal fun LongSectionDetailsSheet(
         enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
     )
     val colorScheme = MaterialTheme.colorScheme
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
+    val coroutineScope = rememberCoroutineScope()
     var copied by remember(markdownBody) { mutableStateOf(false) }
     LaunchedEffect(copied) {
         if (copied) {
@@ -867,7 +893,11 @@ internal fun LongSectionDetailsSheet(
                 IconButton(
                     onClick = {
                         copied = true
-                        clipboard.setText(AnnotatedString(markdownBody))
+                        coroutineScope.launch {
+                            clipboard.setClipEntry(
+                                ClipData.newPlainText(title, markdownBody).toClipEntry(),
+                            )
+                        }
                     },
                     modifier = Modifier.size(HyloMotion.MinimumTouchTarget),
                 ) {
