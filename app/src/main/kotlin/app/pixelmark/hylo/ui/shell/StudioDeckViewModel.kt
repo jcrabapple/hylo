@@ -6,7 +6,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -47,6 +50,7 @@ import app.pixelmark.hylo.ui.host.ChatSettingsAction
 import app.pixelmark.hylo.ui.host.NotificationSettingsAction
 import app.pixelmark.hylo.ui.host.SystemReliabilityAction
 import app.pixelmark.hylo.ui.navigation.TopLevelDestination
+import app.pixelmark.hylo.ui.settings.AppSettingsSubScreen
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 
@@ -60,6 +64,7 @@ private data class LocalShellOverlayState(
     val isAgentSwitcherOpen: Boolean = false,
     val isAppearanceSheetOpen: Boolean = false,
     val isSettingsOpen: Boolean = false,
+    val settingsSubScreen: AppSettingsSubScreen? = null,
     val settingsErrorMessage: String? = null,
     val isMachineSheetOpen: Boolean = false,
     val isQuickPhrasesSheetOpen: Boolean = false,
@@ -181,6 +186,7 @@ class StudioDeckViewModel internal constructor(
             isAgentSwitcherOpen = overlay.isAgentSwitcherOpen,
             isAppearanceSheetOpen = overlay.isAppearanceSheetOpen,
             isSettingsOpen = overlay.isSettingsOpen,
+            settingsSubScreen = overlay.settingsSubScreen,
             settingsErrorMessage = overlay.settingsErrorMessage,
             isMachineSheetOpen = overlay.isMachineSheetOpen,
             isQuickPhrasesSheetOpen = overlay.isQuickPhrasesSheetOpen,
@@ -247,9 +253,18 @@ class StudioDeckViewModel internal constructor(
         }
     }
 
+    private val systemReliabilityMutex = Mutex()
+
     fun selectDestination(destination: TopLevelDestination) {
         savedStateHandle[KEY_DESTINATION] = destination.name
-        overlayState.update { it.copy(destination = destination, isSettingsOpen = false) }
+        overlayState.update {
+            it.copy(
+                destination = destination,
+                isSettingsOpen = false,
+                settingsSubScreen = null,
+                settingsErrorMessage = null,
+            )
+        }
     }
 
     private companion object {
@@ -272,12 +287,22 @@ class StudioDeckViewModel internal constructor(
         overlayState.update { it.copy(isAppearanceSheetOpen = false) }
     }
 
-    fun openSettings() {
-        overlayState.update { it.copy(isSettingsOpen = true) }
+    fun openSettings(subScreen: AppSettingsSubScreen? = null) {
+        overlayState.update { it.copy(isSettingsOpen = true, settingsSubScreen = subScreen) }
+    }
+
+    fun selectSettingsSubScreen(subScreen: AppSettingsSubScreen?) {
+        overlayState.update { it.copy(settingsSubScreen = subScreen) }
     }
 
     fun dismissSettings() {
-        overlayState.update { it.copy(isSettingsOpen = false, settingsErrorMessage = null) }
+        overlayState.update {
+            it.copy(
+                isSettingsOpen = false,
+                settingsSubScreen = null,
+                settingsErrorMessage = null,
+            )
+        }
     }
 
     fun clearSettingsError() {
@@ -353,6 +378,13 @@ class StudioDeckViewModel internal constructor(
 
     fun dismissOnboardingOverlay() {
         overlayState.update { it.copy(onboardingOverlay = null) }
+    }
+
+    fun onOnboardingComplete() {
+        dismissOnboardingOverlay()
+        viewModelScope.launch {
+            preferencesRepository.markPostConnectionPermissionPromptPending()
+        }
     }
 
     fun selectAgentProfile(profileName: String) {
@@ -545,46 +577,96 @@ class StudioDeckViewModel internal constructor(
 
     fun applySystemReliabilityAction(action: SystemReliabilityAction) {
         viewModelScope.launch {
-            when (action) {
-                is SystemReliabilityAction.SetKeepTeammateAlertsLive -> {
-                    if (!BuildConfig.ENABLE_KEEP_ALIVE_FGS) {
-                        runCatching { preferencesRepository.setKeepTeammateAlertsLiveEnabled(false) }
-                        appContext?.let { HyloTeammateKeepAliveService.stop(it) }
-                        overlayState.update {
-                            it.copy(
-                                settingsErrorMessage = if (action.enabled) {
-                                    "Persistent keep-alive service is not available in the Google Play build. Periodic background sync remains active."
-                                } else {
-                                    null
-                                },
-                            )
-                        }
-                        return@launch
-                    }
-                    runCatching { preferencesRepository.setKeepTeammateAlertsLiveEnabled(action.enabled) }
-                    val ctx = appContext ?: return@launch
-                    if (action.enabled) {
-                        val started = startKeepAliveService(ctx)
-                        if (started) {
-                            overlayState.update { it.copy(settingsErrorMessage = null) }
-                        } else {
-                            runCatching { preferencesRepository.setKeepTeammateAlertsLiveEnabled(false) }
+            systemReliabilityMutex.withLock {
+                when (action) {
+                    is SystemReliabilityAction.SetKeepTeammateAlertsLive -> {
+                        if (!BuildConfig.ENABLE_KEEP_ALIVE_FGS) {
+                            try {
+                                preferencesRepository.setKeepTeammateAlertsLiveEnabled(false)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Throwable) {
+                                // Best-effort guard reset on Play builds.
+                            }
+                            appContext?.let { HyloTeammateKeepAliveService.markStopRequestedAndStop(it) }
                             overlayState.update {
                                 it.copy(
-                                    settingsErrorMessage = "Could not start keep-alive service. Check Android background or notification restrictions.",
+                                    settingsErrorMessage = if (action.enabled) {
+                                        "Persistent keep-alive service is not available in the Google Play build. Periodic background sync remains active."
+                                    } else {
+                                        null
+                                    },
+                                )
+                            }
+                            return@withLock
+                        }
+                        try {
+                            preferencesRepository.setKeepTeammateAlertsLiveEnabled(action.enabled)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (err: Throwable) {
+                            overlayState.update {
+                                it.copy(
+                                    settingsErrorMessage = err.message
+                                        ?: "Could not save keep-alive preference.",
+                                )
+                            }
+                            return@withLock
+                        }
+                        val ctx = appContext ?: return@withLock
+                        if (action.enabled) {
+                            val started = startKeepAliveService(ctx)
+                            if (started) {
+                                overlayState.update { it.copy(settingsErrorMessage = null) }
+                            } else {
+                                try {
+                                    preferencesRepository.setKeepTeammateAlertsLiveEnabled(false)
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Throwable) {
+                                    // Keep error surfaced below even if revert write fails.
+                                }
+                                overlayState.update {
+                                    it.copy(
+                                        settingsErrorMessage = "Could not start keep-alive service. Check Android background or notification restrictions.",
+                                    )
+                                }
+                            }
+                        } else {
+                            HyloTeammateKeepAliveService.markStopRequestedAndStop(ctx)
+                            overlayState.update { it.copy(settingsErrorMessage = null) }
+                        }
+                    }
+
+                    is SystemReliabilityAction.SetBackgroundPeriodicSyncEnabled -> {
+                        try {
+                            preferencesRepository.setBackgroundPeriodicSyncEnabled(action.enabled)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (err: Throwable) {
+                            overlayState.update {
+                                it.copy(
+                                    settingsErrorMessage = err.message
+                                        ?: "Could not save background sync preference.",
+                                )
+                            }
+                            return@withLock
+                        }
+                        val ctx = appContext ?: return@withLock
+                        try {
+                            HyloBackgroundSyncScheduler.reconcile(ctx, action.enabled)
+                            overlayState.update { it.copy(settingsErrorMessage = null) }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (err: Throwable) {
+                            overlayState.update {
+                                it.copy(
+                                    settingsErrorMessage = err.message
+                                        ?: "Could not update background sync schedule.",
                                 )
                             }
                         }
-                    } else {
-                        HyloTeammateKeepAliveService.stop(ctx)
-                        overlayState.update { it.copy(settingsErrorMessage = null) }
                     }
-                }
-
-                is SystemReliabilityAction.SetBackgroundPeriodicSyncEnabled -> {
-                    runCatching { preferencesRepository.setBackgroundPeriodicSyncEnabled(action.enabled) }
-                    val ctx = appContext ?: return@launch
-                    runCatching { HyloBackgroundSyncScheduler.reconcile(ctx, action.enabled) }
                 }
             }
         }
@@ -608,6 +690,18 @@ class StudioDeckViewModel internal constructor(
     fun toggleStarredModel(starKey: String) {
         viewModelScope.launch {
             preferencesRepository.toggleStarredModel(starKey)
+        }
+    }
+
+    fun dismissPostConnectionPermissionPrompt() {
+        viewModelScope.launch {
+            preferencesRepository.setPostConnectionPermissionPromptDismissed(true)
+        }
+    }
+
+    fun clearPostConnectionPermissionPromptPending() {
+        viewModelScope.launch {
+            preferencesRepository.clearPostConnectionPermissionPromptPending()
         }
     }
 }

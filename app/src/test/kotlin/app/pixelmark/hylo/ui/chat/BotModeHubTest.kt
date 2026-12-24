@@ -71,8 +71,6 @@ import app.pixelmark.hylo.core.protocol.GatewayMethods
 import app.pixelmark.hylo.core.protocol.HyloJson
 import app.pixelmark.hylo.core.security.EndpointSecurityValidator
 import app.pixelmark.hylo.core.security.InMemoryCredentialVault
-import app.pixelmark.hylo.ui.host.HostControlScreen
-import app.pixelmark.hylo.ui.host.HostControlTab
 import app.pixelmark.hylo.ui.host.HostControlTestTags
 import app.pixelmark.hylo.ui.settings.AppSettingsScreen
 import app.pixelmark.hylo.ui.settings.AppSettingsTestTags

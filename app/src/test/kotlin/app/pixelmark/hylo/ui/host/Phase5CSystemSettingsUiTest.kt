@@ -26,7 +26,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -42,13 +41,7 @@ import org.robolectric.annotation.Config
 import app.pixelmark.hylo.BuildConfig
 import app.pixelmark.hylo.core.database.HyloDatabase
 import app.pixelmark.hylo.core.database.prefs.HyloPreferencesRepository
-import app.pixelmark.hylo.core.database.prefs.UserPreferences
 import app.pixelmark.hylo.core.designsystem.theme.HyloExpressiveTheme
-import app.pixelmark.hylo.core.network.GatewaySessionEngine
-import app.pixelmark.hylo.core.network.HermesGatewayRestClient
-import app.pixelmark.hylo.core.network.TokenRefreshCoordinator
-import app.pixelmark.hylo.core.security.EndpointSecurityValidator
-import app.pixelmark.hylo.core.security.InMemoryCredentialVault
 import app.pixelmark.hylo.core.network.ConnectionStatus
 import app.pixelmark.hylo.system.sync.HyloBackgroundSyncScheduler
 import app.pixelmark.hylo.system.sync.HyloTeammateKeepAliveService
@@ -67,10 +60,6 @@ class Phase5CSystemSettingsUiTest {
 
     private lateinit var context: Context
     private lateinit var database: HyloDatabase
-    private lateinit var okHttpClient: OkHttpClient
-    private lateinit var restClient: HermesGatewayRestClient
-    private lateinit var sessionEngine: GatewaySessionEngine
-    private lateinit var engineScope: CoroutineScope
     private lateinit var prefsScope: CoroutineScope
     private lateinit var preferencesRepository: HyloPreferencesRepository
     private val mountedViewModels = mutableListOf<StudioDeckViewModel>()
@@ -79,22 +68,6 @@ class Phase5CSystemSettingsUiTest {
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
         database = HyloDatabase.buildInMemory(context)
-        val vault = InMemoryCredentialVault()
-        val validator = EndpointSecurityValidator()
-        okHttpClient = OkHttpClient()
-        val refresh = TokenRefreshCoordinator(okHttpClient, vault, validator)
-        restClient = HermesGatewayRestClient(okHttpClient, vault, validator, refresh)
-        engineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        sessionEngine = GatewaySessionEngine(
-            okHttpClient = okHttpClient,
-            restClient = restClient,
-            tokenRefreshCoordinator = refresh,
-            endpointSecurityValidator = validator,
-            credentialVault = vault,
-            machineDao = database.machineDao(),
-            agentProfileDao = database.agentProfileDao(),
-            scope = engineScope,
-        )
         prefsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val dsFile = File(context.filesDir, "p5c_ui_prefs_${System.nanoTime()}.preferences_pb")
         preferencesRepository = HyloPreferencesRepository(
@@ -106,12 +79,8 @@ class Phase5CSystemSettingsUiTest {
     @After
     fun tearDown() {
         mountedViewModels.forEach { it.viewModelScope.cancel() }
-        sessionEngine.disconnect()
-        engineScope.cancel()
         prefsScope.cancel()
         database.close()
-        okHttpClient.dispatcher.executorService.shutdown()
-        okHttpClient.connectionPool.evictAll()
     }
 
     @Test

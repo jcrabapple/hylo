@@ -7,7 +7,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -35,7 +34,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -57,7 +55,7 @@ import app.pixelmark.hylo.core.designsystem.motion.rememberHyloHaptics
 import app.pixelmark.hylo.core.designsystem.type.HyloMonoFontFamily
 
 /**
- * Agent Switcher modal sheet with per-Agent HCT polygon stamps and Appearance/Motion footer
+ * Agent Switcher modal sheet with per-Agent HCT polygon stamps
  * (`D15`, `docs/creative/DIRECTION-wave1-m3e.md` §5.C).
  */
 @Composable
@@ -80,12 +78,6 @@ fun AgentSwitcherSheet(
         initialValue = SheetValue.Hidden,
         enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
     )
-    val systemDark = isSystemInDarkTheme()
-    val effectiveDark = when (preferences.themeMode) {
-        ThemeMode.SYSTEM -> systemDark
-        ThemeMode.LIGHT -> false
-        ThemeMode.DARK -> true
-    }
 
     val effectiveProfiles = remember(profiles, activeProfileName, machineId) {
         if (profiles.isNotEmpty()) {

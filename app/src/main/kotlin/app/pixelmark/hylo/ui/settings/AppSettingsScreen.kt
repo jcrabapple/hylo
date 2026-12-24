@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -67,6 +68,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -83,7 +85,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -150,13 +155,23 @@ fun AppSettingsScreen(
     errorMessage: String? = null,
     onDismissError: () -> Unit = {},
     initialSubScreen: AppSettingsSubScreen? = null,
+    activeSubScreen: AppSettingsSubScreen? = null,
+    onSelectSubScreen: ((AppSettingsSubScreen?) -> Unit)? = null,
 ) {
     val haptics = rememberHyloHaptics()
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val calmerMotion = LocalHyloCalmerMotion.current
 
-    var activeSubScreen by rememberSaveable { mutableStateOf(initialSubScreen) }
+    var localSubScreen by rememberSaveable { mutableStateOf(initialSubScreen) }
+    val currentSubScreen = if (onSelectSubScreen != null) activeSubScreen else localSubScreen
+    val setSubScreen: (AppSettingsSubScreen?) -> Unit = { next ->
+        if (onSelectSubScreen != null) {
+            onSelectSubScreen(next)
+        } else {
+            localSubScreen = next
+        }
+    }
     var showAppModeSheet by rememberSaveable { mutableStateOf(false) }
 
     var batteryOptimizationIgnored by remember(context) {
@@ -176,7 +191,13 @@ fun AppSettingsScreen(
     var categoryBackProgress by remember { mutableFloatStateOf(0f) }
     var categoryBackEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
 
-    if (activeSubScreen != null) {
+    LaunchedEffect(currentSubScreen) {
+        if (currentSubScreen == null && categoryBackProgress != 0f) {
+            categoryBackProgress = 0f
+        }
+    }
+
+    if (currentSubScreen != null) {
         PredictiveBackHandler(enabled = true) { progressFlow ->
             try {
                 progressFlow.collect { backEvent ->
@@ -184,15 +205,12 @@ fun AppSettingsScreen(
                     categoryBackProgress = backEvent.progress.coerceIn(0f, 1f)
                 }
                 categoryBackProgress = 0f
-                activeSubScreen = null
+                setSubScreen(null)
             } catch (_: CancellationException) {
                 categoryBackProgress = 0f
             }
         }
     } else {
-        if (categoryBackProgress != 0f) {
-            categoryBackProgress = 0f
-        }
         BackHandler(enabled = true, onBack = onBack)
     }
 
@@ -209,6 +227,7 @@ fun AppSettingsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .semantics { liveRegion = LiveRegionMode.Assertive }
                     .testTag(AppSettingsTestTags.ERROR_BANNER),
                 shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.errorContainer,
@@ -245,7 +264,7 @@ fun AppSettingsScreen(
         }
 
         AnimatedContent(
-            targetState = activeSubScreen,
+            targetState = currentSubScreen,
             transitionSpec = {
                 if (calmerMotion) {
                     fadeIn(animationSpec = fadeSpec) togetherWith
@@ -274,7 +293,7 @@ fun AppSettingsScreen(
                         onSystemReliabilityAction = onSystemReliabilityAction,
                         onBack = {
                             haptics(HyloHapticEvent.TICK)
-                            activeSubScreen = null
+                            setSubScreen(null)
                         },
                         calmerMotion = calmerMotion,
                         categoryBackEdge = categoryBackEdge,
@@ -285,15 +304,10 @@ fun AppSettingsScreen(
                 AppSettingsSubScreen.CHAT -> {
                     ChatSettingsSubScreen(
                         preferences = userPreferences,
-                        onAction = { action ->
-                            onChatSettingsAction(action)
-                            if (action is ChatSettingsAction.SetDefaultLinkPreviews) {
-                                onLinkPreviewsChange(action.enabled)
-                            }
-                        },
+                        onAction = onChatSettingsAction,
                         onBack = {
                             haptics(HyloHapticEvent.TICK)
-                            activeSubScreen = null
+                            setSubScreen(null)
                         },
                         calmerMotion = calmerMotion,
                         categoryBackEdge = categoryBackEdge,
@@ -317,7 +331,7 @@ fun AppSettingsScreen(
                         },
                         onBack = {
                             haptics(HyloHapticEvent.TICK)
-                            activeSubScreen = null
+                            setSubScreen(null)
                         },
                         calmerMotion = calmerMotion,
                         categoryBackEdge = categoryBackEdge,
@@ -330,7 +344,7 @@ fun AppSettingsScreen(
                         openLinksInApp = userPreferences.openLinksInApp,
                         onBack = {
                             haptics(HyloHapticEvent.TICK)
-                            activeSubScreen = null
+                            setSubScreen(null)
                         },
                         calmerMotion = calmerMotion,
                         categoryBackEdge = categoryBackEdge,
@@ -412,17 +426,17 @@ fun AppSettingsScreen(
                                     onOpenAppModeSheet = { showAppModeSheet = true },
                                     onOpenAppearanceSheet = onOpenAppearanceSheet,
                                     onOpenAndroid16System = {
-                                        activeSubScreen = AppSettingsSubScreen.ANDROID_16_SYSTEM
+                                        setSubScreen(AppSettingsSubScreen.ANDROID_16_SYSTEM)
                                     },
                                     onOpenChatSettings = {
-                                        activeSubScreen = AppSettingsSubScreen.CHAT
+                                        setSubScreen(AppSettingsSubScreen.CHAT)
                                     },
                                     onOpenNotifications = {
                                         onRefreshNotificationRoutines()
-                                        activeSubScreen = AppSettingsSubScreen.NOTIFICATIONS
+                                        setSubScreen(AppSettingsSubScreen.NOTIFICATIONS)
                                     },
                                     onOpenAbout = {
-                                        activeSubScreen = AppSettingsSubScreen.ABOUT
+                                        setSubScreen(AppSettingsSubScreen.ABOUT)
                                     },
                                     onOpenBatteryOptimizationSettings = {
                                         HyloLiveUpdateManager.openBatteryOptimizationSettings(context)
@@ -1137,8 +1151,11 @@ private fun AppModePreviewCard(
         shape = RoundedCornerShape(18.dp),
         color = containerColor,
         border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor),
-        onClick = onClick,
-        modifier = modifier,
+        modifier = modifier.selectable(
+            selected = selected,
+            role = Role.RadioButton,
+            onClick = onClick,
+        ),
     ) {
         Column(
             modifier = Modifier.padding(12.dp),

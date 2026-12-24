@@ -2,16 +2,12 @@
 
 package app.pixelmark.hylo.ui.onboarding
 
-import android.Manifest
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
-import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.browser.customtabs.CustomTabsClient
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.net.toUri
@@ -53,11 +49,9 @@ import androidx.compose.material.icons.filled.Password
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.BatteryAlert
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.CenterAlignedTopAppBar
@@ -87,15 +81,18 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.error
@@ -106,9 +103,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.pixelmark.hylo.core.designsystem.component.AgentPolygonAvatar
 import app.pixelmark.hylo.core.designsystem.component.AgentShapeId
@@ -116,16 +110,17 @@ import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
 import app.pixelmark.hylo.core.designsystem.component.HyloContainedLoadingIndicator
 import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
+import app.pixelmark.hylo.core.designsystem.motion.LocalHyloCalmerMotion
 import app.pixelmark.hylo.core.designsystem.shape.full
 import app.pixelmark.hylo.core.designsystem.type.HyloMonoFontFamily
 import app.pixelmark.hylo.core.network.GatewayHostProbe
 import app.pixelmark.hylo.core.protocol.AuthProviderDescriptor
 import app.pixelmark.hylo.core.protocol.NousCloudAgent
 import app.pixelmark.hylo.core.protocol.NousPortalOrg
-import app.pixelmark.hylo.system.notifications.HyloLiveUpdateManager
 import app.pixelmark.hylo.ui.chat.openSafeHyloUrl
 import app.pixelmark.hylo.ui.common.EnforceWindowFlagSecure
 import app.pixelmark.hylo.ui.settings.HYLO_PRIVACY_POLICY_URL
+import kotlin.math.roundToInt
 
 /**
  * Abstraction over RFC 8252 Chrome Custom Tabs launching (`D8`) so Robolectric UI tests can
@@ -177,32 +172,7 @@ fun OnboardingScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
     val snackbarHostState = remember { SnackbarHostState() }
-    var isIgnoringBatteryOptimizations by remember(context) {
-        mutableStateOf(HyloLiveUpdateManager.isIgnoringBatteryOptimizations(context))
-    }
-    var notificationsGranted by remember(context) {
-        mutableStateOf(HyloLiveUpdateManager.canPostNotifications(context))
-    }
-    val notificationsPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        notificationsGranted = granted || HyloLiveUpdateManager.canPostNotifications(context)
-    }
-
-    DisposableEffect(lifecycleOwner, context) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                isIgnoringBatteryOptimizations =
-                    HyloLiveUpdateManager.isIgnoringBatteryOptimizations(context)
-                notificationsGranted =
-                    HyloLiveUpdateManager.canPostNotifications(context)
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
 
     LaunchedEffect(viewModel, context, authTabLauncher) {
         viewModel.effects.collect { effect ->
@@ -221,12 +191,12 @@ fun OnboardingScreen(
     LaunchedEffect(uiState.statusNotice) {
         val notice = uiState.statusNotice ?: return@LaunchedEffect
         val result = snackbarHostState.showSnackbar(
-            message = notice,
-            actionLabel = "Retry",
+            message = notice.message,
+            actionLabel = if (notice.isRetryable) "Retry" else null,
             duration = SnackbarDuration.Short,
         )
         viewModel.dismissStatusNotice()
-        if (result == SnackbarResult.ActionPerformed) {
+        if (notice.isRetryable && result == SnackbarResult.ActionPerformed) {
             viewModel.retryLastAuthAttempt()
         }
     }
@@ -248,16 +218,6 @@ fun OnboardingScreen(
         onVerifySessionToken = viewModel::verifyAndSaveSessionToken,
         modifier = modifier,
         onNavigateBack = onNavigateBack,
-        isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
-        onOpenBatteryOptimizationSettings = {
-            HyloLiveUpdateManager.openBatteryOptimizationSettings(context)
-        },
-        notificationsGranted = notificationsGranted,
-        onRequestNotificationsPermission = {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                notificationsPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            }
-        },
         nousPortalState = uiState.nousPortal,
         onStartNousPortalSignIn = viewModel::startNousPortalSignIn,
         onOpenNousPortalBrowser = viewModel::openNousPortalVerificationUrl,
@@ -287,10 +247,6 @@ internal fun OnboardingContent(
     onVerifySessionToken: () -> Unit,
     modifier: Modifier = Modifier,
     onNavigateBack: (() -> Unit)? = null,
-    isIgnoringBatteryOptimizations: Boolean = true,
-    onOpenBatteryOptimizationSettings: () -> Unit = {},
-    notificationsGranted: Boolean = true,
-    onRequestNotificationsPermission: () -> Unit = {},
     nousPortalState: NousPortalOnboardingState = uiState.nousPortal,
     onStartNousPortalSignIn: () -> Unit = {},
     onOpenNousPortalBrowser: () -> Unit = {},
@@ -302,6 +258,42 @@ internal fun OnboardingContent(
     onCopyNousDeviceCode: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
+    val scrollState = rememberScrollState()
+    val calmerMotion = LocalHyloCalmerMotion.current
+    var probeErrorTopPx by remember { mutableIntStateOf(-1) }
+    var probedAuthTopPx by remember { mutableIntStateOf(-1) }
+
+    LaunchedEffect(uiState.probeError, uiState.probedHost, probeErrorTopPx, probedAuthTopPx) {
+        if (uiState.probeError == null) {
+            probeErrorTopPx = -1
+        }
+        if (uiState.probedHost == null) {
+            probedAuthTopPx = -1
+        }
+        if (uiState.probeError != null) {
+            withFrameNanos { }
+            if (probeErrorTopPx < 0) return@LaunchedEffect
+            val targetScroll = probeErrorTopPx.coerceAtMost(scrollState.maxValue)
+            if (targetScroll != scrollState.value) {
+                if (calmerMotion) {
+                    scrollState.scrollTo(targetScroll)
+                } else {
+                    scrollState.animateScrollTo(targetScroll)
+                }
+            }
+        } else if (uiState.probedHost != null) {
+            withFrameNanos { }
+            if (probedAuthTopPx < 0) return@LaunchedEffect
+            val targetScroll = probedAuthTopPx.coerceAtMost(scrollState.maxValue)
+            if (targetScroll > scrollState.value) {
+                if (calmerMotion) {
+                    scrollState.scrollTo(targetScroll)
+                } else {
+                    scrollState.animateScrollTo(targetScroll)
+                }
+            }
+        }
+    }
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.surface,
@@ -347,7 +339,7 @@ internal fun OnboardingContent(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 .navigationBarsPadding()
                 .imePadding()
                 .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -382,23 +374,13 @@ internal fun OnboardingContent(
                 onCheckHost = onCheckHost,
             )
 
-            if (onNavigateBack == null || !isIgnoringBatteryOptimizations) {
-                BatteryOptimizationRecommendationCard(
-                    isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
-                    onOpenBatteryOptimizationSettings = onOpenBatteryOptimizationSettings,
-                )
-            }
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notificationsGranted) {
-                NotificationPermissionCard(
-                    onRequestNotificationsPermission = onRequestNotificationsPermission,
-                )
-            }
-
             if (uiState.probeError != null) {
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .onPlaced { coordinates ->
+                            probeErrorTopPx = coordinates.positionInParent().y.roundToInt()
+                        }
                         .testTag(OnboardingTestTags.PROBE_ERROR_CARD),
                     shape = MaterialTheme.shapes.small,
                     color = MaterialTheme.colorScheme.errorContainer,
@@ -421,6 +403,9 @@ internal fun OnboardingContent(
                     onSelectProvider = onSelectProvider,
                     onCancelPkce = onCancelPkce,
                     onOpenSessionTokenSheet = onOpenSessionTokenSheet,
+                    modifier = Modifier.onPlaced { coordinates ->
+                        probedAuthTopPx = coordinates.positionInParent().y.roundToInt()
+                    },
                 )
             }
 
@@ -461,174 +446,6 @@ internal fun OnboardingContent(
             onVerify = onVerifySessionToken,
             onDismiss = onDismissSessionTokenSheet,
         )
-    }
-}
-
-@Composable
-private fun BatteryOptimizationRecommendationCard(
-    isIgnoringBatteryOptimizations: Boolean,
-    onOpenBatteryOptimizationSettings: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    if (isIgnoringBatteryOptimizations) {
-        Surface(
-            modifier = modifier
-                .fillMaxWidth()
-                .testTag(OnboardingTestTags.BATTERY_OPTIMIZATION_CARD),
-            shape = MaterialTheme.shapes.largeIncreased,
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.CheckCircle,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(22.dp),
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "Battery optimization disabled",
-                        style = MaterialTheme.typography.titleSmallEmphasized,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = "Hylo can keep live gateway turns and alerts reliable in the background.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-    } else {
-        Surface(
-            modifier = modifier
-                .fillMaxWidth()
-                .testTag(OnboardingTestTags.BATTERY_OPTIMIZATION_CARD),
-            shape = MaterialTheme.shapes.largeIncreased,
-            color = MaterialTheme.colorScheme.tertiaryContainer,
-            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.BatteryAlert,
-                        contentDescription = null,
-                        modifier = Modifier.size(22.dp),
-                    )
-                    Text(
-                        text = "Disable battery optimization",
-                        style = MaterialTheme.typography.titleMediumEmphasized,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Surface(
-                        shape = MaterialTheme.shapes.full,
-                        color = MaterialTheme.colorScheme.tertiary,
-                        contentColor = MaterialTheme.colorScheme.onTertiary,
-                    ) {
-                        Text(
-                            text = "Strongly recommended",
-                            style = MaterialTheme.typography.labelSmallEmphasized,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        )
-                    }
-                }
-                Text(
-                    text = "Android battery optimization can drop Hylo's live gateway connection and delay streaming replies, approval prompts, and routine alerts. Open App Info → App battery usage and select Unrestricted for the best experience.",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                Button(
-                    onClick = onOpenBatteryOptimizationSettings,
-                    shape = MaterialTheme.shapes.full,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(
-                            minWidth = HyloMotion.MinimumTouchTarget,
-                            minHeight = HyloMotion.MinimumTouchTarget,
-                        )
-                        .testTag(OnboardingTestTags.BATTERY_OPTIMIZATION_BUTTON),
-                ) {
-                    Text(
-                        text = "Open battery settings",
-                        style = MaterialTheme.typography.labelLargeEmphasized,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun NotificationPermissionCard(
-    onRequestNotificationsPermission: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag(OnboardingTestTags.NOTIFICATION_PERMISSION_CARD),
-        shape = MaterialTheme.shapes.largeIncreased,
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.NotificationsActive,
-                    contentDescription = null,
-                    modifier = Modifier.size(22.dp),
-                )
-                Text(
-                    text = "Enable notifications",
-                    style = MaterialTheme.typography.titleMediumEmphasized,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            Text(
-                text = "Allow notifications so Hylo can show live turn progress, approval prompts, and routine alerts.",
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Button(
-                onClick = onRequestNotificationsPermission,
-                shape = MaterialTheme.shapes.full,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(
-                        minWidth = HyloMotion.MinimumTouchTarget,
-                        minHeight = HyloMotion.MinimumTouchTarget,
-                    )
-                    .testTag(OnboardingTestTags.NOTIFICATION_PERMISSION_BUTTON),
-            ) {
-                Text(
-                    text = "Allow notifications",
-                    style = MaterialTheme.typography.labelLargeEmphasized,
-                )
-            }
-        }
     }
 }
 

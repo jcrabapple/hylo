@@ -93,8 +93,8 @@ fun AppearanceSheet(
 }
 
 /**
- * Shared SegmentedListItem + Connected ToggleButton Appearance & Motion group used inside both
- * [AgentSwitcherSheet] and [AppearanceSheet] (`docs/creative/DIRECTION-wave1-m3e.md` §5.C).
+ * Shared SegmentedListItem + Connected ToggleButton Appearance & Motion group used inside
+ * [AppearanceSheet] (`docs/creative/DIRECTION-wave1-m3e.md` §5.C).
  */
 @Composable
 fun AppearanceControlsSection(

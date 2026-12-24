@@ -489,8 +489,6 @@ class Wave4HostControlPlaneTest {
             restClient = restClient,
             gatewaySessionEngine = sessionEngine,
         )
-        var appearanceOpenedCount = 0
-        var linkPreviewsEnabled by mutableStateOf(true)
 
         composeTestRule.setContent {
             HyloExpressiveTheme {
@@ -498,12 +496,10 @@ class Wave4HostControlPlaneTest {
                 HostControlScreen(
                     uiState = uiState,
                     viewModel = viewModel,
-                    onOpenAppearanceSheet = { appearanceOpenedCount += 1 },
+                    onOpenAppearanceSheet = {},
                     onOpenMachineSheet = {},
                     onRequestAddMachine = {},
                     onLaunchExternalUrl = {},
-                    linkPreviewsEnabled = linkPreviewsEnabled,
-                    onLinkPreviewsChange = { linkPreviewsEnabled = it },
                 )
             }
         }
