@@ -2043,8 +2043,6 @@ private fun DetachedStudioTopBar(
     onModeGuideClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    @Suppress("UNUSED_VARIABLE")
-    val unusedSymmetricFlag = centerTitleSymmetrically
     val haptics = rememberHyloHaptics()
 
     BoxWithConstraints(
@@ -2052,25 +2050,85 @@ private fun DetachedStudioTopBar(
             .fillMaxWidth()
             .defaultMinSize(minHeight = 56.dp),
     ) {
-        val trailingButtonCount = 1 +
-            (if (showModeGuideButton) 1 else 0) +
-            (if (showAgentAvatar) 1 else 0)
+        val leadingButtonCount = 1 + if (showModeGuideButton) 1 else 0
+        val trailingButtonCount = 1 + if (showAgentAvatar) 1 else 0
+        val leadingWidth = (leadingButtonCount * 48).dp
         val trailingWidth = (trailingButtonCount * 48).dp
-        val titleEndPadding = trailingWidth + 4.dp
-        val titleStartPadding = if (maxWidth >= trailingWidth * 2 + 120.dp) {
-            titleEndPadding
+        val balancedSidePadding = maxOf(leadingWidth, trailingWidth) + 4.dp
+        val useBalancedPadding =
+            centerTitleSymmetrically || maxWidth >= balancedSidePadding * 2 + 112.dp
+        val titleStartPadding = if (useBalancedPadding) {
+            balancedSidePadding
         } else {
-            52.dp
+            leadingWidth + 4.dp
+        }
+        val titleEndPadding = if (useBalancedPadding) {
+            balancedSidePadding
+        } else {
+            trailingWidth + 4.dp
         }
 
-        MachineConnectionPill(
-            machineName = machineName,
-            connectionStatus = connectionStatus,
-            onClick = onMachinePillClick,
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .testTag(StudioDeckTestTags.MACHINE_CONNECTION_PILL),
-        )
+        Row(
+            modifier = Modifier.align(Alignment.CenterStart),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            MachineConnectionPill(
+                machineName = machineName,
+                connectionStatus = connectionStatus,
+                onClick = onMachinePillClick,
+                modifier = Modifier.testTag(StudioDeckTestTags.MACHINE_CONNECTION_PILL),
+            )
+
+            if (showModeGuideButton) {
+                TooltipBox(
+                    positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
+                        positioning = TooltipAnchorPosition.Below,
+                    ),
+                    tooltip = {
+                        PlainTooltip {
+                            Text("How Classic & Bot Mode work")
+                        }
+                    },
+                    state = rememberTooltipState(),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .defaultMinSize(
+                                minWidth = HyloMotion.MinimumTouchTarget,
+                                minHeight = HyloMotion.MinimumTouchTarget,
+                            )
+                            .clip(CircleShape)
+                            .clickable(
+                                role = Role.Button,
+                                onClick = {
+                                    haptics(HyloHapticEvent.TICK)
+                                    onModeGuideClick()
+                                },
+                            )
+                            .semantics(mergeDescendants = true) {
+                                contentDescription = "Chat mode guide"
+                            }
+                            .testTag(StudioDeckTestTags.TOP_BAR_MODE_GUIDE_BUTTON),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Surface(
+                            modifier = Modifier.size(40.dp),
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
 
         Column(
             modifier = Modifier
@@ -2113,72 +2171,6 @@ private fun DetachedStudioTopBar(
             modifier = Modifier.align(Alignment.CenterEnd),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (showModeGuideButton) {
-                TooltipBox(
-                    positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
-                        positioning = TooltipAnchorPosition.Below,
-                    ),
-                    tooltip = {
-                        PlainTooltip {
-                            Text("How Classic & Bot Mode work")
-                        }
-                    },
-                    state = rememberTooltipState(),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .defaultMinSize(
-                                minWidth = HyloMotion.MinimumTouchTarget,
-                                minHeight = HyloMotion.MinimumTouchTarget,
-                            )
-                            .clickable(
-                                role = Role.Button,
-                                onClick = {
-                                    haptics(HyloHapticEvent.TICK)
-                                    onModeGuideClick()
-                                },
-                            )
-                            .semantics(mergeDescendants = true) {
-                                contentDescription = "Chat mode guide"
-                            }
-                            .testTag(StudioDeckTestTags.TOP_BAR_MODE_GUIDE_BUTTON),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Surface(
-                            modifier = Modifier.size(36.dp),
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(19.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (showAgentAvatar) {
-                val (topBarAvatarContainer, topBarAvatarContent) = rememberAgentAvatarColors(
-                    seedColorArgb = activeAgentSeedColorArgb,
-                )
-                AgentPolygonAvatar(
-                    shapeId = activeAgentShapeId,
-                    contentDescription = "Active agent: $activeAgentDisplayName. Switch agent",
-                    modifier = Modifier.testTag(StudioDeckTestTags.TOP_BAR_AVATAR),
-                    monogram = activeAgentDisplayName.take(1).uppercase(),
-                    active = false,
-                    visualSize = 40.dp,
-                    containerColor = topBarAvatarContainer,
-                    contentColor = topBarAvatarContent,
-                    onClick = onAgentAvatarClick,
-                )
-            }
-
             TooltipBox(
                 positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
                     positioning = TooltipAnchorPosition.Below,
@@ -2196,6 +2188,7 @@ private fun DetachedStudioTopBar(
                             minWidth = HyloMotion.MinimumTouchTarget,
                             minHeight = HyloMotion.MinimumTouchTarget,
                         )
+                        .clip(CircleShape)
                         .clickable(
                             role = Role.Button,
                             onClick = {
@@ -2224,6 +2217,23 @@ private fun DetachedStudioTopBar(
                         }
                     }
                 }
+            }
+
+            if (showAgentAvatar) {
+                val (topBarAvatarContainer, topBarAvatarContent) = rememberAgentAvatarColors(
+                    seedColorArgb = activeAgentSeedColorArgb,
+                )
+                AgentPolygonAvatar(
+                    shapeId = activeAgentShapeId,
+                    contentDescription = "Active agent: $activeAgentDisplayName. Switch agent",
+                    modifier = Modifier.testTag(StudioDeckTestTags.TOP_BAR_AVATAR),
+                    monogram = activeAgentDisplayName.take(1).uppercase(),
+                    active = false,
+                    visualSize = 40.dp,
+                    containerColor = topBarAvatarContainer,
+                    contentColor = topBarAvatarContent,
+                    onClick = onAgentAvatarClick,
+                )
             }
         }
     }
@@ -2267,6 +2277,7 @@ private fun MachineConnectionPill(
                 minWidth = HyloMotion.MinimumTouchTarget,
                 minHeight = HyloMotion.MinimumTouchTarget,
             )
+            .clip(CircleShape)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics(mergeDescendants = true) {
                 contentDescription = "Gateway host $machineName, $statusWord"

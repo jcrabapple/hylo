@@ -342,18 +342,18 @@ class StudioDeckShellTest {
             pillBounds.right <= titleBounds.left + 0.5f,
         )
         assertTrue(
-            "Expected center hub title (${titleBounds.right}) not to overlap agent avatar (${avatarBounds.left})",
-            titleBounds.right <= avatarBounds.left + 0.5f,
+            "Expected center hub title (${titleBounds.right}) not to overlap settings button (${settingsBounds.left})",
+            titleBounds.right <= settingsBounds.left + 0.5f,
         )
         assertTrue(
-            "Expected agent avatar (${avatarBounds.right}) not to overlap settings button (${settingsBounds.left})",
-            avatarBounds.right <= settingsBounds.left + 0.5f,
+            "Expected settings button (${settingsBounds.right}) not to overlap agent avatar (${avatarBounds.left})",
+            settingsBounds.right <= avatarBounds.left + 0.5f,
         )
     }
 
     @Test
     @Config(sdk = [34], qualifiers = "w320dp-h700dp")
-    fun ultraCompact320dp_classicModeChatsWithThreeTrailingButtonsNeverOverlaps() {
+    fun ultraCompact320dp_classicModeChatsBalancesLeadingAndTrailingButtonsWithoutOverlap() {
         val machine = runBlocking {
             seedPrimaryMachineAndAgents(displayName = "studio-host")
         }
@@ -406,13 +406,19 @@ class StudioDeckShellTest {
             .assertHeightIsAtLeast(48.dp)
             .fetchSemanticsNode()
             .boundsInRoot
+        val guideBounds = composeTestRule
+            .onNodeWithTag(StudioDeckTestTags.TOP_BAR_MODE_GUIDE_BUTTON)
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .fetchSemanticsNode()
+            .boundsInRoot
         val titleBounds = composeTestRule
             .onNodeWithTag(StudioDeckTestTags.HUB_TITLE)
             .assertIsDisplayed()
             .fetchSemanticsNode()
             .boundsInRoot
-        val guideBounds = composeTestRule
-            .onNodeWithTag(StudioDeckTestTags.TOP_BAR_MODE_GUIDE_BUTTON)
+        val settingsBounds = composeTestRule
+            .onNodeWithTag(StudioDeckTestTags.TOP_BAR_SETTINGS_BUTTON)
             .assertWidthIsAtLeast(48.dp)
             .assertHeightIsAtLeast(48.dp)
             .fetchSemanticsNode()
@@ -423,17 +429,17 @@ class StudioDeckShellTest {
             .assertHeightIsAtLeast(48.dp)
             .fetchSemanticsNode()
             .boundsInRoot
-        val settingsBounds = composeTestRule
-            .onNodeWithTag(StudioDeckTestTags.TOP_BAR_SETTINGS_BUTTON)
-            .assertWidthIsAtLeast(48.dp)
-            .assertHeightIsAtLeast(48.dp)
-            .fetchSemanticsNode()
-            .boundsInRoot
 
-        assertTrue(pillBounds.right <= titleBounds.left + 0.5f)
-        assertTrue(titleBounds.right <= guideBounds.left + 0.5f)
-        assertTrue(guideBounds.right <= avatarBounds.left + 0.5f)
-        assertTrue(avatarBounds.right <= settingsBounds.left + 0.5f)
+        assertTrue(pillBounds.right <= guideBounds.left + 0.5f)
+        assertTrue(guideBounds.right <= titleBounds.left + 0.5f)
+        assertTrue(titleBounds.right <= settingsBounds.left + 0.5f)
+        assertTrue(settingsBounds.right <= avatarBounds.left + 0.5f)
+
+        val topBarCenter = (pillBounds.left + avatarBounds.right) / 2f
+        assertTrue(
+            "Expected Chats title centered symmetrically on 320dp (topBarCenter=$topBarCenter, titleCenter=${titleBounds.center.x})",
+            kotlin.math.abs(topBarCenter - titleBounds.center.x) <= 1.5f,
+        )
     }
 
     @Test
@@ -511,11 +517,11 @@ class StudioDeckShellTest {
         composeTestRule
             .onNodeWithTag(StudioDeckTestTags.TOP_BAR_ACTIVE_AGENT_SUBTITLE)
             .assertIsDisplayed()
-        val settingsBounds = composeTestRule
-            .onNodeWithTag(StudioDeckTestTags.TOP_BAR_SETTINGS_BUTTON)
+        val avatarBounds = composeTestRule
+            .onNodeWithTag(StudioDeckTestTags.TOP_BAR_AVATAR)
             .fetchSemanticsNode()
             .boundsInRoot
-        val topBarCenter = (pillBounds.left + settingsBounds.right) / 2f
+        val topBarCenter = (pillBounds.left + avatarBounds.right) / 2f
         val titleCenter = titleBounds.center.x
         assertTrue(
             "Expected hub title centered symmetrically on 840dp (topBarCenter=$topBarCenter, titleCenter=$titleCenter)",
@@ -994,19 +1000,42 @@ class StudioDeckShellTest {
                 viewModel.uiState.value.profiles.size == 2
         }
 
-        // 1. Classic Mode on Chats: shows '?' mode guide, agent switcher avatar, and persistent Settings button
-        composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_MODE_GUIDE_BUTTON)
+        // 1. Classic Mode on Chats: '?' mode guide on inner left, Settings on inner right, avatar on outer right, centered title
+        val classicPillBounds = composeTestRule
+            .onNodeWithTag(StudioDeckTestTags.MACHINE_CONNECTION_PILL)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val classicGuideBounds = composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_MODE_GUIDE_BUTTON)
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
             .assertWidthIsAtLeast(48.dp)
-        composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_AVATAR)
-            .assertIsDisplayed()
-        composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_SETTINGS_BUTTON)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val classicTitleBounds = composeTestRule
+            .onNodeWithTag(StudioDeckTestTags.HUB_TITLE)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val classicSettingsBounds = composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_SETTINGS_BUTTON)
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
             .assertWidthIsAtLeast(48.dp)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val classicAvatarBounds = composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_AVATAR)
+            .assertIsDisplayed()
+            .fetchSemanticsNode()
+            .boundsInRoot
         composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_APPEARANCE_BUTTON)
             .assertDoesNotExist()
+        assertTrue(classicPillBounds.right <= classicGuideBounds.left + 0.5f)
+        assertTrue(classicGuideBounds.right <= classicTitleBounds.left + 0.5f)
+        assertTrue(classicTitleBounds.right <= classicSettingsBounds.left + 0.5f)
+        assertTrue(classicSettingsBounds.right <= classicAvatarBounds.left + 0.5f)
+        val classicTopBarCenter = (classicPillBounds.left + classicAvatarBounds.right) / 2f
+        assertTrue(
+            "Expected Classic Chats title centered on 412dp (topBarCenter=$classicTopBarCenter, titleCenter=${classicTitleBounds.center.x})",
+            kotlin.math.abs(classicTopBarCenter - classicTitleBounds.center.x) <= 1.5f,
+        )
 
         // 2. Open '?' Mode Guide -> verifies Classic Mode Teammates chips tip, switches tab to Bot Mode, switches app mode
         composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_MODE_GUIDE_BUTTON).performClick()
@@ -1023,15 +1052,36 @@ class StudioDeckShellTest {
         awaitMainLooper { viewModel.uiState.value.preferences.appMode == AppExperienceMode.BOT_FIRST }
         composeTestRule.waitForIdle()
 
-        // 3. Bot Mode on Chats: single-agent switcher avatar is hidden; persistent Settings + '?' guide shown
+        // 3. Bot Mode on Chats: single-agent switcher avatar is hidden; persistent Settings + '?' guide shown with centered title
         composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_AVATAR).assertDoesNotExist()
         composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_APPEARANCE_BUTTON).assertDoesNotExist()
-        composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_MODE_GUIDE_BUTTON).assertIsDisplayed()
-        composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_SETTINGS_BUTTON)
+        val botPillBounds = composeTestRule
+            .onNodeWithTag(StudioDeckTestTags.MACHINE_CONNECTION_PILL)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val botGuideBounds = composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_MODE_GUIDE_BUTTON)
+            .assertIsDisplayed()
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val botTitleBounds = composeTestRule
+            .onNodeWithTag(StudioDeckTestTags.HUB_TITLE)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val botSettingsBounds = composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_SETTINGS_BUTTON)
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
             .assertWidthIsAtLeast(48.dp)
-            .performClick()
+            .fetchSemanticsNode()
+            .boundsInRoot
+        assertTrue(botPillBounds.right <= botGuideBounds.left + 0.5f)
+        assertTrue(botGuideBounds.right <= botTitleBounds.left + 0.5f)
+        assertTrue(botTitleBounds.right <= botSettingsBounds.left + 0.5f)
+        val botTopBarCenter = (botPillBounds.left + botSettingsBounds.right) / 2f
+        assertTrue(
+            "Expected Bot Mode Chats title centered on 412dp (topBarCenter=$botTopBarCenter, titleCenter=${botTitleBounds.center.x})",
+            kotlin.math.abs(botTopBarCenter - botTitleBounds.center.x) <= 1.5f,
+        )
+        composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_SETTINGS_BUTTON).performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag(AppSettingsTestTags.ROOT).assertIsDisplayed()
         composeTestRule.onNodeWithTag(HostControlTestTags.APP_APPEARANCE_ROW).performClick()
@@ -1045,9 +1095,31 @@ class StudioDeckShellTest {
         viewModel.selectDestination(TopLevelDestination.AGENTS)
         awaitMainLooper { viewModel.uiState.value.currentDestination == TopLevelDestination.AGENTS }
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_AVATAR).assertIsDisplayed()
-        composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_SETTINGS_BUTTON).assertIsDisplayed()
+        val agentsPillBounds = composeTestRule
+            .onNodeWithTag(StudioDeckTestTags.MACHINE_CONNECTION_PILL)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val agentsTitleBounds = composeTestRule
+            .onNodeWithTag(StudioDeckTestTags.HUB_TITLE)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val agentsSettingsBounds = composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_SETTINGS_BUTTON)
+            .assertIsDisplayed()
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val agentsAvatarBounds = composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_AVATAR)
+            .assertIsDisplayed()
+            .fetchSemanticsNode()
+            .boundsInRoot
         composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_MODE_GUIDE_BUTTON).assertDoesNotExist()
+        assertTrue(agentsPillBounds.right <= agentsTitleBounds.left + 0.5f)
+        assertTrue(agentsTitleBounds.right <= agentsSettingsBounds.left + 0.5f)
+        assertTrue(agentsSettingsBounds.right <= agentsAvatarBounds.left + 0.5f)
+        val agentsTopBarCenter = (agentsPillBounds.left + agentsAvatarBounds.right) / 2f
+        assertTrue(
+            "Expected Agents title centered on 412dp (topBarCenter=$agentsTopBarCenter, titleCenter=${agentsTitleBounds.center.x})",
+            kotlin.math.abs(agentsTopBarCenter - agentsTitleBounds.center.x) <= 1.5f,
+        )
     }
 
     @Test
