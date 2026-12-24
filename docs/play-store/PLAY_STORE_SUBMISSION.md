@@ -1,4 +1,4 @@
-# Hylo Play Store Submission Guide (`v1.14.0` / `versionCode 28`)
+# Hylo Play Store Submission Guide (`v1.15.0` / `versionCode 29`)
 
 *Package ID:* `app.pixelmark.hylo`  
 *Target SDK:* Android 16 (API 36), Min SDK: Android 10 (API 29), Compile SDK: Android 17 (API 37)<br>
@@ -51,11 +51,11 @@
   Privacy & Security First
   Hylo includes zero third-party analytics, ads, or trackers. Tokens are encrypted at rest in the Android Keystore, cloud backups of local data are disabled, and HTTPS/WSS is enforced by default (with explicit opt-in required for private LAN or Tailscale hosts).
   ```
-- **What's New (`v1.14.0` Release Notes):**
+- **What's New (`v1.15.0` Release Notes):**
   ```text
-  • Added a dedicated App Settings screen accessible directly from the persistent top bar, while preserving Bot Mode agent switching across Agents, Routines, and Host.
-  • Added a shared status banner and centralized error mapper for clearer, redacted recovery messages across workspace hubs and settings.
-  • Deferred notification and battery permission prompts until after gateway connection and prioritized onboarding probe results.
+  • Streamlined the Routines screen with a compact live header, unified filter rail, cleaner cards, pull-to-refresh, and adaptive 2-pane/3-pane layouts on tablets and foldables.
+  • Added stacked Markdown tables, link long-press Copy URL actions, Email Draft handoff cards, full-screen Reading Mode, slide-to-capture gestures, and hardware keyboard shortcuts (Ctrl+Enter, Ctrl+B, Ctrl+.).
+  • Added on-demand full tool output viewing with line-wrap controls and redacted diagnostic ZIP log export in About Hylo.
   ```
 
 ---

@@ -13,6 +13,69 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.TextRange
 
+enum class ComposerKeyShortcut {
+    SEND,
+    TOGGLE_READING_MODE,
+    TOGGLE_SIDEBAR,
+}
+
+/**
+ * Classifies hardware keyboard shortcuts for the chat composer and studio shell:
+ * - `Ctrl+Enter` / `Cmd+Enter` -> [ComposerKeyShortcut.SEND]
+ * - `Ctrl+.` / `Cmd+.` -> [ComposerKeyShortcut.TOGGLE_READING_MODE]
+ * - `Ctrl+B` / `Cmd+B` -> [ComposerKeyShortcut.TOGGLE_SIDEBAR]
+ *
+ * Plain `Enter`, `Shift+Enter`, `KeyUp`, and chords with `Shift` or `Alt` return `null`.
+ */
+fun classifyComposerKeyShortcut(
+    key: Key,
+    type: KeyEventType,
+    isCtrlPressed: Boolean,
+    isMetaPressed: Boolean,
+    isShiftPressed: Boolean,
+    isAltPressed: Boolean,
+): ComposerKeyShortcut? {
+    if (type != KeyEventType.KeyDown) return null
+    val hasPrimaryModifier = isCtrlPressed || isMetaPressed
+    if (!hasPrimaryModifier || isShiftPressed || isAltPressed) return null
+    return when (key) {
+        Key.Enter, Key.NumPadEnter -> ComposerKeyShortcut.SEND
+        Key.Period -> ComposerKeyShortcut.TOGGLE_READING_MODE
+        Key.B -> ComposerKeyShortcut.TOGGLE_SIDEBAR
+        else -> null
+    }
+}
+
+/**
+ * Handles hardware keyboard shortcuts inside the chat composer while leaving plain `Enter`
+ * untouched for newline insertion and IME composition fixes.
+ */
+fun Modifier.hyloComposerHardwareShortcuts(
+    onSend: () -> Unit,
+    onToggleReadingMode: () -> Unit,
+): Modifier = onPreviewKeyEvent { event ->
+    when (
+        classifyComposerKeyShortcut(
+            key = event.key,
+            type = event.type,
+            isCtrlPressed = event.isCtrlPressed,
+            isMetaPressed = event.isMetaPressed,
+            isShiftPressed = event.isShiftPressed,
+            isAltPressed = event.isAltPressed,
+        )
+    ) {
+        ComposerKeyShortcut.SEND -> {
+            onSend()
+            true
+        }
+        ComposerKeyShortcut.TOGGLE_READING_MODE -> {
+            onToggleReadingMode()
+            true
+        }
+        ComposerKeyShortcut.TOGGLE_SIDEBAR, null -> false
+    }
+}
+
 /**
  * Inserts a newline reliably on Android soft keyboards (such as Samsung Keyboard and SwiftKey)
  * when using Compose's [TextFieldState]:

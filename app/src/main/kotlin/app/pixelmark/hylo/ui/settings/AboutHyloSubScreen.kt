@@ -12,11 +12,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,15 +27,18 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PrivacyTip
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -40,6 +46,7 @@ import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -50,11 +57,14 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.pixelmark.hylo.BuildConfig
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
 import app.pixelmark.hylo.core.designsystem.component.HyloCategoryIconBadge
+import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator
 import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedCardGroup
 import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedCardItem
 import app.pixelmark.hylo.core.designsystem.component.LocalHyloFloatingBarInset
@@ -64,9 +74,16 @@ import app.pixelmark.hylo.core.designsystem.motion.rememberHyloHaptics
 import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
 import app.pixelmark.hylo.core.designsystem.type.HyloMonoFontFamily
 import app.pixelmark.hylo.ui.chat.openSafeHyloUrl
+import app.pixelmark.hylo.ui.common.GatewayErrorMapper
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal const val HYLO_PRIVACY_POLICY_URL = "https://github.com/jcrabapple/hylo/blob/main/PRIVACY.md"
 internal const val HYLO_SOURCE_REPO_URL = "https://github.com/jcrabapple/hylo"
+internal const val ABOUT_DIAGNOSTIC_LOGS_ROW = "about_diagnostic_logs_row"
+internal const val DIAGNOSTIC_EXPORT_SHEET = "diagnostic_export_sheet"
+internal const val DIAGNOSTIC_EXPORT_CONFIRM_BUTTON = "diagnostic_export_confirm_button"
 
 private val HYLO_FULL_LICENSE_TEXTS: List<Pair<String, String>> = listOf(
     "CommonMark Java — BSD 2-Clause License" to """
@@ -387,7 +404,12 @@ internal fun AboutHyloSubScreen(
     val haptics = rememberHyloHaptics()
     val context = LocalContext.current
     val colorScheme = MaterialTheme.colorScheme
+    val coroutineScope = rememberCoroutineScope()
     var showLicensesSheet by rememberSaveable { mutableStateOf(false) }
+    var showDiagnosticsSheet by rememberSaveable { mutableStateOf(false) }
+    var isExportingDiagnostics by rememberSaveable { mutableStateOf(false) }
+    var diagnosticStatusMessage by rememberSaveable { mutableStateOf<String?>(null) }
+    var diagnosticStatusIsError by rememberSaveable { mutableStateOf(false) }
 
     val detailScale = if (calmerMotion) 1f else 1f - 0.06f * categoryBackProgress
     val detailCornerDp = if (calmerMotion) 0.dp else (24f * categoryBackProgress).dp
@@ -516,6 +538,34 @@ internal fun AboutHyloSubScreen(
                                     color = colorScheme.onSurfaceVariant,
                                 )
                             }
+                        }
+                    }
+                }
+            }
+
+            item(key = "about_diagnostics") {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "SUPPORT & DIAGNOSTICS",
+                        style = MaterialTheme.typography.labelSmallEmphasized,
+                        color = colorScheme.primary,
+                        modifier = Modifier.padding(start = 4.dp),
+                    )
+                    HyloSegmentedCardGroup {
+                        HyloSegmentedCardItem {
+                            AboutLinkRow(
+                                categoryKey = "diagnostics",
+                                icon = Icons.Rounded.BugReport,
+                                title = "Diagnostic logs",
+                                subtitle = "Export a redacted ZIP bundle for troubleshooting",
+                                onClick = {
+                                    haptics(HyloHapticEvent.TICK)
+                                    diagnosticStatusMessage = null
+                                    diagnosticStatusIsError = false
+                                    showDiagnosticsSheet = true
+                                },
+                                modifier = Modifier.testTag(ABOUT_DIAGNOSTIC_LOGS_ROW),
+                            )
                         }
                     }
                 }
@@ -658,6 +708,220 @@ internal fun AboutHyloSubScreen(
                         )
                     }
                 }
+            }
+        }
+    }
+
+    if (showDiagnosticsSheet) {
+        val sheetState = rememberBottomSheetState(
+            initialValue = SheetValue.Hidden,
+            enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+        )
+        HyloBottomSheet(
+            onDismissRequest = {
+                if (!isExportingDiagnostics) {
+                    showDiagnosticsSheet = false
+                    diagnosticStatusMessage = null
+                    diagnosticStatusIsError = false
+                }
+            },
+            sheetState = sheetState,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 12.dp)
+                    .testTag(DIAGNOSTIC_EXPORT_SHEET),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    HyloCategoryIconBadge(
+                        categoryKey = "diagnostics",
+                        icon = Icons.Rounded.BugReport,
+                        size = 40.dp,
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "Export diagnostic logs",
+                            style = MaterialTheme.typography.titleLargeEmphasized,
+                            color = colorScheme.onSurface,
+                            modifier = Modifier.semantics { heading() },
+                        )
+                        Text(
+                            text = "Create a redacted ZIP archive you can share for bug reports.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                HyloSegmentedCardGroup {
+                    HyloSegmentedCardItem {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = "INCLUDED IN THIS ZIP",
+                                style = MaterialTheme.typography.labelSmallEmphasized,
+                                color = colorScheme.primary,
+                            )
+                            Text(
+                                text = "• App version, build number, and flavor",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = "• Android version, device model, locale, and timezone",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = "• Recent app-scoped logs with automated redaction (up to 256 KB)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    HyloSegmentedCardItem {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = "NOT INCLUDED",
+                                style = MaterialTheme.typography.labelSmallEmphasized,
+                                color = colorScheme.secondary,
+                            )
+                            Text(
+                                text = "• No chat messages, conversations, or prompts",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = "• No gateway tokens, API keys, cookies, passwords, or private keys",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+
+                val statusText = diagnosticStatusMessage
+                if (!statusText.isNullOrBlank()) {
+                    Surface(
+                        shape = HyloShapeTokens.Medium,
+                        color = if (diagnosticStatusIsError) {
+                            colorScheme.errorContainer
+                        } else {
+                            colorScheme.secondaryContainer
+                        },
+                        contentColor = if (diagnosticStatusIsError) {
+                            colorScheme.onErrorContainer
+                        } else {
+                            colorScheme.onSecondaryContainer
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            haptics(HyloHapticEvent.TICK)
+                            showDiagnosticsSheet = false
+                            diagnosticStatusMessage = null
+                            diagnosticStatusIsError = false
+                        },
+                        enabled = !isExportingDiagnostics,
+                        shape = HyloShapeTokens.Full,
+                        modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+                    ) {
+                        Text("Close")
+                    }
+                    Button(
+                        onClick = {
+                            haptics(HyloHapticEvent.CONFIRM)
+                            isExportingDiagnostics = true
+                            diagnosticStatusMessage = null
+                            diagnosticStatusIsError = false
+                            coroutineScope.launch {
+                                val result = withContext(Dispatchers.IO) {
+                                    exportRedactedDiagnosticsZip(context)
+                                }
+                                isExportingDiagnostics = false
+                                result.onSuccess { zipFile ->
+                                    val shared = shareDiagnosticZip(context, zipFile)
+                                    if (shared) {
+                                        showDiagnosticsSheet = false
+                                    } else {
+                                        diagnosticStatusIsError = true
+                                        diagnosticStatusMessage =
+                                            "Diagnostic ZIP created (${zipFile.name}), but no compatible share target was found."
+                                    }
+                                }.onFailure { err ->
+                                    val safeDetail = GatewayErrorMapper.sanitizeTechnicalDetail(err.message)
+                                    diagnosticStatusIsError = true
+                                    diagnosticStatusMessage = if (safeDetail != null) {
+                                        "Couldn't create diagnostic logs ($safeDetail)."
+                                    } else {
+                                        "Couldn't create diagnostic logs. Please try again."
+                                    }
+                                }
+                            }
+                        },
+                        enabled = !isExportingDiagnostics,
+                        shape = HyloShapeTokens.Full,
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                            .testTag(DIAGNOSTIC_EXPORT_CONFIRM_BUTTON),
+                    ) {
+                        if (isExportingDiagnostics) {
+                            HyloLoadingIndicator(
+                                modifier = Modifier.size(18.dp),
+                                color = colorScheme.onPrimary,
+                                contentDescription = "Preparing diagnostic ZIP",
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Preparing ZIP…",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        } else {
+                            Text(
+                                text = "Export & share ZIP",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
             }
         }
     }

@@ -108,6 +108,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -169,6 +176,8 @@ import app.pixelmark.hylo.ui.chat.ChatThreadViewModel
 import app.pixelmark.hylo.ui.chat.ChatsHubScreen
 import app.pixelmark.hylo.ui.chat.ChatsHubUiState
 import app.pixelmark.hylo.ui.chat.ChatsHubViewModel
+import app.pixelmark.hylo.ui.chat.ComposerKeyShortcut
+import app.pixelmark.hylo.ui.chat.classifyComposerKeyShortcut
 import app.pixelmark.hylo.ui.chat.GatewayMediaScope
 import app.pixelmark.hylo.ui.chat.LocalChatReadingTypography
 import app.pixelmark.hylo.ui.chat.LocalGatewayMediaScope
@@ -450,7 +459,31 @@ fun StudioDeckShell(
         val isRailExpanded = railState.targetValue == WideNavigationRailValue.Expanded
 
         Surface(
-            modifier = modifier.fillMaxSize(),
+            modifier = modifier
+                .fillMaxSize()
+                .onPreviewKeyEvent { event ->
+                    if (
+                        classifyComposerKeyShortcut(
+                            key = event.key,
+                            type = event.type,
+                            isCtrlPressed = event.isCtrlPressed,
+                            isMetaPressed = event.isMetaPressed,
+                            isShiftPressed = event.isShiftPressed,
+                            isAltPressed = event.isAltPressed,
+                        ) == ComposerKeyShortcut.TOGGLE_SIDEBAR
+                    ) {
+                        coroutineScope.launch {
+                            if (railState.targetValue == WideNavigationRailValue.Expanded) {
+                                railState.collapse()
+                            } else {
+                                railState.expand()
+                            }
+                        }
+                        true
+                    } else {
+                        false
+                    }
+                },
             color = MaterialTheme.colorScheme.surface,
             contentColor = MaterialTheme.colorScheme.onSurface,
         ) {
@@ -847,6 +880,7 @@ fun StudioDeckShell(
                 onRestoreCheckpoint = compactThreadVm::restoreCheckpoint,
                 onExportMarkdown = compactThreadVm::exportSessionMarkdown,
                 onConsumeExportedMarkdown = compactThreadVm::consumeExportedMarkdown,
+                onLoadFullToolOutput = compactThreadVm::loadFullToolOutput,
                 onDismissStatusNotice = compactThreadVm::dismissStatusNotice,
                 onReconnect = onReconnect,
                 onSignInAgain = { onRequestReauth(uiState.primaryMachine) },
@@ -1819,6 +1853,7 @@ private fun StudioChatsHubWorkspace(
                                 onRestoreCheckpoint = chatThreadViewModel::restoreCheckpoint,
                                 onExportMarkdown = chatThreadViewModel::exportSessionMarkdown,
                                 onConsumeExportedMarkdown = chatThreadViewModel::consumeExportedMarkdown,
+                                onLoadFullToolOutput = chatThreadViewModel::loadFullToolOutput,
                                 onDismissStatusNotice = chatThreadViewModel::dismissStatusNotice,
                                 onReconnect = onReconnect,
                                 onSignInAgain = onSignInAgain,
