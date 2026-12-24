@@ -18,6 +18,7 @@ import app.pixelmark.hylo.core.database.dao.HermesInboxDao
 import app.pixelmark.hylo.core.database.dao.MachineDao
 import app.pixelmark.hylo.core.database.dao.PendingSubmissionDao
 import app.pixelmark.hylo.core.database.dao.SessionSummaryDao
+import app.pixelmark.hylo.core.database.dao.SessionTranscriptCacheDao
 import javax.inject.Qualifier
 import javax.inject.Singleton
 
@@ -77,6 +78,11 @@ object DatabaseModule {
     fun provideHermesInboxDao(
         database: HyloDatabase,
     ): HermesInboxDao = database.hermesInboxDao()
+
+    @Provides
+    fun provideSessionTranscriptCacheDao(
+        database: HyloDatabase,
+    ): SessionTranscriptCacheDao = database.sessionTranscriptCacheDao()
 
     @Provides
     @Singleton

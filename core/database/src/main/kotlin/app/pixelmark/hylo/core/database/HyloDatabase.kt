@@ -17,6 +17,7 @@ import app.pixelmark.hylo.core.database.dao.HermesInboxDao
 import app.pixelmark.hylo.core.database.dao.MachineDao
 import app.pixelmark.hylo.core.database.dao.PendingSubmissionDao
 import app.pixelmark.hylo.core.database.dao.SessionSummaryDao
+import app.pixelmark.hylo.core.database.dao.SessionTranscriptCacheDao
 import app.pixelmark.hylo.core.database.entity.AgentProfileEntity
 import app.pixelmark.hylo.core.database.entity.InboxItemEntity
 import app.pixelmark.hylo.core.database.entity.InboxItemFtsEntity
@@ -29,6 +30,7 @@ import app.pixelmark.hylo.core.database.entity.InboxServerEntity
 import app.pixelmark.hylo.core.database.entity.MachineEntity
 import app.pixelmark.hylo.core.database.entity.PendingSubmissionEntity
 import app.pixelmark.hylo.core.database.entity.SessionSummaryEntity
+import app.pixelmark.hylo.core.database.entity.SessionTranscriptCacheEntity
 import kotlin.coroutines.CoroutineContext
 
 @Database(
@@ -45,8 +47,9 @@ import kotlin.coroutines.CoroutineContext
         InboxNotificationEventEntity::class,
         InboxPendingMutationEntity::class,
         InboxSeenDeliveryEntity::class,
+        SessionTranscriptCacheEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = true,
 )
 abstract class HyloDatabase : RoomDatabase() {
@@ -60,6 +63,8 @@ abstract class HyloDatabase : RoomDatabase() {
     abstract fun pendingSubmissionDao(): PendingSubmissionDao
 
     abstract fun hermesInboxDao(): HermesInboxDao
+
+    abstract fun sessionTranscriptCacheDao(): SessionTranscriptCacheDao
 
     companion object {
         const val DATABASE_NAME: String = "hylo.db"
@@ -370,6 +375,40 @@ abstract class HyloDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_6_7_STATEMENTS: List<String> = listOf(
+            "CREATE TABLE IF NOT EXISTS `session_transcript_cache` (" +
+                "`machineId` TEXT NOT NULL, " +
+                "`profileName` TEXT NOT NULL, " +
+                "`sessionId` TEXT NOT NULL, " +
+                "`rowsJson` TEXT NOT NULL, " +
+                "`nextCursor` TEXT, " +
+                "`sessionTitle` TEXT, " +
+                "`modelLabel` TEXT, " +
+                "`cachedAtEpochMs` INTEGER NOT NULL, " +
+                "`lastAccessedAtEpochMs` INTEGER NOT NULL, " +
+                "PRIMARY KEY(`machineId`, `profileName`, `sessionId`), " +
+                "FOREIGN KEY(`machineId`) REFERENCES `machines`(`machineId`) ON UPDATE NO ACTION ON DELETE CASCADE " +
+                ")",
+            "CREATE INDEX IF NOT EXISTS `index_session_transcript_cache_machineId` " +
+                "ON `session_transcript_cache` (`machineId`)",
+            "CREATE INDEX IF NOT EXISTS `index_session_transcript_cache_machineId_lastAccessedAtEpochMs` " +
+                "ON `session_transcript_cache` (`machineId`, `lastAccessedAtEpochMs`)",
+        )
+
+        val MIGRATION_6_7: Migration = object : Migration(6, 7) {
+            override fun migrate(connection: SQLiteConnection) {
+                for (sql in MIGRATION_6_7_STATEMENTS) {
+                    connection.execSQL(sql)
+                }
+            }
+
+            override fun migrate(db: SupportSQLiteDatabase) {
+                for (sql in MIGRATION_6_7_STATEMENTS) {
+                    db.execSQL(sql)
+                }
+            }
+        }
+
         private val isBundledSqliteJniLoadable: Boolean by lazy {
             try {
                 System.loadLibrary("sqliteJni")
@@ -397,7 +436,7 @@ abstract class HyloDatabase : RoomDatabase() {
             HyloDatabase::class.java,
             databaseName,
         )
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
             .setDriver(driver)
             .setQueryCoroutineContext(queryCoroutineContext)
             .build()
@@ -410,7 +449,7 @@ abstract class HyloDatabase : RoomDatabase() {
             context.applicationContext,
             HyloDatabase::class.java,
         )
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
             .setDriver(driver)
             .setQueryCoroutineContext(queryCoroutineContext)
             .build()

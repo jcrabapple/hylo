@@ -103,6 +103,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -355,6 +356,7 @@ fun ChatThreadScreen(
     onSteerTurn: () -> Unit,
     onUndoLastTurn: () -> Unit,
     onLoadOlderTranscript: () -> Unit,
+    onRetryLoadTranscript: () -> Unit = {},
     onSteerQueuedAdmission: (String) -> Unit,
     onReplaceQueuedAdmission: (admissionId: String, updatedText: String) -> Unit,
     onResumeHeldQueue: () -> Unit,
@@ -1220,6 +1222,10 @@ fun ChatThreadScreen(
     val isConversationEmpty = uiState.timeline.isEmpty() &&
         uiState.pendingOutbox.isEmpty() &&
         !uiState.canLoadOlderTranscript &&
+        !uiState.isLoadingTranscript &&
+        uiState.transcriptLoadError == null
+    val hasTranscriptLoadError = uiState.transcriptLoadError != null &&
+        uiState.timeline.isEmpty() &&
         !uiState.isLoadingTranscript
 
     val threadMediaScope = remember(
@@ -1303,7 +1309,18 @@ fun ChatThreadScreen(
                             ),
                             verticalArrangement = Arrangement.spacedBy(20.dp),
                         ) {
-                            if (isConversationEmpty) {
+                            if (hasTranscriptLoadError) {
+                                item(key = "chat_transcript_error_stage") {
+                                    ChatTranscriptErrorStage(
+                                        errorMessage = uiState.transcriptLoadError.orEmpty(),
+                                        minHeightDp = emptyStageMinHeight,
+                                        onRetry = onRetryLoadTranscript,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = horizontalGutter, vertical = 12.dp),
+                                    )
+                                }
+                            } else if (isConversationEmpty) {
                                 item(key = "chat_empty_stage") {
                                     ChatEmptyStage(
                                         uiState = uiState,
@@ -1608,6 +1625,16 @@ fun ChatThreadScreen(
 
                     if (connectionBannerContent != null) {
                         connectionBannerContent()
+                    }
+
+                    if (uiState.isShowingCachedTranscript && uiState.timeline.isNotEmpty()) {
+                        CachedTranscriptOfflineBanner(
+                            isConnected = uiState.connectionStatus is ConnectionStatus.Connected,
+                            onRetry = onRetryLoadTranscript,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = horizontalGutter, vertical = 4.dp),
+                        )
                     }
 
                     if (uiState.isCanonicalTeammateThread && uiState.routineDeliveries.isNotEmpty()) {
@@ -3215,6 +3242,126 @@ private val DEFAULT_CHAT_STARTERS = listOf(
         icon = Icons.Rounded.Terminal,
     ),
 )
+
+@Composable
+private fun CachedTranscriptOfflineBanner(
+    isConnected: Boolean,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Surface(
+        modifier = modifier.testTag(ChatTestTags.CHAT_OFFLINE_CACHE_BANNER),
+        shape = HyloShapeTokens.Medium,
+        color = colorScheme.surfaceContainerHigh,
+        contentColor = colorScheme.onSurfaceVariant,
+        border = BorderStroke(1.dp, hairlineBorderColor(colorScheme)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = if (isConnected) Icons.Rounded.History else Icons.Rounded.CloudOff,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = if (isConnected) {
+                    "Showing cached conversation · Refreshing"
+                } else {
+                    "Offline · Showing cached conversation"
+                },
+                style = MaterialTheme.typography.labelMedium,
+                color = colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(
+                onClick = onRetry,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                modifier = Modifier.heightIn(min = 32.dp),
+            ) {
+                Text(
+                    text = "Refresh",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatTranscriptErrorStage(
+    errorMessage: String,
+    minHeightDp: Dp,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val metaInk = secondaryMetaInk(colorScheme)
+    Column(
+        modifier = modifier
+            .widthIn(max = 440.dp)
+            .heightIn(min = minHeightDp)
+            .testTag(ChatTestTags.CHAT_TRANSCRIPT_ERROR_STATE),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Surface(
+            shape = HyloShapeTokens.Full,
+            color = colorScheme.errorContainer.copy(alpha = 0.72f),
+            contentColor = colorScheme.onErrorContainer,
+            modifier = Modifier.size(52.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Rounded.CloudOff,
+                    contentDescription = null,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(16.dp))
+        Text(
+            text = "Couldn't load conversation",
+            style = MaterialTheme.typography.titleMedium,
+            color = colorScheme.onSurface,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = errorMessage.ifBlank {
+                "Connect to your gateway and tap Retry to load this conversation."
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            color = metaInk,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(horizontal = 16.dp),
+        )
+        Spacer(modifier = Modifier.height(20.dp))
+        FilledTonalButton(
+            onClick = onRetry,
+            shape = HyloShapeTokens.Full,
+            modifier = Modifier
+                .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                .testTag(ChatTestTags.CHAT_TRANSCRIPT_RETRY_BUTTON),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Refresh,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Retry")
+        }
+    }
+}
 
 @Composable
 private fun ChatEmptyStage(
