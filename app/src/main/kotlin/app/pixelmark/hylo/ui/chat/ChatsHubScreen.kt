@@ -118,6 +118,7 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import app.pixelmark.hylo.ui.common.HubNoticeBanner
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -176,6 +177,8 @@ fun ChatsHubScreen(
     onUnarchiveSession: (SessionSummaryEntity) -> Unit = {},
     onRefresh: () -> Unit = {},
     onDismissStatusNotice: () -> Unit = {},
+    onReconnect: () -> Unit = {},
+    onSignInAgain: () -> Unit = {},
     onOpenAttentionItem: (AttentionSessionItem) -> Unit = {},
     onEnterSelectionMode: (SessionSummaryEntity) -> Unit = {},
     onToggleSessionSelected: (SessionSummaryEntity) -> Unit = {},
@@ -248,6 +251,8 @@ fun ChatsHubScreen(
                 onClearSearchQuery = onClearSearchQuery,
                 onRefresh = onRefresh,
                 onDismissStatusNotice = onDismissStatusNotice,
+                onReconnect = onReconnect,
+                onSignInAgain = onSignInAgain,
                 onOpenAttentionItem = onOpenAttentionItem,
                 onOpenTeammate = onOpenTeammate,
                 onOpenSession = onOpenSession,
@@ -344,41 +349,18 @@ fun ChatsHubScreen(
                     modifier = Modifier.padding(bottom = 4.dp),
                 )
 
-                if (!uiState.statusNotice.isNullOrBlank()) {
-                    Surface(
-                        shape = HyloShapeTokens.Medium,
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                uiState.notice?.let { notice ->
+                    HubNoticeBanner(
+                        notice = notice,
+                        onDismiss = onDismissStatusNotice,
+                        onReconnect = onReconnect,
+                        onSignInAgain = onSignInAgain,
+                        onRetryFallback = onRefresh,
+                        dismissContentDescription = "Dismiss status notice",
                         modifier = Modifier
-                            .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 4.dp)
-                            .semantics { liveRegion = LiveRegionMode.Polite }
                             .testTag(ChatTestTags.CHATS_STATUS_BANNER),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = uiState.statusNotice,
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.weight(1f),
-                            )
-                            IconButton(
-                                onClick = onDismissStatusNotice,
-                                modifier = Modifier.defaultMinSize(
-                                    minWidth = HyloMotion.MinimumTouchTarget,
-                                    minHeight = HyloMotion.MinimumTouchTarget,
-                                ),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Dismiss status notice",
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
-                    }
+                    )
                 }
 
                 PullToRefreshBox(

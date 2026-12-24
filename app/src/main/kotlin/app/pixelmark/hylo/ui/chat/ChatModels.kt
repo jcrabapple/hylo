@@ -25,6 +25,7 @@ import app.pixelmark.hylo.core.protocol.SessionContextBreakdownResult
 import app.pixelmark.hylo.core.protocol.SessionExportResult
 import app.pixelmark.hylo.core.protocol.SlashCompletionItem
 import app.pixelmark.hylo.core.protocol.SubagentSnapshot
+import app.pixelmark.hylo.ui.common.HubNotice
 
 object ChatTestTags {
     const val CHATS_ROSTER_PANE = "chats_roster_pane"
@@ -339,7 +340,7 @@ data class ChatsHubUiState(
     val isLoadingOlder: Boolean = false,
     val nextCursor: String? = null,
     val isCreatingSession: Boolean = false,
-    val statusNotice: String? = null,
+    val notice: HubNotice? = null,
     val attentionItems: List<AttentionSessionItem> = emptyList(),
     val searchSnippetsByKey: Map<String, String> = emptyMap(),
     val isSearchingRemote: Boolean = false,
@@ -360,6 +361,9 @@ data class ChatsHubUiState(
 
     val hasMoreStoredSessions: Boolean
         get() = !nextCursor.isNullOrBlank()
+
+    val statusNotice: String?
+        get() = notice?.message
 }
 
 internal fun chatsSessionCompositeKey(profileName: String, sessionId: String): String =
@@ -754,8 +758,7 @@ data class ChatThreadUiState(
     val browserHandoffAutoOpen: BrowserHandoffAutoOpen? = null,
     val activeSecretRequest: PendingServerRequest? = null,
     val statusCaption: String? = null,
-    val statusNotice: String? = null,
-    val statusNoticeIsError: Boolean = true,
+    val notice: HubNotice? = null,
     val modelProviders: List<ModelOptionProvider> = emptyList(),
     val activeProviderSlug: String = "",
     val reasoningEffort: String = "",
@@ -812,6 +815,12 @@ data class ChatThreadUiState(
 
     val canLoadOlderTranscript: Boolean
         get() = !nextTranscriptCursor.isNullOrBlank()
+
+    val statusNotice: String?
+        get() = notice?.message
+
+    val statusNoticeIsError: Boolean
+        get() = notice?.isError ?: true
 
     val readyAttachments: List<CanonicalAttachment>
         get() = draftAttachments.mapNotNull { it.remoteAttachment }

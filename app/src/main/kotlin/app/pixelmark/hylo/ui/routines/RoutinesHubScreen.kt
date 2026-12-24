@@ -1,22 +1,10 @@
 package app.pixelmark.hylo.ui.routines
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -25,7 +13,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import app.pixelmark.hylo.core.designsystem.component.HyloConnectedButtonGroup
 import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator
-import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
+import app.pixelmark.hylo.ui.common.HubNoticeBanner
 
 @Composable
 fun RoutinesHubScreen(
@@ -34,6 +22,8 @@ fun RoutinesHubScreen(
     onOpenSession: (machineId: String, profileName: String, sessionId: String, title: String, model: String) -> Unit,
     modifier: Modifier = Modifier,
     onLaunchTemplatePrompt: (profileName: String, prompt: String, sendImmediately: Boolean) -> Unit = { _, _, _ -> },
+    onReconnect: () -> Unit = {},
+    onSignInAgain: () -> Unit = {},
 ) {
     Column(
         modifier = modifier
@@ -60,57 +50,19 @@ fun RoutinesHubScreen(
         )
 
         // Inline status / error banner
-        val feedbackMessage = uiState.errorMessage ?: uiState.bannerMessage
-        val isError = uiState.errorMessage != null
-        if (!feedbackMessage.isNullOrBlank()) {
-            Surface(
+        val notice = uiState.notice
+        if (notice != null && notice.message.isNotBlank()) {
+            HubNoticeBanner(
+                notice = notice,
+                onDismiss = viewModel::clearBanner,
+                onReconnect = onReconnect,
+                onSignInAgain = onSignInAgain,
+                onRetryFallback = viewModel::refreshCurrentTab,
+                dismissContentDescription = "Dismiss message",
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 4.dp),
-                shape = RoundedCornerShape(14.dp),
-                color = if (isError) {
-                    MaterialTheme.colorScheme.errorContainer
-                } else {
-                    MaterialTheme.colorScheme.tertiaryContainer
-                },
-                contentColor = if (isError) {
-                    MaterialTheme.colorScheme.onErrorContainer
-                } else {
-                    MaterialTheme.colorScheme.onTertiaryContainer
-                },
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = feedbackMessage,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (isError) {
-                            MaterialTheme.colorScheme.onErrorContainer
-                        } else {
-                            MaterialTheme.colorScheme.onTertiaryContainer
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                    IconButton(
-                        onClick = viewModel::clearBanner,
-                        modifier = Modifier.defaultMinSize(
-                            minWidth = HyloMotion.MinimumTouchTarget,
-                            minHeight = HyloMotion.MinimumTouchTarget,
-                        ),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Dismiss message",
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-            }
+            )
         }
 
         if (uiState.isLoading && uiState.cronJobs.isEmpty() && uiState.eventTriggers.isEmpty() && uiState.blueprints.isEmpty() && uiState.kanbanColumns.isEmpty() && uiState.inboxItems.isEmpty()) {

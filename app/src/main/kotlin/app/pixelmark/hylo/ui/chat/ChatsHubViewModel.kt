@@ -74,6 +74,9 @@ import app.pixelmark.hylo.core.protocol.SessionMutateResult
 import app.pixelmark.hylo.core.protocol.SessionSearchHit
 import app.pixelmark.hylo.core.protocol.SessionTitleParams
 import app.pixelmark.hylo.core.protocol.SessionTitleResult
+import app.pixelmark.hylo.ui.common.GatewayErrorMapper
+import app.pixelmark.hylo.ui.common.HubNotice
+import app.pixelmark.hylo.ui.common.HubRecoveryAction
 import java.util.UUID
 import javax.inject.Inject
 import kotlin.math.roundToLong
@@ -88,7 +91,7 @@ private data class LocalRosterTransientState(
     val isLoadingOlder: Boolean = false,
     val nextCursor: String? = null,
     val isCreatingSession: Boolean = false,
-    val statusNotice: String? = null,
+    val notice: HubNotice? = null,
     val remoteSearchResults: List<SessionSummaryEntity> = emptyList(),
     val remoteSearchSnippets: Map<String, String> = emptyMap(),
     val isSearchingRemote: Boolean = false,
@@ -496,7 +499,7 @@ class ChatsHubViewModel private constructor(
             isLoadingOlder = transient.isLoadingOlder,
             nextCursor = transient.nextCursor,
             isCreatingSession = transient.isCreatingSession,
-            statusNotice = transient.statusNotice,
+            notice = transient.notice,
             attentionItems = attentionItems,
             searchSnippetsByKey = if (queryTrimmed.length >= 2) transient.remoteSearchSnippets else emptyMap(),
             isSearchingRemote = transient.isSearchingRemote,
@@ -539,6 +542,7 @@ class ChatsHubViewModel private constructor(
                             remoteSearchResults = emptyList(),
                             remoteSearchSnippets = emptyMap(),
                             unreadInboxCountByProfile = emptyMap(),
+                            notice = null,
                         )
                     }
                 }
@@ -1006,7 +1010,7 @@ class ChatsHubViewModel private constructor(
             transientState.update {
                 it.copy(
                     openingTeammateProfile = profile.profileName,
-                    statusNotice = null,
+                    notice = null,
                 )
             }
             try {
@@ -1023,7 +1027,11 @@ class ChatsHubViewModel private constructor(
                 transientState.update {
                     it.copy(
                         openingTeammateProfile = null,
-                        statusNotice = err.message ?: "Unable to open @${profile.profileName} chat",
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Unable to open @${profile.profileName} chat. Please try again.",
+                            retryAction = { openTeammateThread(profile, onOpened) },
+                        ),
                     )
                 }
             }
@@ -1149,7 +1157,7 @@ class ChatsHubViewModel private constructor(
     }
 
     fun dismissStatusNotice() {
-        transientState.update { it.copy(statusNotice = null) }
+        transientState.update { it.copy(notice = null) }
     }
 
     fun enterSelectionMode(initialSession: SessionSummaryEntity) {
@@ -1206,7 +1214,7 @@ class ChatsHubViewModel private constructor(
         }
 
         viewModelScope.launch {
-            transientState.update { it.copy(isBulkOperating = true, statusNotice = null) }
+            transientState.update { it.copy(isBulkOperating = true, notice = null) }
             val closedIds = LinkedHashSet<String>()
             var hostSyncFailures = 0
             for (session in targets) {
@@ -1251,7 +1259,7 @@ class ChatsHubViewModel private constructor(
                 onSessionsClosed(closedIds)
             }
             val verb = if (archive) "Archived" else "Restored"
-            val notice = if (hostSyncFailures > 0) {
+            val noticeText = if (hostSyncFailures > 0) {
                 "$verb ${targets.size} chat(s); $hostSyncFailures host sync issue(s)"
             } else {
                 "$verb ${targets.size} chat(s)"
@@ -1261,7 +1269,15 @@ class ChatsHubViewModel private constructor(
                     isBulkOperating = false,
                     isSelectionMode = false,
                     selectedSessionKeys = emptySet(),
-                    statusNotice = notice,
+                    notice = if (hostSyncFailures > 0) {
+                        HubNotice.error(
+                            message = noticeText,
+                            recoveryAction = HubRecoveryAction.RETRY,
+                            retryAction = { refreshRoster() },
+                        )
+                    } else {
+                        HubNotice.info(noticeText)
+                    },
                 )
             }
         }
@@ -1284,7 +1300,7 @@ class ChatsHubViewModel private constructor(
         }
 
         viewModelScope.launch {
-            transientState.update { it.copy(isBulkOperating = true, statusNotice = null) }
+            transientState.update { it.copy(isBulkOperating = true, notice = null) }
             val deletedIds = LinkedHashSet<String>()
             val skippedActive = LinkedHashSet<String>()
             var totalDeleted = 0
@@ -1350,7 +1366,7 @@ class ChatsHubViewModel private constructor(
             if (deletedIds.isNotEmpty()) {
                 onSessionsClosed(deletedIds)
             }
-            val notice = buildString {
+            val noticeText = buildString {
                 append("Deleted $totalDeleted chat(s)")
                 if (skippedActive.isNotEmpty()) {
                     append(" · ${skippedActive.size} active kept")
@@ -1365,7 +1381,14 @@ class ChatsHubViewModel private constructor(
                     isBulkOperating = false,
                     isSelectionMode = false,
                     selectedSessionKeys = emptySet(),
-                    statusNotice = notice,
+                    notice = if (hadErrors && deletedIds.isEmpty()) {
+                        HubNotice.error(
+                            message = noticeText,
+                            recoveryAction = HubRecoveryAction.RECONNECT,
+                        )
+                    } else {
+                        HubNotice.info(noticeText)
+                    },
                 )
             }
         }
@@ -1379,18 +1402,20 @@ class ChatsHubViewModel private constructor(
 
         val targetProfile = current.focusedBotProfile ?: current.activeProfileName
         viewModelScope.launch {
-            transientState.update { it.copy(isBulkOperating = true, statusNotice = null) }
+            transientState.update { it.copy(isBulkOperating = true, notice = null) }
             try {
                 val res = client.deleteEmptySessions(machine, profile = targetProfile)
                 transientState.update {
                     it.copy(
                         isBulkOperating = false,
                         emptySessionsCount = 0,
-                        statusNotice = if (res.deleted > 0) {
-                            "Removed ${res.deleted} empty chat(s)"
-                        } else {
-                            "No empty chats to remove"
-                        },
+                        notice = HubNotice.info(
+                            if (res.deleted > 0) {
+                                "Removed ${res.deleted} empty chat(s)"
+                            } else {
+                                "No empty chats to remove"
+                            },
+                        ),
                     )
                 }
                 refreshRoster()
@@ -1400,7 +1425,11 @@ class ChatsHubViewModel private constructor(
                 transientState.update {
                     it.copy(
                         isBulkOperating = false,
-                        statusNotice = err.message ?: "Unable to clean up empty chats",
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Unable to clean up empty chats. Please try again.",
+                            retryAction = { pruneEmptySessions() },
+                        ),
                     )
                 }
             }
@@ -1423,6 +1452,7 @@ class ChatsHubViewModel private constructor(
             else -> emptyList()
         }
         manualRefreshJob?.cancel()
+        transientState.update { it.copy(notice = it.notice?.takeUnless { n -> n.isError }) }
         manualRefreshJob = viewModelScope.launch {
             fetchAndMergeRoster(
                 machineId = current.machineId,
@@ -1440,7 +1470,7 @@ class ChatsHubViewModel private constructor(
         if (current.machineId.isBlank() || current.isLoadingOlder) return
 
         viewModelScope.launch {
-            transientState.update { it.copy(isLoadingOlder = true) }
+            transientState.update { it.copy(isLoadingOlder = true, notice = it.notice?.takeUnless { n -> n.isError }) }
             try {
                 val page = listSessionsWithLegacyFallback(
                     machineId = current.machineId,
@@ -1484,7 +1514,11 @@ class ChatsHubViewModel private constructor(
                 transientState.update {
                     it.copy(
                         isLoadingOlder = false,
-                        statusNotice = err.message ?: "Failed to load older sessions",
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Failed to load older sessions. Please try again.",
+                            retryAction = { loadOlderSessions() },
+                        ),
                     )
                 }
             }
@@ -1548,6 +1582,7 @@ class ChatsHubViewModel private constructor(
         if (machineId.isBlank() || sessionId.isBlank()) return
         val actionPast = if (archived) "Archived" else "Restored"
         viewModelScope.launch {
+            transientState.update { it.copy(notice = it.notice?.takeUnless { n -> n.isError }) }
             sessionSummaryDao.setArchived(
                 machineId = machineId,
                 profileName = profileName,
@@ -1585,21 +1620,39 @@ class ChatsHubViewModel private constructor(
                     } catch (legacyErr: Throwable) {
                         transientState.update {
                             it.copy(
-                                statusNotice = "$actionPast locally; host sync failed: ${legacyErr.message ?: "offline"}",
+                                notice = GatewayErrorMapper.map(
+                                    throwable = legacyErr,
+                                    fallbackMessage = "$actionPast locally, but host sync failed.",
+                                    retryAction = {
+                                        archiveSessionById(sessionId, profileName, machineId, archived, onArchived = null)
+                                    },
+                                ),
                             )
                         }
                     }
                 } else {
                     transientState.update {
                         it.copy(
-                            statusNotice = "$actionPast locally; host sync failed: ${rpcEx.message ?: "error"}",
+                            notice = GatewayErrorMapper.map(
+                                throwable = rpcEx,
+                                fallbackMessage = "$actionPast locally, but host sync failed.",
+                                retryAction = {
+                                    archiveSessionById(sessionId, profileName, machineId, archived, onArchived = null)
+                                },
+                            ),
                         )
                     }
                 }
             } catch (err: Throwable) {
                 transientState.update {
                     it.copy(
-                        statusNotice = "$actionPast locally; host sync failed: ${err.message ?: "offline"}",
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "$actionPast locally, but host sync failed.",
+                            retryAction = {
+                                archiveSessionById(sessionId, profileName, machineId, archived, onArchived = null)
+                            },
+                        ),
                     )
                 }
             }
@@ -1616,6 +1669,7 @@ class ChatsHubViewModel private constructor(
         if (machineId.isBlank() || sessionId.isBlank() || trimmed.isEmpty()) return
 
         viewModelScope.launch {
+            transientState.update { it.copy(notice = it.notice?.takeUnless { n -> n.isError }) }
             sessionSummaryDao.updateTitle(
                 machineId = machineId,
                 profileName = profileName,
@@ -1666,17 +1720,35 @@ class ChatsHubViewModel private constructor(
                         throw cancelled
                     } catch (legacyErr: Throwable) {
                         transientState.update {
-                            it.copy(statusNotice = legacyErr.message ?: "Failed to rename session")
+                            it.copy(
+                                notice = GatewayErrorMapper.map(
+                                    throwable = legacyErr,
+                                    fallbackMessage = "Failed to rename session. Please try again.",
+                                    retryAction = { renameSession(sessionId, profileName, newTitle) },
+                                ),
+                            )
                         }
                     }
                 } else {
                     transientState.update {
-                        it.copy(statusNotice = rpcEx.message ?: "Failed to rename session")
+                        it.copy(
+                            notice = GatewayErrorMapper.map(
+                                throwable = rpcEx,
+                                fallbackMessage = "Failed to rename session. Please try again.",
+                                retryAction = { renameSession(sessionId, profileName, newTitle) },
+                            ),
+                        )
                     }
                 }
             } catch (err: Throwable) {
                 transientState.update {
-                    it.copy(statusNotice = err.message ?: "Failed to rename session")
+                    it.copy(
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Failed to rename session. Please try again.",
+                            retryAction = { renameSession(sessionId, profileName, newTitle) },
+                        ),
+                    )
                 }
             }
         }
@@ -1691,8 +1763,9 @@ class ChatsHubViewModel private constructor(
         if (machineId.isBlank() || sessionId.isBlank()) return
 
         viewModelScope.launch {
+            transientState.update { it.copy(notice = it.notice?.takeUnless { n -> n.isError }) }
             var remoteDeleteSucceeded = false
-            var errorNotice: String? = null
+            var errorNotice: HubNotice? = null
             try {
                 sendRosterMutationWithConflictRetry(
                     machineId = machineId,
@@ -1727,9 +1800,13 @@ class ChatsHubViewModel private constructor(
                             errorNotice = if (legacyRpc?.rpcError?.code == 4023 ||
                                 legacyReason == "cannot delete an active session"
                             ) {
-                                "Can't delete a chat while it is running. Stop the turn first."
+                                HubNotice.error("Can't delete a chat while it is running. Stop the turn first.")
                             } else {
-                                "Unable to delete session: ${legacyErr.message ?: "unknown error"}"
+                                GatewayErrorMapper.map(
+                                    throwable = legacyErr,
+                                    fallbackMessage = "Unable to delete session. Please try again.",
+                                    retryAction = { deleteSession(sessionId, profileName, onDeleted) },
+                                )
                             }
                         }
                     }
@@ -1739,23 +1816,35 @@ class ChatsHubViewModel private constructor(
                     }
 
                     reason == "session_busy" || rpcEx.rpcError.code == 4023 -> {
-                        errorNotice = "Can't delete a chat while it is running. Stop the turn first."
+                        errorNotice = HubNotice.error(
+                            message = "Can't delete a chat while it is running. Stop the turn first.",
+                        )
                     }
 
                     reason == "session_pinned" -> {
-                        errorNotice = "Unpin this session before deleting it."
+                        errorNotice = HubNotice.error(
+                            message = "Unpin this session before deleting it.",
+                        )
                     }
 
                     else -> {
-                        errorNotice = "Unable to delete session: ${rpcEx.message ?: reason}"
+                        errorNotice = GatewayErrorMapper.map(
+                            throwable = rpcEx,
+                            fallbackMessage = "Unable to delete session. Please try again.",
+                            retryAction = { deleteSession(sessionId, profileName, onDeleted) },
+                        )
                     }
                 }
             } catch (err: Throwable) {
-                errorNotice = "Unable to delete session while offline: ${err.message ?: "not connected"}"
+                errorNotice = GatewayErrorMapper.map(
+                    throwable = err,
+                    fallbackMessage = "Unable to delete session while offline.",
+                    retryAction = { deleteSession(sessionId, profileName, onDeleted) },
+                )
             }
 
             if (!remoteDeleteSucceeded) {
-                transientState.update { it.copy(statusNotice = errorNotice) }
+                transientState.update { it.copy(notice = errorNotice) }
                 return@launch
             }
 
@@ -1767,7 +1856,7 @@ class ChatsHubViewModel private constructor(
             clearCanonicalSessionIfDeleted(machineId, profileName, sessionId)
             gatewaySessionEngine.removeSessionCursor(machineId, sessionId)
             genUiLivingBoardRegistry.clearSession(sessionId)
-            transientState.update { it.copy(statusNotice = null) }
+            transientState.update { it.copy(notice = null) }
             onDeleted?.invoke(sessionId)
         }
     }
@@ -1907,7 +1996,7 @@ class ChatsHubViewModel private constructor(
             .ifBlank { MachineEntity.DEFAULT_PROFILE_NAME }
 
         viewModelScope.launch {
-            transientState.update { it.copy(isCreatingSession = true, statusNotice = null) }
+            transientState.update { it.copy(isCreatingSession = true, notice = null) }
             try {
                 if (targetProfile != current.activeProfileName) {
                     machineDao.updateActiveProfile(machineId, targetProfile)
@@ -1958,7 +2047,11 @@ class ChatsHubViewModel private constructor(
                 transientState.update {
                     it.copy(
                         isCreatingSession = false,
-                        statusNotice = err.message ?: "Unable to start new chat",
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Unable to start a new chat. Please try again.",
+                            retryAction = { createNewChat(profileOverride, onError, onCreated) },
+                        ),
                     )
                 }
             }
@@ -2018,7 +2111,11 @@ class ChatsHubViewModel private constructor(
         } catch (err: Throwable) {
             transientState.update {
                 it.copy(
-                    statusNotice = err.message ?: "Unable to refresh sessions",
+                    notice = GatewayErrorMapper.map(
+                        throwable = err,
+                        fallbackMessage = "Unable to refresh sessions. Please try again.",
+                        retryAction = { refreshRoster() },
+                    ),
                 )
             }
         } finally {

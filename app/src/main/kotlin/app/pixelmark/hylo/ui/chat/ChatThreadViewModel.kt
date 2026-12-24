@@ -143,6 +143,9 @@ import app.pixelmark.hylo.core.protocol.SubagentTailResult
 import app.pixelmark.hylo.core.protocol.TranscriptMessage
 import app.pixelmark.hylo.core.protocol.Usage
 import app.pixelmark.hylo.core.protocol.ValueResult
+import app.pixelmark.hylo.ui.common.GatewayErrorMapper
+import app.pixelmark.hylo.ui.common.HubNotice
+import app.pixelmark.hylo.ui.common.HubRecoveryAction
 import java.io.File
 import java.io.IOException
 import java.util.Collections
@@ -188,8 +191,7 @@ private data class ActiveThreadWorkingState(
     val dismissedRequestIds: Set<String> = emptySet(),
     val browserHandoffAutoOpen: BrowserHandoffAutoOpen? = null,
     val statusCaption: String? = null,
-    val statusNotice: String? = null,
-    val statusNoticeIsError: Boolean = true,
+    val notice: HubNotice? = null,
     val modelProviders: List<ModelOptionProvider> = emptyList(),
     val activeProviderSlug: String = "",
     val reasoningEffort: String = "",
@@ -590,8 +592,7 @@ class ChatThreadViewModel internal constructor(
             browserHandoffAutoOpen = work.browserHandoffAutoOpen,
             activeSecretRequest = firstSecretRequest,
             statusCaption = work.statusCaption,
-            statusNotice = work.statusNotice,
-            statusNoticeIsError = work.statusNoticeIsError,
+            notice = work.notice,
             modelProviders = work.modelProviders,
             activeProviderSlug = work.activeProviderSlug,
             reasoningEffort = work.reasoningEffort,
@@ -1411,7 +1412,7 @@ class ChatThreadViewModel internal constructor(
     }
 
     fun dismissStatusNotice() {
-        workingState.update { it.copy(statusNotice = null, statusNoticeIsError = true) }
+        workingState.update { it.copy(notice = null) }
     }
 
     /**
@@ -1509,7 +1510,11 @@ class ChatThreadViewModel internal constructor(
                     if (!state.matchesSession(machineId, activeSid, sid)) return@update state
                     state.copy(
                         isLoadingOlderTranscript = false,
-                        statusNotice = err.message ?: "Failed to load older history",
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Failed to load older history. Please try again.",
+                            retryAction = { loadOlderTranscript() },
+                        ),
                     )
                 }
             }
@@ -1630,7 +1635,7 @@ class ChatThreadViewModel internal constructor(
                     draftText = "",
                     draftAttachments = emptyList(),
                     armedInstruction = null,
-                    statusNotice = null,
+                    notice = null,
                 )
             }
             previewPathsToCleanup.forEach(cameraCaptureCleanup)
@@ -1716,7 +1721,13 @@ class ChatThreadViewModel internal constructor(
             } catch (err: Throwable) {
                 workingState.update { state ->
                     if (state.machineId != machineId || state.activeSessionId != sid) return@update state
-                    state.copy(statusNotice = err.message ?: "Failed to interrupt turn")
+                    state.copy(
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Failed to interrupt turn. Please try again.",
+                            retryAction = { stopTurn() },
+                        ),
+                    )
                 }
             }
         }
@@ -1779,9 +1790,15 @@ class ChatThreadViewModel internal constructor(
                     draftText = "",
                     draftAttachments = remainingAttachments,
                     armedInstruction = null,
+                    notice = state.notice?.takeUnless { n -> n.isError },
                 )
             }
             consumedPreviews.forEach(cameraCaptureCleanup)
+        } else {
+            workingState.update { state ->
+                if (state.machineId != machineId || state.activeSessionId != sid) return@update state
+                state.copy(notice = state.notice?.takeUnless { n -> n.isError })
+            }
         }
 
         sessionScope.launch {
@@ -1803,6 +1820,13 @@ class ChatThreadViewModel internal constructor(
                     state.copy(
                         authorityEpoch = result.authorityEpoch ?: state.authorityEpoch,
                         executionGeneration = result.executionGeneration ?: state.executionGeneration,
+                        draftText = if (!fromComposer && state.draftText == steerText) {
+                            draftsBySession.remove(SessionDraftKey(machineId, profileName, sid))
+                            ""
+                        } else {
+                            state.draftText
+                        },
+                        notice = state.notice?.takeUnless { n -> n.isError },
                         timeline = settledTimeline + TimelineItem.UserMessage(
                             itemKey = steerItemKey,
                             text = steerText,
@@ -1839,24 +1863,27 @@ class ChatThreadViewModel internal constructor(
                 }
                 throw cancelled
             } catch (err: Throwable) {
-                if (fromComposer) {
-                    val draftKey = SessionDraftKey(machineId, profileName, sid)
-                    workingState.update { state ->
-                        if (state.machineId != machineId || state.activeSessionId != sid) {
-                            if (draftsBySession[draftKey].isNullOrBlank()) {
-                                draftsBySession[draftKey] = steerText
-                            }
-                            return@update state
-                        }
-                        if (state.draftText.isBlank()) {
+                val draftKey = SessionDraftKey(machineId, profileName, sid)
+                val mapped = GatewayErrorMapper.map(
+                    throwable = err,
+                    fallbackMessage = "Failed to steer turn. Please try again.",
+                    retryAction = { steerTurn(steerText) },
+                )
+                workingState.update { state ->
+                    if (state.machineId != machineId || state.activeSessionId != sid) {
+                        if (fromComposer && draftsBySession[draftKey].isNullOrBlank()) {
                             draftsBySession[draftKey] = steerText
-                            state.copy(
-                                draftText = steerText,
-                                statusNotice = err.message ?: "Failed to steer turn",
-                            )
-                        } else {
-                            state.copy(statusNotice = err.message ?: "Failed to steer turn")
                         }
+                        return@update state
+                    }
+                    if (fromComposer && state.draftText.isBlank()) {
+                        draftsBySession[draftKey] = steerText
+                        state.copy(
+                            draftText = steerText,
+                            notice = mapped,
+                        )
+                    } else {
+                        state.copy(notice = mapped)
                     }
                 }
             }
@@ -1909,8 +1936,11 @@ class ChatThreadViewModel internal constructor(
                 workingState.update { state ->
                     if (!state.matchesSession(cur.machineId, sid)) return@update state
                     state.copy(
-                        statusNotice = err.message ?: "Failed to undo turn",
-                        statusNoticeIsError = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Failed to undo turn. Please try again.",
+                            retryAction = { undoLastTurn() },
+                        ),
                     )
                 }
             }
@@ -1928,8 +1958,7 @@ class ChatThreadViewModel internal constructor(
         if (cur.isRunning) {
             workingState.update {
                 it.copy(
-                    statusNotice = "Stop the active turn before rewinding conversation history.",
-                    statusNoticeIsError = false,
+                    notice = HubNotice.info("Stop the active turn before rewinding conversation history."),
                 )
             }
             return
@@ -1951,8 +1980,9 @@ class ChatThreadViewModel internal constructor(
                     state.copy(
                         sessionRevision = res.revision ?: state.sessionRevision,
                         executionGeneration = res.executionGeneration ?: state.executionGeneration,
-                        statusNotice = if (prefillText != null) "Turn rewound. Edit your prompt below." else "Rewound last turn.",
-                        statusNoticeIsError = false,
+                        notice = HubNotice.info(
+                            if (prefillText != null) "Turn rewound. Edit your prompt below." else "Rewound last turn.",
+                        ),
                     )
                 }
                 sessionSyncCoordinator.publishTranscriptReloadRequested(
@@ -1995,15 +2025,24 @@ class ChatThreadViewModel internal constructor(
                     } catch (err: Throwable) {
                         workingState.update { state ->
                             if (state.machineId != machineId || state.activeSessionId != sid) return@update state
-                            state.copy(statusNotice = err.message ?: "Failed to undo turn", statusNoticeIsError = true)
+                            state.copy(
+                                notice = GatewayErrorMapper.map(
+                                    throwable = err,
+                                    fallbackMessage = "Failed to undo turn. Please try again.",
+                                    retryAction = { rewindToUserMessage(rowId, prefillText, allowLegacyUndoFallback) },
+                                ),
+                            )
                         }
                     }
                 } else {
                     workingState.update { state ->
                         if (state.machineId != machineId || state.activeSessionId != sid) return@update state
                         state.copy(
-                            statusNotice = rpcEx.rpcError.message.ifBlank { "Unable to rewind turn" },
-                            statusNoticeIsError = true,
+                            notice = GatewayErrorMapper.map(
+                                throwable = rpcEx,
+                                fallbackMessage = "Unable to rewind turn. Please try again.",
+                                retryAction = { rewindToUserMessage(rowId, prefillText, allowLegacyUndoFallback) },
+                            ),
                         )
                     }
                 }
@@ -2011,8 +2050,11 @@ class ChatThreadViewModel internal constructor(
                 workingState.update { state ->
                     if (state.machineId != machineId || state.activeSessionId != sid) return@update state
                     state.copy(
-                        statusNotice = err.message ?: "Unable to rewind turn",
-                        statusNoticeIsError = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Unable to rewind turn. Please try again.",
+                            retryAction = { rewindToUserMessage(rowId, prefillText, allowLegacyUndoFallback) },
+                        ),
                     )
                 }
             }
@@ -2077,8 +2119,11 @@ class ChatThreadViewModel internal constructor(
                 workingState.update { state ->
                     if (!state.matchesSession(machineId, sid)) return@update state
                     state.copy(
-                        statusNotice = err.message ?: "Unable to regenerate turn",
-                        statusNoticeIsError = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Unable to regenerate turn. Please try again.",
+                            retryAction = { regenerateLastTurn() },
+                        ),
                     )
                 }
             }
@@ -2140,7 +2185,13 @@ class ChatThreadViewModel internal constructor(
             } catch (err: Throwable) {
                 workingState.update { state ->
                     if (state.machineId != machineId || state.activeSessionId != sid) return@update state
-                    state.copy(statusNotice = err.message ?: "Failed to steer queued prompt")
+                    state.copy(
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Failed to steer queued prompt. Please try again.",
+                            retryAction = { steerQueuedAdmission(admissionId) },
+                        ),
+                    )
                 }
             }
         }
@@ -2193,7 +2244,13 @@ class ChatThreadViewModel internal constructor(
             } catch (err: Throwable) {
                 workingState.update { state ->
                     if (state.machineId != machineId || state.activeSessionId != sid) return@update state
-                    state.copy(statusNotice = err.message ?: "Failed to update queued prompt")
+                    state.copy(
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Failed to update queued prompt. Please try again.",
+                            retryAction = { replaceQueuedAdmission(admissionId, updatedText) },
+                        ),
+                    )
                 }
             }
         }
@@ -2225,7 +2282,13 @@ class ChatThreadViewModel internal constructor(
             } catch (err: Throwable) {
                 workingState.update { state ->
                     if (state.machineId != machineId || state.activeSessionId != sid) return@update state
-                    state.copy(statusNotice = err.message ?: "Failed to resume queue")
+                    state.copy(
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Failed to resume queue. Please try again.",
+                            retryAction = { resumeHeldQueue() },
+                        ),
+                    )
                 }
             }
         }
@@ -2243,7 +2306,7 @@ class ChatThreadViewModel internal constructor(
         val remainingSlots = (MAX_DRAFT_ATTACHMENTS - cur.draftAttachments.size).coerceAtLeast(0)
         if (remainingSlots == 0) {
             workingState.update {
-                it.copy(statusNotice = "A prompt can carry at most $MAX_DRAFT_ATTACHMENTS images")
+                it.copy(notice = HubNotice.error("A prompt can carry at most $MAX_DRAFT_ATTACHMENTS images"))
             }
             return
         }
@@ -2273,8 +2336,7 @@ class ChatThreadViewModel internal constructor(
             cameraCaptureCleanup(previewUri)
             workingState.update {
                 it.copy(
-                    statusNotice = "Camera capture is unavailable on this client",
-                    statusNoticeIsError = true,
+                    notice = HubNotice.error("Camera capture is unavailable on this client"),
                 )
             }
             return
@@ -2283,7 +2345,7 @@ class ChatThreadViewModel internal constructor(
         if (remainingSlots == 0) {
             cameraCaptureCleanup(previewUri)
             workingState.update {
-                it.copy(statusNotice = "A prompt can carry at most $MAX_DRAFT_ATTACHMENTS images")
+                it.copy(notice = HubNotice.error("A prompt can carry at most $MAX_DRAFT_ATTACHMENTS images"))
             }
             return
         }
@@ -2313,8 +2375,7 @@ class ChatThreadViewModel internal constructor(
         if (reader == null || client == null) {
             workingState.update {
                 it.copy(
-                    statusNotice = "File attachments require an active REST client",
-                    statusNoticeIsError = true,
+                    notice = HubNotice.error("File attachments require an active REST client"),
                 )
             }
             return
@@ -2323,7 +2384,7 @@ class ChatThreadViewModel internal constructor(
         val remainingSlots = (MAX_DRAFT_ATTACHMENTS - cur.draftAttachments.size).coerceAtLeast(0)
         if (remainingSlots == 0) {
             workingState.update {
-                it.copy(statusNotice = "A prompt can carry at most $MAX_DRAFT_ATTACHMENTS attachments")
+                it.copy(notice = HubNotice.error("A prompt can carry at most $MAX_DRAFT_ATTACHMENTS attachments"))
             }
             return
         }
@@ -2422,8 +2483,11 @@ class ChatThreadViewModel internal constructor(
                     workingState.update { state ->
                         if (!state.matchesSession(machineId, sid)) return@update state
                         state.copy(
-                            statusNotice = err.message ?: "Failed to attach file",
-                            statusNoticeIsError = true,
+                            notice = GatewayErrorMapper.map(
+                                throwable = err,
+                                fallbackMessage = "Failed to attach file. Please try again.",
+                                retryAction = { attachFiles(listOf(uri)) },
+                            ),
                         )
                     }
                 } finally {
@@ -2502,8 +2566,10 @@ class ChatThreadViewModel internal constructor(
                 workingState.update { state ->
                     if (!state.matchesSession(machineId, sid)) return@update state
                     state.copy(
-                        statusNotice = err.message ?: "Failed to attach image",
-                        statusNoticeIsError = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Failed to attach image. Please try again.",
+                        ),
                     )
                 }
             } finally {
@@ -2647,8 +2713,11 @@ class ChatThreadViewModel internal constructor(
                 workingState.update { state ->
                     if (!state.matchesSession(machineId, sessionId)) return@update state
                     state.copy(
-                        statusNotice = err.message ?: "Could not submit connection response",
-                        statusNoticeIsError = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Could not submit connection response. Please try again.",
+                            retryAction = { respondConnectionOperation(opId, answer) },
+                        ),
                     )
                 }
             }
@@ -2713,7 +2782,7 @@ class ChatThreadViewModel internal constructor(
 
     /** Posts a non-error status caption in the Active Chat (e.g. `Pinned to Today`). */
     fun postInfoNotice(message: String) {
-        workingState.update { it.copy(statusNotice = message, statusNoticeIsError = false) }
+        workingState.update { it.copy(notice = HubNotice.info(message)) }
     }
 
     fun consumeBrowserHandoffAutoOpen() {
@@ -2837,13 +2906,19 @@ class ChatThreadViewModel internal constructor(
             failOutboxSubmission(
                 entity = entity,
                 decodedAttachments = decodedAttachments,
-                errorMessage = rpcEx.rpcError.message.ifBlank { "Prompt could not be sent." },
+                notice = GatewayErrorMapper.map(
+                    throwable = rpcEx,
+                    fallbackMessage = "Prompt could not be sent. Returned to draft.",
+                ),
             )
         } catch (_: SerializationException) {
             failOutboxSubmission(
                 entity = entity,
                 decodedAttachments = decodedAttachments,
-                errorMessage = "Gateway returned a malformed response. Prompt returned to draft.",
+                notice = HubNotice.error(
+                    message = "Gateway returned a malformed response. Prompt returned to draft.",
+                    technicalDetails = "Response parsing failed",
+                ),
             )
         } catch (_: IOException) {
             // Transient IOException / disconnected socket (`W2-D5`): retry up to MAX_OUTBOX_RETRIES
@@ -2853,14 +2928,20 @@ class ChatThreadViewModel internal constructor(
                 failOutboxSubmission(
                     entity = entity,
                     decodedAttachments = decodedAttachments,
-                    errorMessage = "Could not send prompt after $MAX_OUTBOX_RETRIES attempts. Returned to draft.",
+                    notice = HubNotice.error(
+                        message = "Could not send prompt after $MAX_OUTBOX_RETRIES attempts. Returned to draft.",
+                        recoveryAction = HubRecoveryAction.RECONNECT,
+                    ),
                 )
             }
         } catch (err: Throwable) {
             failOutboxSubmission(
                 entity = entity,
                 decodedAttachments = decodedAttachments,
-                errorMessage = err.message ?: "Prompt could not be sent. Returned to draft.",
+                notice = GatewayErrorMapper.map(
+                    throwable = err,
+                    fallbackMessage = "Prompt could not be sent. Returned to draft.",
+                ),
             )
         } finally {
             sessionSyncCoordinator.finishDispatch(entity.submissionId)
@@ -3091,6 +3172,16 @@ class ChatThreadViewModel internal constructor(
         entity: PendingSubmissionEntity,
         decodedAttachments: List<CanonicalAttachment>,
         errorMessage: String,
+    ) = failOutboxSubmission(
+        entity = entity,
+        decodedAttachments = decodedAttachments,
+        notice = HubNotice.error(errorMessage),
+    )
+
+    private suspend fun failOutboxSubmission(
+        entity: PendingSubmissionEntity,
+        decodedAttachments: List<CanonicalAttachment>,
+        notice: HubNotice,
     ) {
         outboxRetryCounts.remove(entity.submissionId)
         pendingSubmissionDao.markFailedNonAdmitted(entity.submissionId)
@@ -3116,13 +3207,15 @@ class ChatThreadViewModel internal constructor(
             }
             if (!isOpenSession) {
                 state.copy(
-                    statusNotice = "A queued prompt for another chat could not be sent and was returned to that chat's draft.",
+                    notice = HubNotice.error(
+                        message = "A queued prompt for another chat could not be sent and was returned to that chat's draft.",
+                    ),
                 )
             } else {
                 state.copy(
                     draftText = restoredDraft,
                     draftAttachments = restoredAttachments,
-                    statusNotice = errorMessage,
+                    notice = notice,
                 )
             }
         }
@@ -3187,8 +3280,7 @@ class ChatThreadViewModel internal constructor(
                 state.copy(
                     draftText = mergedDraft,
                     draftAttachments = mergedAttachments,
-                    statusNotice = "Restored unsent message to composer",
-                    statusNoticeIsError = false,
+                    notice = HubNotice.info("Restored unsent message to composer"),
                 )
             }
         }
@@ -4143,8 +4235,11 @@ class ChatThreadViewModel internal constructor(
                     isTurnStalled = false,
                     pendingDeferredSwitch = null,
                     optimisticTurnAdmissionIds = emptySet(),
-                    statusNotice = event.payload.message.ifBlank { "Gateway error" },
-                    statusNoticeIsError = true,
+                    notice = GatewayErrorMapper.mapRawErrorMessage(
+                        raw = event.payload.message,
+                        fallbackMessage = "Gateway error",
+                        recoveryAction = HubRecoveryAction.RECONNECT,
+                    ),
                 )
             }
 
@@ -4180,8 +4275,7 @@ class ChatThreadViewModel internal constructor(
                         ),
                     ),
                     statusCaption = null,
-                    statusNotice = "Side answer ready",
-                    statusNoticeIsError = false,
+                    notice = HubNotice.info("Side answer ready"),
                 )
             }
 
@@ -4204,8 +4298,7 @@ class ChatThreadViewModel internal constructor(
                         ),
                     ),
                     statusCaption = null,
-                    statusNotice = "Background task finished",
-                    statusNoticeIsError = false,
+                    notice = HubNotice.info("Background task finished"),
                 )
             }
 
@@ -4312,8 +4405,7 @@ class ChatThreadViewModel internal constructor(
                             modelLabel = revertedModel,
                             activeProviderSlug = provider ?: state.activeProviderSlug,
                             usageSummary = state.usageSummary.copy(model = revertedModel),
-                            statusNotice = reason?.let { "Model switch refused: $it" } ?: state.statusNotice,
-                            statusNoticeIsError = reason != null || state.statusNoticeIsError,
+                            notice = reason?.let { HubNotice.error("Model switch refused: $it") } ?: state.notice,
                         )
                     }
 
@@ -4740,7 +4832,11 @@ class ChatThreadViewModel internal constructor(
                     if (state.activeSessionId != sid) return@update state
                     state.copy(
                         isLoadingModels = false,
-                        statusNotice = err.message ?: "Unable to load models",
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Unable to load models. Please try again.",
+                            retryAction = { loadAvailableModels(refresh = refresh) },
+                        ),
                     )
                 }
             }
@@ -4896,7 +4992,7 @@ class ChatThreadViewModel internal constructor(
             it.copy(
                 isSwitchingModel = true,
                 pendingExpensiveModelConfirmation = null,
-                statusNotice = null,
+                notice = null,
             )
         }
         try {
@@ -4951,8 +5047,7 @@ class ChatThreadViewModel internal constructor(
                         ?: state.reasoningEffort,
                     usageSummary = state.usageSummary.copy(model = resolvedModel),
                     isSwitchingModel = false,
-                    statusNotice = notice,
-                    statusNoticeIsError = false,
+                    notice = notice?.let(HubNotice::info),
                 )
             }
             val storedSid = cur.storedSessionId?.takeIf { it.isNotBlank() } ?: sessionId
@@ -4969,8 +5064,11 @@ class ChatThreadViewModel internal constructor(
                 if (state.activeSessionId != sessionId) return@update state
                 state.copy(
                     isSwitchingModel = false,
-                    statusNotice = err.message ?: "Unable to switch model",
-                    statusNoticeIsError = true,
+                    notice = GatewayErrorMapper.map(
+                        throwable = err,
+                        fallbackMessage = "Unable to switch model. Please try again.",
+                        retryAction = { selectSessionModel(trimmedModel, providerSlug) },
+                    ),
                 )
             }
         }
@@ -4989,8 +5087,7 @@ class ChatThreadViewModel internal constructor(
         if (normalized == "auto") {
             workingState.update {
                 it.copy(
-                    statusNotice = "Use Default or a specific effort level.",
-                    statusNoticeIsError = false,
+                    notice = HubNotice.info("Use Default or a specific effort level."),
                 )
             }
             return
@@ -5033,7 +5130,7 @@ class ChatThreadViewModel internal constructor(
         val payload = JsonObject(
             mapOf("effort" to (wireEffort?.let(::JsonPrimitive) ?: JsonNull)),
         )
-        workingState.update { it.copy(isSwitchingReasoning = true, statusNotice = null) }
+        workingState.update { it.copy(isSwitchingReasoning = true, notice = null) }
         try {
             val res = sendSessionMutationWithConflictRetry(
                 machineId = machineId,
@@ -5060,8 +5157,7 @@ class ChatThreadViewModel internal constructor(
                     reasoningEffort = resolvedEffort,
                     reasoningEffortWire = if (res.status == "deferred") state.reasoningEffortWire else "",
                     isSwitchingReasoning = false,
-                    statusNotice = notice,
-                    statusNoticeIsError = false,
+                    notice = notice?.let(HubNotice::info),
                 )
             }
         } catch (cancelled: CancellationException) {
@@ -5071,8 +5167,11 @@ class ChatThreadViewModel internal constructor(
                 if (state.activeSessionId != sessionId) return@update state
                 state.copy(
                     isSwitchingReasoning = false,
-                    statusNotice = err.message ?: "Unable to switch thinking level",
-                    statusNoticeIsError = true,
+                    notice = GatewayErrorMapper.map(
+                        throwable = err,
+                        fallbackMessage = "Unable to switch thinking level. Please try again.",
+                        retryAction = { selectReasoningEffort(wireEffort) },
+                    ),
                 )
             }
         }
@@ -5230,8 +5329,11 @@ class ChatThreadViewModel internal constructor(
                     if (!state.matchesSession(machineId, sid)) return@update state
                     state.copy(
                         isLoadingContextBreakdown = false,
-                        statusNotice = err.message ?: "Unable to load context breakdown",
-                        statusNoticeIsError = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Unable to load context breakdown. Please try again.",
+                            retryAction = { loadContextBreakdown() },
+                        ),
                     )
                 }
             }
@@ -5255,7 +5357,7 @@ class ChatThreadViewModel internal constructor(
         sessionScope.launch {
             workingState.update { state ->
                 if (!state.matchesSession(machineId, sid)) return@update state
-                state.copy(isCompactingContext = true, statusNotice = null)
+                state.copy(isCompactingContext = true, notice = null)
             }
             try {
                 val res = sendSessionMutationWithConflictRetry(
@@ -5273,8 +5375,7 @@ class ChatThreadViewModel internal constructor(
                         sessionRevision = res.revision ?: state.sessionRevision,
                         executionGeneration = res.executionGeneration ?: state.executionGeneration,
                         isCompactingContext = false,
-                        statusNotice = res.summary?.takeIf { it.isNotBlank() } ?: "Context compacted.",
-                        statusNoticeIsError = false,
+                        notice = HubNotice.info(res.summary?.takeIf { it.isNotBlank() } ?: "Context compacted."),
                     )
                 }
                 sessionSyncCoordinator.publishTranscriptReloadRequested(
@@ -5293,8 +5394,11 @@ class ChatThreadViewModel internal constructor(
                     if (!state.matchesSession(machineId, sid)) return@update state
                     state.copy(
                         isCompactingContext = false,
-                        statusNotice = err.message ?: "Unable to compact context",
-                        statusNoticeIsError = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Unable to compact context. Please try again.",
+                            retryAction = { compressSession(focus) },
+                        ),
                     )
                 }
             }
@@ -5334,7 +5438,7 @@ class ChatThreadViewModel internal constructor(
                     )
                     workingState.update { state ->
                         if (state.machineId == machineId && (state.activeSessionId == branchId || state.storedSessionId == branchId)) {
-                            state.copy(statusNotice = "Branched conversation", statusNoticeIsError = false)
+                            state.copy(notice = HubNotice.info("Branched conversation"))
                         } else {
                             state
                         }
@@ -5346,8 +5450,11 @@ class ChatThreadViewModel internal constructor(
                 workingState.update { state ->
                     if (!state.matchesSession(machineId, sid)) return@update state
                     state.copy(
-                        statusNotice = err.message ?: "Unable to branch conversation",
-                        statusNoticeIsError = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Unable to branch conversation. Please try again.",
+                            retryAction = { branchSession(title) },
+                        ),
                     )
                 }
             }
@@ -5406,8 +5513,11 @@ class ChatThreadViewModel internal constructor(
                 workingState.update { state ->
                     if (!state.matchesSession(machineId, sid)) return@update state
                     state.copy(
-                        statusNotice = err.message ?: "Unable to stop subagent",
-                        statusNoticeIsError = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Unable to stop subagent. Please try again.",
+                            retryAction = { interruptSubagent(subagentId) },
+                        ),
                     )
                 }
             }
@@ -5441,8 +5551,11 @@ class ChatThreadViewModel internal constructor(
                     if (!state.matchesSession(machineId, sid)) return@update state
                     state.copy(
                         isLoadingCheckpoints = false,
-                        statusNotice = err.message ?: "Unable to load checkpoints",
-                        statusNoticeIsError = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Unable to load checkpoints. Please try again.",
+                            retryAction = { loadCheckpoints() },
+                        ),
                     )
                 }
             }
@@ -5458,7 +5571,7 @@ class ChatThreadViewModel internal constructor(
         sessionScope.launch {
             workingState.update { state ->
                 if (!state.matchesSession(machineId, sid)) return@update state
-                state.copy(isRestoringCheckpoint = true, statusNotice = null)
+                state.copy(isRestoringCheckpoint = true, notice = null)
             }
             try {
                 val res = gatewaySessionEngine.sendRpc<RollbackRestoreParams, RollbackRestoreResult>(
@@ -5480,8 +5593,11 @@ class ChatThreadViewModel internal constructor(
                     if (state.activeSessionId != sid) return@update state
                     state.copy(
                         isRestoringCheckpoint = false,
-                        statusNotice = notice,
-                        statusNoticeIsError = !res.success,
+                        notice = if (res.success) {
+                            HubNotice.info(notice)
+                        } else {
+                            HubNotice.error(notice)
+                        },
                     )
                 }
                 if (res.success) {
@@ -5502,8 +5618,11 @@ class ChatThreadViewModel internal constructor(
                     if (!state.matchesSession(machineId, sid)) return@update state
                     state.copy(
                         isRestoringCheckpoint = false,
-                        statusNotice = err.message ?: "Unable to restore checkpoint",
-                        statusNoticeIsError = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Unable to restore checkpoint. Please try again.",
+                            retryAction = { restoreCheckpoint(hash, includeUserEdits) },
+                        ),
                     )
                 }
             }
@@ -5536,8 +5655,11 @@ class ChatThreadViewModel internal constructor(
                 workingState.update { state ->
                     if (!state.matchesSession(machineId, sid)) return@update state
                     state.copy(
-                        statusNotice = err.message ?: "Unable to export conversation",
-                        statusNoticeIsError = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Unable to export conversation. Please try again.",
+                            retryAction = { exportSessionMarkdown() },
+                        ),
                     )
                 }
             }
@@ -5591,7 +5713,7 @@ class ChatThreadViewModel internal constructor(
                     draftText = "",
                     slashSuggestions = emptyList(),
                     slashReplaceFrom = null,
-                    statusNotice = null,
+                    notice = null,
                 )
             }
         }
@@ -5637,8 +5759,21 @@ class ChatThreadViewModel internal constructor(
                 workingState.update { state ->
                     if (!state.matchesSession(machineId, sessionId)) return@update state
                     state.copy(
-                        statusNotice = err.message ?: "Unable to start side agent command",
-                        statusNoticeIsError = true,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Unable to start side agent command. Please try again.",
+                            retryAction = {
+                                dispatchSideAgentCommand(
+                                    machineId = machineId,
+                                    profileName = profileName,
+                                    sessionId = sessionId,
+                                    method = method,
+                                    body = body,
+                                    rawPrompt = rawPrompt,
+                                    clearComposer = false,
+                                )
+                            },
+                        ),
                     )
                 }
             }

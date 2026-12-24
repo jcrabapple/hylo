@@ -43,7 +43,6 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.BatteryAlert
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Group
@@ -85,10 +84,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -105,6 +101,8 @@ import app.pixelmark.hylo.core.designsystem.component.HyloCategoryIconBadge
 import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedCardGroup
 import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedCardItem
 import app.pixelmark.hylo.core.designsystem.component.HyloSplitSwitchDivider
+import app.pixelmark.hylo.core.designsystem.component.HyloStatusBanner
+import app.pixelmark.hylo.core.designsystem.component.HyloStatusBannerTone
 import app.pixelmark.hylo.core.designsystem.component.LocalHyloFloatingBarInset
 import app.pixelmark.hylo.core.designsystem.motion.HyloHapticEvent
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
@@ -223,44 +221,16 @@ fun AppSettingsScreen(
             .testTag(AppSettingsTestTags.ROOT),
     ) {
         if (!errorMessage.isNullOrBlank()) {
-            Surface(
+            HyloStatusBanner(
+                message = errorMessage,
+                tone = HyloStatusBannerTone.ERROR,
+                onDismiss = onDismissError,
+                dismissContentDescription = "Dismiss message",
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 4.dp)
-                    .semantics { liveRegion = LiveRegionMode.Assertive }
                     .testTag(AppSettingsTestTags.ERROR_BANNER),
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.errorContainer,
-                contentColor = MaterialTheme.colorScheme.onErrorContainer,
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = errorMessage,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.weight(1f),
-                    )
-                    IconButton(
-                        onClick = onDismissError,
-                        modifier = Modifier.defaultMinSize(
-                            minWidth = HyloMotion.MinimumTouchTarget,
-                            minHeight = HyloMotion.MinimumTouchTarget,
-                        ),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Dismiss message",
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-            }
+            )
         }
 
         AnimatedContent(

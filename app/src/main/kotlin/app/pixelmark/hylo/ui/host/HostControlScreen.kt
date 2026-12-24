@@ -9,22 +9,18 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -42,10 +38,10 @@ import app.pixelmark.hylo.core.database.prefs.UserPreferences
 import app.pixelmark.hylo.core.designsystem.component.HyloConnectedButtonGroup
 import app.pixelmark.hylo.core.designsystem.component.HyloWavyProgressBar
 import app.pixelmark.hylo.core.designsystem.motion.HyloHapticEvent
-import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.motion.rememberHyloHaptics
 import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
 import app.pixelmark.hylo.core.designsystem.type.HyloMonoFontFamily
+import app.pixelmark.hylo.ui.common.HubNoticeBanner
 
 @Composable
 fun HostControlScreen(
@@ -69,6 +65,8 @@ fun HostControlScreen(
     ),
     onChatSettingsAction: (ChatSettingsAction) -> Unit = {},
     onNotificationSettingsAction: (NotificationSettingsAction) -> Unit = {},
+    onReconnect: () -> Unit = {},
+    onSignInAgain: () -> Unit = {},
 ) {
     Column(
         modifier = modifier
@@ -100,57 +98,19 @@ fun HostControlScreen(
         }
 
         // Inline banner / error surface
-        val feedback = uiState.errorMessage ?: uiState.bannerMessage
-        val isError = uiState.errorMessage != null
-        if (!feedback.isNullOrBlank()) {
-            Surface(
+        val notice = uiState.notice
+        if (notice != null && notice.message.isNotBlank()) {
+            HubNoticeBanner(
+                notice = notice,
+                onDismiss = viewModel::clearBanner,
+                onReconnect = onReconnect,
+                onSignInAgain = onSignInAgain,
+                onRetryFallback = viewModel::refreshCurrentSection,
+                dismissContentDescription = "Dismiss message",
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 4.dp),
-                shape = RoundedCornerShape(14.dp),
-                color = if (isError) {
-                    MaterialTheme.colorScheme.errorContainer
-                } else {
-                    MaterialTheme.colorScheme.tertiaryContainer
-                },
-                contentColor = if (isError) {
-                    MaterialTheme.colorScheme.onErrorContainer
-                } else {
-                    MaterialTheme.colorScheme.onTertiaryContainer
-                },
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = feedback,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (isError) {
-                            MaterialTheme.colorScheme.onErrorContainer
-                        } else {
-                            MaterialTheme.colorScheme.onTertiaryContainer
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                    IconButton(
-                        onClick = viewModel::clearBanner,
-                        modifier = Modifier.defaultMinSize(
-                            minWidth = HyloMotion.MinimumTouchTarget,
-                            minHeight = HyloMotion.MinimumTouchTarget,
-                        ),
-                    ) {
-                        Icon(
-                            Icons.Rounded.Close,
-                            contentDescription = "Dismiss message",
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-            }
+            )
         }
 
         val isRawYamlEditor = uiState.selectedTab == HostControlTab.CONFIG &&

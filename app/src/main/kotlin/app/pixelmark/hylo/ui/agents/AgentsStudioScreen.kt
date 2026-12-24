@@ -30,7 +30,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
@@ -103,6 +102,7 @@ import app.pixelmark.hylo.core.designsystem.type.HyloMonoFontFamily
 import app.pixelmark.hylo.ui.chat.AgentLivingBoardDrawer
 import app.pixelmark.hylo.ui.chat.HeroLivingBoardConfig
 import app.pixelmark.hylo.ui.chat.PinnedBoardHostDeps
+import app.pixelmark.hylo.ui.common.HubNoticeBanner
 
 @Composable
 fun AgentsStudioScreen(
@@ -117,6 +117,8 @@ fun AgentsStudioScreen(
     showRoomActivityEmoji: Boolean = true,
     pinnedBoardDeps: PinnedBoardHostDeps? = null,
     onSendPinnedBoardPrompt: (AgentProfileEntity, String) -> Unit = { _, _ -> },
+    onReconnect: () -> Unit = {},
+    onSignInAgain: () -> Unit = {},
 ) {
     val haptics = rememberHyloHaptics()
     Column(
@@ -138,52 +140,15 @@ fun AgentsStudioScreen(
             )
         }
 
-        if (!uiState.statusNotice.isNullOrBlank()) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                shape = HyloShapeTokens.Medium,
-                color = if (uiState.isErrorNotice) {
-                    MaterialTheme.colorScheme.errorContainer
-                } else {
-                    MaterialTheme.colorScheme.secondaryContainer
-                },
-                contentColor = if (uiState.isErrorNotice) {
-                    MaterialTheme.colorScheme.onErrorContainer
-                } else {
-                    MaterialTheme.colorScheme.onSecondaryContainer
-                },
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = uiState.statusNotice,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.weight(1f),
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    IconButton(
-                        onClick = viewModel::dismissNotice,
-                        modifier = Modifier.defaultMinSize(
-                            minWidth = HyloMotion.MinimumTouchTarget,
-                            minHeight = HyloMotion.MinimumTouchTarget,
-                        ),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Dismiss notice",
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-            }
+        uiState.notice?.let { notice ->
+            HubNoticeBanner(
+                notice = notice,
+                onDismiss = viewModel::dismissNotice,
+                onReconnect = onReconnect,
+                onSignInAgain = onSignInAgain,
+                dismissContentDescription = "Dismiss notice",
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
         }
 
         when (uiState.selectedTab) {

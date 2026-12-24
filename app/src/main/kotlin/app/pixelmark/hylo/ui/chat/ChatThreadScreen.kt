@@ -163,6 +163,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import app.pixelmark.hylo.ui.common.HubNoticeBanner
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -379,6 +380,8 @@ fun ChatThreadScreen(
     onExportMarkdown: () -> Unit = {},
     onConsumeExportedMarkdown: () -> Unit = {},
     onDismissStatusNotice: () -> Unit = {},
+    onReconnect: () -> Unit = {},
+    onSignInAgain: () -> Unit = {},
     onConfirmExpensiveModelSwitch: () -> Unit = {},
     onDismissExpensiveModelSwitch: () -> Unit = {},
     onAttachCameraPhoto: (File) -> Unit = {},
@@ -1689,47 +1692,14 @@ fun ChatThreadScreen(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (!uiState.statusNotice.isNullOrBlank()) {
-                        Surface(
-                            shape = HyloShapeTokens.Medium,
-                            color = if (uiState.statusNoticeIsError) {
-                                MaterialTheme.colorScheme.errorContainer
-                            } else {
-                                MaterialTheme.colorScheme.secondaryContainer
-                            },
-                            contentColor = if (uiState.statusNoticeIsError) {
-                                MaterialTheme.colorScheme.onErrorContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSecondaryContainer
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .semantics { liveRegion = LiveRegionMode.Polite },
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = uiState.statusNotice,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                IconButton(
-                                    onClick = onDismissStatusNotice,
-                                    modifier = Modifier.defaultMinSize(
-                                        minWidth = HyloMotion.MinimumTouchTarget,
-                                        minHeight = HyloMotion.MinimumTouchTarget,
-                                    ),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Close,
-                                        contentDescription = "Dismiss notice",
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                }
-                            }
-                        }
+                    uiState.notice?.let { notice ->
+                        HubNoticeBanner(
+                            notice = notice,
+                            onDismiss = onDismissStatusNotice,
+                            onReconnect = onReconnect,
+                            onSignInAgain = onSignInAgain,
+                            dismissContentDescription = "Dismiss notice",
+                        )
                     }
 
                     ServerRequestDeck(
