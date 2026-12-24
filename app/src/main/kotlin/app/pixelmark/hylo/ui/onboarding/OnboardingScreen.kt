@@ -3,8 +3,6 @@
 package app.pixelmark.hylo.ui.onboarding
 
 import android.app.Activity
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
@@ -49,9 +47,6 @@ import androidx.compose.material.icons.filled.Password
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.CenterAlignedTopAppBar
@@ -118,6 +113,7 @@ import app.pixelmark.hylo.core.protocol.AuthProviderDescriptor
 import app.pixelmark.hylo.core.protocol.NousCloudAgent
 import app.pixelmark.hylo.core.protocol.NousPortalOrg
 import app.pixelmark.hylo.ui.chat.openSafeHyloUrl
+import app.pixelmark.hylo.ui.common.NousDeviceCodeCard
 import app.pixelmark.hylo.ui.common.EnforceWindowFlagSecure
 import app.pixelmark.hylo.ui.settings.HYLO_PRIVACY_POLICY_URL
 import kotlin.math.roundToInt
@@ -1049,9 +1045,6 @@ private fun NousPortalCard(
     onCopyDeviceCode: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
-    var copiedCode by remember(state.activeDeviceCode?.userCode) { mutableStateOf(false) }
-
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -1155,135 +1148,24 @@ private fun NousPortalCard(
 
             val deviceCode = state.activeDeviceCode
             if (deviceCode != null) {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag(OnboardingTestTags.NOUS_PORTAL_DEVICE_CODE_CARD),
+                NousDeviceCodeCard(
+                    userCode = deviceCode.userCode,
+                    title = "Approve sign-in in Nous Portal",
+                    subtitle = "Enter this verification code at Nous Portal, or open the link directly:",
+                    showLoadingIndicator = state.isStartingLogin,
+                    loadingContentDescription = "Waiting for approval in Nous Portal",
+                    onOpenBrowser = onOpenBrowser,
+                    onCancel = onCancelSignIn,
+                    onCodeCopied = onCopyDeviceCode,
                     shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Text(
-                            text = "Approve sign-in in Nous Portal",
-                            style = MaterialTheme.typography.titleSmallEmphasized,
-                        )
-                        Text(
-                            text = "Enter this verification code at Nous Portal, or open the link directly:",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = deviceCode.userCode,
-                                style = MaterialTheme.typography.headlineSmall.copy(
-                                    fontFamily = HyloMonoFontFamily,
-                                ),
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.testTag(OnboardingTestTags.NOUS_PORTAL_USER_CODE_TEXT),
-                            )
-                            IconButton(
-                                onClick = {
-                                    val clipboard =
-                                        context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    clipboard?.setPrimaryClip(
-                                        ClipData.newPlainText(
-                                            "Nous verification code",
-                                            deviceCode.userCode,
-                                        ),
-                                    )
-                                    onCopyDeviceCode(deviceCode.userCode)
-                                    copiedCode = true
-                                },
-                                modifier = Modifier.defaultMinSize(
-                                    minWidth = HyloMotion.MinimumTouchTarget,
-                                    minHeight = HyloMotion.MinimumTouchTarget,
-                                ),
-                            ) {
-                                Icon(
-                                    imageVector = if (copiedCode) {
-                                        Icons.Rounded.CheckCircle
-                                    } else {
-                                        Icons.Rounded.ContentCopy
-                                    },
-                                    contentDescription = if (copiedCode) "Copied code" else "Copy verification code",
-                                )
-                            }
-                        }
-
-                        if (state.isStartingLogin) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                HyloLoadingIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    contentDescription = "Waiting for approval in Nous Portal",
-                                )
-                                Text(
-                                    text = "Waiting for approval in Nous Portal...",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            OutlinedButton(
-                                onClick = onCancelSignIn,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .defaultMinSize(
-                                        minWidth = HyloMotion.MinimumTouchTarget,
-                                        minHeight = HyloMotion.MinimumTouchTarget,
-                                    )
-                                    .testTag(OnboardingTestTags.NOUS_PORTAL_CANCEL_LOGIN_BUTTON),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "Cancel",
-                                    style = MaterialTheme.typography.labelLargeEmphasized,
-                                )
-                            }
-
-                            Button(
-                                onClick = onOpenBrowser,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .defaultMinSize(
-                                        minWidth = HyloMotion.MinimumTouchTarget,
-                                        minHeight = HyloMotion.MinimumTouchTarget,
-                                    )
-                                    .testTag(OnboardingTestTags.NOUS_PORTAL_OPEN_BROWSER_BUTTON),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "Open browser",
-                                    style = MaterialTheme.typography.labelLargeEmphasized,
-                                )
-                            }
-                        }
-                    }
-                }
+                    contentPadding = PaddingValues(16.dp),
+                    titleStyle = MaterialTheme.typography.titleSmallEmphasized,
+                    buttonTextStyle = MaterialTheme.typography.labelLargeEmphasized,
+                    userCodeTestTag = OnboardingTestTags.NOUS_PORTAL_USER_CODE_TEXT,
+                    cancelButtonTestTag = OnboardingTestTags.NOUS_PORTAL_CANCEL_LOGIN_BUTTON,
+                    openBrowserButtonTestTag = OnboardingTestTags.NOUS_PORTAL_OPEN_BROWSER_BUTTON,
+                    modifier = Modifier.testTag(OnboardingTestTags.NOUS_PORTAL_DEVICE_CODE_CARD),
+                )
             } else if (!state.isSignedIn) {
                 FilledTonalButton(
                     onClick = onStartSignIn,

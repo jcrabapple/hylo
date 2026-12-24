@@ -2,9 +2,6 @@
 
 package app.pixelmark.hylo.ui.agents
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -25,12 +22,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Refresh
@@ -64,7 +57,6 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -84,6 +76,7 @@ import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
 import app.pixelmark.hylo.core.designsystem.type.HyloMonoFontFamily
 import app.pixelmark.hylo.core.protocol.MoaModelSlot
 import app.pixelmark.hylo.core.protocol.ModelOptionProvider
+import app.pixelmark.hylo.ui.common.NousDeviceCodeCard
 
 @Composable
 fun ModelRoutingStudioPane(
@@ -1241,8 +1234,6 @@ internal fun NousGatewayAccountCard(
     modifier: Modifier = Modifier,
     machineDisplayName: String = "this gateway",
 ) {
-    val context = LocalContext.current
-    var copiedCode by rememberSaveable(account.userCode) { mutableStateOf(false) }
     var showDisconnectConfirm by rememberSaveable { mutableStateOf(false) }
     val cleanHostName = machineDisplayName.trim().ifBlank { "this gateway" }
 
@@ -1421,113 +1412,24 @@ internal fun NousGatewayAccountCard(
 
             val userCode = account.userCode
             if (account.activeSessionId != null && !userCode.isNullOrBlank()) {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag(AgentsStudioTestTags.MODELS_NOUS_DEVICE_CODE_CARD),
+                NousDeviceCodeCard(
+                    userCode = userCode,
+                    title = "Approve Gateway Nous Portal sign-in",
+                    showLoadingIndicator = true,
+                    loadingContentDescription = "Waiting for Nous Portal approval",
+                    openBrowserEnabled = !account.launchUrl.isNullOrBlank(),
+                    onOpenBrowser = {
+                        val url = account.launchUrl
+                        if (!url.isNullOrBlank()) {
+                            onOpenBrowser(url)
+                        }
+                    },
+                    onCancel = onCancelSignIn,
                     shape = HyloShapeTokens.Medium,
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Text(
-                            text = "Approve Gateway Nous Portal sign-in",
-                            style = MaterialTheme.typography.labelLargeEmphasized,
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = userCode,
-                                style = MaterialTheme.typography.headlineSmall.copy(fontFamily = HyloMonoFontFamily),
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                            IconButton(
-                                onClick = {
-                                    val clipboard =
-                                        context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    clipboard?.setPrimaryClip(
-                                        ClipData.newPlainText("Nous verification code", userCode),
-                                    )
-                                    copiedCode = true
-                                },
-                                modifier = Modifier.defaultMinSize(
-                                    minWidth = HyloMotion.MinimumTouchTarget,
-                                    minHeight = HyloMotion.MinimumTouchTarget,
-                                ),
-                            ) {
-                                Icon(
-                                    imageVector = if (copiedCode) {
-                                        Icons.Rounded.CheckCircle
-                                    } else {
-                                        Icons.Rounded.ContentCopy
-                                    },
-                                    contentDescription = if (copiedCode) "Copied code" else "Copy verification code",
-                                )
-                            }
-                        }
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            HyloLoadingIndicator(
-                                modifier = Modifier.size(16.dp),
-                                contentDescription = "Waiting for Nous Portal approval",
-                            )
-                            Text(
-                                text = "Waiting for approval in Nous Portal...",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            OutlinedButton(
-                                onClick = onCancelSignIn,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Cancel")
-                            }
-
-                            Button(
-                                onClick = {
-                                    val url = account.launchUrl
-                                    if (!url.isNullOrBlank()) {
-                                        onOpenBrowser(url)
-                                    }
-                                },
-                                enabled = !account.launchUrl.isNullOrBlank(),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Open browser")
-                            }
-                        }
-                    }
-                }
+                    contentPadding = PaddingValues(14.dp),
+                    titleStyle = MaterialTheme.typography.labelLargeEmphasized,
+                    modifier = Modifier.testTag(AgentsStudioTestTags.MODELS_NOUS_DEVICE_CODE_CARD),
+                )
             } else if (account.isStartingLogin || account.activeSessionId != null) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
