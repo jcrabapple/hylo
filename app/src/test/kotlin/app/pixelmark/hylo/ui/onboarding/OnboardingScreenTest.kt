@@ -29,6 +29,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -46,11 +47,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import app.pixelmark.hylo.core.database.HyloDatabase
+import app.pixelmark.hylo.core.database.prefs.HyloPreferencesRepository
+import java.io.File
 import app.pixelmark.hylo.core.designsystem.theme.HyloExpressiveTheme
 import app.pixelmark.hylo.core.network.GatewaySessionEngine
 import app.pixelmark.hylo.core.network.HermesGatewayRestClient
@@ -70,7 +75,12 @@ class OnboardingScreenTest {
     @get:Rule
     val composeTestRule = createAndroidComposeRule<ComponentActivity>()
 
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
     private lateinit var database: HyloDatabase
+    private lateinit var preferencesRepository: HyloPreferencesRepository
+    private lateinit var prefsScope: CoroutineScope
     private lateinit var vault: InMemoryCredentialVault
     private lateinit var validator: EndpointSecurityValidator
     private lateinit var okHttpClient: OkHttpClient
@@ -85,6 +95,13 @@ class OnboardingScreenTest {
     fun setUp() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         database = HyloDatabase.buildInMemory(context)
+        prefsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val prefsFile = File(tempFolder.newFolder("onboarding_prefs"), "prefs.preferences_pb")
+        val dataStore = PreferenceDataStoreFactory.create(
+            scope = prefsScope,
+            produceFile = { prefsFile },
+        )
+        preferencesRepository = HyloPreferencesRepository(dataStore)
         vault = InMemoryCredentialVault()
         validator = EndpointSecurityValidator { host ->
             listOf(InetAddress.getByName(host))
@@ -122,6 +139,7 @@ class OnboardingScreenTest {
     fun tearDown() {
         sessionEngine.disconnect()
         engineScope.cancel()
+        prefsScope.cancel()
         runCatching { mockWebServer?.shutdown() }
         database.close()
     }
@@ -133,6 +151,7 @@ class OnboardingScreenTest {
         credentialVault = vault,
         machineDao = database.machineDao(),
         gatewaySessionEngine = sessionEngine,
+        preferencesRepository = preferencesRepository,
     )
 
     private fun hasSemanticsErrorContaining(substring: String): SemanticsMatcher =
@@ -450,6 +469,7 @@ class OnboardingScreenTest {
             assertNotNull(creds)
             assertEquals("valid-deploy-token-999", creds?.sessionToken)
             assertNull(creds?.accessToken)
+            assertTrue(preferencesRepository.preferences.first().postConnectionPermissionPromptPending)
         }
     }
 
@@ -909,6 +929,69 @@ class OnboardingScreenTest {
         composeTestRule.onNodeWithText("Sign-in methods").assertIsDisplayed()
         composeTestRule
             .onNodeWithTag("${OnboardingTestTags.PROVIDER_CARD_PREFIX}nous")
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun simultaneousProbeErrorAndProbedHost_prioritizesErrorCardInView() {
+        val probe = app.pixelmark.hylo.core.network.GatewayHostProbe(
+            normalizedBaseUrl = "https://hermes.example",
+            status = app.pixelmark.hylo.core.protocol.GatewayStatusResponse(
+                version = "0.9.4",
+                gatewayRunning = true,
+                gatewayState = "ready",
+                authRequired = true,
+            ),
+            providers = listOf(
+                app.pixelmark.hylo.core.protocol.AuthProviderDescriptor(
+                    name = "nous",
+                    displayName = "Nous",
+                    supportsPassword = false,
+                ),
+            ),
+        )
+        val uiState = androidx.compose.runtime.mutableStateOf(
+            OnboardingUiState(
+                urlInput = "https://hermes.example",
+                probedHost = probe,
+                probeError = null,
+            ),
+        )
+        composeTestRule.setContent {
+            HyloExpressiveTheme(animatePaletteTransition = false) {
+                OnboardingContent(
+                    uiState = uiState.value,
+                    snackbarHostState = androidx.compose.material3.SnackbarHostState(),
+                    onUrlChanged = {},
+                    onDisplayNameChanged = {},
+                    onToggleAdvancedOptions = {},
+                    onAllowPrivateCleartextChanged = {},
+                    onCheckHost = {},
+                    onSelectProvider = {},
+                    onCancelPkce = {},
+                    onOpenSessionTokenSheet = {},
+                    onDismissSessionTokenSheet = {},
+                    onSessionTokenChanged = {},
+                    onToggleSessionTokenVisibility = {},
+                    onVerifySessionToken = {},
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule
+            .onNodeWithTag("${OnboardingTestTags.PROVIDER_CARD_PREFIX}nous")
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        composeTestRule.runOnIdle {
+            uiState.value = uiState.value.copy(
+                probeError = "Native PKCE token exchange failed.",
+            )
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule
+            .onNodeWithTag(OnboardingTestTags.PROBE_ERROR_CARD)
             .assertIsDisplayed()
     }
 }

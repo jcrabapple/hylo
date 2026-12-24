@@ -1,9 +1,13 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 
 package app.pixelmark.hylo.ui.shell
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.os.Build
+import androidx.core.app.ActivityCompat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -23,6 +27,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -89,6 +95,7 @@ import androidx.compose.material3.rememberWideNavigationRailState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -242,6 +249,7 @@ fun StudioDeckShell(
         model: String,
     ) -> Boolean = { _, _, _, _, _ -> false },
     onDismissPermissionPrompt: () -> Unit = {},
+    onClearPermissionPromptPending: () -> Unit = {},
 ) {
     val adaptiveInfo = currentWindowAdaptiveInfoV2()
     val useWideRail = adaptiveInfo.windowSizeClass.isWidthAtLeastBreakpoint(
@@ -296,10 +304,27 @@ fun StudioDeckShell(
         mutableStateOf(HyloLiveUpdateManager.canPostNotifications(context))
     }
     var permissionPromptDismissedLocally by remember { mutableStateOf(false) }
+    var hadNotificationRationaleBeforeLaunch by remember { mutableStateOf(false) }
     val notificationsPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
-        notificationsGranted = granted || HyloLiveUpdateManager.canPostNotifications(context)
+        val isNowGranted = granted || HyloLiveUpdateManager.canPostNotifications(context)
+        notificationsGranted = isNowGranted
+        if (!isNowGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val activity = context.findHostActivity()
+            val shouldShowAfter = activity != null &&
+                ActivityCompat.shouldShowRequestPermissionRationale(
+                    activity,
+                    Manifest.permission.POST_NOTIFICATIONS,
+                )
+            if (!hadNotificationRationaleBeforeLaunch && !shouldShowAfter) {
+                runCatching {
+                    context.startActivity(
+                        HyloLiveUpdateManager.buildAppNotificationsSettingsIntent(context),
+                    )
+                }
+            }
+        }
     }
 
     DisposableEffect(lifecycleOwner, context) {
@@ -318,6 +343,20 @@ fun StudioDeckShell(
     val needsBatteryOptimization = !isIgnoringBatteryOptimizations
     val needsNotificationPermission =
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notificationsGranted
+    LaunchedEffect(
+        uiState.hasPairedMachine,
+        uiState.preferences.postConnectionPermissionPromptPending,
+        needsBatteryOptimization,
+        needsNotificationPermission,
+    ) {
+        if (uiState.hasPairedMachine &&
+            uiState.preferences.postConnectionPermissionPromptPending &&
+            !needsBatteryOptimization &&
+            !needsNotificationPermission
+        ) {
+            onClearPermissionPromptPending()
+        }
+    }
     val showPostConnectionPermissionPrompt =
         uiState.hasPairedMachine &&
             uiState.preferences.postConnectionPermissionPromptPending &&
@@ -326,6 +365,12 @@ fun StudioDeckShell(
             (needsBatteryOptimization || needsNotificationPermission)
     val onRequestNotificationsPermission: () -> Unit = {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val activity = context.findHostActivity()
+            hadNotificationRationaleBeforeLaunch = activity != null &&
+                ActivityCompat.shouldShowRequestPermissionRationale(
+                    activity,
+                    Manifest.permission.POST_NOTIFICATIONS,
+                )
             notificationsPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
@@ -1059,7 +1104,7 @@ private fun StudioMainWorkspace(
                 onRequestNotificationsPermission = onRequestNotificationsPermission,
                 onOpenBatteryOptimizationSettings = onOpenBatteryOptimizationSettings,
                 onDismiss = onDismissPermissionPrompt,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                modifier = Modifier.padding(horizontal = outerHorizontalPadding, vertical = 4.dp),
             )
         }
 
@@ -2176,10 +2221,16 @@ private fun PostConnectionPermissionPromptBanner(
     modifier: Modifier = Modifier,
 ) {
     val subtitleText = when {
-        needsNotificationPermission && needsBatteryOptimization -> "Alerts & battery"
-        needsNotificationPermission -> "Enable live alerts"
-        else -> "Unrestricted battery"
+        needsNotificationPermission && needsBatteryOptimization ->
+            "Allow alerts and set App Info → Battery → Unrestricted for reliable live updates."
+        needsNotificationPermission ->
+            "Enable live alerts for streaming replies, approvals, and routines."
+        else ->
+            "Open App Info → Battery → Unrestricted for reliable live alerts."
     }
+    val actionButtonColors = ButtonDefaults.textButtonColors(
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+    )
 
     Surface(
         modifier = modifier
@@ -2189,90 +2240,116 @@ private fun PostConnectionPermissionPromptBanner(
         color = MaterialTheme.colorScheme.secondaryContainer,
         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Icon(
-                imageVector = if (needsNotificationPermission) {
-                    Icons.Rounded.NotificationsActive
-                } else {
-                    Icons.Rounded.BatteryAlert
-                },
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Background setup",
-                    style = MaterialTheme.typography.labelLargeEmphasized,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = subtitleText,
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (needsNotificationPermission) {
-                TextButton(
-                    onClick = onRequestNotificationsPermission,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    modifier = Modifier
-                        .defaultMinSize(
-                            minWidth = HyloMotion.MinimumTouchTarget,
-                            minHeight = HyloMotion.MinimumTouchTarget,
-                        )
-                        .testTag(StudioDeckTestTags.PERMISSION_PROMPT_NOTIFICATIONS_BUTTON),
-                ) {
-                    Text(
-                        text = "Alerts",
-                        style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            if (needsBatteryOptimization) {
-                TextButton(
-                    onClick = onOpenBatteryOptimizationSettings,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    modifier = Modifier
-                        .defaultMinSize(
-                            minWidth = HyloMotion.MinimumTouchTarget,
-                            minHeight = HyloMotion.MinimumTouchTarget,
-                        )
-                        .testTag(StudioDeckTestTags.PERMISSION_PROMPT_BATTERY_BUTTON),
-                ) {
-                    Text(
-                        text = "Battery",
-                        style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            IconButton(
-                onClick = onDismiss,
-                modifier = Modifier
-                    .defaultMinSize(
-                        minWidth = HyloMotion.MinimumTouchTarget,
-                        minHeight = HyloMotion.MinimumTouchTarget,
-                    )
-                    .testTag(StudioDeckTestTags.PERMISSION_PROMPT_DISMISS_BUTTON),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = "Dismiss setup prompt",
+                    imageVector = if (needsNotificationPermission) {
+                        Icons.Rounded.NotificationsActive
+                    } else {
+                        Icons.Rounded.BatteryAlert
+                    },
+                    contentDescription = null,
+                    modifier = Modifier
+                        .padding(top = 8.dp)
+                        .size(20.dp),
                 )
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(top = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = "Background setup",
+                        style = MaterialTheme.typography.labelLargeEmphasized,
+                    )
+                    Text(
+                        text = subtitleText,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .defaultMinSize(
+                            minWidth = HyloMotion.MinimumTouchTarget,
+                            minHeight = HyloMotion.MinimumTouchTarget,
+                        )
+                        .testTag(StudioDeckTestTags.PERMISSION_PROMPT_DISMISS_BUTTON),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Dismiss setup prompt",
+                    )
+                }
+            }
+            FlowRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 28.dp, end = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(0.dp),
+            ) {
+                if (needsNotificationPermission) {
+                    TextButton(
+                        onClick = onRequestNotificationsPermission,
+                        colors = actionButtonColors,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .defaultMinSize(
+                                minWidth = HyloMotion.MinimumTouchTarget,
+                                minHeight = HyloMotion.MinimumTouchTarget,
+                            )
+                            .semantics {
+                                contentDescription = "Enable notification alerts"
+                            }
+                            .testTag(StudioDeckTestTags.PERMISSION_PROMPT_NOTIFICATIONS_BUTTON),
+                    ) {
+                        Text(
+                            text = "Allow alerts",
+                            style = MaterialTheme.typography.labelLargeEmphasized,
+                        )
+                    }
+                }
+                if (needsBatteryOptimization) {
+                    TextButton(
+                        onClick = onOpenBatteryOptimizationSettings,
+                        colors = actionButtonColors,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .defaultMinSize(
+                                minWidth = HyloMotion.MinimumTouchTarget,
+                                minHeight = HyloMotion.MinimumTouchTarget,
+                            )
+                            .semantics {
+                                contentDescription = "Open battery optimization settings"
+                            }
+                            .testTag(StudioDeckTestTags.PERMISSION_PROMPT_BATTERY_BUTTON),
+                    ) {
+                        Text(
+                            text = "Battery settings",
+                            style = MaterialTheme.typography.labelLargeEmphasized,
+                        )
+                    }
+                }
             }
         }
     }
+}
+
+private tailrec fun Context.findHostActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findHostActivity()
+    else -> null
 }
 
 @Composable

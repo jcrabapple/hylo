@@ -34,6 +34,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -1057,6 +1058,7 @@ class StudioDeckShellTest {
         // Subsequent onboarding completion (e.g., adding another machine) does not re-show dismissed prompt
         viewModel.onOnboardingComplete()
         composeTestRule.waitForIdle()
+        assertFalse(runBlocking { preferencesRepository.preferences.first().postConnectionPermissionPromptPending })
         assertFalse(viewModel.uiState.value.preferences.postConnectionPermissionPromptPending)
         composeTestRule.onNodeWithTag(StudioDeckTestTags.POST_CONNECTION_PERMISSION_PROMPT).assertDoesNotExist()
 
@@ -1118,6 +1120,7 @@ class StudioDeckShellTest {
                     onRequestReauth = {},
                     onRequestAddMachine = {},
                     onDismissPermissionPrompt = viewModel::dismissPostConnectionPermissionPrompt,
+                    onClearPermissionPromptPending = viewModel::clearPostConnectionPermissionPromptPending,
                 )
             }
         }
@@ -1127,14 +1130,147 @@ class StudioDeckShellTest {
         awaitMainLooper { viewModel.uiState.value.preferences.postConnectionPermissionPromptPending }
         composeTestRule.onNodeWithTag(StudioDeckTestTags.POST_CONNECTION_PERMISSION_PROMPT).assertIsDisplayed()
 
-        // Grant both permissions and resume -> prompt hides without needing dismissal
+        // Grant both permissions and resume -> prompt hides and clears pending flag without marking dismissed
         Shadows.shadowOf(powerManager).setIgnoringBatteryOptimizations(context.packageName, true)
         Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
         composeTestRule.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)
         composeTestRule.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
         composeTestRule.waitForIdle()
 
+        awaitMainLooper { !viewModel.uiState.value.preferences.postConnectionPermissionPromptPending }
         composeTestRule.onNodeWithTag(StudioDeckTestTags.POST_CONNECTION_PERMISSION_PROMPT).assertDoesNotExist()
         assertFalse(viewModel.uiState.value.preferences.postConnectionPermissionPromptDismissed)
+    }
+
+    @Test
+    @Config(sdk = [32], qualifiers = "w360dp-h800dp")
+    fun postConnectionPermissionPrompt_onApi32HidesAlertsButtonAndShowsBatteryOnly() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val powerManager = context.getSystemService(PowerManager::class.java)
+        Shadows.shadowOf(powerManager).setIgnoringBatteryOptimizations(context.packageName, false)
+
+        val machine = runBlocking { seedPrimaryMachineAndAgents() }
+        val connectionFlow = MutableStateFlow<ConnectionStatus>(
+            ConnectionStatus.Connected(machineId = machine.machineId),
+        )
+        val viewModel = StudioDeckViewModel(
+            machineDao = database.machineDao(),
+            agentProfileDao = database.agentProfileDao(),
+            preferencesRepository = preferencesRepository,
+            connectionStateFlow = connectionFlow,
+            connectAction = {},
+            reconnectAction = {},
+        )
+
+        composeTestRule.setContent {
+            val state by viewModel.uiState.collectAsStateWithLifecycle()
+            HyloExpressiveTheme(
+                darkTheme = false,
+                paletteSource = state.resolvedPaletteSource,
+                amoledBlack = state.preferences.amoledDark,
+                calmerMotion = state.preferences.calmerMotion,
+                animatePaletteTransition = false,
+            ) {
+                StudioDeckShell(
+                    uiState = state,
+                    onSelectDestination = viewModel::selectDestination,
+                    onSelectAgentProfile = viewModel::selectAgentProfile,
+                    onOpenAgentSwitcher = viewModel::openAgentSwitcher,
+                    onDismissAgentSwitcher = viewModel::dismissAgentSwitcher,
+                    onOpenAppearanceSheet = viewModel::openAppearanceSheet,
+                    onDismissAppearanceSheet = viewModel::dismissAppearanceSheet,
+                    onOpenMachineSheet = viewModel::openMachineDiagnosticsSheet,
+                    onDismissMachineSheet = viewModel::dismissMachineDiagnosticsSheet,
+                    onSelectPrimaryMachine = viewModel::switchPrimaryMachine,
+                    onThemeModeChange = viewModel::setThemeMode,
+                    onPaletteSourceChange = viewModel::setPaletteSource,
+                    onAmoledDarkChange = viewModel::setAmoledDark,
+                    onCalmerMotionChange = viewModel::setCalmerMotion,
+                    onLinkPreviewsChange = viewModel::setLinkPreviewsEnabled,
+                    onReconnect = viewModel::reconnect,
+                    onRequestReauth = {},
+                    onRequestAddMachine = {},
+                    onDismissPermissionPrompt = viewModel::dismissPostConnectionPermissionPrompt,
+                    onClearPermissionPromptPending = viewModel::clearPostConnectionPermissionPromptPending,
+                )
+            }
+        }
+
+        awaitMainLooper { viewModel.uiState.value.primaryMachine != null }
+        viewModel.onOnboardingComplete()
+        awaitMainLooper { viewModel.uiState.value.preferences.postConnectionPermissionPromptPending }
+
+        composeTestRule.onNodeWithTag(StudioDeckTestTags.POST_CONNECTION_PERMISSION_PROMPT).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(StudioDeckTestTags.PERMISSION_PROMPT_NOTIFICATIONS_BUTTON).assertDoesNotExist()
+        composeTestRule.onNodeWithTag(StudioDeckTestTags.PERMISSION_PROMPT_BATTERY_BUTTON)
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .assertWidthIsAtLeast(48.dp)
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w840dp-h900dp")
+    fun postConnectionPermissionPrompt_onExpandedTabletDisplaysResponsiveActions() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val app = context as Application
+        val powerManager = context.getSystemService(PowerManager::class.java)
+        Shadows.shadowOf(powerManager).setIgnoringBatteryOptimizations(context.packageName, false)
+        Shadows.shadowOf(app).denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+
+        val machine = runBlocking { seedPrimaryMachineAndAgents() }
+        val connectionFlow = MutableStateFlow<ConnectionStatus>(
+            ConnectionStatus.Connected(machineId = machine.machineId),
+        )
+        val viewModel = StudioDeckViewModel(
+            machineDao = database.machineDao(),
+            agentProfileDao = database.agentProfileDao(),
+            preferencesRepository = preferencesRepository,
+            connectionStateFlow = connectionFlow,
+            connectAction = {},
+            reconnectAction = {},
+        )
+
+        composeTestRule.setContent {
+            val state by viewModel.uiState.collectAsStateWithLifecycle()
+            HyloExpressiveTheme(
+                darkTheme = false,
+                paletteSource = state.resolvedPaletteSource,
+                amoledBlack = state.preferences.amoledDark,
+                calmerMotion = state.preferences.calmerMotion,
+                animatePaletteTransition = false,
+            ) {
+                StudioDeckShell(
+                    uiState = state,
+                    onSelectDestination = viewModel::selectDestination,
+                    onSelectAgentProfile = viewModel::selectAgentProfile,
+                    onOpenAgentSwitcher = viewModel::openAgentSwitcher,
+                    onDismissAgentSwitcher = viewModel::dismissAgentSwitcher,
+                    onOpenAppearanceSheet = viewModel::openAppearanceSheet,
+                    onDismissAppearanceSheet = viewModel::dismissAppearanceSheet,
+                    onOpenMachineSheet = viewModel::openMachineDiagnosticsSheet,
+                    onDismissMachineSheet = viewModel::dismissMachineDiagnosticsSheet,
+                    onSelectPrimaryMachine = viewModel::switchPrimaryMachine,
+                    onThemeModeChange = viewModel::setThemeMode,
+                    onPaletteSourceChange = viewModel::setPaletteSource,
+                    onAmoledDarkChange = viewModel::setAmoledDark,
+                    onCalmerMotionChange = viewModel::setCalmerMotion,
+                    onLinkPreviewsChange = viewModel::setLinkPreviewsEnabled,
+                    onReconnect = viewModel::reconnect,
+                    onRequestReauth = {},
+                    onRequestAddMachine = {},
+                    onDismissPermissionPrompt = viewModel::dismissPostConnectionPermissionPrompt,
+                    onClearPermissionPromptPending = viewModel::clearPostConnectionPermissionPromptPending,
+                )
+            }
+        }
+
+        awaitMainLooper { viewModel.uiState.value.primaryMachine != null }
+        viewModel.onOnboardingComplete()
+        awaitMainLooper { viewModel.uiState.value.preferences.postConnectionPermissionPromptPending }
+
+        composeTestRule.onNodeWithTag(StudioDeckTestTags.POST_CONNECTION_PERMISSION_PROMPT).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(StudioDeckTestTags.PERMISSION_PROMPT_NOTIFICATIONS_BUTTON).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(StudioDeckTestTags.PERMISSION_PROMPT_BATTERY_BUTTON).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(StudioDeckTestTags.PERMISSION_PROMPT_DISMISS_BUTTON).assertIsDisplayed()
     }
 }

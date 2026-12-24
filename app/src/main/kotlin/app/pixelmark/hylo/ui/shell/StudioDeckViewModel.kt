@@ -555,4 +555,10 @@ class StudioDeckViewModel internal constructor(
             preferencesRepository.setPostConnectionPermissionPromptDismissed(true)
         }
     }
+
+    fun clearPostConnectionPermissionPromptPending() {
+        viewModelScope.launch {
+            preferencesRepository.clearPostConnectionPermissionPromptPending()
+        }
+    }
 }

@@ -809,6 +809,12 @@ class HyloPreferencesRepository @Inject constructor(
         }
     }
 
+    suspend fun clearPostConnectionPermissionPromptPending() {
+        dataStore.edit { prefs ->
+            prefs[KEY_POST_CONNECTION_PERMISSION_PROMPT_PENDING] = false
+        }
+    }
+
     suspend fun setPostConnectionPermissionPromptDismissed(dismissed: Boolean) {
         dataStore.edit { prefs ->
             prefs[KEY_POST_CONNECTION_PERMISSION_PROMPT_DISMISSED] = dismissed

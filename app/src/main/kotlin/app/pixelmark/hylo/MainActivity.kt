@@ -595,6 +595,7 @@ fun HyloAppRoot(
                     onUnstarMessage = studioDeckViewModel::unstarMessage,
                     onOpenAsBubble = onOpenAsBubble,
                     onDismissPermissionPrompt = studioDeckViewModel::dismissPostConnectionPermissionPrompt,
+                    onClearPermissionPromptPending = studioDeckViewModel::clearPostConnectionPermissionPromptPending,
                 )
             }
         }

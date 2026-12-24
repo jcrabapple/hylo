@@ -260,16 +260,31 @@ internal fun OnboardingContent(
     val context = LocalContext.current
     val scrollState = rememberScrollState()
     val calmerMotion = LocalHyloCalmerMotion.current
-    var probeResultTopPx by remember { mutableIntStateOf(0) }
+    var probeErrorTopPx by remember { mutableIntStateOf(-1) }
+    var probedAuthTopPx by remember { mutableIntStateOf(-1) }
 
-    LaunchedEffect(uiState.probeError, uiState.probedHost) {
-        if (uiState.probeError != null || uiState.probedHost != null) {
+    LaunchedEffect(uiState.probeError, uiState.probedHost, probeErrorTopPx, probedAuthTopPx) {
+        if (uiState.probeError == null) {
+            probeErrorTopPx = -1
+        }
+        if (uiState.probedHost == null) {
+            probedAuthTopPx = -1
+        }
+        if (uiState.probeError != null) {
             withFrameNanos { }
-            val targetScroll = if (probeResultTopPx > 0) {
-                probeResultTopPx.coerceAtMost(scrollState.maxValue)
-            } else {
-                scrollState.maxValue
+            if (probeErrorTopPx < 0) return@LaunchedEffect
+            val targetScroll = probeErrorTopPx.coerceAtMost(scrollState.maxValue)
+            if (targetScroll != scrollState.value) {
+                if (calmerMotion) {
+                    scrollState.scrollTo(targetScroll)
+                } else {
+                    scrollState.animateScrollTo(targetScroll)
+                }
             }
+        } else if (uiState.probedHost != null) {
+            withFrameNanos { }
+            if (probedAuthTopPx < 0) return@LaunchedEffect
+            val targetScroll = probedAuthTopPx.coerceAtMost(scrollState.maxValue)
             if (targetScroll > scrollState.value) {
                 if (calmerMotion) {
                     scrollState.scrollTo(targetScroll)
@@ -364,7 +379,7 @@ internal fun OnboardingContent(
                     modifier = Modifier
                         .fillMaxWidth()
                         .onPlaced { coordinates ->
-                            probeResultTopPx = coordinates.positionInParent().y.roundToInt()
+                            probeErrorTopPx = coordinates.positionInParent().y.roundToInt()
                         }
                         .testTag(OnboardingTestTags.PROBE_ERROR_CARD),
                     shape = MaterialTheme.shapes.small,
@@ -389,7 +404,7 @@ internal fun OnboardingContent(
                     onCancelPkce = onCancelPkce,
                     onOpenSessionTokenSheet = onOpenSessionTokenSheet,
                     modifier = Modifier.onPlaced { coordinates ->
-                        probeResultTopPx = coordinates.positionInParent().y.roundToInt()
+                        probedAuthTopPx = coordinates.positionInParent().y.roundToInt()
                     },
                 )
             }
