@@ -134,15 +134,11 @@ internal fun NotificationSettingsSubScreen(
     var bubbleStatusLabel by remember {
         mutableStateOf(HyloLiveUpdateManager.bubblePreferenceStatusLabel(context))
     }
-    var blockedInboxChannels by remember {
-        mutableStateOf(InboxNotificationChannels.detectBlockedChannels(context))
-    }
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 notificationsGranted = HyloLiveUpdateManager.canPostNotifications(context)
                 bubbleStatusLabel = HyloLiveUpdateManager.bubblePreferenceStatusLabel(context)
-                blockedInboxChannels = InboxNotificationChannels.detectBlockedChannels(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -380,7 +376,7 @@ internal fun NotificationSettingsSubScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         NotificationSectionLabel("HERMES INBOX & SCHEDULED RULES")
                         NotificationControlPlanePane(
-                            blockedChannels = blockedInboxChannels,
+                            blockedChannels = inboxBindings.blockedChannels,
                             muteAllUntilEpochSec = inboxBindings.server?.muteAllUntilEpochSec,
                             schedules = inboxBindings.schedules,
                             quietBreakthrough = inboxBindings.server?.quietBreakthrough ?: "critical",

@@ -81,7 +81,7 @@ import app.pixelmark.hylo.ui.host.HostControlTab
 import app.pixelmark.hylo.ui.host.HostControlViewModel
 import app.pixelmark.hylo.ui.inbox.HermesInboxViewModel
 import app.pixelmark.hylo.ui.inbox.InboxWorkspaceLane
-import app.pixelmark.hylo.ui.inbox.buildInboxHubBindings
+import app.pixelmark.hylo.ui.inbox.rememberInboxHubBindings
 import app.pixelmark.hylo.ui.navigation.TopLevelDestination
 import app.pixelmark.hylo.ui.onboarding.OnboardingScreen
 import app.pixelmark.hylo.ui.onboarding.OnboardingViewModel
@@ -316,8 +316,7 @@ fun HyloAppRoot(
                     }
                 }
 
-                val inboxBindings = buildInboxHubBindings(
-                    context = context,
+                val inboxBindings = rememberInboxHubBindings(
                     uiState = hermesInboxState,
                     viewModel = hermesInboxViewModel,
                     pushTransport = inboxPushTransport,
