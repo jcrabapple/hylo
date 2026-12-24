@@ -330,7 +330,13 @@ fun HyloAppRoot(
                     when (val action = event.action) {
                         is HyloSystemAction.SelectDestination -> {
                             studioDeckViewModel.selectDestination(action.destination)
-                            if (!action.configCategory.isNullOrBlank()) {
+                            if (action.configCategory ==
+                                app.pixelmark.hylo.system.intent.HyloSystemIntents.ANDROID16_SYSTEM_CATEGORY_KEY
+                            ) {
+                                studioDeckViewModel.openSettings(
+                                    app.pixelmark.hylo.ui.settings.AppSettingsSubScreen.ANDROID_16_SYSTEM,
+                                )
+                            } else if (!action.configCategory.isNullOrBlank()) {
                                 hostControlViewModel.selectTab(HostControlTab.CONFIG)
                                 hostControlViewModel.selectConfigSubMode(ConfigSubMode.SCHEMA)
                                 hostControlViewModel.selectConfigCategory(action.configCategory)
@@ -573,6 +579,11 @@ fun HyloAppRoot(
                     onAppModeChange = studioDeckViewModel::setAppMode,
                     onChatSettingsAction = studioDeckViewModel::applyChatSettingsAction,
                     onNotificationSettingsAction = studioDeckViewModel::applyNotificationSettingsAction,
+                    onOpenSettings = { studioDeckViewModel.openSettings() },
+                    onSelectSettingsSubScreen = studioDeckViewModel::selectSettingsSubScreen,
+                    onDismissSettings = studioDeckViewModel::dismissSettings,
+                    onSystemReliabilityAction = studioDeckViewModel::applySystemReliabilityAction,
+                    onClearSettingsError = studioDeckViewModel::clearSettingsError,
                     onUpdateChatDisplayOverrides = studioDeckViewModel::updateChatDisplayOverrides,
                     onClearChatDisplayOverrides = studioDeckViewModel::clearChatDisplayOverrides,
                     onToggleStarModel = studioDeckViewModel::toggleStarredModel,

@@ -75,7 +75,7 @@ import app.pixelmark.hylo.ui.chat.ChatThreadUiState
 import app.pixelmark.hylo.ui.chat.HyloBubbleChatActivity
 import app.pixelmark.hylo.ui.host.HostControlTestTags
 import app.pixelmark.hylo.ui.host.NotificationSettingsAction
-import app.pixelmark.hylo.ui.host.NotificationSettingsSubScreen
+import app.pixelmark.hylo.ui.settings.NotificationSettingsSubScreen
 import java.io.File
 import java.net.InetAddress
 import java.util.concurrent.atomic.AtomicInteger

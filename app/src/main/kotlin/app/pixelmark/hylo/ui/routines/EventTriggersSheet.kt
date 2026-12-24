@@ -88,8 +88,8 @@ import app.pixelmark.hylo.core.database.prefs.RoutineAlertOverride
 import app.pixelmark.hylo.core.database.prefs.RoutineNotificationMode
 import app.pixelmark.hylo.core.designsystem.component.AgentPolygonAvatar
 import app.pixelmark.hylo.core.designsystem.component.AgentShapeId
-import app.pixelmark.hylo.ui.host.formatRoutineAlertBadgeLabel
-import app.pixelmark.hylo.ui.host.routineAlertBadgeStyle
+import app.pixelmark.hylo.ui.settings.formatRoutineAlertBadgeLabel
+import app.pixelmark.hylo.ui.settings.routineAlertBadgeStyle
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
 import app.pixelmark.hylo.core.designsystem.component.HyloGroupedRowContainer
 import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator

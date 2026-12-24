@@ -26,7 +26,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -42,15 +41,14 @@ import org.robolectric.annotation.Config
 import app.pixelmark.hylo.BuildConfig
 import app.pixelmark.hylo.core.database.HyloDatabase
 import app.pixelmark.hylo.core.database.prefs.HyloPreferencesRepository
-import app.pixelmark.hylo.core.database.prefs.UserPreferences
 import app.pixelmark.hylo.core.designsystem.theme.HyloExpressiveTheme
-import app.pixelmark.hylo.core.network.GatewaySessionEngine
-import app.pixelmark.hylo.core.network.HermesGatewayRestClient
-import app.pixelmark.hylo.core.network.TokenRefreshCoordinator
-import app.pixelmark.hylo.core.security.EndpointSecurityValidator
-import app.pixelmark.hylo.core.security.InMemoryCredentialVault
+import app.pixelmark.hylo.core.network.ConnectionStatus
 import app.pixelmark.hylo.system.sync.HyloBackgroundSyncScheduler
 import app.pixelmark.hylo.system.sync.HyloTeammateKeepAliveService
+import app.pixelmark.hylo.ui.settings.AppSettingsScreen
+import app.pixelmark.hylo.ui.settings.AppSettingsTestTags
+import app.pixelmark.hylo.ui.shell.StudioDeckViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
@@ -62,34 +60,14 @@ class Phase5CSystemSettingsUiTest {
 
     private lateinit var context: Context
     private lateinit var database: HyloDatabase
-    private lateinit var okHttpClient: OkHttpClient
-    private lateinit var restClient: HermesGatewayRestClient
-    private lateinit var sessionEngine: GatewaySessionEngine
-    private lateinit var engineScope: CoroutineScope
     private lateinit var prefsScope: CoroutineScope
     private lateinit var preferencesRepository: HyloPreferencesRepository
-    private val mountedViewModels = mutableListOf<HostControlViewModel>()
+    private val mountedViewModels = mutableListOf<StudioDeckViewModel>()
 
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
         database = HyloDatabase.buildInMemory(context)
-        val vault = InMemoryCredentialVault()
-        val validator = EndpointSecurityValidator()
-        okHttpClient = OkHttpClient()
-        val refresh = TokenRefreshCoordinator(okHttpClient, vault, validator)
-        restClient = HermesGatewayRestClient(okHttpClient, vault, validator, refresh)
-        engineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        sessionEngine = GatewaySessionEngine(
-            okHttpClient = okHttpClient,
-            restClient = restClient,
-            tokenRefreshCoordinator = refresh,
-            endpointSecurityValidator = validator,
-            credentialVault = vault,
-            machineDao = database.machineDao(),
-            agentProfileDao = database.agentProfileDao(),
-            scope = engineScope,
-        )
         prefsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val dsFile = File(context.filesDir, "p5c_ui_prefs_${System.nanoTime()}.preferences_pb")
         preferencesRepository = HyloPreferencesRepository(
@@ -101,43 +79,41 @@ class Phase5CSystemSettingsUiTest {
     @After
     fun tearDown() {
         mountedViewModels.forEach { it.viewModelScope.cancel() }
-        sessionEngine.disconnect()
-        engineScope.cancel()
         prefsScope.cancel()
         database.close()
-        okHttpClient.dispatcher.executorService.shutdown()
-        okHttpClient.connectionPool.evictAll()
     }
 
     @Test
     fun android16System_togglesImmediatelyPersistAndReconcileKeepAliveServiceAndPeriodicSync() {
-        val viewModel = HostControlViewModel(
+        val viewModel = StudioDeckViewModel(
             machineDao = database.machineDao(),
-            restClient = restClient,
-            gatewaySessionEngine = sessionEngine,
-            appContext = context,
+            agentProfileDao = database.agentProfileDao(),
             preferencesRepository = preferencesRepository,
+            connectionStateFlow = MutableStateFlow<ConnectionStatus>(ConnectionStatus.Disconnected),
+            connectAction = {},
+            reconnectAction = {},
+            appContext = context,
         ).also { mountedViewModels += it }
 
         composeTestRule.setContent {
             HyloExpressiveTheme {
                 val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-                val prefs by preferencesRepository.preferences.collectAsStateWithLifecycle(UserPreferences())
-                HostControlScreen(
-                    uiState = uiState,
-                    viewModel = viewModel,
+                AppSettingsScreen(
+                    userPreferences = uiState.preferences,
+                    errorMessage = uiState.settingsErrorMessage,
+                    onDismissError = viewModel::clearSettingsError,
+                    onBack = {},
                     onOpenAppearanceSheet = {},
-                    onOpenMachineSheet = {},
-                    onRequestAddMachine = {},
-                    onLaunchExternalUrl = {},
-                    userPreferences = prefs,
+                    onAppModeChange = viewModel::setAppMode,
+                    onChatSettingsAction = viewModel::applyChatSettingsAction,
+                    onNotificationSettingsAction = viewModel::applyNotificationSettingsAction,
+                    onSystemReliabilityAction = viewModel::applySystemReliabilityAction,
                 )
             }
         }
 
-        composeTestRule.onNodeWithTag("${HostControlTestTags.TAB_PREFIX}${HostControlTab.CONFIG.name}").performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag(HostControlTestTags.CONFIG_MENU_LIST)
+        composeTestRule.onNodeWithTag(AppSettingsTestTags.MENU_LIST)
             .performScrollToNode(hasTestTag(HostControlTestTags.APP_ANDROID16_ROW))
         composeTestRule.onNodeWithTag(HostControlTestTags.APP_ANDROID16_ROW).performClick()
         composeTestRule.waitForIdle()
@@ -209,31 +185,33 @@ class Phase5CSystemSettingsUiTest {
 
     @Test
     fun android16System_pinWidgetRowsPresentAndFallbackWhenLauncherUnsupported() {
-        val viewModel = HostControlViewModel(
+        val viewModel = StudioDeckViewModel(
             machineDao = database.machineDao(),
-            restClient = restClient,
-            gatewaySessionEngine = sessionEngine,
-            appContext = context,
+            agentProfileDao = database.agentProfileDao(),
             preferencesRepository = preferencesRepository,
+            connectionStateFlow = MutableStateFlow<ConnectionStatus>(ConnectionStatus.Disconnected),
+            connectAction = {},
+            reconnectAction = {},
+            appContext = context,
         ).also { mountedViewModels += it }
         composeTestRule.setContent {
             HyloExpressiveTheme {
                 val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-                val prefs by preferencesRepository.preferences.collectAsStateWithLifecycle(UserPreferences())
-                HostControlScreen(
-                    uiState = uiState,
-                    viewModel = viewModel,
+                AppSettingsScreen(
+                    userPreferences = uiState.preferences,
+                    errorMessage = uiState.settingsErrorMessage,
+                    onDismissError = viewModel::clearSettingsError,
+                    onBack = {},
                     onOpenAppearanceSheet = {},
-                    onOpenMachineSheet = {},
-                    onRequestAddMachine = {},
-                    onLaunchExternalUrl = {},
-                    userPreferences = prefs,
+                    onAppModeChange = viewModel::setAppMode,
+                    onChatSettingsAction = viewModel::applyChatSettingsAction,
+                    onNotificationSettingsAction = viewModel::applyNotificationSettingsAction,
+                    onSystemReliabilityAction = viewModel::applySystemReliabilityAction,
                 )
             }
         }
-        composeTestRule.onNodeWithTag("${HostControlTestTags.TAB_PREFIX}${HostControlTab.CONFIG.name}").performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag(HostControlTestTags.CONFIG_MENU_LIST)
+        composeTestRule.onNodeWithTag(AppSettingsTestTags.MENU_LIST)
             .performScrollToNode(hasTestTag(HostControlTestTags.APP_ANDROID16_ROW))
         composeTestRule.onNodeWithTag(HostControlTestTags.APP_ANDROID16_ROW).performClick()
         composeTestRule.waitForIdle()
@@ -261,12 +239,14 @@ class Phase5CSystemSettingsUiTest {
     @Test
     fun android16System_keepAliveStartFailureRevertsPreferenceAndSurfacesNotice() {
         var startInvoked = false
-        val viewModel = HostControlViewModel(
+        val viewModel = StudioDeckViewModel(
             machineDao = database.machineDao(),
-            restClient = restClient,
-            gatewaySessionEngine = sessionEngine,
-            appContext = context,
+            agentProfileDao = database.agentProfileDao(),
             preferencesRepository = preferencesRepository,
+            connectionStateFlow = MutableStateFlow<ConnectionStatus>(ConnectionStatus.Disconnected),
+            connectAction = {},
+            reconnectAction = {},
+            appContext = context,
             startKeepAliveService = {
                 startInvoked = true
                 false
@@ -276,22 +256,22 @@ class Phase5CSystemSettingsUiTest {
         composeTestRule.setContent {
             HyloExpressiveTheme {
                 val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-                val prefs by preferencesRepository.preferences.collectAsStateWithLifecycle(UserPreferences())
-                HostControlScreen(
-                    uiState = uiState,
-                    viewModel = viewModel,
+                AppSettingsScreen(
+                    userPreferences = uiState.preferences,
+                    errorMessage = uiState.settingsErrorMessage,
+                    onDismissError = viewModel::clearSettingsError,
+                    onBack = {},
                     onOpenAppearanceSheet = {},
-                    onOpenMachineSheet = {},
-                    onRequestAddMachine = {},
-                    onLaunchExternalUrl = {},
-                    userPreferences = prefs,
+                    onAppModeChange = viewModel::setAppMode,
+                    onChatSettingsAction = viewModel::applyChatSettingsAction,
+                    onNotificationSettingsAction = viewModel::applyNotificationSettingsAction,
+                    onSystemReliabilityAction = viewModel::applySystemReliabilityAction,
                 )
             }
         }
 
-        composeTestRule.onNodeWithTag("${HostControlTestTags.TAB_PREFIX}${HostControlTab.CONFIG.name}").performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag(HostControlTestTags.CONFIG_MENU_LIST)
+        composeTestRule.onNodeWithTag(AppSettingsTestTags.MENU_LIST)
             .performScrollToNode(hasTestTag(HostControlTestTags.APP_ANDROID16_ROW))
         composeTestRule.onNodeWithTag(HostControlTestTags.APP_ANDROID16_ROW).performClick()
         composeTestRule.waitForIdle()
@@ -302,7 +282,7 @@ class Phase5CSystemSettingsUiTest {
             composeTestRule.onNodeWithTag(HostControlTestTags.APP_KEEP_ALERTS_LIVE_SWITCH).performClick()
 
             waitUntil {
-                val error = viewModel.uiState.value.errorMessage.orEmpty()
+                val error = viewModel.uiState.value.settingsErrorMessage.orEmpty()
                 val pref = runBlocking { preferencesRepository.preferences.first().keepTeammateAlertsLiveEnabled }
                 error.contains("Could not start keep-alive service") && !pref
             }
@@ -315,7 +295,7 @@ class Phase5CSystemSettingsUiTest {
         } else {
             viewModel.applySystemReliabilityAction(SystemReliabilityAction.SetKeepTeammateAlertsLive(true))
             waitUntil {
-                val error = viewModel.uiState.value.errorMessage.orEmpty()
+                val error = viewModel.uiState.value.settingsErrorMessage.orEmpty()
                 val pref = runBlocking { preferencesRepository.preferences.first().keepTeammateAlertsLiveEnabled }
                 error.contains("not available in the Google Play") && !pref
             }

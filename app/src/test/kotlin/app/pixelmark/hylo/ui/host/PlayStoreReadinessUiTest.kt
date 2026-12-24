@@ -20,6 +20,7 @@ import app.pixelmark.hylo.core.designsystem.theme.HyloExpressiveTheme
 import app.pixelmark.hylo.ui.onboarding.OnboardingContent
 import app.pixelmark.hylo.ui.onboarding.OnboardingTestTags
 import app.pixelmark.hylo.ui.onboarding.OnboardingUiState
+import app.pixelmark.hylo.ui.settings.AboutHyloSubScreen
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w412dp-h915dp")

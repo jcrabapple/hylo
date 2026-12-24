@@ -119,7 +119,7 @@ import app.pixelmark.hylo.core.protocol.NousCloudAgent
 import app.pixelmark.hylo.core.protocol.NousPortalOrg
 import app.pixelmark.hylo.ui.chat.openSafeHyloUrl
 import app.pixelmark.hylo.ui.common.EnforceWindowFlagSecure
-import app.pixelmark.hylo.ui.host.HYLO_PRIVACY_POLICY_URL
+import app.pixelmark.hylo.ui.settings.HYLO_PRIVACY_POLICY_URL
 import kotlin.math.roundToInt
 
 /**

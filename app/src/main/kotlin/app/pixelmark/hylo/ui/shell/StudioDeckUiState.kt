@@ -10,6 +10,7 @@ import app.pixelmark.hylo.core.designsystem.color.PaletteSource
 import app.pixelmark.hylo.core.designsystem.component.AgentShapeId
 import app.pixelmark.hylo.core.network.ConnectionStatus
 import app.pixelmark.hylo.ui.navigation.TopLevelDestination
+import app.pixelmark.hylo.ui.settings.AppSettingsSubScreen
 
 object StudioDeckTestTags {
     const val SHORT_NAV = "studio_short_nav"
@@ -17,11 +18,13 @@ object StudioDeckTestTags {
     const val NAV_ITEM_PREFIX = "studio_nav_item_"
     const val RAIL_TOGGLE_BUTTON = "rail_toggle_button"
     const val RAIL_APPEARANCE_BUTTON = "rail_appearance_button"
+    const val RAIL_SETTINGS_BUTTON = "rail_settings_button"
     const val MACHINE_CONNECTION_PILL = "machine_connection_pill"
     const val HUB_TITLE = "studio_hub_title"
     const val TOP_BAR_ACTIVE_AGENT_SUBTITLE = "top_bar_active_agent_subtitle"
     const val TOP_BAR_AVATAR = "top_bar_agent_avatar"
     const val TOP_BAR_APPEARANCE_BUTTON = "top_bar_appearance_button"
+    const val TOP_BAR_SETTINGS_BUTTON = "top_bar_settings_button"
     const val TOP_BAR_MODE_GUIDE_BUTTON = "top_bar_mode_guide_button"
     const val MODE_GUIDE_SHEET = "chat_mode_guide_sheet"
     const val MODE_GUIDE_TAB_PREFIX = "chat_mode_guide_tab_"
@@ -67,6 +70,9 @@ data class StudioDeckUiState(
     val currentDestination: TopLevelDestination = TopLevelDestination.CHATS,
     val isAgentSwitcherOpen: Boolean = false,
     val isAppearanceSheetOpen: Boolean = false,
+    val isSettingsOpen: Boolean = false,
+    val settingsSubScreen: AppSettingsSubScreen? = null,
+    val settingsErrorMessage: String? = null,
     val isMachineSheetOpen: Boolean = false,
     val isQuickPhrasesSheetOpen: Boolean = false,
     val onboardingOverlay: OnboardingOverlayRequest? = null,
