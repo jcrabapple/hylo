@@ -1,7 +1,10 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
+@file:OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 
 package app.pixelmark.hylo.ui.chat
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -14,9 +17,12 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -37,6 +43,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.WrapText
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -44,20 +51,24 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -78,13 +89,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
@@ -92,6 +102,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
+import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.motion.LocalHyloCalmerMotion
 import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
@@ -101,6 +112,22 @@ import kotlin.math.roundToLong
 
 private const val LONG_REASONING_CHAR_THRESHOLD = 480
 private const val LONG_REASONING_LINE_THRESHOLD = 8
+private const val LONG_TOOL_OUTPUT_CHAR_THRESHOLD = 1_600
+private const val LONG_TOOL_OUTPUT_LINE_THRESHOLD = 28
+private const val INLINE_TOOL_OUTPUT_MAX_LINES = 24
+
+internal fun isLongToolOutput(text: String): Boolean =
+    text.length > LONG_TOOL_OUTPUT_CHAR_THRESHOLD ||
+        text.lineSequence().count() > LONG_TOOL_OUTPUT_LINE_THRESHOLD
+
+private fun copyToolTextToClipboard(
+    context: Context,
+    label: String,
+    text: String,
+) {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    clipboard?.setPrimaryClip(ClipData.newPlainText(label, text))
+}
 
 /**
  * Critically damped expand/collapse transitions for in-chat accordions so disclosures glide
@@ -301,6 +328,7 @@ internal fun CompactToolTimeline(
     tools: List<ToolCallItem>,
     turnKey: String,
     modifier: Modifier = Modifier,
+    onLoadFullToolOutput: ((ToolCallItem) -> Unit)? = null,
 ) {
     if (tools.isEmpty()) return
     val colorScheme = MaterialTheme.colorScheme
@@ -419,6 +447,7 @@ internal fun CompactToolTimeline(
             tools = tools,
             initialToolId = activeDetailId,
             onDismiss = { selectedToolId = null },
+            onLoadFullToolOutput = onLoadFullToolOutput,
         )
     }
 }
@@ -432,6 +461,7 @@ internal fun ToolDetailsSheet(
     tools: List<ToolCallItem>,
     initialToolId: String,
     onDismiss: () -> Unit,
+    onLoadFullToolOutput: ((ToolCallItem) -> Unit)? = null,
 ) {
     val sheetState = rememberBottomSheetState(
         initialValue = SheetValue.Hidden,
@@ -442,7 +472,9 @@ internal fun ToolDetailsSheet(
     val offsets = remember(tools) { computeToolTimelineOffsets(tools) }
     val showOffsets = remember(offsets) { offsets.any { it != null } }
     var expandedIds by rememberSaveable(initialToolId) { mutableStateOf(listOf(initialToolId)) }
-    val clipboard = LocalClipboardManager.current
+    var viewerToolId by rememberSaveable(initialToolId) { mutableStateOf<String?>(null) }
+    var viewerSection by rememberSaveable(initialToolId) { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
 
     HyloBottomSheet(
         onDismissRequest = onDismiss,
@@ -602,7 +634,12 @@ internal fun ToolDetailsSheet(
                                         ToolDetailCodeSection(
                                             label = "Input",
                                             text = inputContent,
-                                            onCopy = { clipboard.setText(AnnotatedString(inputContent)) },
+                                            openFullViewerTestTag = "${ChatTestTags.TOOL_OPEN_FULL_VIEWER_PREFIX}${tool.id}_input",
+                                            onCopy = { copyToolTextToClipboard(context, "Input", inputContent) },
+                                            onOpenFullView = {
+                                                viewerToolId = tool.id
+                                                viewerSection = "Input"
+                                            },
                                         )
                                     }
                                     val diffContent = tool.inlineDiff?.takeIf { it.isNotBlank() }
@@ -610,19 +647,62 @@ internal fun ToolDetailsSheet(
                                         ToolDetailCodeSection(
                                             label = "Diff",
                                             text = diffContent,
-                                            onCopy = { clipboard.setText(AnnotatedString(diffContent)) },
+                                            openFullViewerTestTag = "${ChatTestTags.TOOL_OPEN_FULL_VIEWER_PREFIX}${tool.id}_diff",
+                                            onCopy = { copyToolTextToClipboard(context, "Diff", diffContent) },
+                                            onOpenFullView = {
+                                                viewerToolId = tool.id
+                                                viewerSection = "Diff"
+                                            },
                                         )
                                     }
-                                    val outputContent = tool.outputPreview?.takeIf { it.isNotBlank() }
+                                    val outputContent = tool.effectiveOutput?.takeIf { it.isNotBlank() }
+                                    val outputLabel = if (tool.status == ToolExecutionStatus.FAILED) "Error" else "Output"
+                                    val showLoadFullOutput = tool.needsFullOutputFetch && onLoadFullToolOutput != null
                                     if (outputContent != null) {
                                         ToolDetailCodeSection(
-                                            label = if (tool.status == ToolExecutionStatus.FAILED) "Error" else "Output",
+                                            label = outputLabel,
                                             text = outputContent,
                                             isError = tool.status == ToolExecutionStatus.FAILED,
-                                            onCopy = { clipboard.setText(AnnotatedString(outputContent)) },
+                                            openFullViewerTestTag = "${ChatTestTags.TOOL_OPEN_FULL_VIEWER_PREFIX}${tool.id}",
+                                            loadFullOutputTestTag = "${ChatTestTags.TOOL_LOAD_FULL_OUTPUT_PREFIX}${tool.id}",
+                                            showLoadFullOutput = showLoadFullOutput,
+                                            isLoadingFullOutput = tool.isLoadingFullOutput,
+                                            fullOutputError = tool.fullOutputError,
+                                            onLoadFullOutput = onLoadFullToolOutput?.let { callback -> { callback(tool) } },
+                                            onCopy = { copyToolTextToClipboard(context, outputLabel, outputContent) },
+                                            onOpenFullView = {
+                                                viewerToolId = tool.id
+                                                viewerSection = outputLabel
+                                            },
                                         )
+                                    } else if (showLoadFullOutput || !tool.fullOutputError.isNullOrBlank()) {
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            if (showLoadFullOutput) {
+                                                ToolLoadFullOutputButton(
+                                                    isLoading = tool.isLoadingFullOutput,
+                                                    testTag = "${ChatTestTags.TOOL_LOAD_FULL_OUTPUT_PREFIX}${tool.id}",
+                                                    onClick = { onLoadFullToolOutput(tool) },
+                                                )
+                                            }
+                                            if (!tool.fullOutputError.isNullOrBlank()) {
+                                                Text(
+                                                    text = tool.fullOutputError,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                        }
                                     }
-                                    if (inputContent == null && diffContent == null && outputContent == null) {
+                                    if (
+                                        inputContent == null &&
+                                        diffContent == null &&
+                                        outputContent == null &&
+                                        !showLoadFullOutput &&
+                                        tool.fullOutputError.isNullOrBlank()
+                                    ) {
                                         Text(
                                             text = if (tool.isRunning) "Waiting for tool output…" else "No additional tool details recorded.",
                                             style = MaterialTheme.typography.bodySmall,
@@ -637,6 +717,72 @@ internal fun ToolDetailsSheet(
             }
         }
     }
+
+    val activeViewerToolId = viewerToolId
+    val activeViewerSection = viewerSection
+    if (activeViewerToolId != null && activeViewerSection != null) {
+        val viewerTool = tools.firstOrNull { it.id == activeViewerToolId }
+        val viewerText = when (activeViewerSection) {
+            "Input" -> viewerTool?.inputText?.takeIf { it.isNotBlank() } ?: viewerTool?.argSummary
+            "Diff" -> viewerTool?.inlineDiff
+            else -> viewerTool?.effectiveOutput
+        }?.takeIf { it.isNotBlank() }
+        if (viewerTool != null && viewerText != null) {
+            FullToolOutputSheet(
+                toolName = viewerTool.name,
+                sectionLabel = activeViewerSection,
+                text = viewerText,
+                isError = activeViewerSection == "Error" ||
+                    (activeViewerSection == "Output" && viewerTool.status == ToolExecutionStatus.FAILED),
+                onDismiss = {
+                    viewerToolId = null
+                    viewerSection = null
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ToolLoadFullOutputButton(
+    isLoading: Boolean,
+    testTag: String?,
+    onClick: () -> Unit,
+) {
+    FilledTonalButton(
+        onClick = onClick,
+        enabled = !isLoading,
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+        modifier = Modifier
+            .defaultMinSize(
+                minWidth = HyloMotion.MinimumTouchTarget,
+                minHeight = HyloMotion.MinimumTouchTarget,
+            )
+            .let { mod -> if (testTag != null) mod.testTag(testTag) else mod },
+    ) {
+        if (isLoading) {
+            HyloLoadingIndicator(
+                modifier = Modifier.size(16.dp),
+                contentDescription = "Loading full output",
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = "Loading full output…",
+                style = MaterialTheme.typography.labelMedium,
+            )
+        } else {
+            Icon(
+                imageVector = Icons.Rounded.Download,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = "Load full output",
+                style = MaterialTheme.typography.labelMedium,
+            )
+        }
+    }
 }
 
 @Composable
@@ -644,9 +790,17 @@ private fun ToolDetailCodeSection(
     label: String,
     text: String,
     isError: Boolean = false,
+    openFullViewerTestTag: String? = null,
+    loadFullOutputTestTag: String? = null,
+    showLoadFullOutput: Boolean = false,
+    isLoadingFullOutput: Boolean = false,
+    fullOutputError: String? = null,
+    onLoadFullOutput: (() -> Unit)? = null,
     onCopy: () -> Unit,
+    onOpenFullView: (() -> Unit)? = null,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val isLong = remember(text) { isLongToolOutput(text) }
     var copied by remember(text) { mutableStateOf(false) }
     LaunchedEffect(copied) {
         if (copied) {
@@ -656,7 +810,7 @@ private fun ToolDetailCodeSection(
     }
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -676,13 +830,13 @@ private fun ToolDetailCodeSection(
                     copied = true
                     onCopy()
                 },
-                modifier = Modifier.size(32.dp),
+                modifier = Modifier.size(HyloMotion.MinimumTouchTarget),
             ) {
                 Icon(
                     imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
                     contentDescription = "Copy $label",
                     tint = if (copied) colorScheme.primary else colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(15.dp),
+                    modifier = Modifier.size(18.dp),
                 )
             }
         }
@@ -704,8 +858,214 @@ private fun ToolDetailCodeSection(
                         lineHeight = 17.5.sp,
                     ),
                     color = if (isError) colorScheme.error else colorScheme.onSurface,
+                    maxLines = if (isLong) INLINE_TOOL_OUTPUT_MAX_LINES else Int.MAX_VALUE,
+                    overflow = if (isLong) TextOverflow.Ellipsis else TextOverflow.Clip,
                     modifier = Modifier.padding(10.dp),
                 )
+            }
+        }
+        if ((isLong && onOpenFullView != null) || (showLoadFullOutput && onLoadFullOutput != null)) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (isLong && onOpenFullView != null) {
+                    OutlinedButton(
+                        onClick = onOpenFullView,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .defaultMinSize(
+                                minWidth = HyloMotion.MinimumTouchTarget,
+                                minHeight = HyloMotion.MinimumTouchTarget,
+                            )
+                            .let { mod ->
+                                if (openFullViewerTestTag != null) mod.testTag(openFullViewerTestTag) else mod
+                            },
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.OpenInFull,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Open full view",
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                }
+                if (showLoadFullOutput && onLoadFullOutput != null) {
+                    ToolLoadFullOutputButton(
+                        isLoading = isLoadingFullOutput,
+                        testTag = loadFullOutputTestTag,
+                        onClick = onLoadFullOutput,
+                    )
+                }
+            }
+        }
+        if (!fullOutputError.isNullOrBlank()) {
+            Text(
+                text = fullOutputError,
+                style = MaterialTheme.typography.bodySmall,
+                color = colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
+    }
+}
+
+/**
+ * Full-height monospace viewer sheet for long tool inputs, diffs, outputs, or errors, with a
+ * line-wrap toggle supporting both wrapped reading and horizontal-scrolling raw log inspection.
+ */
+@Composable
+internal fun FullToolOutputSheet(
+    toolName: String,
+    sectionLabel: String,
+    text: String,
+    onDismiss: () -> Unit,
+    isError: Boolean = false,
+    initialWrapLines: Boolean = true,
+) {
+    val sheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+    )
+    val colorScheme = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    var wrapLines by rememberSaveable(toolName, sectionLabel, initialWrapLines) {
+        mutableStateOf(initialWrapLines)
+    }
+    var copied by remember(text) { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1_400L)
+            copied = false
+        }
+    }
+
+    HyloBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = colorScheme.surfaceContainerLow,
+        modifier = Modifier.testTag(ChatTestTags.TOOL_FULL_OUTPUT_SHEET),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 640.dp)
+                .padding(horizontal = 16.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = toolName,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontFamily = HyloMonoFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        color = colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    Text(
+                        text = sectionLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isError) colorScheme.error else colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                IconButton(
+                    onClick = { wrapLines = !wrapLines },
+                    modifier = Modifier
+                        .size(HyloMotion.MinimumTouchTarget)
+                        .semantics {
+                            stateDescription = if (wrapLines) "Line wrap on" else "Line wrap off"
+                        }
+                        .testTag(ChatTestTags.TOOL_FULL_OUTPUT_WRAP_TOGGLE),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.WrapText,
+                        contentDescription = if (wrapLines) "Disable line wrap" else "Enable line wrap",
+                        tint = if (wrapLines) colorScheme.primary else colorScheme.onSurfaceVariant,
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        copied = true
+                        copyToolTextToClipboard(context, "$toolName $sectionLabel", text)
+                    },
+                    modifier = Modifier.size(HyloMotion.MinimumTouchTarget),
+                ) {
+                    Icon(
+                        imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                        contentDescription = "Copy full $sectionLabel",
+                        tint = if (copied) colorScheme.primary else colorScheme.onSurfaceVariant,
+                    )
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(HyloMotion.MinimumTouchTarget),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Close full output viewer",
+                        tint = colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            HorizontalDivider(thickness = 1.dp, color = colorScheme.outlineVariant.copy(alpha = 0.55f))
+
+            val verticalScrollState = rememberScrollState()
+            val horizontalScrollState = rememberScrollState()
+            Surface(
+                shape = HyloShapeTokens.Small,
+                color = colorScheme.surfaceContainerLowest,
+                border = BorderStroke(
+                    1.dp,
+                    if (isError) colorScheme.error.copy(alpha = 0.4f) else colorScheme.outlineVariant.copy(alpha = 0.5f),
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .padding(vertical = 12.dp),
+            ) {
+                val bodyModifier = if (wrapLines) {
+                    Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(verticalScrollState)
+                        .padding(12.dp)
+                } else {
+                    Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(verticalScrollState)
+                        .horizontalScroll(horizontalScrollState)
+                        .padding(12.dp)
+                }
+                Box(modifier = bodyModifier) {
+                    SelectionContainer {
+                        Text(
+                            text = text,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = HyloMonoFontFamily,
+                                fontSize = 12.sp,
+                                lineHeight = 18.sp,
+                            ),
+                            color = if (isError) colorScheme.error else colorScheme.onSurface,
+                            softWrap = wrapLines,
+                        )
+                    }
+                }
             }
         }
     }
@@ -819,7 +1179,7 @@ internal fun LongSectionDetailsSheet(
         enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
     )
     val colorScheme = MaterialTheme.colorScheme
-    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     var copied by remember(markdownBody) { mutableStateOf(false) }
     LaunchedEffect(copied) {
         if (copied) {
@@ -867,7 +1227,7 @@ internal fun LongSectionDetailsSheet(
                 IconButton(
                     onClick = {
                         copied = true
-                        clipboard.setText(AnnotatedString(markdownBody))
+                        copyToolTextToClipboard(context, title, markdownBody)
                     },
                     modifier = Modifier.size(HyloMotion.MinimumTouchTarget),
                 ) {

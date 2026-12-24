@@ -147,6 +147,10 @@ object ChatTestTags {
     const val CHAT_TOOL_TIMELINE_ROW_PREFIX = "chat_tool_timeline_row_"
     const val CHAT_TOOL_DETAILS_SHEET = "chat_tool_details_sheet"
     const val CHAT_TOOL_WAVY_BAR_PREFIX = "chat_tool_wavy_bar_"
+    const val TOOL_LOAD_FULL_OUTPUT_PREFIX = "tool_load_full_output_"
+    const val TOOL_OPEN_FULL_VIEWER_PREFIX = "tool_open_full_viewer_"
+    const val TOOL_FULL_OUTPUT_SHEET = "tool_full_output_sheet"
+    const val TOOL_FULL_OUTPUT_WRAP_TOGGLE = "tool_full_output_wrap_toggle"
     const val CHAT_SUBAGENT_GROUP_PREFIX = "chat_subagent_group_"
     const val CHAT_SUBAGENT_ROW_PREFIX = "chat_subagent_row_"
     const val CHAT_SUBAGENT_STOP_PREFIX = "chat_subagent_stop_"
@@ -581,6 +585,11 @@ data class ToolCallItem(
     val inputText: String? = null,
     val inlineDiff: String? = null,
     val delegateMeta: DelegateTaskMeta? = null,
+    val rowId: Long? = null,
+    val outputTruncated: Boolean = false,
+    val fullOutput: String? = null,
+    val isLoadingFullOutput: Boolean = false,
+    val fullOutputError: String? = null,
 ) {
     val isRunning: Boolean
         get() = status == ToolExecutionStatus.GENERATING || status == ToolExecutionStatus.RUNNING
@@ -590,6 +599,12 @@ data class ToolCallItem(
 
     val isDelegateTask: Boolean
         get() = delegateMeta != null || isDelegateTaskToolName(name)
+
+    val effectiveOutput: String?
+        get() = fullOutput?.takeIf { it.isNotBlank() } ?: outputPreview
+
+    val needsFullOutputFetch: Boolean
+        get() = outputTruncated && fullOutput == null
 }
 
 @Immutable
