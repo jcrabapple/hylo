@@ -102,6 +102,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -278,17 +279,22 @@ fun StudioDeckShell(
     )
 
     val context = LocalContext.current
-    val effectiveLaunchUrl: (String) -> Unit = { rawUrl ->
-        val safeUrl = GenUiSafetyFilter.sanitizeHttpUrl(rawUrl)
-        if (safeUrl != null) {
-            if (onLaunchExternalUrl != null) {
-                onLaunchExternalUrl(safeUrl)
-            } else {
-                openSafeHyloUrl(
-                    context = context,
-                    rawUrl = safeUrl,
-                    openInApp = uiState.preferences.openLinksInApp,
-                )
+    val latestOnLaunchExternalUrl by rememberUpdatedState(onLaunchExternalUrl)
+    val latestOpenLinksInApp by rememberUpdatedState(uiState.preferences.openLinksInApp)
+    val effectiveLaunchUrl: (String) -> Unit = remember(context) {
+        { rawUrl ->
+            val safeUrl = GenUiSafetyFilter.sanitizeHttpUrl(rawUrl)
+            if (safeUrl != null) {
+                val customLauncher = latestOnLaunchExternalUrl
+                if (customLauncher != null) {
+                    customLauncher(safeUrl)
+                } else {
+                    openSafeHyloUrl(
+                        context = context,
+                        rawUrl = safeUrl,
+                        openInApp = latestOpenLinksInApp,
+                    )
+                }
             }
         }
     }

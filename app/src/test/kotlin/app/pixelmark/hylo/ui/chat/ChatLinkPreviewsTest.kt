@@ -87,6 +87,37 @@ class ChatLinkPreviewsTest {
     }
 
     @Test
+    fun extractPreviewableUrls_stripsMarkdownFormattingDelimitersAndTrailingAsterisks() {
+        val text = """
+            Bold domain: **https://example.com**
+            Bold path with period: **https://docs.example.org/guide.**
+            Italic: *https://italic.example.net/page*
+            Strikethrough: ~~https://strike.example.io/item~~
+            Underscore: __https://under.example.dev/ref__
+            Unbalanced trailing stars: https://rawstars.example.com**
+            Parenthesized bold: **(https://paren.example.org/info)**
+            Angle bracket markdown: [Angle](<https://angle.example.com/x>)
+            Markdown image ignored: ![Logo](https://cdn.example.com/logo.png)
+        """.trimIndent()
+
+        val urls = extractPreviewableUrls(text, maxUrls = 10)
+        assertEquals(
+            listOf(
+                "https://example.com/",
+                "https://docs.example.org/guide",
+                "https://italic.example.net/page",
+                "https://strike.example.io/item",
+                "https://under.example.dev/ref",
+                "https://rawstars.example.com/",
+                "https://paren.example.org/info",
+                "https://angle.example.com/x",
+            ),
+            urls,
+        )
+        assertFalse("Host containing asterisks must be rejected", isPublicPreviewHost("example.com**"))
+    }
+
+    @Test
     fun parseLinkPreviewHtml_extractsOpenGraphTwitterEntitiesAndRejectsUnsafeImages() {
         val html = """
             <!doctype html>

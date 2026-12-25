@@ -163,6 +163,78 @@ fun buildGenUiInlineAnnotatedString(
     }
 }
 
+private val GENUI_BARE_URL_REGEX = Regex("""https?://[^\s<>\[\]"`]+""", RegexOption.IGNORE_CASE)
+private val GENUI_TRAILING_URL_PUNCT = setOf('.', ',', ';', ':', '!', '?', '\'', '"', '*', '~')
+
+private fun trimGenUiBareUrl(raw: String, leadingChar: Char? = null): String {
+    var trimmed = raw.trim()
+    while (trimmed.isNotEmpty()) {
+        val last = trimmed.last()
+        val drop = when {
+            last in GENUI_TRAILING_URL_PUNCT -> true
+            last == ')' -> trimmed.count { it == ')' } > trimmed.count { it == '(' }
+            last == ']' -> trimmed.count { it == ']' } > trimmed.count { it == '[' }
+            last == '}' -> trimmed.count { it == '}' } > trimmed.count { it == '{' }
+            last == '_' -> trimmed.endsWith("__") || leadingChar == '_'
+            else -> false
+        }
+        if (!drop) break
+        trimmed = trimmed.dropLast(1)
+    }
+    return trimmed
+}
+
+private fun AnnotatedString.Builder.appendAutolinkedText(
+    text: String,
+    linkColor: Color,
+    onOpenUrl: ((String) -> Unit)?,
+) {
+    if (!text.contains("http://", ignoreCase = true) && !text.contains("https://", ignoreCase = true)) {
+        append(text)
+        return
+    }
+    var cursor = 0
+    for (match in GENUI_BARE_URL_REGEX.findAll(text)) {
+        val start = match.range.first
+        if (start > cursor) {
+            append(text.substring(cursor, start))
+        }
+        val raw = match.value
+        val leadingChar = text.getOrNull(start - 1)
+        val trimmed = trimGenUiBareUrl(raw, leadingChar = leadingChar)
+        val safeUrl = GenUiSafetyFilter.sanitizeHttpUrl(trimmed)
+        if (safeUrl != null && trimmed.isNotEmpty()) {
+            val linkStyles = TextLinkStyles(
+                style = SpanStyle(
+                    color = linkColor,
+                    textDecoration = TextDecoration.Underline,
+                ),
+            )
+            val annotation = if (onOpenUrl != null) {
+                LinkAnnotation.Url(
+                    url = safeUrl,
+                    styles = linkStyles,
+                    linkInteractionListener = { onOpenUrl(safeUrl) },
+                )
+            } else {
+                LinkAnnotation.Url(url = safeUrl, styles = linkStyles)
+            }
+            withLink(annotation) {
+                append(trimmed)
+            }
+            if (trimmed.length < raw.length) {
+                append(raw.substring(trimmed.length))
+            }
+        } else {
+            append(raw)
+        }
+        cursor = match.range.last + 1
+    }
+    if (cursor < text.length) {
+        append(text.substring(cursor))
+    }
+}
+
 private fun AnnotatedString.Builder.appendInlineChildren(
     parent: Node,
     extracted: ExtractedMarkdownMath,
@@ -170,6 +242,7 @@ private fun AnnotatedString.Builder.appendInlineChildren(
     codeBackground: Color,
     monoFontFamily: FontFamily,
     onOpenUrl: ((String) -> Unit)?,
+    insideLink: Boolean = false,
 ) {
     var node = parent.firstChild
     while (node != null) {
@@ -184,7 +257,17 @@ private fun AnnotatedString.Builder.appendInlineChildren(
                             accentColor = linkColor,
                             baseFontSize = 14.sp,
                         )
-                        segment.text.isNotEmpty() -> append(segment.text)
+                        segment.text.isNotEmpty() -> {
+                            if (insideLink) {
+                                append(segment.text)
+                            } else {
+                                appendAutolinkedText(
+                                    text = segment.text,
+                                    linkColor = linkColor,
+                                    onOpenUrl = onOpenUrl,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -203,17 +286,17 @@ private fun AnnotatedString.Builder.appendInlineChildren(
             }
             is Emphasis -> {
                 withStyle(SpanStyle(fontStyle = FontStyle.Italic)) {
-                    appendInlineChildren(node, extracted, linkColor, codeBackground, monoFontFamily, onOpenUrl)
+                    appendInlineChildren(node, extracted, linkColor, codeBackground, monoFontFamily, onOpenUrl, insideLink)
                 }
             }
             is StrongEmphasis -> {
                 withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
-                    appendInlineChildren(node, extracted, linkColor, codeBackground, monoFontFamily, onOpenUrl)
+                    appendInlineChildren(node, extracted, linkColor, codeBackground, monoFontFamily, onOpenUrl, insideLink)
                 }
             }
             is Strikethrough -> {
                 withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) {
-                    appendInlineChildren(node, extracted, linkColor, codeBackground, monoFontFamily, onOpenUrl)
+                    appendInlineChildren(node, extracted, linkColor, codeBackground, monoFontFamily, onOpenUrl, insideLink)
                 }
             }
             is Link -> {
@@ -235,13 +318,21 @@ private fun AnnotatedString.Builder.appendInlineChildren(
                         LinkAnnotation.Url(url = safeUrl, styles = linkStyles)
                     }
                     withLink(annotation) {
-                        appendInlineChildren(node, extracted, linkColor, codeBackground, monoFontFamily, onOpenUrl)
+                        appendInlineChildren(
+                            node,
+                            extracted,
+                            linkColor,
+                            codeBackground,
+                            monoFontFamily,
+                            onOpenUrl,
+                            insideLink = true,
+                        )
                     }
                 } else {
-                    appendInlineChildren(node, extracted, linkColor, codeBackground, monoFontFamily, onOpenUrl)
+                    appendInlineChildren(node, extracted, linkColor, codeBackground, monoFontFamily, onOpenUrl, insideLink)
                 }
             }
-            else -> appendInlineChildren(node, extracted, linkColor, codeBackground, monoFontFamily, onOpenUrl)
+            else -> appendInlineChildren(node, extracted, linkColor, codeBackground, monoFontFamily, onOpenUrl, insideLink)
         }
         node = node.next
     }

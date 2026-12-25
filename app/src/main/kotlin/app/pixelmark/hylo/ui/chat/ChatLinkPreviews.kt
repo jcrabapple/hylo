@@ -58,6 +58,17 @@ import okhttp3.ResponseBody.Companion.asResponseBody
 import okio.Buffer
 import okio.ForwardingSource
 import okio.buffer
+import org.commonmark.ext.gfm.strikethrough.StrikethroughExtension
+import org.commonmark.ext.gfm.tables.TablesExtension
+import org.commonmark.node.Code
+import org.commonmark.node.FencedCodeBlock
+import org.commonmark.node.HtmlInline
+import org.commonmark.node.Image as CmImage
+import org.commonmark.node.IndentedCodeBlock
+import org.commonmark.node.Link
+import org.commonmark.node.Node
+import org.commonmark.node.Text as CmText
+import org.commonmark.parser.Parser
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
 import app.pixelmark.hylo.core.genui.safety.GenUiSafetyFilter
@@ -95,11 +106,21 @@ val LocalChatLinkPreviewFetcher: ProvidableCompositionLocal<ChatLinkPreviewFetch
 val LocalLinkPreviewImageLoader: ProvidableCompositionLocal<ImageLoader?> =
     staticCompositionLocalOf { null }
 
-private val FENCED_CODE_BACKTICK_REGEX = Regex("""```[\s\S]*?```|~~~[\s\S]*?~~~""")
-private val INLINE_CODE_SPAN_REGEX = Regex("""`+[^`\n]*?`+""")
-private val MARKDOWN_LINK_URL_REGEX = Regex("""\[[^\]]*\]\(([^()\s]*(?:\([^()\s]*\)[^()\s]*)*)\)""")
-private val BARE_URL_REGEX = Regex("""https?://[^\s<>\[\]"`]+""", RegexOption.IGNORE_CASE)
-private val TRAILING_PUNCTUATION = setOf('.', ',', ';', ':', '!', '?', '\'', '"')
+internal val BARE_URL_REGEX = Regex("""https?://[^\s<>\[\]"`]+""", RegexOption.IGNORE_CASE)
+private val TRAILING_PUNCTUATION = setOf('.', ',', ';', ':', '!', '?', '\'', '"', '*', '~')
+private val INLINE_HTML_ANCHOR_HREF_REGEX = Regex(
+    """(?is)<a\b[^>]*\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))""",
+)
+private val linkPreviewMarkdownParser: Parser by lazy {
+    Parser.builder()
+        .extensions(
+            listOf(
+                TablesExtension.create(),
+                StrikethroughExtension.create(),
+            ),
+        )
+        .build()
+}
 private val TITLE_TAG_REGEX = Regex("""<title[^>]*>([\s\S]*?)</title>""", RegexOption.IGNORE_CASE)
 private val META_TAG_REGEX = Regex("""<meta\b([^>]*)/?>""", RegexOption.IGNORE_CASE)
 private val ATTR_REGEX = Regex(
@@ -115,21 +136,51 @@ fun extractPreviewableUrls(
     maxUrls: Int = 3,
 ): List<String> {
     if (text.isBlank() || maxUrls <= 0) return emptyList()
-    var scrubbed = FENCED_CODE_BACKTICK_REGEX.replace(text, " ")
-    scrubbed = INLINE_CODE_SPAN_REGEX.replace(scrubbed, " ")
+    val doc = linkPreviewMarkdownParser.parse(text)
+    val candidates = mutableListOf<String>()
 
-    val orderedCandidates = mutableListOf<Pair<Int, String>>()
-    scrubbed = MARKDOWN_LINK_URL_REGEX.replace(scrubbed) { match ->
-        orderedCandidates += match.range.first to match.groupValues[1]
-        " ".repeat(match.value.length)
+    fun walk(node: Node) {
+        when (node) {
+            is FencedCodeBlock, is IndentedCodeBlock, is Code, is CmImage -> return
+            is Link -> {
+                val dest = node.destination?.trim().orEmpty()
+                if (dest.isNotEmpty()) {
+                    candidates += trimUrlTrailingPunctuation(dest)
+                }
+                return
+            }
+            is CmText -> {
+                val literal = node.literal.orEmpty()
+                for (match in BARE_URL_REGEX.findAll(literal)) {
+                    val leadingChar = literal.getOrNull(match.range.first - 1)
+                    candidates += trimUrlTrailingPunctuation(match.value, leadingChar = leadingChar)
+                }
+                return
+            }
+            is HtmlInline -> {
+                val literal = node.literal.orEmpty()
+                INLINE_HTML_ANCHOR_HREF_REGEX.find(literal)?.let { match ->
+                    val href = match.groupValues[1].ifEmpty {
+                        match.groupValues[2].ifEmpty { match.groupValues[3] }
+                    }
+                    if (href.isNotBlank()) {
+                        candidates += trimUrlTrailingPunctuation(href)
+                    }
+                }
+                return
+            }
+        }
+        var child = node.firstChild
+        while (child != null) {
+            walk(child)
+            child = child.next
+        }
     }
-    for (match in BARE_URL_REGEX.findAll(scrubbed)) {
-        orderedCandidates += match.range.first to match.value
-    }
+
+    walk(doc)
 
     val seen = LinkedHashSet<String>()
-    for ((_, raw) in orderedCandidates.sortedBy { it.first }) {
-        val cleaned = trimUrlTrailingPunctuation(raw)
+    for (cleaned in candidates) {
         val safeUrl = GenUiSafetyFilter.sanitizeHttpUrl(cleaned) ?: continue
         val parsed = safeUrl.toHttpUrlOrNull() ?: continue
         if (!parsed.isHttps) continue
@@ -227,6 +278,9 @@ internal fun isPublicPreviewHost(
         return allowLoopbackForTests && normalized == "localhost"
     }
     if (normalized.endsWith(".local") || normalized.endsWith(".internal") || normalized.endsWith(".localhost")) {
+        return false
+    }
+    if (normalized.any { it !in 'a'..'z' && it !in '0'..'9' && it != '.' && it != '-' && it != ':' }) {
         return false
     }
     if (allowLoopbackForTests && (normalized == "127.0.0.1" || normalized == "::1")) {
@@ -690,7 +744,10 @@ private fun buildDefaultUrlTitle(url: String, domain: String): String {
     return if (path.isBlank()) domain else "$domain$path"
 }
 
-private fun trimUrlTrailingPunctuation(raw: String): String {
+internal fun trimUrlTrailingPunctuation(
+    raw: String,
+    leadingChar: Char? = null,
+): String {
     var trimmed = raw.trim()
     while (trimmed.isNotEmpty()) {
         val last = trimmed.last()
@@ -698,6 +755,8 @@ private fun trimUrlTrailingPunctuation(raw: String): String {
             last in TRAILING_PUNCTUATION -> true
             last == ')' -> trimmed.count { it == ')' } > trimmed.count { it == '(' }
             last == ']' -> trimmed.count { it == ']' } > trimmed.count { it == '[' }
+            last == '}' -> trimmed.count { it == '}' } > trimmed.count { it == '{' }
+            last == '_' -> trimmed.endsWith("__") || leadingChar == '_'
             else -> false
         }
         if (!drop) break

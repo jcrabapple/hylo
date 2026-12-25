@@ -8,7 +8,9 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.unit.dp
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -60,5 +62,20 @@ class GenUiMathTest {
         composeTestRule.onNodeWithText("$12 and $15", substring = true).assertIsDisplayed()
         composeTestRule.onNodeWithContentDescription("Math formula: $formula").assertIsDisplayed()
         composeTestRule.onNodeWithText("∫", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun genUiInlineText_autolinksBareAndBoldUrlsWithoutTrailingFormatting() {
+        val annotated = buildGenUiInlineAnnotatedString(
+            markdown = "Check **https://example.com/guide** and https://example.org/docs.",
+            linkColor = Color.Blue,
+            codeBackground = Color.LightGray,
+        )
+        val links = annotated.getLinkAnnotations(0, annotated.length)
+            .mapNotNull { (it.item as? LinkAnnotation.Url)?.url }
+        assertEquals(
+            listOf("https://example.com/guide", "https://example.org/docs"),
+            links,
+        )
     }
 }

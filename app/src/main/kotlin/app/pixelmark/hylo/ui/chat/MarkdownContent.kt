@@ -114,6 +114,8 @@ import org.commonmark.node.Emphasis
 import org.commonmark.node.FencedCodeBlock
 import org.commonmark.node.HardLineBreak
 import org.commonmark.node.Heading
+import org.commonmark.node.HtmlBlock
+import org.commonmark.node.HtmlInline
 import org.commonmark.node.Image as CmImage
 import org.commonmark.node.IndentedCodeBlock
 import org.commonmark.node.Link
@@ -244,11 +246,13 @@ fun MarkdownContent(
 
     val context = LocalContext.current
     val localOpener = LocalHyloUrlOpener.current
-    val resolvedUrlOpener = remember(onOpenUrl, localOpener, context) {
+    val latestOnOpenUrl by rememberUpdatedState(onOpenUrl)
+    val latestLocalOpener by rememberUpdatedState(localOpener)
+    val resolvedUrlOpener = remember(context) {
         { rawUrl: String ->
             val safeUrl = GenUiSafetyFilter.sanitizeHttpUrl(rawUrl)
             if (safeUrl != null) {
-                val delegate = onOpenUrl ?: localOpener
+                val delegate = latestOnOpenUrl ?: latestLocalOpener
                 if (delegate != null) {
                     delegate(safeUrl)
                 } else {
@@ -516,6 +520,12 @@ internal sealed interface MdBlockNode {
     ) : MdBlockNode
 
     @Immutable
+    data class HtmlPreviewBlock(
+        val language: String,
+        val html: String,
+    ) : MdBlockNode
+
+    @Immutable
     data class QuoteBlock(
         val children: List<MdBlockNode>,
     ) : MdBlockNode
@@ -630,6 +640,16 @@ private val sharedMarkdownParser: Parser by lazy {
 
 private val MATH_FENCE_LANGUAGES = setOf("math", "latex", "tex")
 private val DIAGRAM_FENCE_LANGUAGES = setOf("mermaid", "svg")
+private val HTML_FENCE_LANGUAGES = setOf("html", "htm")
+private val HTML_COMMENT_ONLY_REGEX = Regex("""(?is)^\s*(?:<!--[\s\S]*?-->\s*)+$""")
+private val HTML_HR_ONLY_REGEX = Regex("""(?is)^\s*<hr\b[^>]*/?>\s*$""")
+private val HTML_CLOSING_TAG_ONLY_REGEX = Regex("""(?is)^\s*</[a-z][a-z0-9:-]*\s*>\s*$""")
+private val HTML_OPEN_TAG_REGEX = Regex("""(?is)<(?:!doctype\s+html|[a-z][a-z0-9:-]*)(?:\s[^>]*)?>""")
+private val HTML_INLINE_BR_REGEX = Regex("""(?is)^<br\s*/?>$""")
+private val HTML_INLINE_A_OPEN_REGEX = Regex(
+    """(?is)^<a\b[^>]*\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))[^>]*>$""",
+)
+private val HTML_INLINE_A_CLOSE_REGEX = Regex("""(?is)^</a\s*>$""")
 
 private const val INCREMENTAL_SPLIT_MIN_LENGTH = 400
 
@@ -982,11 +1002,15 @@ private fun collectChildBlocks(
         when (val node = cursor) {
             is Heading -> out += MdBlockNode.HeadingBlock(
                 level = node.level.coerceIn(1, 6),
-                inlines = collectInlines(node, extracted, allowBlockSentinelMarker = false),
+                inlines = autolinkPlainInlines(
+                    collectInlines(node, extracted, allowBlockSentinelMarker = false),
+                ),
             )
             is Paragraph -> {
-                val rawInlines = expandStandaloneMediaInlines(
-                    collectInlines(node, extracted, allowBlockSentinelMarker = true),
+                val rawInlines = autolinkPlainInlines(
+                    expandStandaloneMediaInlines(
+                        collectInlines(node, extracted, allowBlockSentinelMarker = true),
+                    ),
                 )
                 var currentInline = mutableListOf<MdInlineNode>()
                 for (inline in rawInlines) {
@@ -1040,10 +1064,40 @@ private fun collectChildBlocks(
                             code = code,
                         )
                     }
+                    normalizedLang in HTML_FENCE_LANGUAGES && isClosedFence && code.isNotBlank() -> {
+                        out += MdBlockNode.HtmlPreviewBlock(
+                            language = normalizedLang,
+                            html = code,
+                        )
+                    }
                     else -> {
                         out += MdBlockNode.CodeBlock(
                             language = language,
                             code = code,
+                        )
+                    }
+                }
+            }
+            is HtmlBlock -> {
+                val rawHtml = node.literal?.trim().orEmpty()
+                when {
+                    rawHtml.isEmpty() ||
+                        HTML_COMMENT_ONLY_REGEX.matches(rawHtml) ||
+                        HTML_CLOSING_TAG_ONLY_REGEX.matches(rawHtml) -> Unit
+                    HTML_HR_ONLY_REGEX.matches(rawHtml) -> {
+                        out += MdBlockNode.DividerBlock
+                    }
+                    rawHtml.startsWith("<svg", ignoreCase = true) &&
+                        DiagramSvgSanitizer.extractValidSvgOrNull(rawHtml) != null -> {
+                        out += MdBlockNode.DiagramBlock(
+                            language = DiagramLanguage.SVG,
+                            code = rawHtml,
+                        )
+                    }
+                    HTML_OPEN_TAG_REGEX.containsMatchIn(rawHtml) -> {
+                        out += MdBlockNode.HtmlPreviewBlock(
+                            language = "html",
+                            html = rawHtml,
                         )
                     }
                 }
@@ -1114,7 +1168,9 @@ private fun extractTableBlock(
                 var cell = firstRow?.firstChild
                 while (cell != null) {
                     if (cell is TableCell) {
-                        headers += collectInlines(cell, extracted, allowBlockSentinelMarker = false)
+                        headers += autolinkPlainInlines(
+                            collectInlines(cell, extracted, allowBlockSentinelMarker = false),
+                        )
                     }
                     cell = cell.next
                 }
@@ -1127,7 +1183,9 @@ private fun extractTableBlock(
                         var cell = row.firstChild
                         while (cell != null) {
                             if (cell is TableCell) {
-                                cells += collectInlines(cell, extracted, allowBlockSentinelMarker = false)
+                                cells += autolinkPlainInlines(
+                                    collectInlines(cell, extracted, allowBlockSentinelMarker = false),
+                                )
                             }
                             cell = cell.next
                         }
@@ -1195,11 +1253,149 @@ private fun collectInlines(
                     out += MdInlineNode.ImageRef(source = destination, alt = alt)
                 }
             }
+            is HtmlInline -> {
+                val literal = node.literal?.trim().orEmpty()
+                when {
+                    HTML_INLINE_BR_REGEX.matches(literal) -> out += MdInlineNode.Plain("\n")
+                    else -> {
+                        val anchorMatch = HTML_INLINE_A_OPEN_REGEX.matchEntire(literal)
+                        if (anchorMatch != null) {
+                            val href = anchorMatch.groupValues[1].ifEmpty {
+                                anchorMatch.groupValues[2].ifEmpty { anchorMatch.groupValues[3] }
+                            }
+                            val innerNodes = mutableListOf<MdInlineNode>()
+                            var scan = node.next
+                            var foundClose = false
+                            while (scan != null) {
+                                if (scan is HtmlInline &&
+                                    HTML_INLINE_A_CLOSE_REGEX.matches(scan.literal?.trim().orEmpty())
+                                ) {
+                                    foundClose = true
+                                    break
+                                }
+                                innerNodes += collectSingleInline(scan, extracted, allowBlockSentinelMarker = false)
+                                scan = scan.next
+                            }
+                            if (foundClose) {
+                                val safeHttpUrl = GenUiSafetyFilter.sanitizeHttpUrl(href)
+                                val mailtoDraft = if (safeHttpUrl == null) parseMailtoUri(href) else null
+                                val linkChildren = innerNodes.ifEmpty { listOf(MdInlineNode.Plain(href)) }
+                                when {
+                                    mailtoDraft != null -> out += MdInlineNode.MailtoLink(
+                                        mailtoUri = buildCanonicalMailtoUri(mailtoDraft),
+                                        draft = mailtoDraft,
+                                        children = linkChildren,
+                                    )
+                                    safeHttpUrl != null -> out += MdInlineNode.SafeLink(
+                                        url = safeHttpUrl,
+                                        children = linkChildren,
+                                    )
+                                    else -> out += innerNodes
+                                }
+                                cursor = scan
+                            }
+                        }
+                    }
+                }
+            }
             else -> out += collectInlines(node, extracted, allowBlockSentinelMarker = false)
         }
         cursor = cursor.next
     }
     return out
+}
+
+private fun collectSingleInline(
+    node: Node,
+    extracted: ExtractedMarkdownMath,
+    allowBlockSentinelMarker: Boolean,
+): List<MdInlineNode> = when (node) {
+    is CmText -> buildList {
+        for (segment in splitTextByMathSentinels(node.literal.orEmpty(), extracted)) {
+            when {
+                segment.inlineFormula != null -> add(MdInlineNode.InlineMath(segment.inlineFormula!!))
+                segment.blockFormula != null -> add(
+                    if (allowBlockSentinelMarker) {
+                        MdInlineNode.BlockMathSentinel(segment.blockFormula!!)
+                    } else {
+                        MdInlineNode.InlineMath(segment.blockFormula!!)
+                    },
+                )
+                segment.text.isNotEmpty() -> add(MdInlineNode.Plain(segment.text))
+            }
+        }
+    }
+    is SoftLineBreak, is HardLineBreak -> listOf(MdInlineNode.Plain("\n"))
+    is Code -> listOf(MdInlineNode.CodeSpan(node.literal.orEmpty()))
+    is StrongEmphasis -> listOf(MdInlineNode.Bold(collectInlines(node, extracted, allowBlockSentinelMarker = false)))
+    is Emphasis -> listOf(MdInlineNode.Italic(collectInlines(node, extracted, allowBlockSentinelMarker = false)))
+    is Strikethrough -> listOf(MdInlineNode.Strike(collectInlines(node, extracted, allowBlockSentinelMarker = false)))
+    is HtmlInline -> if (HTML_INLINE_BR_REGEX.matches(node.literal?.trim().orEmpty())) {
+        listOf(MdInlineNode.Plain("\n"))
+    } else {
+        emptyList()
+    }
+    else -> collectInlines(node, extracted, allowBlockSentinelMarker = false)
+}
+
+internal fun autolinkPlainInlines(
+    nodes: List<MdInlineNode>,
+    insideLink: Boolean = false,
+): List<MdInlineNode> {
+    if (insideLink || nodes.isEmpty()) return nodes
+    val out = ArrayList<MdInlineNode>(nodes.size)
+    for (node in nodes) {
+        when (node) {
+            is MdInlineNode.Plain -> appendAutolinkedPlainText(node.text, out)
+            is MdInlineNode.Bold -> out += MdInlineNode.Bold(autolinkPlainInlines(node.children, insideLink = false))
+            is MdInlineNode.Italic -> out += MdInlineNode.Italic(autolinkPlainInlines(node.children, insideLink = false))
+            is MdInlineNode.Strike -> out += MdInlineNode.Strike(autolinkPlainInlines(node.children, insideLink = false))
+            is MdInlineNode.SafeLink,
+            is MdInlineNode.MailtoLink,
+            is MdInlineNode.CodeSpan,
+            is MdInlineNode.InlineMath,
+            is MdInlineNode.BlockMathSentinel,
+            is MdInlineNode.ImageRef,
+            -> out += node
+        }
+    }
+    return out
+}
+
+private fun appendAutolinkedPlainText(
+    text: String,
+    out: MutableList<MdInlineNode>,
+) {
+    if (!text.contains("http://", ignoreCase = true) && !text.contains("https://", ignoreCase = true)) {
+        out += MdInlineNode.Plain(text)
+        return
+    }
+    var cursor = 0
+    for (match in BARE_URL_REGEX.findAll(text)) {
+        val start = match.range.first
+        if (start > cursor) {
+            out += MdInlineNode.Plain(text.substring(cursor, start))
+        }
+        val raw = match.value
+        val leadingChar = text.getOrNull(start - 1)
+        val trimmed = trimUrlTrailingPunctuation(raw, leadingChar = leadingChar)
+        val safeUrl = GenUiSafetyFilter.sanitizeHttpUrl(trimmed)
+        if (safeUrl != null && trimmed.isNotEmpty()) {
+            out += MdInlineNode.SafeLink(
+                url = safeUrl,
+                children = listOf(MdInlineNode.Plain(trimmed)),
+            )
+            if (trimmed.length < raw.length) {
+                out += MdInlineNode.Plain(raw.substring(trimmed.length))
+            }
+        } else {
+            out += MdInlineNode.Plain(raw)
+        }
+        cursor = match.range.last + 1
+    }
+    if (cursor < text.length) {
+        out += MdInlineNode.Plain(text.substring(cursor))
+    }
 }
 
 private val STANDALONE_MEDIA_LINE_REGEX = Regex("^\\s*MEDIA:\\s*(\\S.*?)\\s*$")
@@ -1483,6 +1679,17 @@ private fun MarkdownBlockView(
                 blockKey = blockKey,
                 metrics = metrics,
                 syntaxPalette = syntaxPalette,
+            )
+        }
+
+        is MdBlockNode.HtmlPreviewBlock -> {
+            HtmlPreviewCard(
+                language = block.language,
+                html = block.html,
+                blockKey = blockKey,
+                metrics = metrics,
+                syntaxPalette = syntaxPalette,
+                onOpenUrl = onOpenUrl,
             )
         }
 

@@ -3,6 +3,10 @@ package app.pixelmark.hylo.ui.chat
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsAtLeast
@@ -394,5 +398,76 @@ class MarkdownErgonomicsAndEmailDraftTest {
         composeTestRule.waitForIdle()
         assertEquals(2, openedUrls.size)
         assertEquals("https://example.com/docs", openedUrls.last())
+    }
+
+    @Test
+    fun markdownBareUrlsBoldUrlsAndInlineHtmlAnchors_areClickableWithoutTrailingAsterisksAndSurviveParentClickable() {
+        val openedUrls = mutableListOf<String>()
+        var parentClicks = 0
+        val md = """
+            **https://example.com/bold**
+
+            Visit https://example.org/docs.
+
+            <a href="https://example.net/html">HTML Anchor</a>
+
+            `https://ignored-code.example.com/`
+        """.trimIndent()
+
+        // Verify AST autolinking skips inline code spans and preserves clean URLs
+        val parsed = parseMarkdownBlocks(md)
+        val codeParagraph = parsed.last() as MdBlockNode.ParagraphBlock
+        assertTrue(codeParagraph.inlines.single() is MdInlineNode.CodeSpan)
+
+        composeTestRule.setContent {
+            HyloExpressiveTheme {
+                CompositionLocalProvider(
+                    LocalHyloUrlOpener provides { openedUrls += it },
+                ) {
+                    Column(
+                        modifier = Modifier.clickable(
+                            interactionSource = null,
+                            indication = null,
+                        ) {
+                            parentClicks++
+                        },
+                    ) {
+                        MarkdownContent(
+                            markdown = md,
+                            keyPrefix = "autolink",
+                        )
+                    }
+                }
+            }
+        }
+
+        // Bold bare URL opens cleanly without trailing "**"
+        composeTestRule.onNodeWithText("https://example.com/bold", useUnmergedTree = true)
+            .performTouchInput { click() }
+        composeTestRule.waitForIdle()
+        assertEquals(listOf("https://example.com/bold"), openedUrls)
+
+        // Plain bare URL opens cleanly without trailing "."
+        composeTestRule.onNodeWithText("Visit https://example.org/docs.", useUnmergedTree = true)
+            .performTouchInput { click() }
+        composeTestRule.waitForIdle()
+        assertEquals(
+            listOf("https://example.com/bold", "https://example.org/docs"),
+            openedUrls,
+        )
+
+        // Inline HTML <a href="..."> link is clickable
+        composeTestRule.onNodeWithText("HTML Anchor", useUnmergedTree = true)
+            .performTouchInput { click() }
+        composeTestRule.waitForIdle()
+        assertEquals(
+            listOf(
+                "https://example.com/bold",
+                "https://example.org/docs",
+                "https://example.net/html",
+            ),
+            openedUrls,
+        )
+        assertEquals("Tapping links inside a clickable turn container must not toggle parent", 0, parentClicks)
     }
 }

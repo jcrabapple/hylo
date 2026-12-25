@@ -17,6 +17,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -141,6 +142,20 @@ class HyloBubbleChatActivity : ComponentActivity() {
                 )
             }
 
+            val latestOpenLinksInApp by rememberUpdatedState(preferences.openLinksInApp)
+            val bubbleUrlOpener = remember {
+                { rawUrl: String ->
+                    GenUiSafetyFilter.sanitizeHttpUrl(rawUrl)?.let { safeUrl ->
+                        openSafeHyloUrl(
+                            context = this@HyloBubbleChatActivity,
+                            rawUrl = safeUrl,
+                            openInApp = latestOpenLinksInApp,
+                        )
+                    }
+                    Unit
+                }
+            }
+
             HyloExpressiveTheme(
                 darkTheme = darkTheme,
                 paletteSource = paletteSource,
@@ -152,15 +167,7 @@ class HyloBubbleChatActivity : ComponentActivity() {
                     LocalLinkPreviewImageLoader provides chatLinkPreviewRepository.previewImageLoader,
                     LocalGatewayMediaLoader provides gatewayMediaLoader,
                     LocalHyloSpotlightMenuState provides spotlightMenuState,
-                    LocalHyloUrlOpener provides { rawUrl ->
-                        GenUiSafetyFilter.sanitizeHttpUrl(rawUrl)?.let { safeUrl ->
-                            openSafeHyloUrl(
-                                context = this@HyloBubbleChatActivity,
-                                rawUrl = safeUrl,
-                                openInApp = preferences.openLinksInApp,
-                            )
-                        }
-                    },
+                    LocalHyloUrlOpener provides bubbleUrlOpener,
                     LocalChatReadingTypography provides preferences.readingTypography,
                     LocalLinkPreviewsEnabled provides preferences.linkPreviewsEnabled,
                     LocalPairedGatewayOrigin provides chatThreadState.activeMachine?.baseUrl,
