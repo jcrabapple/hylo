@@ -42,6 +42,7 @@ import app.pixelmark.hylo.ui.inbox.JobRuleBottomSheet
 import app.pixelmark.hylo.ui.inbox.KanbanCardDraft
 import app.pixelmark.hylo.ui.inbox.NotificationControlPlanePane
 import app.pixelmark.hylo.ui.inbox.mapToWorkspaceState
+import app.pixelmark.hylo.ui.inbox.resolveOrDraftJobRule
 import app.pixelmark.hylo.ui.inbox.secondsUntilNext8Am
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -135,25 +136,46 @@ fun RoutinesHubScreen(
                     .fillMaxWidth(),
             ) {
                 when (uiState.selectedTab) {
-                    RoutinesHubTab.CRON -> CronRoutinesPane(
-                        uiState = uiState,
-                        viewModel = viewModel,
-                        onOpenSession = onOpenSession,
-                        onLaunchTemplatePrompt = onLaunchTemplatePrompt,
-                        onOpenPairedJobRule = if (inboxBindings?.isPaired == true) {
-                            { profileName, jobId ->
-                                val existing = inboxBindings.findJobRule(profileName, jobId)
-                                if (existing != null) {
-                                    editingJobRule = existing
-                                    true
-                                } else {
-                                    false
+                    RoutinesHubTab.CRON -> {
+                        val pairedBindings = inboxBindings?.takeIf { it.isPaired }
+                        val isPairedInbox = pairedBindings != null
+                        val nowEpochSec = System.currentTimeMillis() / 1000.0
+                        val isGlobalMuted = pairedBindings != null && (
+                            pairedBindings.server?.dndHard == true ||
+                                (pairedBindings.server?.muteAllUntilEpochSec ?: 0.0) > nowEpochSec
+                            )
+                        CronRoutinesPane(
+                            uiState = uiState,
+                            viewModel = viewModel,
+                            onOpenSession = onOpenSession,
+                            onLaunchTemplatePrompt = onLaunchTemplatePrompt,
+                            isPairedInbox = isPairedInbox,
+                            isPairedInboxGlobalMuted = isGlobalMuted,
+                            findPairedJobRule = if (pairedBindings != null) {
+                                { profileName, jobId -> pairedBindings.findJobRule(profileName, jobId) }
+                            } else {
+                                null
+                            },
+                            onOpenPairedJobRule = if (pairedBindings != null) {
+                                { job ->
+                                    editingJobRule = pairedBindings.resolveOrDraftJobRule(job)
                                 }
-                            }
-                        } else {
-                            null
-                        },
-                    )
+                            } else {
+                                null
+                            },
+                            onOpenPairedInboxRules = if (pairedBindings != null) {
+                                {
+                                    if (onOpenNotificationSettings != null) {
+                                        onOpenNotificationSettings()
+                                    } else {
+                                        showRulesSheet = true
+                                    }
+                                }
+                            } else {
+                                null
+                            },
+                        )
+                    }
 
                     RoutinesHubTab.BLUEPRINTS -> BlueprintsGalleryPane(
                         uiState = uiState,

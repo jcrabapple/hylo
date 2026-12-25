@@ -20,6 +20,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Inbox
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -41,11 +45,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.pixelmark.hylo.core.database.entity.InboxJobRuleEntity
+import app.pixelmark.hylo.core.protocol.CronJobItem
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
 import app.pixelmark.hylo.core.designsystem.component.HyloConnectedButtonGroup
 import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedCardGroup
@@ -619,3 +626,99 @@ private fun JobRuleToggleRow(
         )
     }
 }
+
+internal fun buildDefaultInboxJobRuleDraft(
+    machineId: String,
+    job: CronJobItem,
+): InboxJobRuleEntity = InboxJobRuleEntity(
+    machineId = machineId,
+    profileName = job.effectiveProfile,
+    jobId = job.id,
+    jobName = job.displayTitle,
+    scheduleDisplay = job.scheduleDisplay,
+    deliverDisplay = job.deliverDisplay,
+    mode = InboxJobRuleEntity.MODE_FAILURES,
+    alwaysPushFailures = true,
+    collapseRepeatAlerts = true,
+    excludeNoise = true,
+)
+
+internal fun InboxHubBindings.resolveOrDraftJobRule(job: CronJobItem): InboxJobRuleEntity =
+    findJobRule(job.effectiveProfile, job.id)
+        ?: buildDefaultInboxJobRuleDraft(
+            machineId = server?.machineId.orEmpty(),
+            job = job,
+        )
+
+internal fun isInboxJobRuleTemporarilyMuted(
+    rule: InboxJobRuleEntity?,
+    nowEpochSec: Double = System.currentTimeMillis() / 1000.0,
+): Boolean {
+    val mutedUntil = rule?.mutedUntilEpochSec
+    return mutedUntil != null && mutedUntil > nowEpochSec
+}
+
+internal fun isInboxJobRuleAlertActive(
+    rule: InboxJobRuleEntity?,
+    nowEpochSec: Double = System.currentTimeMillis() / 1000.0,
+): Boolean {
+    if (isInboxJobRuleTemporarilyMuted(rule, nowEpochSec)) return false
+    return (rule?.mode ?: InboxJobRuleEntity.MODE_FAILURES) != InboxJobRuleEntity.MODE_QUIET
+}
+
+internal fun formatInboxJobRuleBadgeLabel(
+    rule: InboxJobRuleEntity?,
+    nowEpochSec: Double = System.currentTimeMillis() / 1000.0,
+): String {
+    if (isInboxJobRuleTemporarilyMuted(rule, nowEpochSec)) return "Muted"
+    return when (rule?.mode ?: InboxJobRuleEntity.MODE_FAILURES) {
+        InboxJobRuleEntity.MODE_IMMEDIATE -> "Immediate"
+        InboxJobRuleEntity.MODE_DIGEST -> "Digest"
+        InboxJobRuleEntity.MODE_INBOX_ONLY -> "Inbox only"
+        InboxJobRuleEntity.MODE_QUIET -> "Muted"
+        else -> "Failures"
+    }
+}
+
+@Composable
+internal fun inboxJobRuleBadgeStyle(
+    rule: InboxJobRuleEntity?,
+    nowEpochSec: Double = System.currentTimeMillis() / 1000.0,
+): Triple<Color, Color, ImageVector> {
+    val cs = MaterialTheme.colorScheme
+    if (isInboxJobRuleTemporarilyMuted(rule, nowEpochSec)) {
+        return Triple(
+            cs.surfaceContainerHighest,
+            cs.onSurfaceVariant,
+            Icons.Rounded.NotificationsOff,
+        )
+    }
+    return when (rule?.mode ?: InboxJobRuleEntity.MODE_FAILURES) {
+        InboxJobRuleEntity.MODE_IMMEDIATE -> Triple(
+            cs.primaryContainer,
+            cs.onPrimaryContainer,
+            Icons.Rounded.NotificationsActive,
+        )
+        InboxJobRuleEntity.MODE_DIGEST -> Triple(
+            cs.secondaryContainer,
+            cs.onSecondaryContainer,
+            Icons.Rounded.Notifications,
+        )
+        InboxJobRuleEntity.MODE_INBOX_ONLY -> Triple(
+            cs.secondaryContainer,
+            cs.onSecondaryContainer,
+            Icons.Rounded.Inbox,
+        )
+        InboxJobRuleEntity.MODE_QUIET -> Triple(
+            cs.surfaceContainerHighest,
+            cs.onSurfaceVariant,
+            Icons.Rounded.NotificationsOff,
+        )
+        else -> Triple(
+            cs.tertiaryContainer,
+            cs.onTertiaryContainer,
+            Icons.Rounded.ErrorOutline,
+        )
+    }
+}
+

@@ -38,6 +38,8 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
@@ -77,6 +79,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import app.pixelmark.hylo.core.database.entity.InboxJobRuleEntity
 import app.pixelmark.hylo.core.database.prefs.RoutineAlertOverride
 import app.pixelmark.hylo.core.database.prefs.RoutineNotificationKey
 import app.pixelmark.hylo.core.database.prefs.RoutineNotificationMode
@@ -99,7 +102,11 @@ import app.pixelmark.hylo.system.notifications.InboxNotificationChannels
 import app.pixelmark.hylo.ui.inbox.InboxConnectionAndPushCard
 import app.pixelmark.hylo.ui.inbox.InboxHubBindings
 import app.pixelmark.hylo.ui.inbox.InboxPairingSheet
+import app.pixelmark.hylo.ui.inbox.JobRuleBottomSheet
 import app.pixelmark.hylo.ui.inbox.NotificationControlPlanePane
+import app.pixelmark.hylo.ui.inbox.formatInboxJobRuleBadgeLabel
+import app.pixelmark.hylo.ui.inbox.inboxJobRuleBadgeStyle
+import app.pixelmark.hylo.ui.inbox.resolveOrDraftJobRule
 
 internal data class RoutineNotificationListEntry(
     val routineKey: String,
@@ -107,6 +114,7 @@ internal data class RoutineNotificationListEntry(
     val profileName: String,
     val metadataLine: String,
     val isEventTrigger: Boolean,
+    val cronJob: CronJobItem? = null,
 )
 
 @Composable
@@ -152,6 +160,9 @@ internal fun NotificationSettingsSubScreen(
 
     var routineSearch by rememberSaveable { mutableStateOf("") }
     var editingRoutine by remember { mutableStateOf<RoutineNotificationListEntry?>(null) }
+    var editingJobRule by remember { mutableStateOf<InboxJobRuleEntity?>(null) }
+    var showLocalFallbackSection by rememberSaveable { mutableStateOf(false) }
+    val isPairedInbox = inboxBindings?.isPaired == true
 
     val routineEntries = remember(cronJobs, eventTriggers) {
         buildList {
@@ -170,6 +181,7 @@ internal fun NotificationSettingsSubScreen(
                             append(" · ").append(job.deliverDisplay)
                         },
                         isEventTrigger = false,
+                        cronJob = job,
                     ),
                 )
             }
@@ -412,36 +424,38 @@ internal fun NotificationSettingsSubScreen(
                 }
             }
 
-            item(key = "notif_routines_policy_section") {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    NotificationSectionLabel("ROUTINES & TRIGGERS")
-                    HyloSegmentedCardGroup {
-                        RoutineNotificationMode.entries.forEach { mode ->
-                            val selected = preferences.routineNotificationMode == mode
+            if (!isPairedInbox) {
+                item(key = "notif_routines_policy_section") {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        NotificationSectionLabel("ROUTINES & TRIGGERS")
+                        HyloSegmentedCardGroup {
+                            RoutineNotificationMode.entries.forEach { mode ->
+                                val selected = preferences.routineNotificationMode == mode
+                                HyloSegmentedCardItem {
+                                    RoutineModeRadioRow(
+                                        mode = mode,
+                                        selected = selected,
+                                        onSelect = {
+                                            haptics(HyloHapticEvent.TICK)
+                                            onAction(NotificationSettingsAction.SetRoutineNotificationMode(mode))
+                                        },
+                                        modifier = Modifier.testTag("${HostControlTestTags.NOTIF_ROUTINE_MODE_PREFIX}${mode.name}"),
+                                    )
+                                }
+                            }
                             HyloSegmentedCardItem {
-                                RoutineModeRadioRow(
-                                    mode = mode,
-                                    selected = selected,
-                                    onSelect = {
-                                        haptics(HyloHapticEvent.TICK)
-                                        onAction(NotificationSettingsAction.SetRoutineNotificationMode(mode))
+                                NotificationSwitchRow(
+                                    categoryKey = "agent",
+                                    icon = Icons.Rounded.Shield,
+                                    title = "Routine approvals & prompts",
+                                    subtitle = "Handled separately from live chats — alert when a routine or trigger pauses for human approval",
+                                    checked = preferences.routineApprovalsNotificationsEnabled,
+                                    onCheckedChange = { enabled ->
+                                        onAction(NotificationSettingsAction.SetRoutineApprovalsEnabled(enabled))
                                     },
-                                    modifier = Modifier.testTag("${HostControlTestTags.NOTIF_ROUTINE_MODE_PREFIX}${mode.name}"),
+                                    testTag = HostControlTestTags.NOTIF_ROUTINE_APPROVALS_SWITCH,
                                 )
                             }
-                        }
-                        HyloSegmentedCardItem {
-                            NotificationSwitchRow(
-                                categoryKey = "agent",
-                                icon = Icons.Rounded.Shield,
-                                title = "Routine approvals & prompts",
-                                subtitle = "Handled separately from live chats — alert when a routine or trigger pauses for human approval",
-                                checked = preferences.routineApprovalsNotificationsEnabled,
-                                onCheckedChange = { enabled ->
-                                    onAction(NotificationSettingsAction.SetRoutineApprovalsEnabled(enabled))
-                                },
-                                testTag = HostControlTestTags.NOTIF_ROUTINE_APPROVALS_SWITCH,
-                            )
                         }
                     }
                 }
@@ -543,15 +557,25 @@ internal fun NotificationSettingsSubScreen(
                             filteredRoutineEntries.forEach { entry ->
                                 val override = preferences.routineAlertOverrideFor(entry.routineKey)
                                 val effective = preferences.effectiveRoutineBehavior(entry.routineKey)
+                                val pairedCronJob = entry.cronJob?.takeIf { isPairedInbox && !entry.isEventTrigger }
+                                val pairedRule = pairedCronJob?.let { job ->
+                                    inboxBindings?.findJobRule(entry.profileName, job.id)
+                                }
                                 HyloSegmentedCardItem {
                                     PerRoutineNotificationRow(
                                         entry = entry,
                                         override = override,
                                         effective = effective,
                                         globalMode = preferences.routineNotificationMode,
+                                        isPairedCronRule = pairedCronJob != null,
+                                        pairedJobRule = pairedRule,
                                         onClick = {
                                             haptics(HyloHapticEvent.TICK)
-                                            editingRoutine = entry
+                                            if (pairedCronJob != null && inboxBindings != null) {
+                                                editingJobRule = inboxBindings.resolveOrDraftJobRule(pairedCronJob)
+                                            } else {
+                                                editingRoutine = entry
+                                            }
                                         },
                                         modifier = Modifier.testTag(
                                             "${HostControlTestTags.NOTIF_ROUTINE_ROW_PREFIX}${entry.routineKey}",
@@ -562,11 +586,103 @@ internal fun NotificationSettingsSubScreen(
                         }
                     }
                     Text(
-                        text = "Tip: You can also tap the bell icon on any routine card in the Routines tab to customize its alerts.",
+                        text = if (isPairedInbox) {
+                            "Scheduled routine alerts sync with Hermes Inbox across both Settings and the Routines tab. Event trigger alerts use local device overrides."
+                        } else {
+                            "Tip: You can also tap the bell icon on any routine card in the Routines tab to customize its alerts."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 4.dp),
                     )
+                }
+            }
+
+            if (isPairedInbox) {
+                item(key = "notif_routines_approvals_and_fallback_section") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        HyloSegmentedCardGroup {
+                            HyloSegmentedCardItem {
+                                NotificationSwitchRow(
+                                    categoryKey = "agent",
+                                    icon = Icons.Rounded.Shield,
+                                    title = "Routine approvals & prompts",
+                                    subtitle = "Handled separately from live chats — alert when a routine or trigger pauses for human approval",
+                                    checked = preferences.routineApprovalsNotificationsEnabled,
+                                    onCheckedChange = { enabled ->
+                                        onAction(NotificationSettingsAction.SetRoutineApprovalsEnabled(enabled))
+                                    },
+                                    testTag = HostControlTestTags.NOTIF_ROUTINE_APPROVALS_SWITCH,
+                                )
+                            }
+                            HyloSegmentedCardItem {
+                                val fallbackModeTitle = routineNotificationModeCopy(preferences.routineNotificationMode).first
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = 60.dp)
+                                        .clickable(role = Role.Button) {
+                                            haptics(HyloHapticEvent.TICK)
+                                            showLocalFallbackSection = !showLocalFallbackSection
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                                        .testTag(HostControlTestTags.NOTIF_LOCAL_FALLBACK_TOGGLE),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    HyloCategoryIconBadge(
+                                        categoryKey = "general",
+                                        icon = Icons.Rounded.Bolt,
+                                        size = 36.dp,
+                                    )
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        Text(
+                                            text = "Local fallback & event triggers",
+                                            style = MaterialTheme.typography.titleSmallEmphasized,
+                                            color = colorScheme.onSurface,
+                                        )
+                                        Text(
+                                            text = "On-device default for webhook triggers & unpaired fallback · $fallbackModeTitle",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = if (showLocalFallbackSection) {
+                                            Icons.Rounded.KeyboardArrowUp
+                                        } else {
+                                            Icons.Rounded.KeyboardArrowDown
+                                        },
+                                        contentDescription = if (showLocalFallbackSection) {
+                                            "Collapse local fallback & event triggers"
+                                        } else {
+                                            "Expand local fallback & event triggers"
+                                        },
+                                        tint = colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            if (showLocalFallbackSection) {
+                                RoutineNotificationMode.entries.forEach { mode ->
+                                    val selected = preferences.routineNotificationMode == mode
+                                    HyloSegmentedCardItem {
+                                        RoutineModeRadioRow(
+                                            mode = mode,
+                                            selected = selected,
+                                            onSelect = {
+                                                haptics(HyloHapticEvent.TICK)
+                                                onAction(NotificationSettingsAction.SetRoutineNotificationMode(mode))
+                                            },
+                                            modifier = Modifier.testTag("${HostControlTestTags.NOTIF_ROUTINE_MODE_PREFIX}${mode.name}"),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -685,6 +801,18 @@ internal fun NotificationSettingsSubScreen(
                 )
             },
             onDismiss = { editingRoutine = null },
+        )
+    }
+
+    val ruleTarget = editingJobRule
+    if (ruleTarget != null && inboxBindings != null && inboxBindings.isPaired) {
+        JobRuleBottomSheet(
+            rule = ruleTarget,
+            onDismiss = { editingJobRule = null },
+            onSave = { request ->
+                inboxBindings.onUpdateJobRule(ruleTarget.profileName, ruleTarget.jobId, request)
+                editingJobRule = null
+            },
         )
     }
 
@@ -961,11 +1089,21 @@ private fun PerRoutineNotificationRow(
     override: RoutineAlertOverride?,
     effective: RoutineAlertOverride,
     globalMode: RoutineNotificationMode,
+    isPairedCronRule: Boolean = false,
+    pairedJobRule: InboxJobRuleEntity? = null,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val pillLabel = formatRoutineAlertBadgeLabel(override = override, effective = effective, globalMode = globalMode)
-    val (pillBg, pillFg, pillIcon) = routineAlertBadgeStyle(effective)
+    val pillLabel = if (isPairedCronRule) {
+        formatInboxJobRuleBadgeLabel(pairedJobRule)
+    } else {
+        formatRoutineAlertBadgeLabel(override = override, effective = effective, globalMode = globalMode)
+    }
+    val (pillBg, pillFg, pillIcon) = if (isPairedCronRule) {
+        inboxJobRuleBadgeStyle(pairedJobRule)
+    } else {
+        routineAlertBadgeStyle(effective)
+    }
     Row(
         modifier = modifier
             .fillMaxWidth()

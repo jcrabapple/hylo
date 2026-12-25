@@ -63,6 +63,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.pixelmark.hylo.core.database.entity.AgentIdentityDefaults
 import app.pixelmark.hylo.core.database.entity.AgentProfileEntity
+import app.pixelmark.hylo.core.database.entity.InboxJobRuleEntity
 import app.pixelmark.hylo.core.database.prefs.RoutineAlertOverride
 import app.pixelmark.hylo.core.database.prefs.RoutineNotificationKey
 import app.pixelmark.hylo.core.database.prefs.RoutineNotificationMode
@@ -79,6 +80,9 @@ import app.pixelmark.hylo.core.protocol.CronJobItem
 import app.pixelmark.hylo.core.protocol.CronRunRow
 import app.pixelmark.hylo.core.protocol.EventTriggerDeliveryItem
 import app.pixelmark.hylo.core.protocol.EventTriggerItem
+import app.pixelmark.hylo.ui.inbox.formatInboxJobRuleBadgeLabel
+import app.pixelmark.hylo.ui.inbox.inboxJobRuleBadgeStyle
+import app.pixelmark.hylo.ui.inbox.isInboxJobRuleAlertActive
 import app.pixelmark.hylo.ui.settings.formatRoutineAlertBadgeLabel
 import app.pixelmark.hylo.ui.settings.routineAlertBadgeStyle
 
@@ -174,6 +178,9 @@ internal fun RoutinesWideWorkspace(
     onOpenSession: (machineId: String, profileName: String, sessionId: String, title: String, model: String) -> Unit,
     listPane: @Composable (Modifier) -> Unit,
     modifier: Modifier = Modifier,
+    isPairedInbox: Boolean = false,
+    findPairedJobRule: ((profileName: String, jobId: String) -> InboxJobRuleEntity?)? = null,
+    onConfigureCronAlerts: ((CronJobItem) -> Unit)? = null,
 ) {
     val dividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
     val machineId = uiState.machine?.machineId.orEmpty()
@@ -229,9 +236,21 @@ internal fun RoutinesWideWorkspace(
                                         alertOverride = uiState.routineAlertOverrideFor(cronKey),
                                         effectiveAlertBehavior = uiState.effectiveRoutineBehavior(cronKey),
                                         globalAlertMode = uiState.routineNotificationMode,
+                                        isPairedInbox = isPairedInbox,
+                                        pairedJobRule = if (isPairedInbox) {
+                                            findPairedJobRule?.invoke(job.effectiveProfile, job.id)
+                                        } else {
+                                            null
+                                        },
                                         onTrigger = { onTriggerJob(job) },
                                         onPauseOrResume = { onPauseOrResumeJob(job) },
-                                        onConfigureAlerts = { onConfigureAlerts(cronKey) },
+                                        onConfigureAlerts = {
+                                            if (onConfigureCronAlerts != null) {
+                                                onConfigureCronAlerts(job)
+                                            } else {
+                                                onConfigureAlerts(cronKey)
+                                            }
+                                        },
                                         onEdit = { onEditJob(job) },
                                         onCancel = { onCancelJob(job) },
                                         onDelete = { onDeleteJob(job) },
@@ -344,9 +363,21 @@ internal fun RoutinesWideWorkspace(
                                 alertOverride = uiState.routineAlertOverrideFor(cronKey),
                                 effectiveAlertBehavior = uiState.effectiveRoutineBehavior(cronKey),
                                 globalAlertMode = uiState.routineNotificationMode,
+                                isPairedInbox = isPairedInbox,
+                                pairedJobRule = if (isPairedInbox) {
+                                    findPairedJobRule?.invoke(job.effectiveProfile, job.id)
+                                } else {
+                                    null
+                                },
                                 onTrigger = { onTriggerJob(job) },
                                 onPauseOrResume = { onPauseOrResumeJob(job) },
-                                onConfigureAlerts = { onConfigureAlerts(cronKey) },
+                                onConfigureAlerts = {
+                                    if (onConfigureCronAlerts != null) {
+                                        onConfigureCronAlerts(job)
+                                    } else {
+                                        onConfigureAlerts(cronKey)
+                                    }
+                                },
                                 onEdit = { onEditJob(job) },
                                 onCancel = { onCancelJob(job) },
                                 onDelete = { onDeleteJob(job) },
@@ -451,6 +482,8 @@ internal fun RoutineDetailPane(
     alertOverride: RoutineAlertOverride? = null,
     effectiveAlertBehavior: RoutineAlertOverride = RoutineAlertOverride.SILENT,
     globalAlertMode: RoutineNotificationMode = RoutineNotificationMode.SELECTED_ONLY,
+    isPairedInbox: Boolean = false,
+    pairedJobRule: InboxJobRuleEntity? = null,
     onTrigger: () -> Unit = {},
     onPauseOrResume: () -> Unit = {},
     onConfigureAlerts: () -> Unit = {},
@@ -486,14 +519,26 @@ internal fun RoutineDetailPane(
     val formattedDelivery = remember(job.deliverDisplay) {
         formatDeliveryTargetLabel(job.deliverDisplay)
     }
-    val (alertBg, alertFg, alertIcon) = routineAlertBadgeStyle(effectiveAlertBehavior)
-    val alertLabel = formatRoutineAlertBadgeLabel(
-        override = alertOverride,
-        effective = effectiveAlertBehavior,
-        globalMode = globalAlertMode,
-    )
-    val isAlertActive = globalAlertMode != RoutineNotificationMode.OFF &&
-        effectiveAlertBehavior != RoutineAlertOverride.SILENT
+    val (alertBg, alertFg, alertIcon) = if (isPairedInbox) {
+        inboxJobRuleBadgeStyle(pairedJobRule)
+    } else {
+        routineAlertBadgeStyle(effectiveAlertBehavior)
+    }
+    val alertLabel = if (isPairedInbox) {
+        formatInboxJobRuleBadgeLabel(pairedJobRule)
+    } else {
+        formatRoutineAlertBadgeLabel(
+            override = alertOverride,
+            effective = effectiveAlertBehavior,
+            globalMode = globalAlertMode,
+        )
+    }
+    val isAlertActive = if (isPairedInbox) {
+        isInboxJobRuleAlertActive(pairedJobRule)
+    } else {
+        globalAlertMode != RoutineNotificationMode.OFF &&
+            effectiveAlertBehavior != RoutineAlertOverride.SILENT
+    }
     val attachedSkills = remember(job.skills, job.skill) {
         buildList {
             job.skills.map { it.trim() }.filter { it.isNotEmpty() }.forEach(::add)

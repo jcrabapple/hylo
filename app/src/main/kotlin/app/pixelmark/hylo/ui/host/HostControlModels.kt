@@ -259,6 +259,7 @@ object HostControlTestTags {
     const val NOTIF_CHAT_BUBBLES_SWITCH = "host_notif_chat_bubbles_switch"
     const val NOTIF_CHAT_BUBBLES_SYSTEM_ROW = "host_notif_chat_bubbles_system_row"
     const val NOTIF_ROUTINE_APPROVALS_SWITCH = "host_notif_routine_approvals_switch"
+    const val NOTIF_LOCAL_FALLBACK_TOGGLE = "host_notif_local_fallback_toggle"
     const val NOTIF_ROUTINE_MODE_PREFIX = "host_notif_routine_mode_"
     const val NOTIF_ROUTINE_ROW_PREFIX = "host_notif_routine_row_"
     const val NOTIF_ROUTINE_RESET_OVERRIDES = "host_notif_routine_reset_overrides"
