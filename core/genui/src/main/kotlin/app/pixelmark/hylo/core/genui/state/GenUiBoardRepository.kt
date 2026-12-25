@@ -3,9 +3,15 @@ package app.pixelmark.hylo.core.genui.state
 import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import app.pixelmark.hylo.core.database.entity.MachineEntity
@@ -19,6 +25,7 @@ import app.pixelmark.hylo.core.protocol.GenUiAckResponse
 import app.pixelmark.hylo.core.protocol.GenUiBoardResponse
 import app.pixelmark.hylo.core.protocol.GenUiBoardStatePayload
 import app.pixelmark.hylo.core.protocol.GenUiMarkdownResponse
+import app.pixelmark.hylo.core.protocol.GenUiVersionEntry
 import app.pixelmark.hylo.core.protocol.GenUiVersionsResponse
 import app.pixelmark.hylo.core.protocol.HyloJson
 import java.util.concurrent.ConcurrentHashMap
@@ -271,88 +278,114 @@ class GenUiBoardRepository(
         try {
             val response = dataSource.getBoard(target, normalizedId, version = version)
             if (isSuperseded()) return holder
-            // Each board load expands `include` blocks with its own budget: the same nested board is
-            // fetched once per load (memo) and a fan-out board stops after MAX_INCLUDE_FETCHES / MAX_EXPANDED_BLOCKS.
-            val includeBudget = IncludeExpansionBudget()
-            val parsed = resolveIncludesRecursively(
-                target = target,
-                board = GenUiBlockParser.parseResponse(response),
-                visitedIds = setOf(normalizedId),
-                includeDepth = 0,
-                budget = includeBudget,
-            ).board
-            if (isSuperseded()) return holder
+            val rootBoard = GenUiBlockParser.parseResponse(response)
+            val shouldFetchVersions = (response.version ?: 1) > 1 || version != null || previousLatestVersion > 1
 
-            val versionsList = try {
-                if ((response.version ?: 1) > 1 || version != null || previousLatestVersion > 1) {
-                    dataSource.getBoardVersions(target, normalizedId).versions
+            coroutineScope {
+                val versionsDeferred: Deferred<List<GenUiVersionEntry>>? = if (shouldFetchVersions) {
+                    async {
+                        try {
+                            dataSource.getBoardVersions(target, normalizedId).versions
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Throwable) {
+                            emptyList()
+                        }
+                    }
                 } else {
-                    emptyList()
+                    null
                 }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Throwable) {
-                emptyList()
-            }
-            if (isSuperseded()) return holder
+                val stateDeferred = async {
+                    try {
+                        dataSource.getBoardState(target, normalizedId)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Throwable) {
+                        null
+                    }
+                }
 
-            if (parsed.hasUnsupportedBlocks || parsed.supportedBlocks.isEmpty()) {
-                val mdFallback = tryFetchMarkdown(target, normalizedId, version)
-                if (isSuperseded()) return holder
-                if (!mdFallback.isNullOrBlank()) {
-                    holder.updateLoadState(
-                        GenUiBoardLoadState.MarkdownFallback(
-                            markdown = mdFallback,
-                            version = parsed.version,
-                            viewingVersion = version,
-                            availableVersions = versionsList,
-                        ),
+                // Each board load prefetches nested `include` targets level-by-level with its own
+                // per-load cache and fetch cap, then expands the AST deterministically in memory.
+                val prefetchedIncludes = prefetchIncludes(
+                    target = target,
+                    rootBoard = rootBoard,
+                    rootBlockId = normalizedId,
+                )
+                val parsed = expandIncludes(
+                    board = rootBoard,
+                    prefetched = prefetchedIncludes,
+                    visitedIds = setOf(normalizedId),
+                )
+                if (isSuperseded()) {
+                    versionsDeferred?.cancel()
+                    stateDeferred.cancel()
+                    return@coroutineScope
+                }
+
+                val versionsList = versionsDeferred?.await() ?: emptyList()
+                if (isSuperseded()) {
+                    stateDeferred.cancel()
+                    return@coroutineScope
+                }
+
+                if (parsed.hasUnsupportedBlocks || parsed.supportedBlocks.isEmpty()) {
+                    val mdFallback = tryFetchMarkdown(target, normalizedId, version)
+                    if (isSuperseded()) {
+                        stateDeferred.cancel()
+                        return@coroutineScope
+                    }
+                    if (!mdFallback.isNullOrBlank()) {
+                        stateDeferred.cancel()
+                        holder.updateLoadState(
+                            GenUiBoardLoadState.MarkdownFallback(
+                                markdown = mdFallback,
+                                version = parsed.version,
+                                viewingVersion = version,
+                                availableVersions = versionsList,
+                            ),
+                        )
+                        return@coroutineScope
+                    }
+                    if (parsed.supportedBlocks.isEmpty()) {
+                        stateDeferred.cancel()
+                        holder.updateLoadState(GenUiBoardLoadState.Unavailable("Board unavailable"))
+                        return@coroutineScope
+                    }
+                }
+
+                val resolvedBoard = if (parsed.hasUnsupportedBlocks) {
+                    parsed.copy(blocks = parsed.supportedBlocks)
+                } else {
+                    parsed
+                }
+
+                val latestVersion = if (version == null) {
+                    maxOf(resolvedBoard.version, previousLatestVersion)
+                } else {
+                    maxOf(
+                        previousLatestVersion,
+                        versionsList.maxOfOrNull { it.version } ?: resolvedBoard.version,
                     )
-                    return holder
                 }
-                if (parsed.supportedBlocks.isEmpty()) {
-                    holder.updateLoadState(GenUiBoardLoadState.Unavailable("Board unavailable"))
-                    return holder
+
+                // Hydrate saved checklist ticks once on load/refresh (non-fatal if /state is absent).
+                val remoteStatePayload = stateDeferred.await()
+                if (isSuperseded()) return@coroutineScope
+                if (remoteStatePayload != null) {
+                    holder.applyRemoteBoardState(remoteStatePayload.state, resolvedBoard)
                 }
-            }
 
-            val resolvedBoard = if (parsed.hasUnsupportedBlocks) {
-                parsed.copy(blocks = parsed.supportedBlocks)
-            } else {
-                parsed
-            }
-
-            val latestVersion = if (version == null) {
-                maxOf(resolvedBoard.version, previousLatestVersion)
-            } else {
-                maxOf(
-                    previousLatestVersion,
-                    versionsList.maxOfOrNull { it.version } ?: resolvedBoard.version,
+                holder.updateLoadState(
+                    GenUiBoardLoadState.Ready(
+                        board = resolvedBoard,
+                        latestVersion = latestVersion,
+                        viewingVersion = version,
+                        availableVersions = versionsList,
+                        isUpdatedInPlace = latestVersion > 1 || forceRefresh && currentState is GenUiBoardLoadState.Ready,
+                    ),
                 )
             }
-
-            // Hydrate saved checklist ticks once on load/refresh (non-fatal if /state is absent).
-            val remoteStatePayload = try {
-                dataSource.getBoardState(target, normalizedId)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Throwable) {
-                null
-            }
-            if (isSuperseded()) return holder
-            if (remoteStatePayload != null) {
-                holder.applyRemoteBoardState(remoteStatePayload.state, resolvedBoard)
-            }
-
-            holder.updateLoadState(
-                GenUiBoardLoadState.Ready(
-                    board = resolvedBoard,
-                    latestVersion = latestVersion,
-                    viewingVersion = version,
-                    availableVersions = versionsList,
-                    isUpdatedInPlace = latestVersion > 1 || forceRefresh && currentState is GenUiBoardLoadState.Ready,
-                ),
-            )
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Throwable) {
@@ -396,19 +429,127 @@ class GenUiBoardRepository(
         }
     }
 
-    private suspend fun resolveIncludesRecursively(
+    private suspend fun prefetchIncludes(
         target: GenUiGatewayTarget,
+        rootBoard: ParsedGenUiBoard,
+        rootBlockId: String,
+    ): Map<String, ParsedGenUiBoard?> {
+        val prefetched = HashMap<String, ParsedGenUiBoard?>()
+        val semaphore = Semaphore(MAX_CONCURRENT_INCLUDE_FETCHES)
+        var fetchCount = 0
+        var frontier: List<Pair<ParsedGenUiBoard, Set<String>>> = listOf(rootBoard to setOf(rootBlockId))
+
+        for (depth in 0 until MAX_INCLUDE_DEPTH) {
+            if (frontier.isEmpty() || fetchCount >= MAX_INCLUDE_FETCHES) break
+
+            val maxToCollect = MAX_INCLUDE_FETCHES - fetchCount
+            val toFetch = LinkedHashMap<String, Set<String>>()
+            for ((board, visitedIds) in frontier) {
+                collectIncludeIdsInOrder(
+                    blocks = board.blocks,
+                    visitedIds = visitedIds,
+                    prefetched = prefetched,
+                    out = toFetch,
+                    maxToCollect = maxToCollect,
+                )
+                if (toFetch.size >= maxToCollect) break
+            }
+            if (toFetch.isEmpty()) break
+
+            fetchCount += toFetch.size
+            for (includeId in toFetch.keys) {
+                prefetched[includeId] = null
+            }
+
+            val fetchedLevel = coroutineScope {
+                toFetch.keys.map { includeId ->
+                    async {
+                        semaphore.withPermit {
+                            try {
+                                val resp = dataSource.getBoard(target, includeId, version = null)
+                                includeId to GenUiBlockParser.parseResponse(resp)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Throwable) {
+                                includeId to null
+                            }
+                        }
+                    }
+                }.awaitAll()
+            }
+
+            val nextFrontier = mutableListOf<Pair<ParsedGenUiBoard, Set<String>>>()
+            for ((includeId, parsedBoard) in fetchedLevel) {
+                prefetched[includeId] = parsedBoard
+                if (parsedBoard != null) {
+                    val parentVisited = toFetch.getValue(includeId)
+                    nextFrontier += parsedBoard to (parentVisited + includeId)
+                }
+            }
+            frontier = nextFrontier
+        }
+
+        return prefetched
+    }
+
+    private fun collectIncludeIdsInOrder(
+        blocks: List<GenUiBlock>,
+        visitedIds: Set<String>,
+        prefetched: Map<String, ParsedGenUiBoard?>,
+        out: LinkedHashMap<String, Set<String>>,
+        maxToCollect: Int,
+    ) {
+        for (block in blocks) {
+            if (out.size >= maxToCollect) return
+            when (block) {
+                is GenUiBlock.Include -> {
+                    val includeId = block.targetBoardId
+                    if (includeId !in visitedIds && includeId !in prefetched && includeId !in out) {
+                        out[includeId] = visitedIds
+                    }
+                }
+                is GenUiBlock.Section -> collectIncludeIdsInOrder(block.children, visitedIds, prefetched, out, maxToCollect)
+                is GenUiBlock.Row -> collectIncludeIdsInOrder(block.children, visitedIds, prefetched, out, maxToCollect)
+                is GenUiBlock.Columns -> collectIncludeIdsInOrder(block.children, visitedIds, prefetched, out, maxToCollect)
+                is GenUiBlock.Grid -> collectIncludeIdsInOrder(block.children, visitedIds, prefetched, out, maxToCollect)
+                is GenUiBlock.Tabs -> {
+                    for (tab in block.tabs) {
+                        if (out.size >= maxToCollect) return
+                        collectIncludeIdsInOrder(tab.children, visitedIds, prefetched, out, maxToCollect)
+                    }
+                }
+                else -> Unit
+            }
+        }
+    }
+
+    private fun expandIncludes(
         board: ParsedGenUiBoard,
+        prefetched: Map<String, ParsedGenUiBoard?>,
+        visitedIds: Set<String>,
+        includeDepth: Int = 0,
+        budget: IncludeExpansionBudget = IncludeExpansionBudget(),
+    ): ParsedGenUiBoard {
+        val expanded = expandBlocks(
+            blocks = board.blocks,
+            prefetched = prefetched,
+            visitedIds = visitedIds,
+            includeDepth = includeDepth,
+            budget = budget,
+        )
+        return board.copy(blocks = expanded)
+    }
+
+    private fun expandBlocks(
+        blocks: List<GenUiBlock>,
+        prefetched: Map<String, ParsedGenUiBoard?>,
         visitedIds: Set<String>,
         includeDepth: Int,
         budget: IncludeExpansionBudget,
-    ): IncludeResolveResult {
+    ): List<GenUiBlock> {
         val expanded = mutableListOf<GenUiBlock>()
-        var anyDepthTruncated = false
-        var anyBudgetTruncated = false
-        for (block in board.blocks) {
+        for (block in blocks) {
             if (budget.remainingBlocks <= 0) {
-                anyBudgetTruncated = true
                 break
             }
             when (block) {
@@ -419,203 +560,91 @@ class GenUiBoardRepository(
                         continue
                     }
                     if (includeDepth >= MAX_INCLUDE_DEPTH) {
-                        anyDepthTruncated = true
                         continue
                     }
-                    // Null once the per-load fetch cap is reached: the include slot is dropped.
-                    val resolved = budget.resolve(includeId) {
-                        try {
-                            val resp = dataSource.getBoard(target, includeId, version = null)
-                            resolveIncludesRecursively(
-                                target = target,
-                                board = GenUiBlockParser.parseResponse(resp),
-                                visitedIds = visitedIds + includeId,
-                                includeDepth = includeDepth + 1,
-                                budget = budget,
-                            )
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (_: Throwable) {
-                            null
-                        }
+                    val includedBoard = prefetched[includeId] ?: continue
+                    if (!budget.tryConsumeIncludeExpansion()) {
+                        break
                     }
-                    if (resolved.depthTruncated) anyDepthTruncated = true
-                    if (resolved.budgetTruncated) anyBudgetTruncated = true
-                    val includedBoard = resolved.board
-                    if (includedBoard != null) {
-                        val prefix = "inc_${block.path}_$includeId"
-                        if (resolved.fromCache) {
-                            val (rebased, truncatedByCap) = rebaseAndTakeWithinBudget(
-                                blocks = includedBoard.blocks,
-                                prefix = prefix,
-                                budget = budget,
-                            )
-                            expanded += rebased
-                            if (truncatedByCap) anyBudgetTruncated = true
-                        } else {
-                            expanded += includedBoard.blocks.map { rebaseBlockKeys(it, prefix) }
-                        }
-                    }
+                    val expandedChildBlocks = expandBlocks(
+                        blocks = includedBoard.blocks,
+                        prefetched = prefetched,
+                        visitedIds = visitedIds + includeId,
+                        includeDepth = includeDepth + 1,
+                        budget = budget,
+                    )
+                    val prefix = "inc_${block.path}_$includeId"
+                    expanded += expandedChildBlocks.map { rebaseBlockKeys(it, prefix) }
                 }
                 is GenUiBlock.Section -> {
-                    if (!budget.tryConsumeBlock()) {
-                        anyBudgetTruncated = true
-                        break
-                    }
-                    val sub = resolveIncludesRecursively(
-                        target = target,
-                        board = board.copy(blocks = block.children),
+                    if (!budget.tryConsumeBlock()) break
+                    val sub = expandBlocks(
+                        blocks = block.children,
+                        prefetched = prefetched,
                         visitedIds = visitedIds,
                         includeDepth = includeDepth,
                         budget = budget,
                     )
-                    if (sub.depthTruncated) anyDepthTruncated = true
-                    if (sub.budgetTruncated) anyBudgetTruncated = true
-                    expanded += block.copy(children = sub.board.blocks)
+                    expanded += block.copy(children = sub)
                 }
                 is GenUiBlock.Row -> {
-                    if (!budget.tryConsumeBlock()) {
-                        anyBudgetTruncated = true
-                        break
-                    }
-                    val sub = resolveIncludesRecursively(
-                        target = target,
-                        board = board.copy(blocks = block.children),
+                    if (!budget.tryConsumeBlock()) break
+                    val sub = expandBlocks(
+                        blocks = block.children,
+                        prefetched = prefetched,
                         visitedIds = visitedIds,
                         includeDepth = includeDepth,
                         budget = budget,
                     )
-                    if (sub.depthTruncated) anyDepthTruncated = true
-                    if (sub.budgetTruncated) anyBudgetTruncated = true
-                    expanded += block.copy(children = sub.board.blocks)
+                    expanded += block.copy(children = sub)
                 }
                 is GenUiBlock.Columns -> {
-                    if (!budget.tryConsumeBlock()) {
-                        anyBudgetTruncated = true
-                        break
-                    }
-                    val sub = resolveIncludesRecursively(
-                        target = target,
-                        board = board.copy(blocks = block.children),
+                    if (!budget.tryConsumeBlock()) break
+                    val sub = expandBlocks(
+                        blocks = block.children,
+                        prefetched = prefetched,
                         visitedIds = visitedIds,
                         includeDepth = includeDepth,
                         budget = budget,
                     )
-                    if (sub.depthTruncated) anyDepthTruncated = true
-                    if (sub.budgetTruncated) anyBudgetTruncated = true
-                    expanded += block.copy(children = sub.board.blocks)
+                    expanded += block.copy(children = sub)
                 }
                 is GenUiBlock.Grid -> {
-                    if (!budget.tryConsumeBlock()) {
-                        anyBudgetTruncated = true
-                        break
-                    }
-                    val sub = resolveIncludesRecursively(
-                        target = target,
-                        board = board.copy(blocks = block.children),
+                    if (!budget.tryConsumeBlock()) break
+                    val sub = expandBlocks(
+                        blocks = block.children,
+                        prefetched = prefetched,
                         visitedIds = visitedIds,
                         includeDepth = includeDepth,
                         budget = budget,
                     )
-                    if (sub.depthTruncated) anyDepthTruncated = true
-                    if (sub.budgetTruncated) anyBudgetTruncated = true
-                    expanded += block.copy(children = sub.board.blocks)
+                    expanded += block.copy(children = sub)
                 }
                 is GenUiBlock.Tabs -> {
-                    if (!budget.tryConsumeBlock()) {
-                        anyBudgetTruncated = true
-                        break
-                    }
+                    if (!budget.tryConsumeBlock()) break
                     val expandedTabs = mutableListOf<GenUiTabSpec>()
                     for (tab in block.tabs) {
-                        if (budget.remainingBlocks <= 0) {
-                            anyBudgetTruncated = true
-                            break
-                        }
-                        val sub = resolveIncludesRecursively(
-                            target = target,
-                            board = board.copy(blocks = tab.children),
+                        if (budget.remainingBlocks <= 0) break
+                        val sub = expandBlocks(
+                            blocks = tab.children,
+                            prefetched = prefetched,
                             visitedIds = visitedIds,
                             includeDepth = includeDepth,
                             budget = budget,
                         )
-                        if (sub.depthTruncated) anyDepthTruncated = true
-                        if (sub.budgetTruncated) anyBudgetTruncated = true
-                        if (sub.board.blocks.isNotEmpty()) {
-                            expandedTabs += tab.copy(children = sub.board.blocks)
+                        if (sub.isNotEmpty()) {
+                            expandedTabs += tab.copy(children = sub)
                         }
                     }
                     expanded += block.copy(tabs = expandedTabs)
                 }
                 else -> {
-                    if (!budget.tryConsumeBlock()) {
-                        anyBudgetTruncated = true
-                        break
-                    }
+                    if (!budget.tryConsumeBlock()) break
                     expanded += block
                 }
             }
         }
-        return IncludeResolveResult(
-            board = board.copy(blocks = expanded),
-            depthTruncated = anyDepthTruncated,
-            budgetTruncated = anyBudgetTruncated,
-        )
-    }
-
-    private fun rebaseAndTakeWithinBudget(
-        blocks: List<GenUiBlock>,
-        prefix: String,
-        budget: IncludeExpansionBudget,
-    ): Pair<List<GenUiBlock>, Boolean> {
-        val out = mutableListOf<GenUiBlock>()
-        var truncated = false
-        for (block in blocks) {
-            if (!budget.tryConsumeBlock()) {
-                truncated = true
-                break
-            }
-            val nextPath = "$prefix:${block.path}"
-            when (block) {
-                is GenUiBlock.Section -> {
-                    val (kids, kidsTrunc) = rebaseAndTakeWithinBudget(block.children, prefix, budget)
-                    if (kidsTrunc) truncated = true
-                    out += block.copy(path = nextPath, stateKey = "$prefix:${block.stateKey}", children = kids)
-                }
-                is GenUiBlock.Row -> {
-                    val (kids, kidsTrunc) = rebaseAndTakeWithinBudget(block.children, prefix, budget)
-                    if (kidsTrunc) truncated = true
-                    out += block.copy(path = nextPath, children = kids)
-                }
-                is GenUiBlock.Columns -> {
-                    val (kids, kidsTrunc) = rebaseAndTakeWithinBudget(block.children, prefix, budget)
-                    if (kidsTrunc) truncated = true
-                    out += block.copy(path = nextPath, children = kids)
-                }
-                is GenUiBlock.Grid -> {
-                    val (kids, kidsTrunc) = rebaseAndTakeWithinBudget(block.children, prefix, budget)
-                    if (kidsTrunc) truncated = true
-                    out += block.copy(path = nextPath, children = kids)
-                }
-                is GenUiBlock.Tabs -> {
-                    val nextTabs = mutableListOf<GenUiTabSpec>()
-                    for (tab in block.tabs) {
-                        if (budget.remainingBlocks <= 0) {
-                            truncated = true
-                            break
-                        }
-                        val (kids, kidsTrunc) = rebaseAndTakeWithinBudget(tab.children, prefix, budget)
-                        if (kidsTrunc) truncated = true
-                        if (kids.isNotEmpty()) {
-                            nextTabs += tab.copy(children = kids)
-                        }
-                    }
-                    out += block.copy(path = nextPath, stateKey = "$prefix:${block.stateKey}", tabs = nextTabs)
-                }
-                else -> out += rebaseBlockKeys(block, prefix)
-            }
-        }
-        return out to truncated
+        return expanded
     }
 
     private fun rebaseBlockKeys(block: GenUiBlock, prefix: String): GenUiBlock {
@@ -766,36 +795,24 @@ class GenUiBoardRepository(
         const val DEFAULT_STATE_PUT_DEBOUNCE_MS: Long = 250L
         const val MAX_INCLUDE_DEPTH: Int = 6
         const val MAX_INCLUDE_FETCHES: Int = 24
+        const val MAX_CONCURRENT_INCLUDE_FETCHES: Int = 6
         const val MAX_EXPANDED_BLOCKS: Int = 256
         const val MAX_CACHED_HOLDERS: Int = 64
     }
 }
 
-private data class IncludeResolveResult(
-    val board: ParsedGenUiBoard,
-    val depthTruncated: Boolean = false,
-    val budgetTruncated: Boolean = false,
-)
-
-private data class ResolvedInclude(
-    val board: ParsedGenUiBoard?,
-    val fromCache: Boolean,
-    val depthTruncated: Boolean = false,
-    val budgetTruncated: Boolean = false,
-)
-
 /**
- * Per-load budget for `include` expansion: at most [GenUiBoardRepository.MAX_INCLUDE_FETCHES]
- * nested GETs and [GenUiBoardRepository.MAX_EXPANDED_BLOCKS] total expanded AST blocks, with
- * non-truncated boards fetched once per load.
+ * Per-load AST expansion budget capping total expanded blocks at
+ * [GenUiBoardRepository.MAX_EXPANDED_BLOCKS] and include expansion hops to prevent
+ * empty-include DAG amplification.
  */
 private class IncludeExpansionBudget(
     private val maxBlocks: Int = GenUiBoardRepository.MAX_EXPANDED_BLOCKS,
+    private val maxIncludeExpansions: Int = GenUiBoardRepository.MAX_EXPANDED_BLOCKS * GenUiBoardRepository.MAX_INCLUDE_DEPTH,
 ) {
-    private val resolvedByBoardId = HashMap<String, ParsedGenUiBoard>()
-    private var fetchCount = 0
     var remainingBlocks: Int = maxBlocks
         private set
+    private var remainingIncludeExpansions: Int = maxIncludeExpansions
 
     fun tryConsumeBlock(): Boolean {
         if (remainingBlocks <= 0) return false
@@ -803,27 +820,9 @@ private class IncludeExpansionBudget(
         return true
     }
 
-    /** Returns the resolved board for [blockId], fetching it if this load has neither resolved it nor spent its budget. */
-    suspend fun resolve(
-        blockId: String,
-        fetchAndResolve: suspend () -> IncludeResolveResult?,
-    ): ResolvedInclude {
-        resolvedByBoardId[blockId]?.let { cached ->
-            return ResolvedInclude(board = cached, fromCache = true)
-        }
-        if (fetchCount >= GenUiBoardRepository.MAX_INCLUDE_FETCHES) {
-            return ResolvedInclude(board = null, fromCache = false)
-        }
-        fetchCount += 1
-        val result = fetchAndResolve() ?: return ResolvedInclude(board = null, fromCache = false)
-        if (!result.depthTruncated && !result.budgetTruncated) {
-            resolvedByBoardId[blockId] = result.board
-        }
-        return ResolvedInclude(
-            board = result.board,
-            fromCache = false,
-            depthTruncated = result.depthTruncated,
-            budgetTruncated = result.budgetTruncated,
-        )
+    fun tryConsumeIncludeExpansion(): Boolean {
+        if (remainingIncludeExpansions <= 0) return false
+        remainingIncludeExpansions -= 1
+        return true
     }
 }
