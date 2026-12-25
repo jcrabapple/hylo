@@ -2,6 +2,21 @@
 
 All notable changes to Hylo are documented in this file.
 
+## [1.19.1] - 2026-12-25
+
+Patch release adding sandboxed inline HTML preview cards in chat messages and fixing clickable links and link preview URL extraction across agent responses.
+
+### Added
+- **Sandboxed Inline HTML Preview Cards (`HtmlPreviewCard`, `MarkdownContent`, `HtmlPreviewCardTest`)**:
+  - Routes closed `html` / `htm` fenced code blocks and raw HTML blocks in chat messages to inline preview cards (`HtmlPreviewCard`) while keeping unclosed streaming fences as standard code blocks until complete.
+  - Runs inline previews zero-JS, zero-cookie, and network-blocked (`SafeHtmlSanitizer` + `DarkModeHtmlAdapter`, strict zero-JS CSP, HTTP 403 request interception, `onRelease` WebView cleanup) with a `Preview` / `Code` segmented toggle, source copy, dark-mode `Light paper` toggle, and a fullscreen offline modal (`HtmlPreviewFullscreenDialog`) supporting offline sandboxed interactivity and gesture-gated external `http://`/`https://` link handoff.
+
+### Fixed
+- **Clickable Links & Clean Link Preview URLs (`MarkdownContent`, `ChatLinkPreviews`, `GenUiInlineText`, `StudioDeckShell`, `HyloBubbleChatActivity`)**:
+  - Added bare `http://`/`https://` URL autolinking and inline `<a href="...">` / `<br/>` support in Markdown chat prose and GenUI inline text (excluding code spans and existing links) so agent response links are directly clickable and support long-press link actions.
+  - Switched `extractPreviewableUrls` to CommonMark AST traversal and trimmed trailing Markdown formatting delimiters (`**`, `*`, `~`, `__`, unmatched brackets/punctuation) while rejecting invalid host characters so link preview cards no longer carry trailing `**` into browser launches.
+  - Stabilized `LocalHyloUrlOpener` and `resolvedUrlOpener` across recompositions to avoid unnecessary `AnnotatedString` churn and pointer-input resets during link taps.
+
 ## [1.19.0] - 2026-12-25
 
 Feature release adding offline inline Mermaid and SVG diagram cards in chat messages via a shared headless sandboxed WebView renderer and pure-Compose bitmap caching, complete with fullscreen pinch-to-zoom lightbox and PNG/SVG export.
