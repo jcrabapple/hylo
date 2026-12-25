@@ -336,6 +336,13 @@ class ChatThreadViewModel internal constructor(
     private val attachmentUploadJobs = ConcurrentHashMap<String, Job>()
     private val timelineRowRangesByKey = ConcurrentHashMap<String, LongRange>()
     private val messageIdCache = TimelineMessageIdCache()
+    private val boardOccurrenceCache = TimelineBoardOccurrenceCache()
+
+    internal fun boardOccurrenceResolveCountForTesting(): Int =
+        boardOccurrenceCache.resolveCallCountForTesting()
+
+    internal fun boardOccurrenceParseCountForTesting(): Int =
+        boardOccurrenceCache.turnExtractionCountForTesting()
     private val attachmentEncodeSemaphore = Semaphore(1)
     private val outboxRetryCounts = ConcurrentHashMap<String, Int>()
 
@@ -349,6 +356,7 @@ class ChatThreadViewModel internal constructor(
 
     private fun resetSessionScope() {
         messageIdCache.clear()
+        boardOccurrenceCache.clear()
         sessionScopeJob.cancel()
         attachmentUploadJobs.values.forEach { it.cancel() }
         attachmentUploadJobs.clear()
@@ -646,7 +654,9 @@ class ChatThreadViewModel internal constructor(
         // (`W2-D7`): an older page prepended after a later tag composed must still take ownership.
         viewModelScope.launch {
             workingState
-                .map { state -> state.activeSessionId to collectBoardOccurrences(state.timeline) }
+                .map { state -> state.activeSessionId to state.timeline }
+                .distinctUntilChanged { old, new -> old.first == new.first && old.second === new.second }
+                .map { (sessionId, timeline) -> sessionId to boardOccurrenceCache.resolve(timeline) }
                 .distinctUntilChanged()
                 .collect { (sessionId, occurrences) ->
                     if (!sessionId.isNullOrBlank()) {
@@ -1540,7 +1550,7 @@ class ChatThreadViewModel internal constructor(
                     if (result.reset && effectiveSid.isNotBlank()) {
                         genUiLivingBoardRegistry.retainOccurrences(
                             sessionId = effectiveSid,
-                            activeOccurrenceKeys = collectBoardOccurrenceKeys(updatedTimeline),
+                            activeOccurrenceKeys = boardOccurrenceCache.resolveKeys(updatedTimeline),
                         )
                     }
 
@@ -3495,7 +3505,7 @@ class ChatThreadViewModel internal constructor(
             }
             genUiLivingBoardRegistry.retainOccurrences(
                 sessionId = sessionId,
-                activeOccurrenceKeys = collectBoardOccurrenceKeys(mappedPage.items),
+                activeOccurrenceKeys = boardOccurrenceCache.resolveKeys(mappedPage.items),
             )
             val cachedTitle = cachedEntry.sessionTitle
             val resolvedTitle = if (cur.sessionTitle == "New chat" && !cachedTitle.isNullOrBlank()) {
@@ -3689,7 +3699,7 @@ class ChatThreadViewModel internal constructor(
                 }
                 genUiLivingBoardRegistry.retainOccurrences(
                     sessionId = resolvedRuntimeId,
-                    activeOccurrenceKeys = collectBoardOccurrenceKeys(mergedTimeline),
+                    activeOccurrenceKeys = boardOccurrenceCache.resolveKeys(mergedTimeline),
                 )
                 cur.copy(
                     activeSessionId = resolvedRuntimeId,
