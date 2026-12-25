@@ -104,6 +104,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.pixelmark.hylo.core.database.entity.AgentIdentityDefaults
 import app.pixelmark.hylo.core.database.entity.AgentProfileEntity
+import app.pixelmark.hylo.core.database.entity.InboxJobRuleEntity
 import app.pixelmark.hylo.ui.chat.LiveBrowserSheet
 import app.pixelmark.hylo.core.database.prefs.RoutineAlertOverride
 import app.pixelmark.hylo.core.database.prefs.RoutineNotificationKey
@@ -134,6 +135,9 @@ import app.pixelmark.hylo.core.protocol.EventTriggerDeliveryItem
 import app.pixelmark.hylo.core.protocol.EventTriggerItem
 import app.pixelmark.hylo.core.protocol.InboxItem
 import app.pixelmark.hylo.ui.inbox.HermesInboxRepository
+import app.pixelmark.hylo.ui.inbox.formatInboxJobRuleBadgeLabel
+import app.pixelmark.hylo.ui.inbox.inboxJobRuleBadgeStyle
+import app.pixelmark.hylo.ui.inbox.isInboxJobRuleAlertActive
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
@@ -151,7 +155,11 @@ internal fun CronRoutinesPane(
     onOpenSession: (String, String, String, String, String) -> Unit,
     modifier: Modifier = Modifier,
     onLaunchTemplatePrompt: (profileName: String, prompt: String, sendImmediately: Boolean) -> Unit = { _, _, _ -> },
-    onOpenPairedJobRule: ((profileName: String, jobId: String) -> Boolean)? = null,
+    isPairedInbox: Boolean = false,
+    isPairedInboxGlobalMuted: Boolean = false,
+    findPairedJobRule: ((profileName: String, jobId: String) -> InboxJobRuleEntity?)? = null,
+    onOpenPairedJobRule: ((CronJobItem) -> Unit)? = null,
+    onOpenPairedInboxRules: (() -> Unit)? = null,
 ) {
     var isCreateSheetOpen by rememberSaveable { mutableStateOf(false) }
     var runningTemplate by remember { mutableStateOf<SavedRoutineTemplate?>(null) }
@@ -341,19 +349,27 @@ internal fun CronRoutinesPane(
                 val enabledOverrideCount = uiState.routineAlertOverrides.values.count {
                     it == RoutineAlertOverride.ALWAYS || it == RoutineAlertOverride.FAILURES_ONLY
                 }
-                val alertsActive = when (uiState.routineNotificationMode) {
-                    RoutineNotificationMode.OFF -> false
-                    RoutineNotificationMode.SELECTED_ONLY -> enabledOverrideCount > 0
-                    RoutineNotificationMode.FAILURES_ONLY,
-                    RoutineNotificationMode.ALL,
-                    -> true
+                val alertsActive = if (isPairedInbox) {
+                    !isPairedInboxGlobalMuted
+                } else {
+                    when (uiState.routineNotificationMode) {
+                        RoutineNotificationMode.OFF -> false
+                        RoutineNotificationMode.SELECTED_ONLY -> enabledOverrideCount > 0
+                        RoutineNotificationMode.FAILURES_ONLY,
+                        RoutineNotificationMode.ALL,
+                        -> true
+                    }
                 }
-                val alertsChipLabel = when (uiState.routineNotificationMode) {
-                    RoutineNotificationMode.OFF -> "Alerts: Off"
-                    RoutineNotificationMode.SELECTED_ONLY ->
-                        if (enabledOverrideCount > 0) "Alerts: Selected ($enabledOverrideCount)" else "Alerts: Silent"
-                    RoutineNotificationMode.FAILURES_ONLY -> "Alerts: Failures"
-                    RoutineNotificationMode.ALL -> "Alerts: All"
+                val alertsChipLabel = if (isPairedInbox) {
+                    if (isPairedInboxGlobalMuted) "Hermes Inbox: Muted" else "Hermes Inbox Rules"
+                } else {
+                    when (uiState.routineNotificationMode) {
+                        RoutineNotificationMode.OFF -> "Alerts: Off"
+                        RoutineNotificationMode.SELECTED_ONLY ->
+                            if (enabledOverrideCount > 0) "Alerts: Selected ($enabledOverrideCount)" else "Alerts: Silent"
+                        RoutineNotificationMode.FAILURES_ONLY -> "Alerts: Failures"
+                        RoutineNotificationMode.ALL -> "Alerts: All"
+                    }
                 }
                 val alertsChipIcon = if (alertsActive) {
                     Icons.Rounded.NotificationsActive
@@ -403,7 +419,11 @@ internal fun CronRoutinesPane(
                             FilledTonalIconButton(
                                 onClick = {
                                     haptics(HyloHapticEvent.TICK)
-                                    showAlertsPolicySheet = true
+                                    if (isPairedInbox && onOpenPairedInboxRules != null) {
+                                        onOpenPairedInboxRules()
+                                    } else {
+                                        showAlertsPolicySheet = true
+                                    }
                                 },
                                 colors = IconButtonDefaults.filledTonalIconButtonColors(
                                     containerColor = if (alertsActive) {
@@ -1051,6 +1071,11 @@ internal fun CronRoutinesPane(
                     ) { idx, job ->
                         val cronKey = RoutineNotificationKey.cron(job.effectiveProfile, job.id)
                         val isSelected = isWideMode && resolvedSelection?.identity == selectedCronIdentity(job)
+                        val pairedRule = if (isPairedInbox) {
+                            findPairedJobRule?.invoke(job.effectiveProfile, job.id)
+                        } else {
+                            null
+                        }
                         CronJobCard(
                             job = job,
                             profiles = uiState.profiles,
@@ -1061,9 +1086,12 @@ internal fun CronRoutinesPane(
                             alertOverride = uiState.routineAlertOverrideFor(cronKey),
                             effectiveAlertBehavior = uiState.effectiveRoutineBehavior(cronKey),
                             globalAlertMode = uiState.routineNotificationMode,
+                            isPairedInbox = isPairedInbox,
+                            pairedJobRule = pairedRule,
                             onConfigureAlerts = {
-                                val handledByPairedRule = onOpenPairedJobRule?.invoke(job.effectiveProfile, job.id) == true
-                                if (!handledByPairedRule) {
+                                if (isPairedInbox && onOpenPairedJobRule != null) {
+                                    onOpenPairedJobRule(job)
+                                } else {
                                     alertSheetRoutineKey = cronKey
                                 }
                             },
@@ -1112,6 +1140,13 @@ internal fun CronRoutinesPane(
                 onTriggerJob = viewModel::triggerCronRoutine,
                 onPauseOrResumeJob = viewModel::pauseOrResumeCronRoutine,
                 onConfigureAlerts = { routineKey -> alertSheetRoutineKey = routineKey },
+                isPairedInbox = isPairedInbox,
+                findPairedJobRule = findPairedJobRule,
+                onConfigureCronAlerts = if (isPairedInbox && onOpenPairedJobRule != null) {
+                    onOpenPairedJobRule
+                } else {
+                    null
+                },
                 onEditJob = { job -> editingJobKey = cronJobIdentity(job) },
                 onCancelJob = viewModel::cancelCronRoutine,
                 onDeleteJob = { job -> pendingDeleteJobKey = cronJobIdentity(job) },
@@ -1621,6 +1656,8 @@ private fun CronJobCard(
     alertOverride: RoutineAlertOverride? = null,
     effectiveAlertBehavior: RoutineAlertOverride = RoutineAlertOverride.SILENT,
     globalAlertMode: RoutineNotificationMode = RoutineNotificationMode.SELECTED_ONLY,
+    isPairedInbox: Boolean = false,
+    pairedJobRule: InboxJobRuleEntity? = null,
     onConfigureAlerts: () -> Unit = {},
     onInvestigate: (() -> Unit)? = null,
     onTrigger: () -> Unit,
@@ -1917,14 +1954,27 @@ private fun CronJobCard(
                 }
             }
 
-            val (alertBg, alertFg, alertIcon) = routineAlertBadgeStyle(effectiveAlertBehavior)
-            val alertLabel = formatRoutineAlertBadgeLabel(
-                override = alertOverride,
-                effective = effectiveAlertBehavior,
-                globalMode = globalAlertMode,
-            )
-            val isAlertActive = globalAlertMode != RoutineNotificationMode.OFF &&
-                effectiveAlertBehavior != RoutineAlertOverride.SILENT
+            val (alertBg, alertFg, alertIcon) = if (isPairedInbox) {
+                inboxJobRuleBadgeStyle(pairedJobRule)
+            } else {
+                routineAlertBadgeStyle(effectiveAlertBehavior)
+            }
+            val alertLabel = if (isPairedInbox) {
+                formatInboxJobRuleBadgeLabel(pairedJobRule)
+            } else {
+                formatRoutineAlertBadgeLabel(
+                    override = alertOverride,
+                    effective = effectiveAlertBehavior,
+                    globalMode = globalAlertMode,
+                )
+            }
+            val isAlertActive = if (isPairedInbox) {
+                isInboxJobRuleAlertActive(pairedJobRule)
+            } else {
+                globalAlertMode != RoutineNotificationMode.OFF &&
+                    effectiveAlertBehavior != RoutineAlertOverride.SILENT
+            }
+            val showAlertBadgePill = isPairedInbox || isAlertActive
             var cronOverflowExpanded by remember { mutableStateOf(false) }
 
             val runButton: @Composable () -> Unit = {
@@ -1977,7 +2027,7 @@ private fun CronJobCard(
                 }
             }
             val alertButton: @Composable () -> Unit = {
-                if (isAlertActive) {
+                if (showAlertBadgePill) {
                     FilledTonalButton(
                         onClick = {
                             haptics(HyloHapticEvent.TICK)
