@@ -1,4 +1,4 @@
-# Hylo Play Store Submission Guide (`v1.19.1` / `versionCode 36`)
+# Hylo Play Store Submission Guide (`v1.19.2` / `versionCode 37`)
 
 *Package ID:* `app.pixelmark.hylo`  
 *Target SDK:* Android 16 (API 36), Min SDK: Android 10 (API 29), Compile SDK: Android 17 (API 37)<br>
@@ -51,11 +51,10 @@
   Privacy & Security First
   Hylo includes zero third-party analytics, ads, or trackers. Tokens are encrypted at rest in the Android Keystore, cloud backups of local data are disabled, and HTTPS/WSS is enforced by default (with explicit opt-in required for private LAN or Tailscale hosts).
   ```
-- **What's New (`v1.19.1` Release Notes):**
+- **What's New (`v1.19.2` Release Notes):**
   ```text
-  • Added offline inline HTML preview cards in chat messages with Preview / Code toggle, dark-mode Light paper toggle, source copy, and a fullscreen offline preview viewer.
-  • Fixed clickable links in agent responses by autolinking bare URLs and inline HTML links and stabilizing tap handling across recompositions.
-  • Fixed link preview URL extraction stripping trailing Markdown formatting (such as "**") so preview cards resolve cleanly in the browser.
+  • Unified paired scheduled routine alert controls onto Hermes Inbox job rules across Notification Settings, the Routines tab, and tablet/foldable wide workspaces so synced rules and temporary mute badges stay consistent everywhere.
+  • Collapsed legacy local routine fallback controls behind "Local fallback & event triggers" when paired while preserving Routine approvals & prompts and local webhook trigger alert overrides.
   ```
 
 ---

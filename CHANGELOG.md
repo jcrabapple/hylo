@@ -2,6 +2,16 @@
 
 All notable changes to Hylo are documented in this file.
 
+## [1.19.2] - 2026-12-25
+
+Patch release unifying paired scheduled routine alert controls onto Hermes Inbox job rules across Notification Settings, the Routines hub, and wide-screen workspaces.
+
+### Changed
+- **Unified Paired Routine Alerts (`JobRuleBottomSheet`, `NotificationSettingsSubScreen`, `RoutinesHubScreen`, `CronRoutinesPane`, `RoutinesWideWorkspace`, `PairedRoutineAlertsUnificationTest`)**:
+  - Routes paired scheduled cron routine alert taps across Notification Settings, `CronJobCard`, and wide-screen `RoutineDetailPane` (2-pane and 3-pane) directly to `JobRuleBottomSheet` backed by Hermes Inbox rules, automatically building a default `MODE_FAILURES` draft when no cached rule exists yet.
+  - Displays consistent synced Hermes Inbox mode and active temporary mute badges across Settings and Routines, and updates the paired Routines header alerts chip to reflect Hermes Inbox mute state and route to Hermes Inbox rules.
+  - Collapses legacy local `RoutineNotificationMode` radio controls behind an expandable **Local fallback & event triggers** toggle when paired, while keeping **Routine approvals & prompts**, local event trigger overrides, and unpaired behavior unchanged.
+
 ## [1.19.1] - 2026-12-25
 
 Patch release adding sandboxed inline HTML preview cards in chat messages and fixing clickable links and link preview URL extraction across agent responses.
