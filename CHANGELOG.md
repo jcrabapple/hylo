@@ -2,6 +2,18 @@
 
 All notable changes to Hylo are documented in this file.
 
+## [1.19.3] - 2026-12-25
+
+Performance patch release parallelizing composite Living Board include and metadata fetches and eliminating redundant timeline Living Board scans during chat drafting and wait-timer ticks.
+
+### Performance
+- **Parallel Composite Living Board Loading (`GenUiBoardRepository`, `GenUiParallelBoardLoadTest`)**:
+  - Overlaps `getBoardVersions` and `getBoardState` concurrently with nested `Include` resolution inside a structured `coroutineScope` (`#16`).
+  - Replaces serial recursive include loading with a bounded level-by-level BFS prefetch (`Semaphore(6)`, max 24 fetches, max depth 6) plus deterministic synchronous AST expansion, reducing multi-level composite board latency from linear in include count to linear in include depth while preserving cycle guards, per-slot failure isolation, and early-exit cancellation.
+- **Deduplicated Timeline State & Cached Board Occurrences (`ChatModels`, `ChatThreadViewModel`, `TimelineBoardOccurrenceCacheTest`, `ChatThreadViewModelTest`)**:
+  - Deduplicates `(activeSessionId, timeline)` by reference equality in `ChatThreadViewModel`'s Living Board collector so unrelated UI mutations (draft keystrokes, 1-second wait timer ticks) trigger zero Living Board scans (`#17`).
+  - Introduces thread-safe `TimelineBoardOccurrenceCache` with O(1) timeline short-circuiting and per-`AssistantTurn` reference caching across streaming updates and prepended transcript pages, wired through the `init` collector, `retainOccurrences` call sites, and `resetSessionScope()`.
+
 ## [1.19.2] - 2026-12-25
 
 Patch release unifying paired scheduled routine alert controls onto Hermes Inbox job rules across Notification Settings, the Routines hub, and wide-screen workspaces.

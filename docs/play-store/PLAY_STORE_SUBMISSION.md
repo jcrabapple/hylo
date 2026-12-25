@@ -1,4 +1,4 @@
-# Hylo Play Store Submission Guide (`v1.19.2` / `versionCode 37`)
+# Hylo Play Store Submission Guide (`v1.19.3` / `versionCode 38`)
 
 *Package ID:* `app.pixelmark.hylo`  
 *Target SDK:* Android 16 (API 36), Min SDK: Android 10 (API 29), Compile SDK: Android 17 (API 37)<br>
@@ -51,10 +51,10 @@
   Privacy & Security First
   Hylo includes zero third-party analytics, ads, or trackers. Tokens are encrypted at rest in the Android Keystore, cloud backups of local data are disabled, and HTTPS/WSS is enforced by default (with explicit opt-in required for private LAN or Tailscale hosts).
   ```
-- **What's New (`v1.19.2` Release Notes):**
+- **What's New (`v1.19.3` Release Notes):**
   ```text
-  • Unified paired scheduled routine alert controls onto Hermes Inbox job rules across Notification Settings, the Routines tab, and tablet/foldable wide workspaces so synced rules and temporary mute badges stay consistent everywhere.
-  • Collapsed legacy local routine fallback controls behind "Local fallback & event triggers" when paired while preserving Routine approvals & prompts and local webhook trigger alert overrides.
+  • Parallelized composite Living Board include and metadata fetches in GenUiBoardRepository, significantly reducing load times for multi-panel boards.
+  • Deduplicated timeline state updates and cached per-turn Living Board occurrences so typing drafts and live wait-timer ticks avoid redundant transcript scans.
   ```
 
 ---
