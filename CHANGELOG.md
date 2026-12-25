@@ -2,6 +2,17 @@
 
 All notable changes to Hylo are documented in this file.
 
+## [1.19.0] - 2026-12-25
+
+Feature release adding offline inline Mermaid and SVG diagram cards in chat messages via a shared headless sandboxed WebView renderer and pure-Compose bitmap caching, complete with fullscreen pinch-to-zoom lightbox and PNG/SVG export.
+
+### Added
+- **Inline Mermaid & SVG Diagram Cards (`DiagramBlockCard`, `DiagramRenderer`, `MarkdownContent`, `DiagramBlockCardTest`)**:
+  - Routes closed `mermaid` and `svg` fenced code blocks to pure-Compose inline diagram cards while keeping unclosed streaming fences as standard code blocks until complete (`#14`).
+  - Bundles `mermaid@11.4.1` locally (`assets/diagrams/mermaid.min.js`) for fully offline rendering and documents its MIT notice in `THIRD_PARTY_NOTICES.md`.
+  - Serializes renders offscreen through a single hardened headless `WebView` (`Mutex`, 5s timeout, 32 KB source cap, cookies/DOM storage/file/content access/network loads disabled, HTTP 403 request interception, strict CSP, `securityLevel: 'strict'`, `htmlLabels: false`) and sanitizes SVG output (`DiagramSvgSanitizer`) while caching rendered SVG + bitmap previews in an LRU cache (`DiagramRenderCache`) so zero `WebView` instances mount inside chat `LazyColumn`.
+  - Adds `Diagram` / `Code` segmented toggle, source copy, error banner with `Retry` + code fallback, and a fullscreen `DiagramLightboxDialog` with pinch-to-zoom, pan, double-tap zoom, Save PNG to `Pictures/Hylo`, and Share PNG / Share SVG via `FileProvider`.
+
 ## [1.18.1] - 2026-12-24
 
 UI polish and performance maintenance release balancing the Studio Deck top bar, batching Room inbox syncs and post-delta HTTP fetches, keeping inbox bindings and system status refreshes off the main thread, migrating chat clipboard copy actions to `LocalClipboard`, and removing unused Kotlin imports.

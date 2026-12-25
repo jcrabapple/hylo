@@ -1,4 +1,4 @@
-# Hylo Play Store Submission Guide (`v1.18.1` / `versionCode 34`)
+# Hylo Play Store Submission Guide (`v1.19.0` / `versionCode 35`)
 
 *Package ID:* `app.pixelmark.hylo`  
 *Target SDK:* Android 16 (API 36), Min SDK: Android 10 (API 29), Compile SDK: Android 17 (API 37)<br>
@@ -51,11 +51,10 @@
   Privacy & Security First
   Hylo includes zero third-party analytics, ads, or trackers. Tokens are encrypted at rest in the Android Keystore, cloud backups of local data are disabled, and HTTPS/WSS is enforced by default (with explicit opt-in required for private LAN or Tailscale hosts).
   ```
-- **What's New (`v1.18.1` Release Notes):**
+- **What's New (`v1.19.0` Release Notes):**
   ```text
-  • Balanced and centered the Studio Deck top bar: moved the Chats mode-guide (?) button to the inner left and Settings to the inner right for cleaner visual symmetry across phone and tablet screens.
-  • Sped up Hermes Inbox syncing with batched Room database upserts, parallelized post-delta HTTP fetches, and off-main-thread system status refreshes.
-  • Migrated chat and tool copy actions to Compose's modern LocalClipboard API and cleaned up unused imports across the codebase.
+  • Added offline inline Mermaid and SVG diagram cards directly in chat messages, powered by a hardened headless sandboxed renderer and cached as pure-Compose bitmaps for smooth scrolling.
+  • Added Diagram / Code toggle, source copy, Retry fallback, and a fullscreen diagram viewer with pinch-to-zoom, pan, Save PNG, and Share PNG / SVG export.
   ```
 
 ---
