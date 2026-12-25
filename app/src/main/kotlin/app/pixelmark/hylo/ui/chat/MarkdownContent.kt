@@ -510,6 +510,12 @@ internal sealed interface MdBlockNode {
     ) : MdBlockNode
 
     @Immutable
+    data class DiagramBlock(
+        val language: DiagramLanguage,
+        val code: String,
+    ) : MdBlockNode
+
+    @Immutable
     data class QuoteBlock(
         val children: List<MdBlockNode>,
     ) : MdBlockNode
@@ -623,6 +629,7 @@ private val sharedMarkdownParser: Parser by lazy {
 }
 
 private val MATH_FENCE_LANGUAGES = setOf("math", "latex", "tex")
+private val DIAGRAM_FENCE_LANGUAGES = setOf("mermaid", "svg")
 
 private const val INCREMENTAL_SPLIT_MIN_LENGTH = 400
 
@@ -1015,14 +1022,30 @@ private fun collectChildBlocks(
             }
             is FencedCodeBlock -> {
                 val language = node.info?.trim()?.substringBefore(' ').orEmpty()
+                val normalizedLang = language.lowercase(Locale.ROOT)
                 val code = node.literal?.trimEnd('\n', '\r').orEmpty()
-                if (language.lowercase() in MATH_FENCE_LANGUAGES && code.isNotBlank()) {
-                    out += MdBlockNode.MathBlock(code)
+                val isClosedFence = (node.closingFenceLength ?: 0) > 0
+                val diagramLanguage = if (normalizedLang in DIAGRAM_FENCE_LANGUAGES && isClosedFence) {
+                    DiagramLanguage.fromFenceLanguage(normalizedLang)
                 } else {
-                    out += MdBlockNode.CodeBlock(
-                        language = language,
-                        code = code,
-                    )
+                    null
+                }
+                when {
+                    normalizedLang in MATH_FENCE_LANGUAGES && code.isNotBlank() -> {
+                        out += MdBlockNode.MathBlock(code)
+                    }
+                    diagramLanguage != null && code.isNotBlank() -> {
+                        out += MdBlockNode.DiagramBlock(
+                            language = diagramLanguage,
+                            code = code,
+                        )
+                    }
+                    else -> {
+                        out += MdBlockNode.CodeBlock(
+                            language = language,
+                            code = code,
+                        )
+                    }
                 }
             }
             is IndentedCodeBlock -> out += MdBlockNode.CodeBlock(
@@ -1450,6 +1473,16 @@ private fun MarkdownBlockView(
             HyloMathBlockCard(
                 latex = block.latex,
                 copyTestTag = "${ChatTestTags.CHAT_MATH_COPY_PREFIX}$blockKey",
+            )
+        }
+
+        is MdBlockNode.DiagramBlock -> {
+            DiagramBlockCard(
+                language = block.language,
+                code = block.code,
+                blockKey = blockKey,
+                metrics = metrics,
+                syntaxPalette = syntaxPalette,
             )
         }
 
