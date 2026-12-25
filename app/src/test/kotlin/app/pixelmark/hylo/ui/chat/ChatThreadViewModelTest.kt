@@ -61,6 +61,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
@@ -73,6 +74,8 @@ class ChatThreadViewModelTest {
     private lateinit var collectorScope: CoroutineScope
     private lateinit var okHttpClient: OkHttpClient
     private lateinit var sessionEngine: GatewaySessionEngine
+    private lateinit var genUiRepo: GenUiBoardRepository
+    private lateinit var genUiRegistry: GenUiLivingBoardRegistry
     private lateinit var vm: ChatThreadViewModel
     private val trackedSockets = CopyOnWriteArrayList<WebSocket>()
     private val rpcHandlerRef = AtomicReference<((WebSocket, JsonObject) -> Boolean)?>(null)
@@ -168,8 +171,8 @@ class ChatThreadViewModelTest {
             )
         }
 
-        val genUiRepo = GenUiBoardRepository(restClient = restClient, scope = engineScope)
-        val genUiRegistry = GenUiLivingBoardRegistry()
+        genUiRepo = GenUiBoardRepository(restClient = restClient, scope = engineScope)
+        genUiRegistry = GenUiLivingBoardRegistry()
         vm = ChatThreadViewModel(
             machineDao = database.machineDao(),
             agentProfileDao = database.agentProfileDao(),
@@ -1001,5 +1004,118 @@ class ChatThreadViewModelTest {
             "Tail must never revert back to first assistant turn ($firstTurnKey) during outbox-to-timeline handoff: $observedTailKeys",
             firstTurnKey in tailAfterSecondPrompt,
         )
+    }
+
+    @Test
+    fun draftTypingAndWaitTimerTicks_invokeZeroBoardParses() {
+        connectAndAwait()
+        rpcHandlerRef.set { ws, frame ->
+            val id = frame["id"]?.jsonPrimitive?.content ?: return@set false
+            val method = frame["method"]?.jsonPrimitive?.content ?: return@set false
+            if (method == GatewayMethods.PROMPT_SUBMIT) {
+                ws.send(
+                    """{"jsonrpc":"2.0","id":"$id","result":{"admission_id":"adm-wait","status":"started","authority_epoch":1,"execution_generation":2,"user_row_id":20}}""",
+                )
+                true
+            } else {
+                false
+            }
+        }
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val fakeClockMs = AtomicLong(1_000L)
+        val timerVm = ChatThreadViewModel(
+            machineDao = database.machineDao(),
+            agentProfileDao = database.agentProfileDao(),
+            sessionSummaryDao = database.sessionSummaryDao(),
+            pendingSubmissionDao = database.pendingSubmissionDao(),
+            gatewaySessionEngine = sessionEngine,
+            genUiBoardRepository = genUiRepo,
+            genUiLivingBoardRegistry = genUiRegistry,
+            photoAttachmentEncoder = AndroidPhotoAttachmentEncoder(context),
+            clockMs = { fakeClockMs.get() },
+            waitTickIntervalMs = 20L,
+        )
+        val collector = collectorScope.launch {
+            timerVm.uiState.collect { }
+        }
+        try {
+            timerVm.openCreatedSession("m-vm", "default", snapshot("sess-board-perf", running = false))
+            awaitCondition("session opened") {
+                timerVm.uiState.value.activeSessionId == "sess-board-perf"
+            }
+
+            // Seed a completed assistant turn containing a Living Board directive.
+            val ws = trackedSockets.last()
+            ws.send(
+                """{"jsonrpc":"2.0","method":"event","params":{"type":"message.start","seq":1,"session_id":"sess-board-perf","payload":{"turn_id":"turn-board-1","display_text":"Show board"}}}""",
+            )
+            ws.send(
+                """{"jsonrpc":"2.0","method":"event","params":{"type":"message.complete","seq":2,"session_id":"sess-board-perf","payload":{"turn_id":"turn-board-1","text":"Board ready:\n::blocks{id=\"a1b2c3d4\"}"}}}""",
+            )
+            awaitCondition("board turn settled") {
+                !timerVm.uiState.value.isRunning &&
+                    timerVm.uiState.value.timeline.any { it is TimelineItem.AssistantTurn && !it.isTurnStreaming }
+            }
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+            // 1) Draft keystrokes mutate workingState.draftText without changing activeSessionId or timeline.
+            val resolvesBeforeDraft = timerVm.boardOccurrenceResolveCountForTesting()
+            val parsesBeforeDraft = timerVm.boardOccurrenceParseCountForTesting()
+            for (i in 1..25) {
+                timerVm.onDraftChanged("Draft message keystroke $i")
+                Shadows.shadowOf(Looper.getMainLooper()).idle()
+            }
+            assertEquals("Draft keystroke updated UI state", "Draft message keystroke 25", timerVm.uiState.value.draftText)
+            assertEquals(
+                "onDraftChanged must not trigger board occurrence resolves",
+                0,
+                timerVm.boardOccurrenceResolveCountForTesting() - resolvesBeforeDraft,
+            )
+            assertEquals(
+                "onDraftChanged must not trigger board parses",
+                0,
+                timerVm.boardOccurrenceParseCountForTesting() - parsesBeforeDraft,
+            )
+
+            // 2) Start a new assistant turn without streaming deltas yet so the wait timer ticks and mutates workingState.
+            ws.send(
+                """{"jsonrpc":"2.0","method":"event","params":{"type":"message.start","seq":3,"session_id":"sess-board-perf","payload":{"turn_id":"turn-wait-2"}}}""",
+            )
+            awaitCondition("wait timer started") {
+                Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(30))
+                timerVm.uiState.value.isRunning && timerVm.uiState.value.waitElapsedSeconds != null
+            }
+
+            val resolvesBeforeTicks = timerVm.boardOccurrenceResolveCountForTesting()
+            val parsesBeforeTicks = timerVm.boardOccurrenceParseCountForTesting()
+
+            // Advance the fake clock across multiple wait-timer ticks so waitElapsedSeconds mutates workingState.
+            fakeClockMs.addAndGet(3_500L)
+            awaitCondition("wait timer updated waitElapsedSeconds") {
+                Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(30))
+                (timerVm.uiState.value.waitElapsedSeconds ?: 0) >= 3
+            }
+            fakeClockMs.addAndGet(2_000L)
+            awaitCondition("wait timer advanced further") {
+                Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(30))
+                (timerVm.uiState.value.waitElapsedSeconds ?: 0) >= 5
+            }
+
+            assertEquals(
+                "Wait timer ticks must not trigger board occurrence resolves",
+                0,
+                timerVm.boardOccurrenceResolveCountForTesting() - resolvesBeforeTicks,
+            )
+            assertEquals(
+                "Wait timer ticks must not trigger board parses",
+                0,
+                timerVm.boardOccurrenceParseCountForTesting() - parsesBeforeTicks,
+            )
+        } finally {
+            collector.cancel()
+            timerVm.viewModelScope.cancel()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+        }
     }
 }

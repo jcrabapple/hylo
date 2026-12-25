@@ -10,7 +10,10 @@ import app.pixelmark.hylo.core.database.prefs.QuickPhrase
 import app.pixelmark.hylo.core.database.prefs.StarredMessageRecord
 import app.pixelmark.hylo.core.designsystem.component.AgentShapeId
 import java.security.MessageDigest
+import app.pixelmark.hylo.core.genui.parser.GenUiDirectiveParser
+import app.pixelmark.hylo.core.genui.parser.MessageSegment
 import app.pixelmark.hylo.core.genui.state.GenUiGatewayTarget
+import app.pixelmark.hylo.core.genui.state.LivingBoardOccurrence
 import app.pixelmark.hylo.core.network.ConnectionStatus
 import app.pixelmark.hylo.core.network.PendingConnectionOperation
 import app.pixelmark.hylo.core.network.PendingServerRequest
@@ -506,6 +509,128 @@ internal class TimelineMessageIdCache(
         if (custom != null) return custom(item)
         val digest = reusableDigest ?: MessageDigest.getInstance("SHA-256").also { reusableDigest = it }
         return computeTimelineItemBaseFingerprint(item, digest)
+    }
+}
+
+/**
+ * Extracts every `::blocks{...}` and plugin board occurrence from a single [TimelineItem.AssistantTurn]
+ * in part/segment reading order, preserving the exact occurrence keys and streaming flag semantics of
+ * [collectBoardOccurrences].
+ */
+internal fun extractAssistantTurnBoardOccurrences(
+    item: TimelineItem.AssistantTurn,
+): List<LivingBoardOccurrence> {
+    var occurrences: MutableList<LivingBoardOccurrence>? = null
+    for (part in item.parts) {
+        when (part) {
+            is AssistantTurnPart.ProseSegment -> {
+                if (!part.rawText.contains(GenUiDirectiveParser.DIRECTIVE_PREFIX)) continue
+                val segments = GenUiDirectiveParser.parse(
+                    text = part.rawText,
+                    isStreaming = item.isTurnStreaming && !part.isSealed,
+                )
+                segments.forEachIndexed { segIdx, seg ->
+                    if (seg is MessageSegment.GenUiBoard) {
+                        val list = occurrences ?: ArrayList<LivingBoardOccurrence>().also { occurrences = it }
+                        list.add(
+                            LivingBoardOccurrence(
+                                occurrenceKey = "${part.partId}_seg_${segIdx}_${seg.blockId}",
+                                blockId = seg.blockId,
+                            ),
+                        )
+                    }
+                }
+            }
+            is AssistantTurnPart.PluginBoard -> {
+                val list = occurrences ?: ArrayList<LivingBoardOccurrence>().also { occurrences = it }
+                list.add(
+                    LivingBoardOccurrence(
+                        occurrenceKey = "${part.partId}_plugin_${part.blockId}",
+                        blockId = part.blockId,
+                    ),
+                )
+            }
+            is AssistantTurnPart.ToolGroup -> Unit
+        }
+    }
+    return occurrences ?: emptyList()
+}
+
+/**
+ * Incrementally maintains ordered [LivingBoardOccurrence] entries for a timeline.
+ *
+ * Short-circuits in O(1) when given the exact same `timeline` list reference, and reuses cached
+ * per-turn occurrences for unchanged [TimelineItem.AssistantTurn] references keyed by `itemKey`.
+ * Transcript reading order is preserved across streaming updates and prepended transcript pages,
+ * and keys removed from the timeline are evicted immediately.
+ */
+internal class TimelineBoardOccurrenceCache(
+    private val turnOccurrenceExtractor: ((TimelineItem.AssistantTurn) -> List<LivingBoardOccurrence>)? = null,
+) {
+    private class CacheEntry(
+        val item: TimelineItem.AssistantTurn,
+        val occurrences: List<LivingBoardOccurrence>,
+    )
+
+    private val lock = Any()
+    private var entries: Map<String, CacheEntry> = emptyMap()
+    private var lastTimeline: List<TimelineItem>? = null
+    private var lastResult: List<LivingBoardOccurrence> = emptyList()
+    private var resolveCallCount: Int = 0
+    private var turnExtractionCount: Int = 0
+
+    fun resolve(timeline: List<TimelineItem>): List<LivingBoardOccurrence> = synchronized(lock) {
+        resolveCallCount++
+        if (timeline === lastTimeline) return lastResult
+        if (timeline.isEmpty()) {
+            entries = emptyMap()
+            lastTimeline = timeline
+            lastResult = emptyList()
+            return emptyList()
+        }
+        val prevEntries = entries
+        val capacity = ((timeline.size * 4) / 3 + 1).coerceAtLeast(16)
+        val nextEntries = HashMap<String, CacheEntry>(capacity)
+        val result = ArrayList<LivingBoardOccurrence>()
+        for (item in timeline) {
+            if (item !is TimelineItem.AssistantTurn) continue
+            val key = item.itemKey
+            val cached = prevEntries[key]
+            val entry = if (cached != null && cached.item === item) {
+                cached
+            } else {
+                turnExtractionCount++
+                CacheEntry(item = item, occurrences = extractTurn(item))
+            }
+            nextEntries[key] = entry
+            if (entry.occurrences.isNotEmpty()) {
+                result.addAll(entry.occurrences)
+            }
+        }
+        entries = nextEntries
+        lastTimeline = timeline
+        lastResult = result
+        return result
+    }
+
+    fun resolveKeys(timeline: List<TimelineItem>): Set<String> =
+        resolve(timeline).mapTo(LinkedHashSet()) { it.occurrenceKey }
+
+    fun clear() = synchronized(lock) {
+        entries = emptyMap()
+        lastTimeline = null
+        lastResult = emptyList()
+    }
+
+    internal fun cachedEntryCountForTesting(): Int = synchronized(lock) { entries.size }
+
+    internal fun resolveCallCountForTesting(): Int = synchronized(lock) { resolveCallCount }
+
+    internal fun turnExtractionCountForTesting(): Int = synchronized(lock) { turnExtractionCount }
+
+    private fun extractTurn(item: TimelineItem.AssistantTurn): List<LivingBoardOccurrence> {
+        val custom = turnOccurrenceExtractor
+        return if (custom != null) custom(item) else extractAssistantTurnBoardOccurrences(item)
     }
 }
 
