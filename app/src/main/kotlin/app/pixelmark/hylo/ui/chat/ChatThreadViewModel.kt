@@ -7,7 +7,10 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -47,6 +50,7 @@ import app.pixelmark.hylo.core.database.dao.MachineDao
 import app.pixelmark.hylo.core.database.dao.PendingSubmissionDao
 import app.pixelmark.hylo.core.database.dao.SessionSummaryDao
 import app.pixelmark.hylo.core.database.dao.SessionTranscriptCacheDao
+import app.pixelmark.hylo.core.database.dao.SessionTranscriptCacheKey
 import app.pixelmark.hylo.core.database.entity.AgentIdentityDefaults
 import app.pixelmark.hylo.core.database.entity.MachineEntity
 import app.pixelmark.hylo.core.database.entity.PendingSubmissionEntity
@@ -276,6 +280,8 @@ class ChatThreadViewModel internal constructor(
     private val messageFavoritesRepository: MessageFavoritesRepository? = null,
     private val sessionSyncCoordinator: ChatSessionSyncCoordinator = ChatSessionSyncCoordinator(),
     private val sessionTranscriptCacheDao: SessionTranscriptCacheDao? = null,
+    private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
     @Inject
@@ -334,9 +340,12 @@ class ChatThreadViewModel internal constructor(
     private var draftPersistJob: Job? = null
     private var waitTimerJob: Job? = null
     private val attachmentUploadJobs = ConcurrentHashMap<String, Job>()
+    private val transcriptCacheWriteJobs = ConcurrentHashMap<SessionTranscriptCacheKey, Job>()
     private val timelineRowRangesByKey = ConcurrentHashMap<String, LongRange>()
     private val messageIdCache = TimelineMessageIdCache()
     private val boardOccurrenceCache = TimelineBoardOccurrenceCache()
+
+    internal var transcriptWorkObserverForTesting: ((operation: String, threadName: String) -> Unit)? = null
 
     internal fun boardOccurrenceResolveCountForTesting(): Int =
         boardOccurrenceCache.resolveCallCountForTesting()
@@ -1503,8 +1512,18 @@ class ChatThreadViewModel internal constructor(
                         order = "latest",
                     ),
                 )
-                val normalizedRows = normalizeChronologicalOrder(result.rows)
-                val mappedPage = mapStoredRowsToTimelineWithRanges(normalizedRows, keyPrefix = "hist_${cursor.hashCode()}")
+                val mappedPage = withContext(defaultDispatcher) {
+                    transcriptWorkObserverForTesting?.invoke(
+                        "pagination.normalizeChronologicalOrder",
+                        Thread.currentThread().name,
+                    )
+                    val normalizedRows = normalizeChronologicalOrder(result.rows)
+                    transcriptWorkObserverForTesting?.invoke(
+                        "pagination.mapStoredRowsToTimelineWithRanges",
+                        Thread.currentThread().name,
+                    )
+                    mapStoredRowsToTimelineWithRanges(normalizedRows, keyPrefix = "hist_${cursor.hashCode()}")
+                }
 
                 workingState.update { state ->
                     if (!state.matchesSession(machineId, activeSid, sid)) return@update state
@@ -3476,18 +3495,39 @@ class ChatThreadViewModel internal constructor(
         sessionId: String,
     ) {
         val cacheDao = sessionTranscriptCacheDao ?: return
-        val cachedEntry = runCatching {
-            cacheDao.getAndTouch(
-                machineId = machineId,
-                profileName = profileName,
-                sessionId = sessionId,
-                accessedAtEpochMs = clockMs(),
+        val accessedAtEpochMs = clockMs()
+        val cachedEntry = try {
+            withContext(ioDispatcher) {
+                cacheDao.getAndTouch(
+                    machineId = machineId,
+                    profileName = profileName,
+                    sessionId = sessionId,
+                    accessedAtEpochMs = accessedAtEpochMs,
+                )
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            null
+        } ?: return
+        val mappedPage = withContext(defaultDispatcher) {
+            transcriptWorkObserverForTesting?.invoke(
+                "hydrate.decodeRows",
+                Thread.currentThread().name,
             )
-        }.getOrNull() ?: return
-        val cachedRows = cachedEntry.decodeRows()
-        if (cachedRows.isEmpty()) return
-        val normalizedRows = normalizeChronologicalOrder(cachedRows)
-        val mappedPage = mapStoredRowsToTimelineWithRanges(normalizedRows, keyPrefix = "cache")
+            val cachedRows = cachedEntry.decodeRows()
+            if (cachedRows.isEmpty()) return@withContext null
+            transcriptWorkObserverForTesting?.invoke(
+                "hydrate.normalizeChronologicalOrder",
+                Thread.currentThread().name,
+            )
+            val normalizedRows = normalizeChronologicalOrder(cachedRows)
+            transcriptWorkObserverForTesting?.invoke(
+                "hydrate.mapStoredRowsToTimelineWithRanges",
+                Thread.currentThread().name,
+            )
+            mapStoredRowsToTimelineWithRanges(normalizedRows, keyPrefix = "cache")
+        } ?: return
         if (mappedPage.items.isEmpty()) return
 
         workingState.update { cur ->
@@ -3526,43 +3566,68 @@ class ChatThreadViewModel internal constructor(
         }
     }
 
-    private suspend fun persistTranscriptCache(
+    private fun launchPersistTranscriptCache(
         machineId: String,
         profileName: String,
         sessionId: String,
         rows: List<StoredTranscriptRow>,
         nextCursor: String?,
+        sessionTitle: String?,
+        modelLabel: String?,
     ) {
         val cacheDao = sessionTranscriptCacheDao ?: return
-        if (rows.isEmpty()) {
-            runCatching {
-                cacheDao.deleteSession(
-                    machineId = machineId,
-                    profileName = profileName,
-                    sessionId = sessionId,
-                )
-            }
-            return
-        }
         val nowMs = clockMs()
-        val cur = workingState.value
-        val titleToCache = cur.sessionTitle.takeIf { it.isNotBlank() && it != "New chat" }
-        val modelToCache = cur.modelLabel.takeIf { it.isNotBlank() }
-        runCatching {
-            cacheDao.upsertAndEvict(
-                entry = SessionTranscriptCacheEntity.fromRows(
-                    machineId = machineId,
-                    profileName = profileName,
-                    sessionId = sessionId,
-                    rows = rows,
-                    nextCursor = nextCursor,
-                    sessionTitle = titleToCache,
-                    modelLabel = modelToCache,
-                    cachedAtEpochMs = nowMs,
-                    lastAccessedAtEpochMs = nowMs,
-                ),
-            )
+        val rowsSnapshot = rows.toList()
+        val key = SessionTranscriptCacheKey(
+            machineId = machineId,
+            profileName = profileName,
+            sessionId = sessionId,
+        )
+        val previousJob = transcriptCacheWriteJobs[key]
+        previousJob?.cancel()
+        val writeScope = draftPersistScope ?: viewModelScope
+        val job = writeScope.launch(context = defaultDispatcher, start = CoroutineStart.LAZY) {
+            try {
+                previousJob?.join()
+                if (rowsSnapshot.isEmpty()) {
+                    withContext(ioDispatcher) {
+                        cacheDao.deleteSession(
+                            machineId = machineId,
+                            profileName = profileName,
+                            sessionId = sessionId,
+                        )
+                    }
+                } else {
+                    transcriptWorkObserverForTesting?.invoke(
+                        "persist.fromRows",
+                        Thread.currentThread().name,
+                    )
+                    val entry = SessionTranscriptCacheEntity.fromRows(
+                        machineId = machineId,
+                        profileName = profileName,
+                        sessionId = sessionId,
+                        rows = rowsSnapshot,
+                        nextCursor = nextCursor,
+                        sessionTitle = sessionTitle,
+                        modelLabel = modelLabel,
+                        cachedAtEpochMs = nowMs,
+                        lastAccessedAtEpochMs = nowMs,
+                    )
+                    withContext(ioDispatcher) {
+                        cacheDao.upsertAndEvict(entry = entry)
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                // Best-effort cache persistence; never disrupt active session state.
+            }
         }
+        transcriptCacheWriteJobs[key] = job
+        job.invokeOnCompletion {
+            transcriptCacheWriteJobs.remove(key, job)
+        }
+        job.start()
     }
 
     private fun mapTranscriptLoadErrorMessage(error: Throwable): String {
@@ -3630,20 +3695,28 @@ class ChatThreadViewModel internal constructor(
                     limit = DEFAULT_TRANSCRIPT_LIMIT,
                 ),
             )
-            val normalizedRows = normalizeChronologicalOrder(transcript.rows)
-            val mappedPage = mapStoredRowsToTimelineWithRanges(normalizedRows, keyPrefix = "tr")
-            persistTranscriptCache(
-                machineId = machineId,
-                profileName = profileName,
-                sessionId = resolvedStoredId,
-                rows = normalizedRows,
-                nextCursor = transcript.nextCursor,
-            )
+            val (normalizedRows, mappedPage) = withContext(defaultDispatcher) {
+                transcriptWorkObserverForTesting?.invoke(
+                    "reload.normalizeChronologicalOrder",
+                    Thread.currentThread().name,
+                )
+                val normalized = normalizeChronologicalOrder(transcript.rows)
+                transcriptWorkObserverForTesting?.invoke(
+                    "reload.mapStoredRowsToTimelineWithRanges",
+                    Thread.currentThread().name,
+                )
+                val mapped = mapStoredRowsToTimelineWithRanges(normalized, keyPrefix = "tr")
+                normalized to mapped
+            }
 
+            var titleToCache: String? = null
+            var modelToCache: String? = null
             workingState.update { cur ->
                 if (cur.machineId != machineId || (cur.activeSessionId != sessionId && cur.activeSessionId != resolvedRuntimeId)) {
                     return@update cur
                 }
+                titleToCache = cur.sessionTitle.takeIf { it.isNotBlank() && it != "New chat" }
+                modelToCache = cur.modelLabel.takeIf { it.isNotBlank() }
                 val isSessionRunning = transcript.running ?: cur.isRunning
                 val recentAdmittedSubIds = sessionSyncCoordinator.recentAdmittedSubmissionIdsForSession(
                     machineId = machineId,
@@ -3713,14 +3786,30 @@ class ChatThreadViewModel internal constructor(
                     nextTranscriptCursor = transcript.nextCursor?.takeIf { it.isNotBlank() },
                 )
             }
+
+            launchPersistTranscriptCache(
+                machineId = machineId,
+                profileName = profileName,
+                sessionId = resolvedStoredId,
+                rows = normalizedRows,
+                nextCursor = transcript.nextCursor,
+                sessionTitle = titleToCache,
+                modelLabel = modelToCache,
+            )
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (rpcEx: GatewaySessionEngine.GatewayRpcException) {
             transcriptRpcFailed = true
             if (isAutoResume && resumeRpcFailed) {
-                runCatching {
-                    sessionTranscriptCacheDao?.deleteSession(machineId, profileName, sessionId)
-                }
+                launchPersistTranscriptCache(
+                    machineId = machineId,
+                    profileName = profileName,
+                    sessionId = sessionId,
+                    rows = emptyList(),
+                    nextCursor = null,
+                    sessionTitle = null,
+                    modelLabel = null,
+                )
                 closeAutoResumedSessionSilently(machineId, profileName, sessionId)
                 return
             }
