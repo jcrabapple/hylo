@@ -122,7 +122,6 @@ import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -273,6 +272,8 @@ import app.pixelmark.hylo.core.database.prefs.ChatStyle
 import app.pixelmark.hylo.core.database.prefs.EffectiveChatDisplaySettings
 import app.pixelmark.hylo.core.database.prefs.SavedRoutineTemplate
 import app.pixelmark.hylo.core.designsystem.component.AgentPolygonAvatar
+import app.pixelmark.hylo.ui.common.LocalUserProfile
+import app.pixelmark.hylo.ui.common.UserProfileAvatar
 import app.pixelmark.hylo.core.designsystem.component.AgentPolygonBadge
 import app.pixelmark.hylo.core.designsystem.component.AgentShapeId
 import app.pixelmark.hylo.core.designsystem.component.HyloBackdropState
@@ -3981,6 +3982,7 @@ private fun UserPromptCapsule(
                         .padding(start = 16.dp, end = 14.dp, top = 10.dp, bottom = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    val userProfile = LocalUserProfile.current
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -3989,25 +3991,19 @@ private fun UserPromptCapsule(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(18.dp)
-                                .clip(CircleShape)
-                                .background(colorScheme.primary),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Person,
-                                contentDescription = null,
-                                tint = colorScheme.onPrimary,
-                                modifier = Modifier.size(12.dp),
-                            )
-                        }
+                        UserProfileAvatar(
+                            avatarFilePath = userProfile.avatarFilePath,
+                            size = 20.dp,
+                            containerColor = colorScheme.primary,
+                            contentColor = colorScheme.onPrimary,
+                        )
                         Text(
-                            text = "You",
+                            text = userProfile.resolvedDisplayName,
                             style = MaterialTheme.typography.labelMediumEmphasized,
                             color = colorScheme.onPrimaryContainer,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
                         )
                         Spacer(modifier = Modifier.weight(1f))
                         if (item.isSteer) {
@@ -4429,6 +4425,7 @@ private fun PendingOutboxCapsule(
                     .padding(start = 16.dp, end = 14.dp, top = 10.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                val userProfile = LocalUserProfile.current
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -4436,25 +4433,19 @@ private fun PendingOutboxCapsule(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(18.dp)
-                            .clip(CircleShape)
-                            .background(colorScheme.primary),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Person,
-                            contentDescription = null,
-                            tint = colorScheme.onPrimary,
-                            modifier = Modifier.size(12.dp),
-                        )
-                    }
+                    UserProfileAvatar(
+                        avatarFilePath = userProfile.avatarFilePath,
+                        size = 20.dp,
+                        containerColor = colorScheme.primary,
+                        contentColor = colorScheme.onPrimary,
+                    )
                     Text(
-                        text = "You",
+                        text = userProfile.resolvedDisplayName,
                         style = MaterialTheme.typography.labelMediumEmphasized,
                         color = colorScheme.onPrimaryContainer,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
                     Spacer(modifier = Modifier.weight(1f))
                     Surface(

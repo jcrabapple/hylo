@@ -179,6 +179,7 @@ import app.pixelmark.hylo.ui.chat.ComposerKeyShortcut
 import app.pixelmark.hylo.ui.chat.classifyComposerKeyShortcut
 import app.pixelmark.hylo.ui.chat.GatewayMediaScope
 import app.pixelmark.hylo.ui.chat.LocalChatReadingTypography
+import app.pixelmark.hylo.ui.common.LocalUserProfile
 import app.pixelmark.hylo.ui.chat.LocalGatewayMediaScope
 import app.pixelmark.hylo.ui.chat.LocalHyloUrlOpener
 import app.pixelmark.hylo.ui.chat.LocalLinkPreviewsEnabled
@@ -451,6 +452,7 @@ fun StudioDeckShell(
         LocalHyloSpotlightMenuState provides spotlightMenuState,
         LocalHyloUrlOpener provides effectiveLaunchUrl,
         LocalChatReadingTypography provides uiState.preferences.readingTypography,
+        LocalUserProfile provides uiState.preferences.userProfile,
         LocalLinkPreviewsEnabled provides uiState.preferences.linkPreviewsEnabled,
         LocalPairedGatewayOrigin provides uiState.primaryMachine?.baseUrl,
         LocalGatewayMediaScope provides GatewayMediaScope(

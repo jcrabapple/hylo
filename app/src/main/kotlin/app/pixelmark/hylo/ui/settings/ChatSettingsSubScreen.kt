@@ -91,6 +91,8 @@ import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
 import app.pixelmark.hylo.core.designsystem.type.HyloMonoFontFamily
 import app.pixelmark.hylo.ui.chat.MarkdownContent
 import app.pixelmark.hylo.ui.chat.resolveReadingMetrics
+import app.pixelmark.hylo.ui.common.LocalUserProfile
+import app.pixelmark.hylo.ui.common.UserProfileAvatar
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -860,14 +862,26 @@ private fun ChatStylePreviewCard(
                                     )
                                 },
                         ) {
-                            Text(
-                                text = "You · Sounds good!",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colorScheme.onPrimaryContainer,
+                            val userProfile = LocalUserProfile.current
+                            Row(
                                 modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 3.dp, bottom = 3.dp),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                UserProfileAvatar(
+                                    avatarFilePath = userProfile.avatarFilePath,
+                                    size = 13.dp,
+                                    containerColor = colorScheme.primary,
+                                    contentColor = colorScheme.onPrimary,
+                                )
+                                Text(
+                                    text = "${userProfile.resolvedDisplayName} · Sounds good!",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colorScheme.onPrimaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
                     PreviewAssistantMessageLine(

@@ -255,6 +255,11 @@ class ChatSettingsPhase2Test {
                                     preferencesRepository.setTtsVoiceName(action.voiceName)
                                 is ChatSettingsAction.SetTtsAutoStopOnDictation ->
                                     preferencesRepository.setTtsAutoStopOnDictation(action.enabled)
+                                is ChatSettingsAction.SetUserProfile ->
+                                    preferencesRepository.setUserProfile(
+                                        displayName = action.displayName,
+                                        avatarFilePath = action.avatarFilePath,
+                                    )
                             }
                         }
                     },

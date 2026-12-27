@@ -32,6 +32,7 @@ import app.pixelmark.hylo.core.database.prefs.UserPreferences
 import app.pixelmark.hylo.core.designsystem.color.PaletteSource
 import app.pixelmark.hylo.core.designsystem.component.HyloSpotlightMenuState
 import app.pixelmark.hylo.core.designsystem.component.LocalHyloSpotlightMenuState
+import app.pixelmark.hylo.ui.common.LocalUserProfile
 import app.pixelmark.hylo.core.designsystem.theme.HyloExpressiveTheme
 import app.pixelmark.hylo.core.genui.safety.GenUiSafetyFilter
 import app.pixelmark.hylo.core.network.ConnectionStatus
@@ -169,6 +170,7 @@ class HyloBubbleChatActivity : ComponentActivity() {
                     LocalHyloSpotlightMenuState provides spotlightMenuState,
                     LocalHyloUrlOpener provides bubbleUrlOpener,
                     LocalChatReadingTypography provides preferences.readingTypography,
+                    LocalUserProfile provides preferences.userProfile,
                     LocalLinkPreviewsEnabled provides preferences.linkPreviewsEnabled,
                     LocalPairedGatewayOrigin provides chatThreadState.activeMachine?.baseUrl,
                     LocalGatewayMediaScope provides mediaScope,

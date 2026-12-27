@@ -49,6 +49,7 @@ import app.pixelmark.hylo.core.designsystem.motion.HyloHapticEvent
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.motion.rememberHyloHaptics
 import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
+import app.pixelmark.hylo.ui.common.LocalUserProfile
 
 /**
  * Reusable M3E bottom sheet for browsing per-chat or cross-chat starred messages (`K3`).
@@ -134,8 +135,9 @@ fun StarredMessagesSheet(
                                 val itemKey = "${record.machineId}::${record.profileName}::${record.sessionId}::${record.messageId}"
                                 val isLoaded = isMessageLoadedInCurrentThread?.invoke(record) ?: false
                                 val isExpanded = expandedKeys[itemKey] == true
+                                val userProfile = LocalUserProfile.current
                                 val roleLabel = if (record.role.equals("user", ignoreCase = true)) {
-                                    "You"
+                                    userProfile.resolvedDisplayName
                                 } else {
                                     "Assistant"
                                 }

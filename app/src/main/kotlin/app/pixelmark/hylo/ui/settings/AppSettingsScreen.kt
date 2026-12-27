@@ -173,6 +173,7 @@ fun AppSettingsScreen(
         }
     }
     var showAppModeSheet by rememberSaveable { mutableStateOf(false) }
+    var showUserProfileSheet by rememberSaveable { mutableStateOf(false) }
 
     var batteryOptimizationIgnored by remember(context) {
         mutableStateOf(HyloLiveUpdateManager.isIgnoringBatteryOptimizations(context))
@@ -391,6 +392,12 @@ fun AppSettingsScreen(
                             ),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
+                            item(key = "user_profile_card") {
+                                UserProfileSettingsCard(
+                                    userProfile = userPreferences.userProfile,
+                                    onClick = { showUserProfileSheet = true },
+                                )
+                            }
                             item(key = "app_settings_group") {
                                 AppSettingsGroup(
                                     appMode = userPreferences.appMode,
@@ -431,6 +438,22 @@ fun AppSettingsScreen(
                 onAppModeChange(mode)
             },
             onDismiss = { showAppModeSheet = false },
+        )
+    }
+
+    if (showUserProfileSheet) {
+        UserProfileEditorSheet(
+            userProfile = userPreferences.userProfile,
+            onSave = { displayName, avatarFilePath ->
+                showUserProfileSheet = false
+                onChatSettingsAction(
+                    ChatSettingsAction.SetUserProfile(
+                        displayName = displayName,
+                        avatarFilePath = avatarFilePath,
+                    ),
+                )
+            },
+            onDismiss = { showUserProfileSheet = false },
         )
     }
 }

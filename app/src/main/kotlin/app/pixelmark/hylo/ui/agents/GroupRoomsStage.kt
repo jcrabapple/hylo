@@ -50,7 +50,6 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Groups
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
@@ -111,6 +110,8 @@ import app.pixelmark.hylo.core.database.entity.AgentProfileEntity
 import app.pixelmark.hylo.core.database.prefs.ChatStyle
 import app.pixelmark.hylo.ui.chat.ChatLinkPreviewStrip
 import app.pixelmark.hylo.ui.chat.MarkdownContent
+import app.pixelmark.hylo.ui.common.LocalUserProfile
+import app.pixelmark.hylo.ui.common.UserProfileAvatar
 import app.pixelmark.hylo.core.designsystem.component.AgentPolygonAvatar
 import app.pixelmark.hylo.core.designsystem.component.AgentShapeId
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
@@ -742,6 +743,7 @@ private fun RoomEventCard(
                                 .padding(start = 16.dp, end = 14.dp, top = 10.dp, bottom = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
+                            val userProfile = LocalUserProfile.current
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -749,25 +751,18 @@ private fun RoomEventCard(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(18.dp)
-                                        .clip(CircleShape)
-                                        .background(colorScheme.primary),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Person,
-                                        contentDescription = null,
-                                        tint = colorScheme.onPrimary,
-                                        modifier = Modifier.size(12.dp),
-                                    )
-                                }
+                                UserProfileAvatar(
+                                    avatarFilePath = userProfile.avatarFilePath,
+                                    size = 20.dp,
+                                    containerColor = colorScheme.primary,
+                                    contentColor = colorScheme.onPrimary,
+                                )
                                 Text(
-                                    text = "You",
+                                    text = userProfile.resolvedDisplayName,
                                     style = MaterialTheme.typography.labelMediumEmphasized,
                                     color = colorScheme.onPrimaryContainer,
                                     maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                             SelectionContainer {

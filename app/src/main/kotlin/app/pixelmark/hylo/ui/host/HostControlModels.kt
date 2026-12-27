@@ -112,6 +112,10 @@ sealed interface ChatSettingsAction {
     data class SetTtsSpeechRate(val rate: Float) : ChatSettingsAction
     data class SetTtsVoiceName(val voiceName: String?) : ChatSettingsAction
     data class SetTtsAutoStopOnDictation(val enabled: Boolean) : ChatSettingsAction
+    data class SetUserProfile(
+        val displayName: String?,
+        val avatarFilePath: String?,
+    ) : ChatSettingsAction
 }
 
 internal fun formatHostInt(value: Int): String =

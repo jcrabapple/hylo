@@ -67,6 +67,7 @@ import app.pixelmark.hylo.core.protocol.InboxListResult
 import app.pixelmark.hylo.core.protocol.ServerRequestPayload
 import app.pixelmark.hylo.core.protocol.TriggersChangedPayload
 import app.pixelmark.hylo.system.intent.HyloSystemIntents
+import app.pixelmark.hylo.ui.common.UserAvatarStorage
 import app.pixelmark.hylo.ui.navigation.TopLevelDestination
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
@@ -2445,9 +2446,19 @@ class HyloLiveUpdateManager private constructor(
         val displayTitle = title.trim().ifBlank { "@$cleanProfile" }
         val displaySummary = summary.trim().ifBlank { "Reply ready." }
         val avatarIcon = IconCompat.createWithResource(context, R.mipmap.ic_launcher)
+        val userProfile = preferencesRef.get().userProfile
+        val selfAvatarBitmap = UserAvatarStorage.decodeNotificationAvatarBitmap(
+            context = context,
+            avatarFilePath = userProfile.avatarFilePath,
+        )
         val selfUser = Person.Builder()
             .setKey("hylo_user")
-            .setName("You")
+            .setName(userProfile.resolvedDisplayName)
+            .apply {
+                if (selfAvatarBitmap != null) {
+                    setIcon(IconCompat.createWithBitmap(selfAvatarBitmap))
+                }
+            }
             .build()
         val person = Person.Builder()
             .setKey(shortcutId)

@@ -167,6 +167,35 @@ data class LastActiveSessionRecord(
     val updatedAtEpochMs: Long = 0L,
 )
 
+data class UserProfile(
+    val displayName: String? = null,
+    val avatarFilePath: String? = null,
+) {
+    val resolvedDisplayName: String
+        get() = normalizeDisplayName(displayName) ?: DEFAULT_DISPLAY_NAME
+
+    val hasCustomDisplayName: Boolean
+        get() = normalizeDisplayName(displayName) != null
+
+    val hasCustomAvatar: Boolean
+        get() = !avatarFilePath.isNullOrBlank()
+
+    companion object {
+        const val DEFAULT_DISPLAY_NAME: String = "You"
+        const val MAX_DISPLAY_NAME_LENGTH: Int = 40
+        val DEFAULT: UserProfile = UserProfile()
+
+        fun normalizeDisplayName(raw: String?): String? {
+            val collapsed = raw
+                ?.replace(Regex("""[\r\n\t]+"""), " ")
+                ?.trim()
+                ?.take(MAX_DISPLAY_NAME_LENGTH)
+                ?.trim()
+            return collapsed?.takeIf { it.isNotEmpty() }
+        }
+    }
+}
+
 data class UserPreferences(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val paletteSource: PaletteSourceMode = PaletteSourceMode.AGENT_SEED,
@@ -206,6 +235,7 @@ data class UserPreferences(
     val ttsAutoStopOnDictation: Boolean = true,
     val postConnectionPermissionPromptPending: Boolean = false,
     val postConnectionPermissionPromptDismissed: Boolean = false,
+    val userProfile: UserProfile = UserProfile.DEFAULT,
 ) {
     fun resolveChatDisplay(sessionKey: String?): EffectiveChatDisplaySettings {
         val ov = sessionKey?.let { chatDisplayOverrides[it] }
@@ -364,6 +394,10 @@ class HyloPreferencesRepository @Inject constructor(
                 prefs[KEY_POST_CONNECTION_PERMISSION_PROMPT_PENDING] ?: false
             val postConnectionPermissionPromptDismissed =
                 prefs[KEY_POST_CONNECTION_PERMISSION_PROMPT_DISMISSED] ?: false
+            val userProfile = UserProfile(
+                displayName = UserProfile.normalizeDisplayName(prefs[KEY_USER_DISPLAY_NAME]),
+                avatarFilePath = prefs[KEY_USER_AVATAR_FILE_PATH]?.trim()?.takeIf { it.isNotEmpty() },
+            )
 
             UserPreferences(
                 themeMode = themeMode,
@@ -404,6 +438,7 @@ class HyloPreferencesRepository @Inject constructor(
                 ttsAutoStopOnDictation = ttsAutoStopOnDictation,
                 postConnectionPermissionPromptPending = postConnectionPermissionPromptPending,
                 postConnectionPermissionPromptDismissed = postConnectionPermissionPromptDismissed,
+                userProfile = userProfile,
             )
         }
 
@@ -824,6 +859,48 @@ class HyloPreferencesRepository @Inject constructor(
         }
     }
 
+    suspend fun setUserProfile(
+        displayName: String?,
+        avatarFilePath: String?,
+    ) {
+        val cleanName = UserProfile.normalizeDisplayName(displayName)
+        val cleanAvatarPath = avatarFilePath?.trim()?.takeIf { it.isNotEmpty() }
+        dataStore.edit { prefs ->
+            if (cleanName == null) {
+                prefs.remove(KEY_USER_DISPLAY_NAME)
+            } else {
+                prefs[KEY_USER_DISPLAY_NAME] = cleanName
+            }
+            if (cleanAvatarPath == null) {
+                prefs.remove(KEY_USER_AVATAR_FILE_PATH)
+            } else {
+                prefs[KEY_USER_AVATAR_FILE_PATH] = cleanAvatarPath
+            }
+        }
+    }
+
+    suspend fun setUserDisplayName(displayName: String?) {
+        val cleanName = UserProfile.normalizeDisplayName(displayName)
+        dataStore.edit { prefs ->
+            if (cleanName == null) {
+                prefs.remove(KEY_USER_DISPLAY_NAME)
+            } else {
+                prefs[KEY_USER_DISPLAY_NAME] = cleanName
+            }
+        }
+    }
+
+    suspend fun setUserAvatarFilePath(avatarFilePath: String?) {
+        val cleanAvatarPath = avatarFilePath?.trim()?.takeIf { it.isNotEmpty() }
+        dataStore.edit { prefs ->
+            if (cleanAvatarPath == null) {
+                prefs.remove(KEY_USER_AVATAR_FILE_PATH)
+            } else {
+                prefs[KEY_USER_AVATAR_FILE_PATH] = cleanAvatarPath
+            }
+        }
+    }
+
     companion object {
         const val MIN_TTS_SPEECH_RATE: Float = 0.75f
         const val MAX_TTS_SPEECH_RATE: Float = 1.75f
@@ -890,6 +967,8 @@ class HyloPreferencesRepository @Inject constructor(
             booleanPreferencesKey("post_connection_permission_prompt_pending")
         private val KEY_POST_CONNECTION_PERMISSION_PROMPT_DISMISSED =
             booleanPreferencesKey("post_connection_permission_prompt_dismissed")
+        private val KEY_USER_DISPLAY_NAME = stringPreferencesKey("user_display_name")
+        private val KEY_USER_AVATAR_FILE_PATH = stringPreferencesKey("user_avatar_file_path")
 
         private fun decodeOverrides(raw: String?): Map<String, ChatDisplayOverrides> {
             if (raw.isNullOrBlank()) return emptyMap()
