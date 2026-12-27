@@ -419,6 +419,10 @@ internal fun NotificationSettingsSubScreen(
                             onUnpairServer = inboxBindings.onUnpairServer,
                             onSelectDistributor = inboxBindings.onSelectPushDistributor,
                             onDisablePush = inboxBindings.onDisablePush,
+                            errorMessage = inboxBindings.uiState.errorMessage,
+                            statusMessage = inboxBindings.uiState.statusMessage,
+                            onDismissError = inboxBindings.onDismissError,
+                            onDismissStatus = inboxBindings.onDismissStatus,
                         )
                     }
                 }

@@ -218,6 +218,9 @@ fun RoutinesHubScreen(
                                 onToggleStar = { item -> inboxBindings.onToggleStar(item.remoteId, !item.starred) },
                                 onSnoozeUntil = { item, until -> inboxBindings.onSnoozeUntil(item.remoteId, until) },
                                 onToggleArchive = { item -> inboxBindings.onToggleArchive(item.remoteId, !item.archived) },
+                                onUndoLastItemAction = inboxBindings.onUndoLastItemAction,
+                                onDismissStatus = inboxBindings.onDismissStatus,
+                                onDismissError = inboxBindings.onDismissError,
                                 onMarkAllRead = inboxBindings.onMarkAllRead,
                                 onDiscussInChat = { item ->
                                     val prompt = HermesInboxRepository.buildDiscussInChatPrompt(item)
@@ -442,6 +445,10 @@ fun RoutinesHubScreen(
                     },
                     onSelectDistributor = inboxBindings.onSelectPushDistributor,
                     onDisablePush = inboxBindings.onDisablePush,
+                    errorMessage = inboxBindings.uiState.errorMessage,
+                    statusMessage = inboxBindings.uiState.statusMessage,
+                    onDismissError = inboxBindings.onDismissError,
+                    onDismissStatus = inboxBindings.onDismissStatus,
                 )
             }
         }
