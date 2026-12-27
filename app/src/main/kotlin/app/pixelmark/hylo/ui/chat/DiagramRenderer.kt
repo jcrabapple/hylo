@@ -25,12 +25,23 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
+import org.w3c.dom.Document
+import org.w3c.dom.Element
+import org.w3c.dom.Node
+import org.xml.sax.EntityResolver
+import org.xml.sax.ErrorHandler
+import org.xml.sax.InputSource
+import org.xml.sax.SAXException
+import org.xml.sax.SAXParseException
 import java.io.ByteArrayInputStream
+import java.io.StringReader
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
+import javax.xml.XMLConstants
+import javax.xml.parsers.DocumentBuilderFactory
 import kotlin.math.max
 
 /**
@@ -55,103 +66,495 @@ enum class DiagramLanguage(val fenceTag: String) {
  * Sanitizes both raw user/AI `svg` blocks and Mermaid-generated SVG output before caching,
  * rasterization, or export.
  *
- * Strips `<script>`, `<foreignObject>`, embedded active elements, `on*` event attributes,
- * external/unsafe `href`/`xlink:href`/`src` references, and external CSS `@import`/`url(...)`
- * while preserving pure SVG geometry, `<text>`, and internal `#fragment` references.
+ * Parses `<svg>` markup with a hardened XML DOM parser (DTDs, external entities, and XInclude
+ * disabled) and re-serializes only an explicit allowlist of safe SVG elements, attributes,
+ * sanitized CSS rules, and internal `#fragment` references. Fails closed on malformed XML or
+ * DOCTYPE/entity declarations.
  */
 object DiagramSvgSanitizer {
     const val MAX_DIAGRAM_SOURCE_CHARS = 32_768
     const val MAX_SVG_OUTPUT_CHARS = 512_000
-    internal const val MAX_SANITIZE_PASSES = 10
+    private const val MAX_DOM_DEPTH = 128
+    private const val MAX_CSS_SANITIZE_PASSES = 16
+    private const val SVG_NAMESPACE = "http://www.w3.org/2000/svg"
+    private const val XLINK_NAMESPACE = "http://www.w3.org/1999/xlink"
 
-    private val DANGEROUS_VOID_TAG_RE = Regex(
-        """(?is)<\s*/?\s*(meta|link)\b[^>]*/?>""",
-    )
-    private val DANGEROUS_BLOCK_RE = Regex(
-        """(?is)<\s*(script|foreignObject|iframe|object|embed|applet|base|form)\b[^>]*>.*?</\s*\1\s*>""",
-    )
-    private val DANGEROUS_TAG_RE = Regex(
-        """(?is)<\s*/?\s*(script|foreignObject|iframe|object|embed|applet|base|form|meta|link)\b[^>]*/?>""",
-    )
-    private val EVENT_HANDLER_RE = Regex(
-        """(?i)\s+on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)""",
-    )
-    // Remove any href / xlink:href whose value is NOT an internal #fragment reference.
-    private val EXTERNAL_QUOTED_HREF_RE = Regex(
-        """(?is)\s+(?:xlink:)?href\s*=\s*(["'])\s*(?!#).*?\1""",
-    )
-    private val EXTERNAL_UNQUOTED_HREF_RE = Regex(
-        """(?i)\s+(?:xlink:)?href\s*=\s*(?!#|"|')[^\s>]+""",
-    )
-    // Remove src / action / formaction / poster / data attributes on SVG elements.
-    private val UNSAFE_RESOURCE_ATTR_RE = Regex(
-        """(?is)\s+(?:src|action|formaction|poster|data)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)""",
-    )
-    private val CSS_IMPORT_RE = Regex(
-        """(?is)@import\s+(?:url\([^)]*\)|"[^"]*"|'[^']*')[^;]*;?""",
-    )
-    // Allow internal url(#markerId), block external/scheme url(...) references.
-    private val CSS_EXTERNAL_URL_RE = Regex(
-        """(?i)url\(\s*["']?\s*(?!#)[^)]*\)""",
-    )
-    private val CSS_EXPRESSION_RE = Regex(
-        """(?i)expression\s*\([^)]*\)""",
-    )
-    private val SVG_OPEN_TAG_RE = Regex("""(?is)<svg\b([^>]*)>""")
-    private val XMLNS_ATTR_RE = Regex("""(?i)\bxmlns\s*=""")
+    private val DOCTYPE_OR_ENTITY_RE = Regex("""(?is)<!\s*(?:DOCTYPE|ENTITY)\b""")
+    private val CSS_COMMENT_RE = Regex("""(?s)/\*.*?\*/""")
+    private val CSS_HEX_ESCAPE_RE = Regex("""(?i)\\[0-9a-f]{1,6}\s?""")
+    private val CSS_IMPORT_RE = Regex("""(?is)@import\b[^;{}]*(?:;|$)""")
+    private val CSS_URL_RE = Regex("""(?i)url\s*\(([^);{}]*)(\)?)""")
+    private val CSS_EXPRESSION_RE = Regex("""(?i)expression\s*\([^)]*\)""")
+    private val CSS_LEGACY_SCRIPT_PROP_RE = Regex("""(?is)\b(?:behavior|-moz-binding)\s*:[^;{}]*;?""")
+    private val DANGEROUS_URI_SCHEME_RE = Regex("""(?i)\b(?:javascript|vbscript)\s*:""")
 
-    fun sanitize(rawSvg: String): String {
-        var out = rawSvg.trim()
-        if (out.isEmpty()) return ""
-        repeat(MAX_SANITIZE_PASSES) {
-            val afterBlocks = stripVoidTagsAndBlocksOnce(out)
-            if (afterBlocks != out) {
-                out = afterBlocks
-                return@repeat
-            }
-            val next = sanitizeTagsAttrsAndCssOnce(out)
-            if (next == out) return ensureSvgXmlns(out)
-            out = next
-        }
-        if (stripVoidTagsAndBlocksOnce(out) != out) return ""
-        return if (sanitizeTagsAttrsAndCssOnce(out) == out) ensureSvgXmlns(out) else ""
-    }
+    // Map lowercase element local name -> canonical SVG element name.
+    // Explicitly excludes script, foreignObject, iframe, object, embed, applet, base, form,
+    // meta, link, animate*, set, handler, listener, image, feImage, and HTML elements.
+    private val ALLOWED_ELEMENTS: Map<String, String> = listOf(
+        "svg",
+        "g",
+        "defs",
+        "symbol",
+        "use",
+        "a",
+        "switch",
+        "path",
+        "rect",
+        "circle",
+        "ellipse",
+        "line",
+        "polyline",
+        "polygon",
+        "text",
+        "tspan",
+        "textPath",
+        "marker",
+        "pattern",
+        "linearGradient",
+        "radialGradient",
+        "stop",
+        "clipPath",
+        "mask",
+        "title",
+        "desc",
+        "style",
+        "filter",
+        "feGaussianBlur",
+        "feOffset",
+        "feBlend",
+        "feColorMatrix",
+        "feComponentTransfer",
+        "feComposite",
+        "feDropShadow",
+        "feFlood",
+        "feFuncA",
+        "feFuncB",
+        "feFuncG",
+        "feFuncR",
+        "feMerge",
+        "feMergeNode",
+        "feMorphology",
+    ).associateBy { it.lowercase(Locale.ROOT) }
 
-    private fun stripVoidTagsAndBlocksOnce(svg: String): String {
-        var out = DANGEROUS_VOID_TAG_RE.replace(svg, "")
-        out = DANGEROUS_BLOCK_RE.replace(out, "")
-        return out
-    }
+    // Map lowercase attribute name -> canonical SVG attribute name.
+    // Explicitly excludes all on* event handlers, src/action/formaction/poster/data, and
+    // arbitrary namespace declarations.
+    private val ALLOWED_ATTRIBUTES: Map<String, String> = listOf(
+        // Identification & accessibility
+        "id",
+        "class",
+        "role",
+        "tabindex",
+        "lang",
+        "xml:space",
+        "aria-label",
+        "aria-labelledby",
+        "aria-describedby",
+        "aria-roledescription",
+        "aria-hidden",
+        // Viewport & geometry
+        "viewBox",
+        "preserveAspectRatio",
+        "width",
+        "height",
+        "x",
+        "y",
+        "x1",
+        "y1",
+        "x2",
+        "y2",
+        "cx",
+        "cy",
+        "r",
+        "rx",
+        "ry",
+        "dx",
+        "dy",
+        "d",
+        "points",
+        "pathLength",
+        "transform",
+        "transform-origin",
+        // Painting & presentation
+        "fill",
+        "fill-opacity",
+        "fill-rule",
+        "stroke",
+        "stroke-width",
+        "stroke-opacity",
+        "stroke-linecap",
+        "stroke-linejoin",
+        "stroke-miterlimit",
+        "stroke-dasharray",
+        "stroke-dashoffset",
+        "opacity",
+        "color",
+        "visibility",
+        "display",
+        "overflow",
+        "paint-order",
+        "vector-effect",
+        "shape-rendering",
+        "image-rendering",
+        "text-rendering",
+        "color-interpolation",
+        "color-interpolation-filters",
+        "mix-blend-mode",
+        "isolation",
+        // Typography
+        "font-family",
+        "font-size",
+        "font-weight",
+        "font-style",
+        "font-variant",
+        "font-stretch",
+        "text-anchor",
+        "dominant-baseline",
+        "alignment-baseline",
+        "baseline-shift",
+        "letter-spacing",
+        "word-spacing",
+        "text-decoration",
+        "writing-mode",
+        "direction",
+        "unicode-bidi",
+        "textLength",
+        "lengthAdjust",
+        "startOffset",
+        "method",
+        "spacing",
+        "rotate",
+        // Markers, gradients, patterns, clipping & masking
+        "marker-start",
+        "marker-mid",
+        "marker-end",
+        "markerWidth",
+        "markerHeight",
+        "markerUnits",
+        "refX",
+        "refY",
+        "orient",
+        "offset",
+        "stop-color",
+        "stop-opacity",
+        "gradientUnits",
+        "gradientTransform",
+        "spreadMethod",
+        "fx",
+        "fy",
+        "fr",
+        "patternUnits",
+        "patternContentUnits",
+        "patternTransform",
+        "clip-path",
+        "clip-rule",
+        "clipPathUnits",
+        "mask",
+        "maskUnits",
+        "maskContentUnits",
+        // Filters
+        "filter",
+        "filterUnits",
+        "primitiveUnits",
+        "in",
+        "in2",
+        "result",
+        "stdDeviation",
+        "mode",
+        "type",
+        "values",
+        "operator",
+        "k1",
+        "k2",
+        "k3",
+        "k4",
+        "flood-color",
+        "flood-opacity",
+        "radius",
+        "edgeMode",
+        // Fragment references & inline styles (validated separately)
+        "href",
+        "xlink:href",
+        "style",
+    ).associateBy { it.lowercase(Locale.ROOT) }
 
-    private fun sanitizeTagsAttrsAndCssOnce(svg: String): String {
-        var out = DANGEROUS_TAG_RE.replace(svg, "")
-        out = EVENT_HANDLER_RE.replace(out, "")
-        out = EXTERNAL_QUOTED_HREF_RE.replace(out, "")
-        out = EXTERNAL_UNQUOTED_HREF_RE.replace(out, "")
-        out = UNSAFE_RESOURCE_ATTR_RE.replace(out, "")
-        out = CSS_IMPORT_RE.replace(out, "")
-        out = CSS_EXTERNAL_URL_RE.replace(out, "none")
-        out = CSS_EXPRESSION_RE.replace(out, "none")
-        return out
-    }
+    fun sanitize(rawSvg: String): String = extractValidSvgOrNull(rawSvg).orEmpty()
 
     fun extractValidSvgOrNull(raw: String): String? {
         if (raw.length > MAX_SVG_OUTPUT_CHARS) return null
-        val sanitized = sanitize(raw)
-        val startIdx = sanitized.indexOf("<svg", ignoreCase = true)
-        val endIdx = sanitized.lastIndexOf("</svg>", ignoreCase = true)
-        if (startIdx < 0 || endIdx <= startIdx) return null
-        return sanitized.substring(startIdx, endIdx + "</svg>".length).trim()
+        val trimmed = raw.trimStart('\uFEFF').trim()
+        if (trimmed.isEmpty()) return null
+        if (DOCTYPE_OR_ENTITY_RE.containsMatchIn(trimmed)) return null
+
+        val document = parseSvgDocument(trimmed) ?: return null
+        if (document.doctype != null) return null
+
+        val root = document.documentElement ?: return null
+        if (!hasAllowedSvgNamespace(root)) return null
+        if (localElementName(root).lowercase(Locale.ROOT) != "svg") return null
+
+        val state = SerializerState()
+        val body = StringBuilder(trimmed.length.coerceAtMost(MAX_SVG_OUTPUT_CHARS))
+        val children = root.childNodes
+        for (i in 0 until children.length) {
+            serializeNode(children.item(i), body, depth = 1, state = state)
+            if (body.length > MAX_SVG_OUTPUT_CHARS) return null
+        }
+
+        val rootAttrs = serializeAttributes(root, state)
+        val out = StringBuilder(body.length + rootAttrs.length + 96)
+        out.append("<svg xmlns=\"").append(SVG_NAMESPACE).append('"')
+        if (state.usesXlink) {
+            out.append(" xmlns:xlink=\"").append(XLINK_NAMESPACE).append('"')
+        }
+        out.append(rootAttrs)
+        if (body.isEmpty()) {
+            out.append("/>")
+        } else {
+            out.append('>').append(body).append("</svg>")
+        }
+
+        val result = out.toString()
+        return if (result.length <= MAX_SVG_OUTPUT_CHARS) result else null
     }
 
-    private fun ensureSvgXmlns(svg: String): String {
-        val match = SVG_OPEN_TAG_RE.find(svg) ?: return svg
-        val attrs = match.groupValues[1]
-        if (XMLNS_ATTR_RE.containsMatchIn(attrs)) return svg
-        return svg.replaceRange(
-            match.range,
-            """<svg xmlns="http://www.w3.org/2000/svg"$attrs>""",
-        )
+    private class SerializerState(
+        var usesXlink: Boolean = false,
+    )
+
+    private fun parseSvgDocument(xml: String): Document? = runCatching {
+        val factory = DocumentBuilderFactory.newInstance().apply {
+            isNamespaceAware = false
+            isValidating = false
+            isExpandEntityReferences = false
+            isCoalescing = false
+            runCatching { isXIncludeAware = false }
+            runCatching { setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true) }
+            runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
+            runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
+            runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
+            runCatching { setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false) }
+            runCatching { setAttribute("http://javax.xml.XMLConstants/property/accessExternalDTD", "") }
+            runCatching { setAttribute("http://javax.xml.XMLConstants/property/accessExternalSchema", "") }
+        }
+        val builder = factory.newDocumentBuilder().apply {
+            setEntityResolver(
+                EntityResolver { _, _ ->
+                    throw SAXException("External XML entities are not allowed")
+                },
+            )
+            setErrorHandler(
+                object : ErrorHandler {
+                    override fun warning(exception: SAXParseException) = Unit
+                    override fun error(exception: SAXParseException) {
+                        throw exception
+                    }
+                    override fun fatalError(exception: SAXParseException) {
+                        throw exception
+                    }
+                },
+            )
+        }
+        builder.parse(InputSource(StringReader(xml)))
+    }.getOrNull()
+
+    private fun serializeNode(
+        node: Node,
+        out: StringBuilder,
+        depth: Int,
+        state: SerializerState,
+    ) {
+        if (depth > MAX_DOM_DEPTH || out.length > MAX_SVG_OUTPUT_CHARS) return
+        when (node.nodeType) {
+            Node.ELEMENT_NODE -> {
+                val element = node as Element
+                if (!hasAllowedSvgNamespace(element)) return
+                val canonicalName = ALLOWED_ELEMENTS[localElementName(element).lowercase(Locale.ROOT)] ?: return
+                val attrs = serializeAttributes(element, state)
+
+                if (canonicalName == "style") {
+                    val cssText = collectTextContent(element)
+                    val sanitizedCss = sanitizeCss(cssText)
+                    if (sanitizedCss.isNotBlank()) {
+                        out.append("<style").append(attrs).append('>')
+                        appendXmlEscapedText(sanitizedCss, out)
+                        out.append("</style>")
+                    }
+                    return
+                }
+
+                val children = element.childNodes
+                if (children.length == 0) {
+                    out.append('<').append(canonicalName).append(attrs).append("/>")
+                } else {
+                    val childBuf = StringBuilder()
+                    for (i in 0 until children.length) {
+                        serializeNode(children.item(i), childBuf, depth + 1, state)
+                        if (out.length + childBuf.length > MAX_SVG_OUTPUT_CHARS) return
+                    }
+                    if (childBuf.isEmpty()) {
+                        out.append('<').append(canonicalName).append(attrs).append("/>")
+                    } else {
+                        out.append('<').append(canonicalName).append(attrs).append('>')
+                        out.append(childBuf)
+                        out.append("</").append(canonicalName).append('>')
+                    }
+                }
+            }
+
+            Node.TEXT_NODE, Node.CDATA_SECTION_NODE -> {
+                val text = node.nodeValue.orEmpty()
+                if (text.isNotEmpty()) {
+                    appendXmlEscapedText(text, out)
+                }
+            }
+
+            // Strip comments, processing instructions, entity references, etc.
+            else -> Unit
+        }
+    }
+
+    private fun serializeAttributes(
+        element: Element,
+        state: SerializerState,
+    ): String {
+        val attrs = element.attributes ?: return ""
+        val out = StringBuilder()
+        val seen = HashSet<String>(attrs.length)
+        for (i in 0 until attrs.length) {
+            val attr = attrs.item(i) ?: continue
+            val rawName = attr.nodeName?.trim().orEmpty()
+            if (rawName.isEmpty()) continue
+            val lowerName = rawName.lowercase(Locale.ROOT)
+            val localLower = lowerName.substringAfter(':')
+
+            // Explicitly block all event handlers and namespace declarations.
+            if (lowerName.startsWith("on") || localLower.startsWith("on")) continue
+            if (lowerName == "xmlns" || lowerName.startsWith("xmlns:")) continue
+
+            val canonicalName = ALLOWED_ATTRIBUTES[lowerName] ?: continue
+            if (!seen.add(canonicalName)) continue
+
+            val sanitizedValue = sanitizeAttributeValue(canonicalName, attr.nodeValue.orEmpty()) ?: continue
+            if (canonicalName == "xlink:href") {
+                state.usesXlink = true
+            }
+            out.append(' ').append(canonicalName).append("=\"")
+            appendXmlEscapedAttr(sanitizedValue, out)
+            out.append('"')
+        }
+        return out.toString()
+    }
+
+    private fun sanitizeAttributeValue(
+        canonicalName: String,
+        rawValue: String,
+    ): String? {
+        return when (canonicalName) {
+            "href", "xlink:href" -> {
+                val trimmed = rawValue.trim()
+                if (trimmed.length > 1 && trimmed.startsWith("#") && trimmed.none { it.isISOControl() }) {
+                    trimmed
+                } else {
+                    null
+                }
+            }
+
+            "style" -> {
+                val cleaned = sanitizeCss(rawValue).trim()
+                cleaned.takeIf { it.isNotEmpty() }
+            }
+
+            else -> {
+                var value = rawValue
+                if (value.contains("url(", ignoreCase = true) ||
+                    value.contains("expression", ignoreCase = true) ||
+                    DANGEROUS_URI_SCHEME_RE.containsMatchIn(value)
+                ) {
+                    value = sanitizeCss(value)
+                    if (DANGEROUS_URI_SCHEME_RE.containsMatchIn(value)) return null
+                }
+                value
+            }
+        }
+    }
+
+    private fun sanitizeCss(rawCss: String): String {
+        var current = rawCss
+        repeat(MAX_CSS_SANITIZE_PASSES) {
+            var next = CSS_COMMENT_RE.replace(current, "")
+            next = CSS_HEX_ESCAPE_RE.replace(next, "")
+            next = CSS_IMPORT_RE.replace(next, "")
+            next = CSS_URL_RE.replace(next) { match ->
+                val inner = match.groupValues[1]
+                    .trim()
+                    .removeSurrounding("\"")
+                    .removeSurrounding("'")
+                    .trim()
+                val isSafeFragment = match.groupValues[2] == ")" &&
+                    inner.length > 1 &&
+                    inner.startsWith("#") &&
+                    inner.none {
+                        it.isWhitespace() || it.isISOControl() ||
+                            it == '"' || it == '\'' || it == '(' || it == ')'
+                    }
+                if (isSafeFragment) "url($inner)" else "none"
+            }
+            next = CSS_EXPRESSION_RE.replace(next, "none")
+            next = CSS_LEGACY_SCRIPT_PROP_RE.replace(next, "")
+            next = DANGEROUS_URI_SCHEME_RE.replace(next, "")
+            if (next == current) return current
+            current = next
+        }
+        // Fail closed if CSS sanitization does not converge within bounded passes.
+        return ""
+    }
+
+    private fun localElementName(element: Element): String {
+        val name = element.tagName.orEmpty()
+        return name.substringAfter(':')
+    }
+
+    private fun hasAllowedSvgNamespace(element: Element): Boolean {
+        val xmlns = element.getAttribute("xmlns").trim()
+        return xmlns.isEmpty() || xmlns.equals(SVG_NAMESPACE, ignoreCase = true)
+    }
+
+    private fun collectTextContent(element: Element): String {
+        val sb = StringBuilder()
+        val children = element.childNodes
+        for (i in 0 until children.length) {
+            val child = children.item(i)
+            if (child.nodeType == Node.TEXT_NODE || child.nodeType == Node.CDATA_SECTION_NODE) {
+                sb.append(child.nodeValue.orEmpty())
+            }
+        }
+        return sb.toString()
+    }
+
+    private fun appendXmlEscapedText(text: String, out: StringBuilder) {
+        for (ch in text) {
+            when (ch) {
+                '&' -> out.append("&amp;")
+                '<' -> out.append("&lt;")
+                '>' -> out.append("&gt;")
+                else -> out.append(ch)
+            }
+        }
+    }
+
+    private fun appendXmlEscapedAttr(value: String, out: StringBuilder) {
+        for (ch in value) {
+            when (ch) {
+                '&' -> out.append("&amp;")
+                '<' -> out.append("&lt;")
+                '>' -> out.append("&gt;")
+                '"' -> out.append("&quot;")
+                '\'' -> out.append("&#39;")
+                else -> out.append(ch)
+            }
+        }
     }
 }
 
