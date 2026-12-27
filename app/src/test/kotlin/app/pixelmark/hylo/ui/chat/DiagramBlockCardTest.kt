@@ -1,11 +1,15 @@
 package app.pixelmark.hylo.ui.chat
 
+import android.content.ActivityNotFoundException
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -19,14 +23,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.test.core.app.ApplicationProvider
 import app.pixelmark.hylo.core.designsystem.theme.HyloExpressiveTheme
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -310,6 +318,47 @@ class DiagramBlockCardTest {
         assertTrue(shell.contains("htmlLabels: false"))
         assertTrue(shell.contains("default-src 'none'"))
         assertTrue(shell.contains("connect-src 'none'"))
+        assertTrue(shell.contains("ctx.fillStyle = isDark ? '${HeadlessWebViewDiagramRenderer.DARK_PNG_BACKDROP}' : '${HeadlessWebViewDiagramRenderer.LIGHT_PNG_BACKDROP}'"))
+        assertTrue(shell.contains("ctx.fillRect(0, 0, outW, outH)"))
+        assertTrue(shell.indexOf("ctx.fillRect(0, 0, outW, outH)") < shell.indexOf("canvas.toDataURL('image/png')"))
+    }
+
+    @Test
+    fun diagramWebViewHardening_handlesRenderProcessGoneAndTriggersRecovery() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val webView = WebView(context)
+        var recoveredView: WebView? = null
+        val client = DiagramWebViewHardening.createHardenedWebViewClient(
+            onRenderProcessGone = { view, _ -> recoveredView = view },
+        )
+        val detail = object : RenderProcessGoneDetail() {
+            override fun didCrash(): Boolean = true
+            override fun rendererPriorityAtExit(): Int = 0
+        }
+
+        val handled = client.onRenderProcessGone(webView, detail)
+        assertTrue("onRenderProcessGone must return true to prevent app termination", handled)
+        assertEquals(webView, recoveredView)
+    }
+
+    @Test
+    fun headlessDiagramRenderer_handleRenderProcessGoneFailsPendingCallbacksImmediately() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val renderer = HeadlessWebViewDiagramRenderer(context)
+        var completedOk: Boolean? = null
+        var completedPayload: String? = null
+        renderer.registerPendingCallbackForTest(42L) { ok, payload ->
+            completedOk = ok
+            completedPayload = payload
+        }
+        assertEquals(1, renderer.pendingCallbackCountForTest())
+
+        renderer.handleRenderProcessGone(deadView = null)
+
+        assertEquals(0, renderer.pendingCallbackCountForTest())
+        assertFalse(renderer.hasActiveWebViewForTest())
+        assertEquals(false, completedOk)
+        assertEquals(HeadlessWebViewDiagramRenderer.RENDER_PROCESS_GONE_MESSAGE, completedPayload)
     }
 
     @Test
@@ -447,6 +496,16 @@ class DiagramBlockCardTest {
         composeTestRule.onNodeWithTag("${DiagramCardTestTags.PREVIEW_IMAGE_PREFIX}$blockKey").assertIsDisplayed()
         composeTestRule.onNodeWithText("Tap to zoom").assertIsDisplayed()
 
+        // Toggle tabs meet >= 48dp minimum touch targets
+        composeTestRule
+            .onNodeWithTag("${DiagramCardTestTags.TAB_DIAGRAM_PREFIX}$blockKey")
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+        composeTestRule
+            .onNodeWithTag("${DiagramCardTestTags.TAB_CODE_PREFIX}$blockKey")
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+
         // Toggle to Code view and back to Diagram view.
         composeTestRule.onNodeWithTag("${DiagramCardTestTags.TAB_CODE_PREFIX}$blockKey").performClick()
         composeTestRule.waitForIdle()
@@ -462,16 +521,36 @@ class DiagramBlockCardTest {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         assertEquals(source, clipboard.primaryClip?.getItemAt(0)?.text?.toString())
 
-        // Open fullscreen lightbox via Expand button and verify controls.
+        // Open fullscreen lightbox via Expand button and verify controls and 48dp touch targets.
         composeTestRule.onNodeWithTag("${DiagramCardTestTags.EXPAND_PREFIX}$blockKey").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag(DiagramCardTestTags.LIGHTBOX).assertIsDisplayed()
-        composeTestRule.onNodeWithTag(DiagramCardTestTags.LIGHTBOX_RESET).assertIsDisplayed()
-        composeTestRule.onNodeWithTag(DiagramCardTestTags.LIGHTBOX_SAVE_PNG).assertIsDisplayed()
-        composeTestRule.onNodeWithTag(DiagramCardTestTags.LIGHTBOX_SHARE_PNG).assertIsDisplayed()
-        composeTestRule.onNodeWithTag(DiagramCardTestTags.LIGHTBOX_SHARE_SVG).assertIsDisplayed()
+        composeTestRule
+            .onNodeWithTag(DiagramCardTestTags.LIGHTBOX_RESET)
+            .assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+        composeTestRule
+            .onNodeWithTag(DiagramCardTestTags.LIGHTBOX_SAVE_PNG)
+            .assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+        composeTestRule
+            .onNodeWithTag(DiagramCardTestTags.LIGHTBOX_SHARE_PNG)
+            .assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+        composeTestRule
+            .onNodeWithTag(DiagramCardTestTags.LIGHTBOX_SHARE_SVG)
+            .assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
 
-        composeTestRule.onNodeWithTag(DiagramCardTestTags.LIGHTBOX_CLOSE).performClick()
+        composeTestRule
+            .onNodeWithTag(DiagramCardTestTags.LIGHTBOX_CLOSE)
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
         composeTestRule.waitForIdle()
     }
 
@@ -524,5 +603,98 @@ class DiagramBlockCardTest {
         assertEquals("content", svgUri!!.scheme)
         assertTrue(pngUri.toString().endsWith(".png"))
         assertTrue(svgUri.toString().endsWith(".svg"))
+    }
+
+    @Test
+    fun diagramExportAndShareHelpers_returnFailuresAndShowErrorToasts() = runBlocking {
+        val baseContext = ApplicationProvider.getApplicationContext<Context>()
+        val throwingContext = object : ContextWrapper(baseContext) {
+            override fun startActivity(intent: Intent?) {
+                throw ActivityNotFoundException("No share target")
+            }
+        }
+        val rendered = sampleRenderedDiagram()
+        val dummyUri = "content://app.pixelmark.hylo.fileprovider/shared/diagram.png".toUri()
+
+        assertFalse(shareDiagramFile(throwingContext, dummyUri, "image/png", "Share diagram PNG"))
+
+        val toasts = mutableListOf<String>()
+        val galleryFail = exportDiagramPngToGallery(
+            context = baseContext,
+            pngBytes = rendered.pngBytes,
+            suggestedName = "flow",
+            saveToGallery = { _, _, _ -> false },
+            showToast = { _, msg -> toasts += msg },
+        )
+        assertTrue(galleryFail is DiagramExportResult.Failure)
+
+        val pngCacheFail = exportAndShareDiagramPng(
+            context = baseContext,
+            pngBytes = rendered.pngBytes,
+            suggestedName = "flow",
+            writeShareCache = { _, _, _ -> null },
+            showToast = { _, msg -> toasts += msg },
+        )
+        assertTrue(pngCacheFail is DiagramExportResult.Failure)
+
+        val pngShareFail = exportAndShareDiagramPng(
+            context = throwingContext,
+            pngBytes = rendered.pngBytes,
+            suggestedName = "flow",
+            writeShareCache = { _, _, _ -> dummyUri },
+            showToast = { _, msg -> toasts += msg },
+        )
+        assertTrue(pngShareFail is DiagramExportResult.Failure)
+
+        val svgCacheFail = exportAndShareDiagramSvg(
+            context = baseContext,
+            sanitizedSvg = rendered.sanitizedSvg,
+            suggestedName = "flow",
+            writeShareCache = { _, _, _ -> null },
+            showToast = { _, msg -> toasts += msg },
+        )
+        assertTrue(svgCacheFail is DiagramExportResult.Failure)
+
+        val svgShareFail = exportAndShareDiagramSvg(
+            context = throwingContext,
+            sanitizedSvg = rendered.sanitizedSvg,
+            suggestedName = "flow",
+            writeShareCache = { _, _, _ -> dummyUri },
+            showToast = { _, msg -> toasts += msg },
+        )
+        assertTrue(svgShareFail is DiagramExportResult.Failure)
+
+        assertEquals(
+            listOf(
+                "Couldn't save PNG to Photos",
+                "Couldn't prepare PNG for sharing",
+                "No app available to share diagram",
+                "Couldn't prepare SVG for sharing",
+                "No app available to share diagram",
+            ),
+            toasts,
+        )
+    }
+
+    @Test
+    fun diagramLightboxDialog_rendersInLightThemeWithAllControlsDisplayed() {
+        val rendered = sampleRenderedDiagram()
+        composeTestRule.setContent {
+            HyloExpressiveTheme(darkTheme = false) {
+                DiagramLightboxDialog(
+                    diagram = rendered,
+                    title = "mermaid",
+                    onDismiss = {},
+                )
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag(DiagramCardTestTags.LIGHTBOX).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(DiagramCardTestTags.LIGHTBOX_RESET).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(DiagramCardTestTags.LIGHTBOX_CLOSE).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(DiagramCardTestTags.LIGHTBOX_SAVE_PNG).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(DiagramCardTestTags.LIGHTBOX_SHARE_PNG).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(DiagramCardTestTags.LIGHTBOX_SHARE_SVG).assertIsDisplayed()
     }
 }

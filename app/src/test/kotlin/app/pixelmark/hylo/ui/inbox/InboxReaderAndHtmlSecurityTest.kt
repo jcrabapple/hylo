@@ -3,6 +3,7 @@ package app.pixelmark.hylo.ui.inbox
 import android.net.Uri
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
@@ -213,6 +214,32 @@ class InboxReaderAndHtmlSecurityTest {
             ),
         )
         assertEquals(listOf("https://example.com/digest"), mountedOpened)
+
+        // Simulate renderer process termination: returns true, shows crash fallback, and Reload remounts fresh WebView
+        val detail = object : RenderProcessGoneDetail() {
+            override fun didCrash(): Boolean = true
+            override fun rendererPriorityAtExit(): Int = 0
+        }
+        var handled = false
+        composeTestRule.runOnUiThread {
+            handled = mountedClient.onRenderProcessGone(webView, detail)
+        }
+        assertTrue("onRenderProcessGone must return true to prevent app crash", handled)
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag(SandboxedHtmlWebViewTestTags.CRASH_FALLBACK).assertIsDisplayed()
+        composeTestRule
+            .onNodeWithTag(SandboxedHtmlWebViewTestTags.CRASH_RELOAD_BUTTON)
+            .assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag(SandboxedHtmlWebViewTestTags.CRASH_FALLBACK).assertDoesNotExist()
+        val recoveredWebView = findFirstWebView(rootView)
+        assertNotNull(recoveredWebView)
+        assertTrue("Expected a fresh WebView instance after reload", recoveredWebView !== webView)
     }
 
     private fun fakeWebResourceRequest(url: String, hasGesture: Boolean): WebResourceRequest =
