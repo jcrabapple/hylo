@@ -166,6 +166,8 @@ class HermesInboxRepository internal constructor(
             }
 
             InboxItemEntity.LANE_ACTIVITY -> when (normalizedFilter) {
+                FILTER_ATTENTION -> dao.observeAttentionItems(machineId, nowSec)
+                    .map { items -> items.filter { it.lane == InboxItemEntity.LANE_ACTIVITY } }
                 FILTER_STARRED -> dao.observeStarredItems(machineId)
                     .map { items -> items.filter { it.lane == InboxItemEntity.LANE_ACTIVITY } }
                 FILTER_ARCHIVE -> dao.observeArchivedItems(machineId)

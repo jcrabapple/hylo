@@ -174,25 +174,34 @@ private fun createInboxHubCallbacks(
             InboxWorkspaceFilter.LATEST_PER_JOB ->
                 viewModel.setActivityLatestPerJob(!state.activityLatestPerJob)
             InboxWorkspaceFilter.ALL -> {
-                viewModel.selectInboxFilter(InboxFilterChip.ALL)
-                viewModel.selectDigestFilter(DigestCategoryChip.ALL)
+                when (state.selectedLane) {
+                    InboxWorkspaceLane.INBOX -> viewModel.selectInboxFilter(InboxFilterChip.ALL)
+                    InboxWorkspaceLane.DIGESTS -> viewModel.selectDigestFilter(DigestCategoryChip.ALL)
+                    InboxWorkspaceLane.ACTIVITY -> viewModel.selectActivityFilter(ActivityFilterChip.ALL)
+                }
             }
-            InboxWorkspaceFilter.ATTENTION -> viewModel.selectInboxFilter(InboxFilterChip.ATTENTION)
+            InboxWorkspaceFilter.ATTENTION -> {
+                if (state.selectedLane == InboxWorkspaceLane.ACTIVITY) {
+                    viewModel.selectActivityFilter(ActivityFilterChip.ATTENTION)
+                } else {
+                    viewModel.selectInboxFilter(InboxFilterChip.ATTENTION)
+                }
+            }
             InboxWorkspaceFilter.KANBAN -> viewModel.selectInboxFilter(InboxFilterChip.KANBAN)
             InboxWorkspaceFilter.FILES -> viewModel.selectInboxFilter(InboxFilterChip.FILES)
             InboxWorkspaceFilter.STARRED -> {
-                if (state.selectedLane == InboxWorkspaceLane.DIGESTS) {
-                    viewModel.selectDigestFilter(DigestCategoryChip.STARRED)
-                } else {
-                    viewModel.selectInboxFilter(InboxFilterChip.STARRED)
+                when (state.selectedLane) {
+                    InboxWorkspaceLane.DIGESTS -> viewModel.selectDigestFilter(DigestCategoryChip.STARRED)
+                    InboxWorkspaceLane.ACTIVITY -> viewModel.selectActivityFilter(ActivityFilterChip.STARRED)
+                    InboxWorkspaceLane.INBOX -> viewModel.selectInboxFilter(InboxFilterChip.STARRED)
                 }
             }
             InboxWorkspaceFilter.SNOOZED -> viewModel.selectInboxFilter(InboxFilterChip.SNOOZED)
             InboxWorkspaceFilter.ARCHIVE -> {
-                if (state.selectedLane == InboxWorkspaceLane.DIGESTS) {
-                    viewModel.selectDigestFilter(DigestCategoryChip.ARCHIVE)
-                } else {
-                    viewModel.selectInboxFilter(InboxFilterChip.ARCHIVE)
+                when (state.selectedLane) {
+                    InboxWorkspaceLane.DIGESTS -> viewModel.selectDigestFilter(DigestCategoryChip.ARCHIVE)
+                    InboxWorkspaceLane.ACTIVITY -> viewModel.selectActivityFilter(ActivityFilterChip.ARCHIVE)
+                    InboxWorkspaceLane.INBOX -> viewModel.selectInboxFilter(InboxFilterChip.ARCHIVE)
                 }
             }
         }
@@ -501,10 +510,11 @@ internal fun mapToWorkspaceState(
             DigestCategoryChip.ARCHIVE -> InboxWorkspaceFilter.ARCHIVE
             else -> InboxWorkspaceFilter.ALL
         }
-        InboxWorkspaceLane.ACTIVITY -> if (uiState.activityLatestPerJob) {
-            InboxWorkspaceFilter.LATEST_PER_JOB
-        } else {
-            InboxWorkspaceFilter.ALL
+        InboxWorkspaceLane.ACTIVITY -> when (uiState.activityFilter) {
+            ActivityFilterChip.ALL -> InboxWorkspaceFilter.ALL
+            ActivityFilterChip.ATTENTION -> InboxWorkspaceFilter.ATTENTION
+            ActivityFilterChip.STARRED -> InboxWorkspaceFilter.STARRED
+            ActivityFilterChip.ARCHIVE -> InboxWorkspaceFilter.ARCHIVE
         }
     }
     val digestCategory = when (uiState.digestFilter) {
@@ -532,6 +542,7 @@ internal fun mapToWorkspaceState(
         isRefreshing = uiState.isSyncing,
         activeLane = uiState.selectedLane,
         activeFilter = activeFilter,
+        activityLatestPerJob = uiState.activityLatestPerJob,
         selectedDigestCategory = digestCategory,
         availableDigestCategories = listOf("digest", "report", "briefing"),
         selectedProfileFilter = uiState.selectedProfile,
