@@ -39,10 +39,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.WrapText
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -419,7 +419,7 @@ internal fun CompactToolTimeline(
                                 color = if (tool.status == ToolExecutionStatus.FAILED) colorScheme.error else metaInk,
                             )
                             Icon(
-                                imageVector = Icons.Rounded.ChevronRight,
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                                 contentDescription = null,
                                 tint = metaInk.copy(alpha = 0.7f),
                                 modifier = Modifier.size(14.dp),
@@ -1161,7 +1161,7 @@ internal fun AdaptiveReasoningBody(
                     modifier = Modifier.weight(1f),
                 )
                 Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                     contentDescription = null,
                     tint = colorScheme.primary,
                     modifier = Modifier.size(16.dp),

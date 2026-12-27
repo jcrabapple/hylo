@@ -119,12 +119,24 @@ object ChatTestTags {
     const val CHAT_STAR_MESSAGE_PREFIX = "chat_star_message_"
     const val CHAT_READ_ALOUD_PREFIX = "chat_read_aloud_"
     const val CHAT_MENU_STARRED_MESSAGES = "chat_menu_starred_messages"
+    const val CHAT_MENU_FIND_IN_CHAT = "chat_menu_find_in_chat"
+    const val CHAT_FIND_BAR = "chat_find_bar"
+    const val CHAT_FIND_INPUT = "chat_find_input"
+    const val CHAT_FIND_COUNTER = "chat_find_counter"
+    const val CHAT_FIND_PREV_BUTTON = "chat_find_prev_button"
+    const val CHAT_FIND_NEXT_BUTTON = "chat_find_next_button"
+    const val CHAT_FIND_CLOSE_BUTTON = "chat_find_close_button"
+    const val CHAT_FIND_LOAD_OLDER_BUTTON = "chat_find_load_older_button"
     const val CHAT_STARRED_SHEET = "chat_starred_sheet"
     const val CHAT_STARRED_ITEM_PREFIX = "chat_starred_item_"
     const val CHAT_STARRED_VIEW_COPY_PREFIX = "chat_starred_view_copy_"
     const val CHAT_STARRED_OPEN_SESSION_PREFIX = "chat_starred_open_session_"
     const val CHAT_STARRED_UNSTAR_PREFIX = "chat_starred_unstar_"
     const val CHAT_REWIND_MESSAGE_PREFIX = "chat_rewind_message_"
+    const val CHAT_REWIND_CONFIRM_DIALOG = "chat_rewind_confirm_dialog"
+    const val CHAT_REWIND_CONFIRM_BUTTON = "chat_rewind_confirm_button"
+    const val CHAT_REWIND_BRANCH_BUTTON = "chat_rewind_branch_button"
+    const val CHAT_REWIND_CANCEL_BUTTON = "chat_rewind_cancel_button"
     const val CHAT_REGENERATE_BUTTON = "chat_regenerate_button"
     const val CHAT_VOICE_MIC_BUTTON = "chat_voice_mic_button"
     const val CHAT_VOICE_DICTATION_BAR = "chat_voice_dictation_bar"
@@ -966,7 +978,29 @@ data class ChatThreadUiState(
     val sessionStarredMessages: List<StarredMessageRecord> = emptyList(),
     val pendingScrollToMessageId: String? = null,
     val pendingScrollToRowId: Long? = null,
+    val isFindBarOpen: Boolean = false,
+    val findQuery: String = "",
+    val findCommittedQuery: String = "",
+    val findMatches: List<ChatFindMatch> = emptyList(),
+    val findActiveMatchIndex: Int = -1,
+    val findFocusPulseNonce: Int = 0,
+    val isAutoSearchingOlderForFind: Boolean = false,
 ) {
+    val findMatchCount: Int
+        get() = findMatches.size
+
+    val findActiveMatch: ChatFindMatch?
+        get() = findMatches.getOrNull(findActiveMatchIndex)
+
+    val findActiveMatchItemKey: String?
+        get() = findActiveMatch?.itemKey
+
+    val findCounterLabel: String
+        get() = when {
+            findCommittedQuery.isBlank() -> ""
+            findMatches.isEmpty() -> "0 of 0"
+            else -> "${(findActiveMatchIndex.coerceIn(0, findMatches.lastIndex)) + 1} of ${findMatches.size}"
+        }
     val sessionSettingsKey: String?
         get() {
             val sid = storedSessionId?.takeIf { it.isNotBlank() }

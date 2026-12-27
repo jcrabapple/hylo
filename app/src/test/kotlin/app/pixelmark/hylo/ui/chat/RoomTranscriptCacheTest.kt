@@ -10,9 +10,11 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -41,6 +43,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import app.pixelmark.hylo.core.database.HyloDatabase
+import app.pixelmark.hylo.core.database.dao.SessionTranscriptCacheDao
 import app.pixelmark.hylo.core.database.entity.MachineEntity
 import app.pixelmark.hylo.core.database.entity.SessionTranscriptCacheEntity
 import app.pixelmark.hylo.core.designsystem.theme.HyloExpressiveTheme
@@ -61,7 +64,11 @@ import app.pixelmark.hylo.core.protocol.StoredTranscriptRow
 import app.pixelmark.hylo.core.security.EndpointSecurityValidator
 import app.pixelmark.hylo.core.security.InMemoryCredentialVault
 import java.net.InetAddress
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
@@ -192,7 +199,13 @@ class RoomTranscriptCacheTest {
         runCatching { server.shutdown() }
     }
 
-    private fun newVm(nowMs: () -> Long = { 10_000L }): ChatThreadViewModel {
+    private fun newVm(
+        nowMs: () -> Long = { 10_000L },
+        cacheDao: SessionTranscriptCacheDao = database.sessionTranscriptCacheDao(),
+        draftPersistScope: CoroutineScope? = null,
+        defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ): ChatThreadViewModel {
         val vm = ChatThreadViewModel(
             machineDao = database.machineDao(),
             agentProfileDao = database.agentProfileDao(),
@@ -203,7 +216,10 @@ class RoomTranscriptCacheTest {
             genUiLivingBoardRegistry = GenUiLivingBoardRegistry(),
             photoAttachmentEncoder = AndroidPhotoAttachmentEncoder(context),
             clockMs = nowMs,
-            sessionTranscriptCacheDao = database.sessionTranscriptCacheDao(),
+            draftPersistScope = draftPersistScope,
+            sessionTranscriptCacheDao = cacheDao,
+            defaultDispatcher = defaultDispatcher,
+            ioDispatcher = ioDispatcher,
         )
         createdViewModels += vm
         collectorScope.launch { vm.uiState.collect { } }
@@ -312,12 +328,426 @@ class RoomTranscriptCacheTest {
                 state.timeline.size == 3
         }
 
-        val cachedAfterRefresh = runBlocking {
-            database.sessionTranscriptCacheDao().get("m-cache", "default", "sess-cached-1")
+        var cachedAfterRefresh: SessionTranscriptCacheEntity? = null
+        awaitCondition("async transcript cache persisted after refresh") {
+            cachedAfterRefresh = runBlocking {
+                database.sessionTranscriptCacheDao().get("m-cache", "default", "sess-cached-1")
+            }
+            cachedAfterRefresh?.decodeRows()?.size == 3
         }
         assertNotNull(cachedAfterRefresh)
         assertEquals(3, cachedAfterRefresh!!.decodeRows().size)
-        assertEquals("Fresh turn after reconnect", cachedAfterRefresh.decodeRows()[2].text)
+        assertEquals("Fresh turn after reconnect", cachedAfterRefresh!!.decodeRows()[2].text)
+    }
+
+    @Test
+    fun reloadSessionSnapshotAndTranscript_updatesUiTimelineWhileCacheUpsertIsBlockedOnLatch() {
+        val upsertEntered = CountDownLatch(1)
+        val releaseUpsert = CountDownLatch(1)
+        val blockingDao = object : SessionTranscriptCacheDao by database.sessionTranscriptCacheDao() {
+            override suspend fun upsertAndEvict(
+                entry: SessionTranscriptCacheEntity,
+                maxEntriesPerMachine: Int,
+            ) {
+                upsertEntered.countDown()
+                assertTrue("Timed out waiting for releaseUpsert", releaseUpsert.await(5, TimeUnit.SECONDS))
+                database.sessionTranscriptCacheDao().upsertAndEvict(entry, maxEntriesPerMachine)
+            }
+        }
+
+        rpcHandlerRef.set { ws, frame ->
+            val id = frame["id"]?.jsonPrimitive?.content ?: return@set false
+            when (frame["method"]?.jsonPrimitive?.content) {
+                GatewayMethods.SESSION_RESUME -> {
+                    val snapJson = HyloJson.encodeToString(
+                        CanonicalSnapshot.serializer(),
+                        CanonicalSnapshot(
+                            sessionId = "sess-latch-1",
+                            storedSessionId = "sess-latch-1",
+                            info = CanonicalSnapshotInfo(title = "Latch Chat", model = "gemini-4-carbon"),
+                        ),
+                    )
+                    ws.send("""{"jsonrpc":"2.0","id":"$id","result":$snapJson}""")
+                    true
+                }
+                GatewayMethods.SESSION_TRANSCRIPT -> {
+                    ws.send(
+                        """{"jsonrpc":"2.0","id":"$id","result":{"session_id":"sess-latch-1","rows":[""" +
+                            """{"row_kind":"message","role":"user","text":"Hello without waiting for Room","row_id":1},""" +
+                            """{"row_kind":"message","role":"assistant","text":"Fresh reply rendered immediately","row_id":2}""" +
+                            """]}}""",
+                    )
+                    true
+                }
+                else -> false
+            }
+        }
+
+        connectAndAwait()
+        val vm = newVm(cacheDao = blockingDao)
+        vm.openExistingSession(
+            machineId = "m-cache",
+            profileName = "default",
+            sessionId = "sess-latch-1",
+            fallbackTitle = "Latch Chat",
+        )
+
+        // UI state MUST update before releaseUpsert is opened
+        awaitCondition("uiState.timeline updated while upsertAndEvict is still blocked") {
+            val state = vm.uiState.value
+            !state.isLoadingTranscript &&
+                !state.isShowingCachedTranscript &&
+                state.timeline.size == 2
+        }
+        assertEquals(
+            "Hello without waiting for Room",
+            (vm.uiState.value.timeline[0] as TimelineItem.UserMessage).text,
+        )
+        assertTrue(
+            "Expected background upsertAndEvict to start",
+            upsertEntered.await(5, TimeUnit.SECONDS),
+        )
+        // Cache should not yet be written because releaseUpsert is still held
+        assertNull(runBlocking { database.sessionTranscriptCacheDao().get("m-cache", "default", "sess-latch-1") })
+
+        releaseUpsert.countDown()
+        awaitCondition("background cache write completed after latch release") {
+            runBlocking {
+                database.sessionTranscriptCacheDao().get("m-cache", "default", "sess-latch-1")
+            }?.decodeRows()?.size == 2
+        }
+    }
+
+    @Test
+    fun transcriptHydrationReloadAndPagination_executeOnInjectedCpuAndIoDispatchersOffMainThread() {
+        val mainThreadName = Thread.currentThread().name
+        val cpuExecutor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "hylo-test-cpu").apply { isDaemon = true }
+        }
+        val ioExecutor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "hylo-test-io").apply { isDaemon = true }
+        }
+        val cpuDispatcher = cpuExecutor.asCoroutineDispatcher()
+        val ioDispatcher = ioExecutor.asCoroutineDispatcher()
+        try {
+            val observedOps = ConcurrentHashMap<String, String>()
+            val daoThreads = ConcurrentHashMap<String, String>()
+            val recordingDao = object : SessionTranscriptCacheDao by database.sessionTranscriptCacheDao() {
+                override suspend fun getAndTouch(
+                    machineId: String,
+                    profileName: String,
+                    sessionId: String,
+                    accessedAtEpochMs: Long,
+                ): SessionTranscriptCacheEntity? {
+                    daoThreads["getAndTouch"] = Thread.currentThread().name
+                    return database.sessionTranscriptCacheDao().getAndTouch(
+                        machineId,
+                        profileName,
+                        sessionId,
+                        accessedAtEpochMs,
+                    )
+                }
+
+                override suspend fun upsertAndEvict(
+                    entry: SessionTranscriptCacheEntity,
+                    maxEntriesPerMachine: Int,
+                ) {
+                    daoThreads["upsertAndEvict"] = Thread.currentThread().name
+                    database.sessionTranscriptCacheDao().upsertAndEvict(entry, maxEntriesPerMachine)
+                }
+            }
+
+            runBlocking {
+                database.sessionTranscriptCacheDao().upsertAndEvict(
+                    SessionTranscriptCacheEntity.fromRows(
+                        machineId = "m-cache",
+                        profileName = "default",
+                        sessionId = "sess-dispatch-1",
+                        rows = listOf(
+                            StoredTranscriptRow(role = "user", text = "Cached prompt", rowId = 10L),
+                            StoredTranscriptRow(role = "assistant", text = "Cached reply", rowId = 11L),
+                        ),
+                        sessionTitle = "Dispatch Test",
+                        modelLabel = "gemini-4-carbon",
+                        cachedAtEpochMs = 5_000L,
+                    ),
+                )
+            }
+
+            val vm = newVm(
+                cacheDao = recordingDao,
+                defaultDispatcher = cpuDispatcher,
+                ioDispatcher = ioDispatcher,
+            )
+            vm.transcriptWorkObserverForTesting = { op, threadName ->
+                observedOps[op] = threadName
+            }
+
+            // 1. Offline cached hydration
+            vm.openExistingSession(
+                machineId = "m-cache",
+                profileName = "default",
+                sessionId = "sess-dispatch-1",
+                fallbackTitle = "Dispatch Test",
+            )
+            awaitCondition("cached hydration finished") {
+                vm.uiState.value.isShowingCachedTranscript && vm.uiState.value.timeline.size == 2
+            }
+
+            // 2. Network reload + async cache write
+            rpcHandlerRef.set { ws, frame ->
+                val id = frame["id"]?.jsonPrimitive?.content ?: return@set false
+                when (frame["method"]?.jsonPrimitive?.content) {
+                    GatewayMethods.SESSION_RESUME -> {
+                        val snapJson = HyloJson.encodeToString(
+                            CanonicalSnapshot.serializer(),
+                            CanonicalSnapshot(
+                                sessionId = "sess-dispatch-1",
+                                storedSessionId = "sess-dispatch-1",
+                                info = CanonicalSnapshotInfo(title = "Dispatch Test", model = "gemini-4-carbon"),
+                            ),
+                        )
+                        ws.send("""{"jsonrpc":"2.0","id":"$id","result":$snapJson}""")
+                        true
+                    }
+                    GatewayMethods.SESSION_TRANSCRIPT -> {
+                        val cursor = frame["params"]?.jsonObject?.get("cursor")?.jsonPrimitive?.content
+                        if (cursor == "cursor-older") {
+                            ws.send(
+                                """{"jsonrpc":"2.0","id":"$id","result":{"session_id":"sess-dispatch-1","rows":[""" +
+                                    """{"row_kind":"message","role":"user","text":"Older prompt","row_id":1},""" +
+                                    """{"row_kind":"message","role":"assistant","text":"Older reply","row_id":2}""" +
+                                    """]}}""",
+                            )
+                        } else {
+                            ws.send(
+                                """{"jsonrpc":"2.0","id":"$id","result":{"session_id":"sess-dispatch-1","next_cursor":"cursor-older","rows":[""" +
+                                    """{"row_kind":"message","role":"user","text":"Fresh prompt","row_id":10},""" +
+                                    """{"row_kind":"message","role":"assistant","text":"Fresh reply","row_id":11}""" +
+                                    """]}}""",
+                            )
+                        }
+                        true
+                    }
+                    else -> false
+                }
+            }
+            connectAndAwait()
+            awaitCondition("network reload completed") {
+                val s = vm.uiState.value
+                !s.isShowingCachedTranscript && s.nextTranscriptCursor == "cursor-older" && s.timeline.size == 2
+            }
+            awaitCondition("async cache write completed") {
+                daoThreads.containsKey("upsertAndEvict") && observedOps.containsKey("persist.fromRows")
+            }
+
+            // 3. Older-page pagination
+            vm.loadOlderTranscript()
+            awaitCondition("older transcript page loaded") {
+                val s = vm.uiState.value
+                !s.isLoadingOlderTranscript && s.timeline.size == 4
+            }
+
+            val expectedCpuOps = listOf(
+                "hydrate.decodeRows",
+                "hydrate.normalizeChronologicalOrder",
+                "hydrate.mapStoredRowsToTimelineWithRanges",
+                "reload.normalizeChronologicalOrder",
+                "reload.mapStoredRowsToTimelineWithRanges",
+                "persist.fromRows",
+                "pagination.normalizeChronologicalOrder",
+                "pagination.mapStoredRowsToTimelineWithRanges",
+            )
+            for (op in expectedCpuOps) {
+                val thread = observedOps[op]
+                assertTrue(
+                    "Expected $op on injected CPU dispatcher, but was $thread",
+                    thread?.startsWith("hylo-test-cpu") == true,
+                )
+                assertFalse("Expected $op off main thread", thread == mainThreadName)
+            }
+            assertTrue(
+                "Expected getAndTouch on injected IO dispatcher, but was ${daoThreads["getAndTouch"]}",
+                daoThreads["getAndTouch"]?.startsWith("hylo-test-io") == true,
+            )
+            assertTrue(
+                "Expected upsertAndEvict on injected IO dispatcher, but was ${daoThreads["upsertAndEvict"]}",
+                daoThreads["upsertAndEvict"]?.startsWith("hylo-test-io") == true,
+            )
+        } finally {
+            cpuDispatcher.close()
+            ioDispatcher.close()
+            cpuExecutor.shutdownNow()
+            ioExecutor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun supersedingCacheWrite_preventsEarlierReloadFromOverwritingNewerCachedPage() {
+        val firstWriteStarted = CountDownLatch(1)
+        val releaseFirstWrite = CountDownLatch(1)
+        val writeAttempt = AtomicInteger(0)
+
+        val gatedDao = object : SessionTranscriptCacheDao by database.sessionTranscriptCacheDao() {
+            override suspend fun upsertAndEvict(
+                entry: SessionTranscriptCacheEntity,
+                maxEntriesPerMachine: Int,
+            ) {
+                val attempt = writeAttempt.incrementAndGet()
+                if (attempt == 1) {
+                    firstWriteStarted.countDown()
+                    releaseFirstWrite.await(5, TimeUnit.SECONDS)
+                }
+                database.sessionTranscriptCacheDao().upsertAndEvict(entry, maxEntriesPerMachine)
+            }
+        }
+
+        val reloadCount = AtomicInteger(0)
+        rpcHandlerRef.set { ws, frame ->
+            val id = frame["id"]?.jsonPrimitive?.content ?: return@set false
+            when (frame["method"]?.jsonPrimitive?.content) {
+                GatewayMethods.SESSION_RESUME -> {
+                    val snapJson = HyloJson.encodeToString(
+                        CanonicalSnapshot.serializer(),
+                        CanonicalSnapshot(
+                            sessionId = "sess-supersede-1",
+                            storedSessionId = "sess-supersede-1",
+                            info = CanonicalSnapshotInfo(title = "Supersede Chat"),
+                        ),
+                    )
+                    ws.send("""{"jsonrpc":"2.0","id":"$id","result":$snapJson}""")
+                    true
+                }
+                GatewayMethods.SESSION_TRANSCRIPT -> {
+                    val n = reloadCount.incrementAndGet()
+                    val text = if (n == 1) "Stale page 1" else "Fresh page 2"
+                    ws.send(
+                        """{"jsonrpc":"2.0","id":"$id","result":{"session_id":"sess-supersede-1","rows":[""" +
+                            """{"row_kind":"message","role":"user","text":"$text","row_id":$n}""" +
+                            """]}}""",
+                    )
+                    true
+                }
+                else -> false
+            }
+        }
+
+        connectAndAwait()
+        val vm = newVm(cacheDao = gatedDao)
+        vm.openExistingSession(
+            machineId = "m-cache",
+            profileName = "default",
+            sessionId = "sess-supersede-1",
+            fallbackTitle = "Supersede Chat",
+        )
+
+        awaitCondition("first reload rendered") {
+            (vm.uiState.value.timeline.firstOrNull() as? TimelineItem.UserMessage)?.text == "Stale page 1"
+        }
+        assertTrue("first cache write started", firstWriteStarted.await(5, TimeUnit.SECONDS))
+
+        // Trigger a second reload while the first write is still in flight
+        vm.retryLoadTranscript()
+        awaitCondition("second reload rendered") {
+            (vm.uiState.value.timeline.firstOrNull() as? TimelineItem.UserMessage)?.text == "Fresh page 2"
+        }
+
+        // Release the first write; the second write must wait for it and win
+        releaseFirstWrite.countDown()
+        awaitCondition("newer page persisted as final cache state") {
+            val cached = runBlocking {
+                database.sessionTranscriptCacheDao().get("m-cache", "default", "sess-supersede-1")
+            }
+            cached?.decodeRows()?.singleOrNull()?.text == "Fresh page 2"
+        }
+    }
+
+    @Test
+    fun switchingSessions_allowsCompletedReloadCacheWriteOnDraftPersistScopeWithoutCorruptingActiveSession() {
+        val writeStarted = CountDownLatch(1)
+        val releaseWrite = CountDownLatch(1)
+        val gatedDao = object : SessionTranscriptCacheDao by database.sessionTranscriptCacheDao() {
+            override suspend fun upsertAndEvict(
+                entry: SessionTranscriptCacheEntity,
+                maxEntriesPerMachine: Int,
+            ) {
+                if (entry.sessionId == "sess-a") {
+                    writeStarted.countDown()
+                    releaseWrite.await(5, TimeUnit.SECONDS)
+                }
+                database.sessionTranscriptCacheDao().upsertAndEvict(entry, maxEntriesPerMachine)
+            }
+        }
+
+        rpcHandlerRef.set { ws, frame ->
+            val id = frame["id"]?.jsonPrimitive?.content ?: return@set false
+            val sid = frame["params"]?.jsonObject?.get("session_id")?.jsonPrimitive?.content ?: "sess-a"
+            when (frame["method"]?.jsonPrimitive?.content) {
+                GatewayMethods.SESSION_RESUME -> {
+                    val snapJson = HyloJson.encodeToString(
+                        CanonicalSnapshot.serializer(),
+                        CanonicalSnapshot(
+                            sessionId = sid,
+                            storedSessionId = sid,
+                            info = CanonicalSnapshotInfo(title = "Title $sid"),
+                        ),
+                    )
+                    ws.send("""{"jsonrpc":"2.0","id":"$id","result":$snapJson}""")
+                    true
+                }
+                GatewayMethods.SESSION_TRANSCRIPT -> {
+                    ws.send(
+                        """{"jsonrpc":"2.0","id":"$id","result":{"session_id":"$sid","rows":[""" +
+                            """{"row_kind":"message","role":"user","text":"Message for $sid","row_id":1}""" +
+                            """]}}""",
+                    )
+                    true
+                }
+                else -> false
+            }
+        }
+
+        connectAndAwait()
+        val vm = newVm(cacheDao = gatedDao, draftPersistScope = engineScope)
+        vm.openExistingSession(
+            machineId = "m-cache",
+            profileName = "default",
+            sessionId = "sess-a",
+            fallbackTitle = "Title sess-a",
+        )
+        awaitCondition("session A rendered") {
+            vm.uiState.value.activeSessionId == "sess-a" &&
+                (vm.uiState.value.timeline.firstOrNull() as? TimelineItem.UserMessage)?.text == "Message for sess-a"
+        }
+        assertTrue("session A cache write started", writeStarted.await(5, TimeUnit.SECONDS))
+
+        // Switch to session B while session A's cache write is still blocked
+        vm.openExistingSession(
+            machineId = "m-cache",
+            profileName = "default",
+            sessionId = "sess-b",
+            fallbackTitle = "Title sess-b",
+        )
+        awaitCondition("session B rendered") {
+            vm.uiState.value.activeSessionId == "sess-b" &&
+                (vm.uiState.value.timeline.firstOrNull() as? TimelineItem.UserMessage)?.text == "Message for sess-b"
+        }
+
+        // Release session A's cache write; it should finish on draftPersistScope without affecting session B
+        releaseWrite.countDown()
+        awaitCondition("both session A and session B persisted in cache") {
+            runBlocking {
+                val a = database.sessionTranscriptCacheDao().get("m-cache", "default", "sess-a")
+                val b = database.sessionTranscriptCacheDao().get("m-cache", "default", "sess-b")
+                a?.decodeRows()?.singleOrNull()?.text == "Message for sess-a" &&
+                    b?.decodeRows()?.singleOrNull()?.text == "Message for sess-b"
+            }
+        }
+        assertEquals("sess-b", vm.uiState.value.activeSessionId)
+        assertEquals(
+            "Message for sess-b",
+            (vm.uiState.value.timeline.single() as TimelineItem.UserMessage).text,
+        )
     }
 
     @Test

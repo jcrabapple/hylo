@@ -113,14 +113,6 @@ data class InboxItemListDto(
 )
 
 @Serializable
-data class InboxItemsListResponse(
-    val items: List<InboxItemListDto> = emptyList(),
-    val next: String? = null,
-    val total: Int = 0,
-    val unread: Int = 0,
-)
-
-@Serializable
 data class InboxItemDetailDto(
     val id: Long,
     val source: String,
