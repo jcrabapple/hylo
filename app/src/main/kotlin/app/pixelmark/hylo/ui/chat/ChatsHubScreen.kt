@@ -48,6 +48,7 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Label
 import androidx.compose.material.icons.rounded.AddComment
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Check
@@ -56,6 +57,8 @@ import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -64,6 +67,7 @@ import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.StarOutline
+import androidx.compose.material.icons.rounded.Workspaces
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -124,6 +128,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.pixelmark.hylo.core.database.entity.AgentIdentityDefaults
 import app.pixelmark.hylo.core.database.entity.AgentProfileEntity
+import app.pixelmark.hylo.core.database.entity.ChatFolderEntity
+import app.pixelmark.hylo.core.database.entity.ChatTagEntity
 import app.pixelmark.hylo.core.database.entity.SessionSummaryEntity
 import app.pixelmark.hylo.core.database.prefs.AppExperienceMode
 import app.pixelmark.hylo.core.database.prefs.StarredMessageRecord
@@ -210,6 +216,21 @@ fun ChatsHubScreen(
     latestUnreadInboxTitle: String? = null,
     latestUnreadInboxAttention: Boolean = false,
     onOpenInbox: () -> Unit = {},
+    onSelectFolderFilter: (String?) -> Unit = {},
+    onToggleTagFilter: (String) -> Unit = {},
+    onSelectProjectFilter: (String?) -> Unit = {},
+    onClearOrganizationFilters: () -> Unit = {},
+    onCreateFolder: (name: String, parentFolderId: String?) -> Unit = { _, _ -> },
+    onRenameFolder: (folderId: String, newName: String) -> Unit = { _, _ -> },
+    onMoveFolderOrder: (folderId: String, direction: Int) -> Unit = { _, _ -> },
+    onDeleteFolder: (folderId: String) -> Unit = {},
+    onCreateTag: (name: String) -> Unit = {},
+    onRenameTag: (tagId: String, newName: String) -> Unit = { _, _ -> },
+    onDeleteTag: (tagId: String) -> Unit = {},
+    onAssignSessionFolder: (SessionSummaryEntity, String?) -> Unit = { _, _ -> },
+    onToggleSessionTag: (SessionSummaryEntity, String) -> Unit = { _, _ -> },
+    onBulkAssignFolderSelected: (String?) -> Unit = {},
+    onBulkApplyTagSelected: (tagId: String, attach: Boolean) -> Unit = { _, _ -> },
     onOpenSessionWithQuery: ((SessionSummaryEntity, String?) -> Unit)? = null,
 ) {
     val containerColor = if (isTwoPaneBench) {
@@ -220,9 +241,19 @@ fun ChatsHubScreen(
 
     var sessionPendingRename by remember { mutableStateOf<SessionSummaryEntity?>(null) }
     var sessionPendingDelete by remember { mutableStateOf<SessionSummaryEntity?>(null) }
+    var sessionPendingOrganize by remember { mutableStateOf<SessionSummaryEntity?>(null) }
+    var showBulkOrganizeSheet by rememberSaveable { mutableStateOf(false) }
+    var showOrganizationManagerSheet by rememberSaveable { mutableStateOf(false) }
     var showBulkDeleteConfirm by rememberSaveable { mutableStateOf(false) }
     var showPruneEmptyConfirm by rememberSaveable { mutableStateOf(false) }
     var showStarredSheet by rememberSaveable { mutableStateOf(false) }
+
+    val folderNameById = remember(uiState.folders) {
+        uiState.folders.associate { it.folderId to it.name }
+    }
+    val tagNameById = remember(uiState.tags) {
+        uiState.tags.associate { it.tagId to it.name }
+    }
     val fabHaptics = rememberHyloHaptics()
     val floatingBarInset = LocalHyloFloatingBarInset.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -307,6 +338,12 @@ fun ChatsHubScreen(
                 latestUnreadInboxTitle = latestUnreadInboxTitle,
                 latestUnreadInboxAttention = latestUnreadInboxAttention,
                 onOpenInbox = onOpenInbox,
+                onSelectFolderFilter = onSelectFolderFilter,
+                onToggleTagFilter = onToggleTagFilter,
+                onSelectProjectFilter = onSelectProjectFilter,
+                onClearOrganizationFilters = onClearOrganizationFilters,
+                onOpenOrganizationManager = { showOrganizationManagerSheet = true },
+                onRequestOrganizeSession = { sessionPendingOrganize = it },
             )
         } else {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -363,6 +400,17 @@ fun ChatsHubScreen(
                     onRequestPruneEmpty = { showPruneEmptyConfirm = true },
                     starredCount = starredMessages.size,
                     onOpenStarred = { showStarredSheet = true },
+                    folders = uiState.folders,
+                    tags = uiState.tags,
+                    availableProjects = uiState.availableProjects,
+                    selectedFolderId = uiState.selectedFolderId,
+                    selectedTagIds = uiState.selectedTagIds,
+                    selectedProjectId = uiState.selectedProjectId,
+                    onOpenOrganizationManager = { showOrganizationManagerSheet = true },
+                    onSelectFolderFilter = onSelectFolderFilter,
+                    onToggleTagFilter = onToggleTagFilter,
+                    onSelectProjectFilter = onSelectProjectFilter,
+                    onClearOrganizationFilters = onClearOrganizationFilters,
                     modifier = Modifier.padding(bottom = 4.dp),
                 )
 
@@ -511,6 +559,10 @@ fun ChatsHubScreen(
                             val isSelected = isTwoPaneBench && session.sessionId == selectedSessionId
                             val isBatchChecked = compositeKey in uiState.selectedSessionKeys
                             val snippet = uiState.searchSnippetsByKey[compositeKey]
+                            val rowFolderName = session.folderId?.let { folderNameById[it] }
+                            val rowTagNames = uiState.tagIdsBySessionKey[compositeKey]
+                                .orEmpty()
+                                .mapNotNull { tagNameById[it] }
                             SwipeableUnsegmentedSessionRow(
                                 session = session,
                                 shapeId = resolveProfileShape(session.profileName, uiState.profiles),
@@ -519,6 +571,8 @@ fun ChatsHubScreen(
                                 isSelectionMode = uiState.isSelectionMode,
                                 isBatchChecked = isBatchChecked,
                                 searchSnippet = snippet,
+                                folderName = rowFolderName,
+                                tagNames = rowTagNames,
                                 baseBackgroundColor = containerColor,
                                 onClick = {
                                     if (uiState.isSelectionMode) {
@@ -546,6 +600,7 @@ fun ChatsHubScreen(
                                         }
                                     }
                                 },
+                                onRequestOrganize = { sessionPendingOrganize = session },
                                 onRequestRename = { sessionPendingRename = session },
                                 onRequestDelete = { sessionPendingDelete = session },
                                 onEnterSelectionMode = { onEnterSelectionMode(session) },
@@ -593,6 +648,7 @@ fun ChatsHubScreen(
                     selectedCount = uiState.selectedSessionKeys.size,
                     showArchivedSessions = uiState.showArchivedSessions,
                     isBusy = uiState.isBulkOperating,
+                    onRequestOrganize = { showBulkOrganizeSheet = true },
                     onArchiveOrRestore = { onBulkArchiveSelected(!uiState.showArchivedSessions) },
                     onRequestDelete = { showBulkDeleteConfirm = true },
                     modifier = Modifier
@@ -689,6 +745,71 @@ fun ChatsHubScreen(
             },
             onUnstar = onUnstarMessage,
             onDismiss = { showStarredSheet = false },
+        )
+    }
+
+    if (showOrganizationManagerSheet) {
+        ChatFoldersAndTagsManagerSheet(
+            folders = uiState.folders,
+            tags = uiState.tags,
+            onDismiss = { showOrganizationManagerSheet = false },
+            onCreateFolder = onCreateFolder,
+            onRenameFolder = onRenameFolder,
+            onMoveFolderOrder = onMoveFolderOrder,
+            onDeleteFolder = onDeleteFolder,
+            onCreateTag = onCreateTag,
+            onRenameTag = onRenameTag,
+            onDeleteTag = onDeleteTag,
+        )
+    }
+
+    sessionPendingOrganize?.let { target ->
+        val liveTarget = uiState.sessions.firstOrNull {
+            it.profileName == target.profileName && it.sessionId == target.sessionId
+        } ?: target
+        val targetKey = chatsSessionCompositeKey(liveTarget.profileName, liveTarget.sessionId)
+        SessionOrganizationSheet(
+            title = liveTarget.title.ifBlank { "Organize chat" },
+            folders = uiState.folders,
+            tags = uiState.tags,
+            currentFolderId = liveTarget.folderId,
+            currentTagIds = uiState.tagIdsBySessionKey[targetKey].orEmpty(),
+            onDismiss = { sessionPendingOrganize = null },
+            onSelectFolder = { folderId -> onAssignSessionFolder(liveTarget, folderId) },
+            onToggleTag = { tagId, _ -> onToggleSessionTag(liveTarget, tagId) },
+            onCreateFolder = { name -> onCreateFolder(name, null) },
+            onCreateTag = onCreateTag,
+        )
+    }
+
+    if (showBulkOrganizeSheet && uiState.isSelectionMode) {
+        val selectedSessions = uiState.sessions.filter {
+            chatsSessionCompositeKey(it.profileName, it.sessionId) in uiState.selectedSessionKeys
+        }
+        val commonFolderId = selectedSessions
+            .map { it.folderId }
+            .distinct()
+            .singleOrNull()
+        val commonTagIds = selectedSessions
+            .map { uiState.tagIdsBySessionKey[chatsSessionCompositeKey(it.profileName, it.sessionId)].orEmpty() }
+            .reduceOrNull { acc, next -> acc intersect next }
+            .orEmpty()
+        SessionOrganizationSheet(
+            title = "Organize ${uiState.selectedSessionKeys.size} selected chats",
+            folders = uiState.folders,
+            tags = uiState.tags,
+            currentFolderId = commonFolderId,
+            currentTagIds = commonTagIds,
+            onDismiss = { showBulkOrganizeSheet = false },
+            onSelectFolder = { folderId ->
+                showBulkOrganizeSheet = false
+                onBulkAssignFolderSelected(folderId)
+            },
+            onToggleTag = { tagId, currentlyAttached ->
+                onBulkApplyTagSelected(tagId, !currentlyAttached)
+            },
+            onCreateFolder = { name -> onCreateFolder(name, null) },
+            onCreateTag = onCreateTag,
         )
     }
 
@@ -1053,6 +1174,17 @@ private fun ChatsFilterChipRow(
     showOtherProfilesChip: Boolean = true,
     starredCount: Int = 0,
     onOpenStarred: () -> Unit = {},
+    folders: List<ChatFolderEntity> = emptyList(),
+    tags: List<ChatTagEntity> = emptyList(),
+    availableProjects: List<CachedGatewayProject> = emptyList(),
+    selectedFolderId: String? = null,
+    selectedTagIds: Set<String> = emptySet(),
+    selectedProjectId: String? = null,
+    onOpenOrganizationManager: () -> Unit = {},
+    onSelectFolderFilter: (String?) -> Unit = {},
+    onToggleTagFilter: (String) -> Unit = {},
+    onSelectProjectFilter: (String?) -> Unit = {},
+    onClearOrganizationFilters: () -> Unit = {},
 ) {
     val haptics = rememberHyloHaptics()
     Row(
@@ -1133,6 +1265,167 @@ private fun ChatsFilterChipRow(
                     )
                 },
                 modifier = Modifier.testTag(tag),
+            )
+        }
+        FilterChip(
+            selected = false,
+            onClick = {
+                haptics(HyloHapticEvent.TICK)
+                onOpenOrganizationManager()
+            },
+            shape = HyloShapeTokens.Full,
+            colors = filterPillColors,
+            border = FilterChipDefaults.filterChipBorder(
+                enabled = true,
+                selected = false,
+                borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+            ),
+            label = {
+                Text(
+                    text = "Folders",
+                    style = MaterialTheme.typography.labelMediumEmphasized,
+                )
+            },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Rounded.FolderOpen,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+            },
+            modifier = Modifier
+                .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                .testTag(ChatTestTags.CHATS_MANAGE_ORGANIZATION_CHIP),
+        )
+        if (selectedFolderId != null || selectedTagIds.isNotEmpty() || selectedProjectId != null) {
+            FilterChip(
+                selected = true,
+                onClick = {
+                    haptics(HyloHapticEvent.TICK)
+                    onClearOrganizationFilters()
+                },
+                shape = HyloShapeTokens.Full,
+                colors = filterPillColors,
+                border = FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = true,
+                    borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                ),
+                label = {
+                    Text(
+                        text = "Clear filters",
+                        style = MaterialTheme.typography.labelMediumEmphasized,
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                },
+                modifier = Modifier
+                    .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                    .testTag(ChatTestTags.CHATS_FILTER_CLEAR_ORG),
+            )
+        }
+        folders.forEach { folder ->
+            val selected = selectedFolderId == folder.folderId
+            FilterChip(
+                selected = selected,
+                onClick = {
+                    haptics(HyloHapticEvent.TICK)
+                    onSelectFolderFilter(folder.folderId)
+                },
+                shape = HyloShapeTokens.Full,
+                colors = filterPillColors,
+                border = FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = selected,
+                    borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                ),
+                label = {
+                    Text(
+                        text = folder.name,
+                        style = MaterialTheme.typography.labelMediumEmphasized,
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = if (selected) Icons.Rounded.Check else Icons.Rounded.Folder,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                },
+                modifier = Modifier
+                    .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                    .testTag("${ChatTestTags.CHATS_FILTER_FOLDER_PREFIX}${folder.folderId}"),
+            )
+        }
+        tags.forEach { tag ->
+            val selected = tag.tagId in selectedTagIds
+            FilterChip(
+                selected = selected,
+                onClick = {
+                    haptics(HyloHapticEvent.TICK)
+                    onToggleTagFilter(tag.tagId)
+                },
+                shape = HyloShapeTokens.Full,
+                colors = filterPillColors,
+                border = FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = selected,
+                    borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                ),
+                label = {
+                    Text(
+                        text = "#${tag.name}",
+                        style = MaterialTheme.typography.labelMediumEmphasized,
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = if (selected) Icons.Rounded.Check else Icons.AutoMirrored.Rounded.Label,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                },
+                modifier = Modifier
+                    .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                    .testTag("${ChatTestTags.CHATS_FILTER_TAG_PREFIX}${tag.tagId}"),
+            )
+        }
+        availableProjects.forEach { project ->
+            val selected = selectedProjectId == project.projectId
+            FilterChip(
+                selected = selected,
+                onClick = {
+                    haptics(HyloHapticEvent.TICK)
+                    onSelectProjectFilter(project.projectId)
+                },
+                shape = HyloShapeTokens.Full,
+                colors = filterPillColors,
+                border = FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = selected,
+                    borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                ),
+                label = {
+                    Text(
+                        text = project.projectName,
+                        style = MaterialTheme.typography.labelMediumEmphasized,
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = if (selected) Icons.Rounded.Check else Icons.Rounded.Workspaces,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                },
+                modifier = Modifier
+                    .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                    .testTag("${ChatTestTags.CHATS_FILTER_PROJECT_PREFIX}${project.projectId}"),
             )
         }
         if (emptySessionsCount > 0) {
@@ -1329,6 +1622,7 @@ private fun ChatsBatchSelectionBar(
     selectedCount: Int,
     showArchivedSessions: Boolean,
     isBusy: Boolean,
+    onRequestOrganize: () -> Unit,
     onArchiveOrRestore: () -> Unit,
     onRequestDelete: () -> Unit,
     modifier: Modifier = Modifier,
@@ -1350,6 +1644,20 @@ private fun ChatsBatchSelectionBar(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            FilledTonalButton(
+                onClick = onRequestOrganize,
+                enabled = selectedCount > 0 && !isBusy,
+                shape = HyloShapeTokens.Full,
+                modifier = Modifier
+                    .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                    .testTag(ChatTestTags.CHATS_BATCH_ORGANIZE_BUTTON),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.FolderOpen,
+                    contentDescription = "Organize selected chats",
+                    modifier = Modifier.size(18.dp),
+                )
+            }
             FilledTonalButton(
                 onClick = onArchiveOrRestore,
                 enabled = selectedCount > 0 && !isBusy,
@@ -1662,10 +1970,13 @@ private fun SwipeableUnsegmentedSessionRow(
     isSelectionMode: Boolean,
     isBatchChecked: Boolean,
     searchSnippet: String?,
+    folderName: String?,
+    tagNames: List<String>,
     baseBackgroundColor: Color,
     onClick: () -> Unit,
     onTogglePin: () -> Unit,
     onArchive: () -> Unit,
+    onRequestOrganize: () -> Unit,
     onRequestRename: () -> Unit,
     onRequestDelete: () -> Unit,
     onEnterSelectionMode: () -> Unit,
@@ -1787,6 +2098,8 @@ private fun SwipeableUnsegmentedSessionRow(
                 isSelectionMode = isSelectionMode,
                 isBatchChecked = isBatchChecked,
                 searchSnippet = searchSnippet,
+                folderName = folderName,
+                tagNames = tagNames,
                 baseBackgroundColor = baseBackgroundColor,
                 onClick = onClick,
                 onLongClick = {
@@ -1798,6 +2111,7 @@ private fun SwipeableUnsegmentedSessionRow(
                     }
                 },
                 onTogglePin = onTogglePin,
+                onRequestOrganize = onRequestOrganize,
                 onRequestRename = onRequestRename,
                 onArchive = onArchive,
                 onRequestDelete = onRequestDelete,
@@ -1825,6 +2139,14 @@ private fun SwipeableUnsegmentedSessionRow(
                 onClick = {
                     contextMenuOpen = false
                     onTogglePin()
+                },
+            )
+            HyloSegmentedMenuItem(
+                text = "Folder & tags",
+                icon = Icons.Rounded.FolderOpen,
+                onClick = {
+                    contextMenuOpen = false
+                    onRequestOrganize()
                 },
             )
             HyloSegmentedMenuItem(
@@ -1873,10 +2195,13 @@ private fun UnsegmentedSessionRowContent(
     isSelectionMode: Boolean,
     isBatchChecked: Boolean,
     searchSnippet: String?,
+    folderName: String?,
+    tagNames: List<String>,
     baseBackgroundColor: Color,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onTogglePin: () -> Unit,
+    onRequestOrganize: () -> Unit,
     onRequestRename: () -> Unit,
     onArchive: () -> Unit,
     onRequestDelete: () -> Unit,
@@ -1928,6 +2253,10 @@ private fun UnsegmentedSessionRowContent(
                     customActions = listOf(
                         CustomAccessibilityAction(if (session.isPinned) "Unpin" else "Pin") {
                             onTogglePin()
+                            true
+                        },
+                        CustomAccessibilityAction("Folder and tags") {
+                            onRequestOrganize()
                             true
                         },
                         CustomAccessibilityAction("Rename") {
@@ -2105,6 +2434,11 @@ private fun UnsegmentedSessionRowContent(
                         }
                     }
                 }
+                SessionOrganizationBadges(
+                    folderName = folderName,
+                    tagNames = tagNames,
+                    projectName = session.projectName,
+                )
             }
         }
 

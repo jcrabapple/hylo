@@ -13,12 +13,15 @@ import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.sqlite.execSQL
 import kotlinx.coroutines.Dispatchers
 import app.pixelmark.hylo.core.database.dao.AgentProfileDao
+import app.pixelmark.hylo.core.database.dao.ChatOrganizationDao
 import app.pixelmark.hylo.core.database.dao.HermesInboxDao
 import app.pixelmark.hylo.core.database.dao.MachineDao
 import app.pixelmark.hylo.core.database.dao.PendingSubmissionDao
 import app.pixelmark.hylo.core.database.dao.SessionSummaryDao
 import app.pixelmark.hylo.core.database.dao.SessionTranscriptCacheDao
 import app.pixelmark.hylo.core.database.entity.AgentProfileEntity
+import app.pixelmark.hylo.core.database.entity.ChatFolderEntity
+import app.pixelmark.hylo.core.database.entity.ChatTagEntity
 import app.pixelmark.hylo.core.database.entity.InboxItemEntity
 import app.pixelmark.hylo.core.database.entity.InboxItemFtsEntity
 import app.pixelmark.hylo.core.database.entity.InboxJobRuleEntity
@@ -30,6 +33,7 @@ import app.pixelmark.hylo.core.database.entity.InboxServerEntity
 import app.pixelmark.hylo.core.database.entity.MachineEntity
 import app.pixelmark.hylo.core.database.entity.PendingSubmissionEntity
 import app.pixelmark.hylo.core.database.entity.SessionSummaryEntity
+import app.pixelmark.hylo.core.database.entity.SessionTagCrossRefEntity
 import app.pixelmark.hylo.core.database.entity.SessionTranscriptCacheEntity
 import kotlin.coroutines.CoroutineContext
 
@@ -48,8 +52,11 @@ import kotlin.coroutines.CoroutineContext
         InboxPendingMutationEntity::class,
         InboxSeenDeliveryEntity::class,
         SessionTranscriptCacheEntity::class,
+        ChatFolderEntity::class,
+        ChatTagEntity::class,
+        SessionTagCrossRefEntity::class,
     ],
-    version = 7,
+    version = 8,
     exportSchema = true,
 )
 abstract class HyloDatabase : RoomDatabase() {
@@ -65,6 +72,8 @@ abstract class HyloDatabase : RoomDatabase() {
     abstract fun hermesInboxDao(): HermesInboxDao
 
     abstract fun sessionTranscriptCacheDao(): SessionTranscriptCacheDao
+
+    abstract fun chatOrganizationDao(): ChatOrganizationDao
 
     companion object {
         const val DATABASE_NAME: String = "hylo.db"
@@ -409,6 +418,74 @@ abstract class HyloDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_7_8_STATEMENTS: List<String> = listOf(
+            "CREATE TABLE IF NOT EXISTS `chat_folders` (" +
+                "`folderId` TEXT NOT NULL, " +
+                "`machineId` TEXT NOT NULL, " +
+                "`name` TEXT NOT NULL, " +
+                "`parentFolderId` TEXT, " +
+                "`sortOrder` INTEGER NOT NULL, " +
+                "`createdAtEpochMs` INTEGER NOT NULL, " +
+                "`updatedAtEpochMs` INTEGER NOT NULL, " +
+                "PRIMARY KEY(`folderId`), " +
+                "FOREIGN KEY(`machineId`) REFERENCES `machines`(`machineId`) ON UPDATE NO ACTION ON DELETE CASCADE , " +
+                "FOREIGN KEY(`parentFolderId`) REFERENCES `chat_folders`(`folderId`) ON UPDATE NO ACTION ON DELETE SET NULL " +
+                ")",
+            "CREATE INDEX IF NOT EXISTS `index_chat_folders_machineId` " +
+                "ON `chat_folders` (`machineId`)",
+            "CREATE INDEX IF NOT EXISTS `index_chat_folders_parentFolderId` " +
+                "ON `chat_folders` (`parentFolderId`)",
+            "CREATE INDEX IF NOT EXISTS `index_chat_folders_machineId_sortOrder` " +
+                "ON `chat_folders` (`machineId`, `sortOrder`)",
+            "CREATE TABLE IF NOT EXISTS `chat_tags` (" +
+                "`tagId` TEXT NOT NULL, " +
+                "`machineId` TEXT NOT NULL, " +
+                "`name` TEXT NOT NULL, " +
+                "`createdAtEpochMs` INTEGER NOT NULL, " +
+                "`updatedAtEpochMs` INTEGER NOT NULL, " +
+                "PRIMARY KEY(`tagId`), " +
+                "FOREIGN KEY(`machineId`) REFERENCES `machines`(`machineId`) ON UPDATE NO ACTION ON DELETE CASCADE " +
+                ")",
+            "CREATE INDEX IF NOT EXISTS `index_chat_tags_machineId` " +
+                "ON `chat_tags` (`machineId`)",
+            "CREATE INDEX IF NOT EXISTS `index_chat_tags_machineId_name` " +
+                "ON `chat_tags` (`machineId`, `name`)",
+            "CREATE TABLE IF NOT EXISTS `session_tag_cross_ref` (" +
+                "`machineId` TEXT NOT NULL, " +
+                "`profileName` TEXT NOT NULL, " +
+                "`sessionId` TEXT NOT NULL, " +
+                "`tagId` TEXT NOT NULL, " +
+                "PRIMARY KEY(`machineId`, `profileName`, `sessionId`, `tagId`), " +
+                "FOREIGN KEY(`machineId`, `profileName`, `sessionId`) REFERENCES `session_summaries`(`machineId`, `profileName`, `sessionId`) ON UPDATE NO ACTION ON DELETE CASCADE , " +
+                "FOREIGN KEY(`tagId`) REFERENCES `chat_tags`(`tagId`) ON UPDATE NO ACTION ON DELETE CASCADE " +
+                ")",
+            "CREATE INDEX IF NOT EXISTS `index_session_tag_cross_ref_machineId_profileName_sessionId` " +
+                "ON `session_tag_cross_ref` (`machineId`, `profileName`, `sessionId`)",
+            "CREATE INDEX IF NOT EXISTS `index_session_tag_cross_ref_tagId` " +
+                "ON `session_tag_cross_ref` (`tagId`)",
+            "CREATE INDEX IF NOT EXISTS `index_session_tag_cross_ref_machineId` " +
+                "ON `session_tag_cross_ref` (`machineId`)",
+            "ALTER TABLE `session_summaries` ADD COLUMN `folderId` TEXT REFERENCES `chat_folders`(`folderId`) ON UPDATE NO ACTION ON DELETE SET NULL",
+            "ALTER TABLE `session_summaries` ADD COLUMN `projectId` TEXT",
+            "ALTER TABLE `session_summaries` ADD COLUMN `projectName` TEXT",
+            "CREATE INDEX IF NOT EXISTS `index_session_summaries_folderId` " +
+                "ON `session_summaries` (`folderId`)",
+        )
+
+        val MIGRATION_7_8: Migration = object : Migration(7, 8) {
+            override fun migrate(connection: SQLiteConnection) {
+                for (sql in MIGRATION_7_8_STATEMENTS) {
+                    connection.execSQL(sql)
+                }
+            }
+
+            override fun migrate(db: SupportSQLiteDatabase) {
+                for (sql in MIGRATION_7_8_STATEMENTS) {
+                    db.execSQL(sql)
+                }
+            }
+        }
+
         private val isBundledSqliteJniLoadable: Boolean by lazy {
             try {
                 System.loadLibrary("sqliteJni")
@@ -436,7 +513,7 @@ abstract class HyloDatabase : RoomDatabase() {
             HyloDatabase::class.java,
             databaseName,
         )
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
             .setDriver(driver)
             .setQueryCoroutineContext(queryCoroutineContext)
             .build()
@@ -449,7 +526,7 @@ abstract class HyloDatabase : RoomDatabase() {
             context.applicationContext,
             HyloDatabase::class.java,
         )
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
             .setDriver(driver)
             .setQueryCoroutineContext(queryCoroutineContext)
             .build()

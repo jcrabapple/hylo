@@ -24,16 +24,20 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import app.pixelmark.hylo.core.database.dao.AgentProfileDao
+import app.pixelmark.hylo.core.database.dao.ChatOrganizationDao
 import app.pixelmark.hylo.core.database.dao.MachineDao
 import app.pixelmark.hylo.core.database.dao.PendingSubmissionDao
 import app.pixelmark.hylo.core.database.dao.SessionSummaryDao
 import app.pixelmark.hylo.core.database.dao.SessionTranscriptCacheDao
 import app.pixelmark.hylo.core.database.entity.AgentIdentityDefaults
 import app.pixelmark.hylo.core.database.entity.AgentProfileEntity
+import app.pixelmark.hylo.core.database.entity.ChatFolderEntity
+import app.pixelmark.hylo.core.database.entity.ChatTagEntity
 import app.pixelmark.hylo.core.database.entity.MachineEntity
 import app.pixelmark.hylo.core.database.entity.PendingSubmissionEntity
 import app.pixelmark.hylo.core.database.entity.PendingSubmissionStatus
 import app.pixelmark.hylo.core.database.entity.SessionSummaryEntity
+import app.pixelmark.hylo.core.database.entity.SessionTagCrossRefEntity
 import app.pixelmark.hylo.core.database.entity.SessionTranscriptCacheEntity
 import app.pixelmark.hylo.core.database.prefs.AppExperienceMode
 import app.pixelmark.hylo.core.database.prefs.ChatDisplayOverrides
@@ -65,6 +69,7 @@ class HyloDatabaseTest {
     private lateinit var sessionSummaryDao: SessionSummaryDao
     private lateinit var pendingSubmissionDao: PendingSubmissionDao
     private lateinit var sessionTranscriptCacheDao: SessionTranscriptCacheDao
+    private lateinit var chatOrganizationDao: ChatOrganizationDao
 
     @Before
     fun setUp() {
@@ -75,6 +80,7 @@ class HyloDatabaseTest {
         sessionSummaryDao = db.sessionSummaryDao()
         pendingSubmissionDao = db.pendingSubmissionDao()
         sessionTranscriptCacheDao = db.sessionTranscriptCacheDao()
+        chatOrganizationDao = db.chatOrganizationDao()
     }
 
     @After
@@ -145,6 +151,9 @@ class HyloDatabaseTest {
                 "inbox_pending_mutations",
                 "inbox_seen_deliveries",
                 "session_transcript_cache",
+                "chat_folders",
+                "chat_tags",
+                "session_tag_cross_ref",
             ),
             userTables,
         )
@@ -205,6 +214,9 @@ class HyloDatabaseTest {
                 "updatedAtEpochMs",
                 "workspace",
                 "lastReadAtEpochMs",
+                "folderId",
+                "projectId",
+                "projectName",
             ),
             sessionSummaryColumns,
         )
@@ -736,6 +748,174 @@ class HyloDatabaseTest {
         } finally {
             migratedDb.close()
         }
+    }
+
+    @Test
+    fun migration7To8_addsFoldersTagsAndProjectColumnsPreservingExistingRows() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbFile = File(tempFolder.newFolder("room-migration-v7"), "hylo-v7-upgrade.db")
+        val driver = HyloDatabase.defaultDriver()
+
+        driver.open(dbFile.absolutePath).use { conn ->
+            conn.execSQL("PRAGMA foreign_keys = ON")
+            conn.execSQL(
+                "CREATE TABLE IF NOT EXISTS `machines` (`machineId` TEXT NOT NULL, `displayName` TEXT NOT NULL, `baseUrl` TEXT NOT NULL, `authKind` TEXT NOT NULL, `authProviderName` TEXT NOT NULL, `allowPrivateCleartext` INTEGER NOT NULL, `activeProfileName` TEXT NOT NULL, `isPrimary` INTEGER NOT NULL, `lastConnectedAtEpochMs` INTEGER, `createdAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`machineId`))",
+            )
+            conn.execSQL(
+                "CREATE TABLE IF NOT EXISTS `agent_profiles` (`machineId` TEXT NOT NULL, `profileName` TEXT NOT NULL, `displayName` TEXT NOT NULL, `description` TEXT NOT NULL, `modelName` TEXT NOT NULL, `providerName` TEXT NOT NULL, `seedColorArgb` INTEGER NOT NULL, `shapeId` TEXT NOT NULL, `isActiveOnHost` INTEGER NOT NULL, `updatedAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`machineId`, `profileName`), FOREIGN KEY(`machineId`) REFERENCES `machines`(`machineId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+            )
+            conn.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_agent_profiles_machineId` ON `agent_profiles` (`machineId`)",
+            )
+            HyloDatabase.MIGRATION_1_2.migrate(conn)
+            HyloDatabase.MIGRATION_2_3.migrate(conn)
+            HyloDatabase.MIGRATION_3_4.migrate(conn)
+            HyloDatabase.MIGRATION_4_5.migrate(conn)
+            HyloDatabase.MIGRATION_5_6.migrate(conn)
+            HyloDatabase.MIGRATION_6_7.migrate(conn)
+            conn.execSQL("CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)")
+            conn.execSQL(
+                "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '892282bfe27195cdaec50a7e2bb1ca5c')",
+            )
+            conn.execSQL(
+                "INSERT INTO `machines` VALUES ('machine-v7', 'Aurora V7', 'https://aurora.snakepit.us', 'NATIVE_PKCE', 'nous', 0, 'coder', 1, 1797400000000, 1797100000000)",
+            )
+            conn.execSQL(
+                "INSERT INTO `agent_profiles` (`machineId`, `profileName`, `displayName`, `description`, `modelName`, `providerName`, `seedColorArgb`, `shapeId`, `isActiveOnHost`, `updatedAtEpochMs`, `isPinned`, `isHidden`) " +
+                    "VALUES ('machine-v7', 'coder', 'Coder', 'Builder', 'gemini-4-carbon', 'google', ${AgentIdentityDefaults.PLUM_EDITORIAL_ARGB}, 'SUNNY', 1, 1797400000000, 1, 0)",
+            )
+            conn.execSQL(
+                "INSERT INTO `session_summaries` (`machineId`, `profileName`, `sessionId`, `title`, `preview`, `lastReply`, `model`, `source`, `gitBranch`, `cwd`, `messageCount`, `isRunning`, `isPinned`, `isArchived`, `lastActiveAtEpochMs`, `updatedAtEpochMs`, `workspace`, `lastReadAtEpochMs`) " +
+                    "VALUES ('machine-v7', 'coder', 'sess-v7-1', 'Existing V7 Chat', 'Hi', 'Hello', 'gemini-4-carbon', 'cli', 'main', '/repo', 4, 0, 1, 0, 1797400000000, 1797400000000, 'hylo', 1797400000000)",
+            )
+            conn.execSQL("PRAGMA user_version = 7")
+        }
+
+        val migratedDb = HyloDatabase.build(
+            context = context,
+            databaseName = dbFile.absolutePath,
+            driver = driver,
+        )
+        try {
+            val preserved = migratedDb.sessionSummaryDao().getSession("machine-v7", "coder", "sess-v7-1")
+            assertNotNull("v7 session summary must survive 7 -> 8 migration", preserved)
+            assertEquals("Existing V7 Chat", preserved!!.title)
+            assertNull(preserved.folderId)
+            assertNull(preserved.projectId)
+            assertNull(preserved.projectName)
+
+            val orgDao = migratedDb.chatOrganizationDao()
+            orgDao.upsertFolder(
+                ChatFolderEntity(
+                    folderId = "folder-rel",
+                    machineId = "machine-v7",
+                    name = "Release v2",
+                    sortOrder = 0,
+                    createdAtEpochMs = 1_000L,
+                    updatedAtEpochMs = 1_000L,
+                ),
+            )
+            orgDao.upsertTag(
+                ChatTagEntity(
+                    tagId = "tag-urgent",
+                    machineId = "machine-v7",
+                    name = "urgent",
+                    createdAtEpochMs = 1_000L,
+                    updatedAtEpochMs = 1_000L,
+                ),
+            )
+            migratedDb.sessionSummaryDao().setFolder("machine-v7", "coder", "sess-v7-1", "folder-rel", 2_000L)
+            migratedDb.sessionSummaryDao().updateProject("machine-v7", "coder", "sess-v7-1", "proj-1", "Hylo Android", 2_000L)
+            orgDao.attachTag(SessionTagCrossRefEntity("machine-v7", "coder", "sess-v7-1", "tag-urgent"))
+
+            val updated = migratedDb.sessionSummaryDao().getSession("machine-v7", "coder", "sess-v7-1")!!
+            assertEquals("folder-rel", updated.folderId)
+            assertEquals("proj-1", updated.projectId)
+            assertEquals("Hylo Android", updated.projectName)
+            assertEquals(listOf("tag-urgent"), orgDao.listTagIdsForSession("machine-v7", "coder", "sess-v7-1"))
+
+            // Deleting the folder must clear folderId without deleting the session
+            orgDao.deleteFolder("folder-rel")
+            val afterFolderDelete = migratedDb.sessionSummaryDao().getSession("machine-v7", "coder", "sess-v7-1")
+            assertNotNull("Session must NOT be deleted when its folder is deleted", afterFolderDelete)
+            assertNull("folderId must be reset to null when folder is deleted", afterFolderDelete!!.folderId)
+
+            // Deleting the machine must cascade-delete folders, tags, and session_tag_cross_ref
+            migratedDb.machineDao().deleteById("machine-v7")
+            assertTrue(orgDao.listFoldersForMachine("machine-v7").isEmpty())
+            assertTrue(orgDao.listTagsForMachine("machine-v7").isEmpty())
+            assertTrue(orgDao.listTagIdsForSession("machine-v7", "coder", "sess-v7-1").isEmpty())
+        } finally {
+            migratedDb.close()
+        }
+    }
+
+    @Test
+    fun sessionSummaryDao_upsertAllPreservesLocalFolderTagsAndProjectMetadata() = runTest {
+        machineDao.upsert(sampleMachine(id = "machine-sync", name = "Sync Host", isPrimary = true))
+        chatOrganizationDao.upsertFolder(
+            ChatFolderEntity(
+                folderId = "folder-sprint",
+                machineId = "machine-sync",
+                name = "Sprint 4",
+                sortOrder = 0,
+                createdAtEpochMs = 1_000L,
+                updatedAtEpochMs = 1_000L,
+            ),
+        )
+        chatOrganizationDao.upsertTag(
+            ChatTagEntity(
+                tagId = "tag-followup",
+                machineId = "machine-sync",
+                name = "follow-up",
+                createdAtEpochMs = 1_000L,
+                updatedAtEpochMs = 1_000L,
+            ),
+        )
+        sessionSummaryDao.upsert(
+            SessionSummaryEntity(
+                machineId = "machine-sync",
+                profileName = "default",
+                sessionId = "sess-1",
+                title = "Initial title",
+                preview = "old preview",
+                lastReply = "old reply",
+                model = "gemini-4-carbon",
+                updatedAtEpochMs = 1_000L,
+                folderId = "folder-sprint",
+                projectId = "proj-hylo",
+                projectName = "Hylo",
+            ),
+        )
+        chatOrganizationDao.attachTag(
+            SessionTagCrossRefEntity("machine-sync", "default", "sess-1", "tag-followup"),
+        )
+
+        // Simulate Gateway roster refresh with fresh entities that omit local folder/project columns
+        sessionSummaryDao.upsertAll(
+            listOf(
+                SessionSummaryEntity(
+                    machineId = "machine-sync",
+                    profileName = "default",
+                    sessionId = "sess-1",
+                    title = "Updated title from Gateway",
+                    preview = "new preview",
+                    lastReply = "new reply",
+                    model = "gemini-4-carbon",
+                    updatedAtEpochMs = 5_000L,
+                ),
+            ),
+        )
+
+        val refreshed = sessionSummaryDao.getSession("machine-sync", "default", "sess-1")!!
+        assertEquals("Updated title from Gateway", refreshed.title)
+        assertEquals("folder-sprint", refreshed.folderId)
+        assertEquals("proj-hylo", refreshed.projectId)
+        assertEquals("Hylo", refreshed.projectName)
+        assertEquals(
+            listOf("tag-followup"),
+            chatOrganizationDao.listTagIdsForSession("machine-sync", "default", "sess-1"),
+        )
     }
 
     @Test

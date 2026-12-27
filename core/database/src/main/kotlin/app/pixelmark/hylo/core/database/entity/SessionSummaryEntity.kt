@@ -20,10 +20,17 @@ import kotlin.math.roundToLong
             childColumns = ["machineId"],
             onDelete = ForeignKey.CASCADE,
         ),
+        ForeignKey(
+            entity = ChatFolderEntity::class,
+            parentColumns = ["folderId"],
+            childColumns = ["folderId"],
+            onDelete = ForeignKey.SET_NULL,
+        ),
     ],
     indices = [
         Index(value = ["machineId"]),
         Index(value = ["machineId", "profileName", "isArchived"]),
+        Index(value = ["folderId"]),
     ],
 )
 data class SessionSummaryEntity(
@@ -45,6 +52,9 @@ data class SessionSummaryEntity(
     val updatedAtEpochMs: Long,
     val workspace: String? = null,
     val lastReadAtEpochMs: Long = 0L,
+    val folderId: String? = null,
+    val projectId: String? = null,
+    val projectName: String? = null,
 ) {
     companion object {
         fun fromCanonicalListRow(

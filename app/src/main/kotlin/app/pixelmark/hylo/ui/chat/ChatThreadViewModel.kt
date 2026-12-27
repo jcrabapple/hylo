@@ -1019,6 +1019,16 @@ class ChatThreadViewModel internal constructor(
             title = workingState.value.sessionTitle,
             model = workingState.value.modelLabel,
         )
+        snapshot.info.project?.let { projectRef ->
+            persistSessionProjectToRoom(
+                machineId = machineId,
+                profileName = profileName,
+                activeSessionId = sid,
+                storedSessionId = snapshot.storedSessionId.takeIf { it.isNotBlank() },
+                projectId = projectRef.id.ifBlank { projectRef.slug }.ifBlank { projectRef.name },
+                projectName = projectRef.name.ifBlank { projectRef.slug }.ifBlank { projectRef.id },
+            )
+        }
         if (shouldHydrateDraft) {
             hydratePersistedDraftAsync(
                 machineId = machineId,
@@ -4183,6 +4193,7 @@ class ChatThreadViewModel internal constructor(
 
     private fun applySnapshotMetadata(snapshot: CanonicalSnapshot) {
         var resolvedTitleToPersist: Triple<String, String?, String?>? = null
+        var resolvedProjectToPersist: Pair<Pair<String, String>, Pair<String?, String?>>? = null
         var profileForPersist = MachineEntity.DEFAULT_PROFILE_NAME
         var machineForPersist = ""
 
@@ -4227,6 +4238,15 @@ class ChatThreadViewModel internal constructor(
                 ?.let { it.name.ifBlank { it.slug } }
                 ?.takeIf { it.isNotBlank() }
                 ?: cur.sessionProjectName
+            snapshot.info.project?.let { projectRef ->
+                val pId = projectRef.id.ifBlank { projectRef.slug }.ifBlank { projectRef.name }.trim()
+                val pName = projectRef.name.ifBlank { projectRef.slug }.ifBlank { projectRef.id }.trim()
+                if (pId.isNotEmpty() && pName.isNotEmpty()) {
+                    machineForPersist = cur.machineId
+                    profileForPersist = cur.profileName
+                    resolvedProjectToPersist = (pId to pName) to (resolvedRuntimeId to resolvedStoredId)
+                }
+            }
 
             cur.copy(
                 activeSessionId = resolvedRuntimeId,
@@ -4271,6 +4291,16 @@ class ChatThreadViewModel internal constructor(
                     model = curAfter.modelLabel,
                 )
             }
+        }
+        resolvedProjectToPersist?.let { (projectPair, idPair) ->
+            persistSessionProjectToRoom(
+                machineId = machineForPersist,
+                profileName = profileForPersist,
+                activeSessionId = idPair.first,
+                storedSessionId = idPair.second,
+                projectId = projectPair.first,
+                projectName = projectPair.second,
+            )
         }
     }
 
@@ -6606,6 +6636,36 @@ class ChatThreadViewModel internal constructor(
                     profileName = resolvedProfile,
                     sessionId = id,
                     title = title,
+                )
+            }
+        }
+    }
+
+    private fun persistSessionProjectToRoom(
+        machineId: String,
+        profileName: String,
+        activeSessionId: String?,
+        storedSessionId: String?,
+        projectId: String,
+        projectName: String,
+    ) {
+        val trimmedId = projectId.trim()
+        val trimmedName = projectName.trim()
+        if (machineId.isBlank() || trimmedId.isEmpty() || trimmedName.isEmpty()) return
+        val ids = listOfNotNull(
+            activeSessionId?.takeIf { it.isNotBlank() },
+            storedSessionId?.takeIf { it.isNotBlank() },
+        ).distinct()
+        if (ids.isEmpty()) return
+        val resolvedProfile = profileName.ifBlank { MachineEntity.DEFAULT_PROFILE_NAME }
+        viewModelScope.launch {
+            for (id in ids) {
+                sessionSummaryDao.updateProject(
+                    machineId = machineId,
+                    profileName = resolvedProfile,
+                    sessionId = id,
+                    projectId = trimmedId,
+                    projectName = trimmedName,
                 )
             }
         }
