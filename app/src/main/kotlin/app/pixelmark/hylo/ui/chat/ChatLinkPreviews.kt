@@ -27,6 +27,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -76,6 +77,7 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.InetAddress
 import java.net.UnknownHostException
+import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -121,6 +123,94 @@ private val linkPreviewMarkdownParser: Parser by lazy {
         )
         .build()
 }
+internal var onLinkPreviewMarkdownParse: (() -> Unit)? = null
+
+private const val DEFAULT_MAX_PREVIEW_URLS = 3
+private const val MAX_EXTRACTED_URLS_CACHE_ENTRIES = 256
+private const val HASH_CHUNK_CHARS = 256
+
+internal fun hasPotentialPreviewableUrl(text: String): Boolean =
+    text.contains("https://", ignoreCase = true)
+
+internal class ExtractedUrlsCacheKey(
+    val length: Int,
+    val maxUrls: Int,
+    private val sha256: ByteArray,
+) {
+    private val cachedHashCode: Int = (length * 31 + maxUrls) * 31 + sha256.contentHashCode()
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is ExtractedUrlsCacheKey) return false
+        return length == other.length &&
+            maxUrls == other.maxUrls &&
+            sha256.contentEquals(other.sha256)
+    }
+
+    override fun hashCode(): Int = cachedHashCode
+}
+
+internal class ExtractedUrlsLruCache(
+    private val maxEntries: Int = MAX_EXTRACTED_URLS_CACHE_ENTRIES,
+) {
+    private val lock = Any()
+    private val entries = object : LinkedHashMap<ExtractedUrlsCacheKey, List<String>>(64, 0.75f, true) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<ExtractedUrlsCacheKey, List<String>>?,
+        ): Boolean = size > maxEntries
+    }
+
+    fun keyFor(
+        text: String,
+        maxUrls: Int = DEFAULT_MAX_PREVIEW_URLS,
+    ): ExtractedUrlsCacheKey {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(HASH_CHUNK_CHARS * 2)
+        var index = 0
+        val length = text.length
+        while (index < length) {
+            val count = minOf(HASH_CHUNK_CHARS, length - index)
+            var out = 0
+            for (i in 0 until count) {
+                val code = text[index + i].code
+                buffer[out++] = (code ushr 8).toByte()
+                buffer[out++] = code.toByte()
+            }
+            digest.update(buffer, 0, out)
+            index += count
+        }
+        return ExtractedUrlsCacheKey(
+            length = length,
+            maxUrls = maxUrls,
+            sha256 = digest.digest(),
+        )
+    }
+
+    fun get(key: ExtractedUrlsCacheKey): List<String>? = synchronized(lock) {
+        entries[key]
+    }
+
+    fun put(
+        key: ExtractedUrlsCacheKey,
+        urls: List<String>,
+    ) {
+        synchronized(lock) {
+            entries[key] = urls
+        }
+    }
+
+    fun clear() {
+        synchronized(lock) {
+            entries.clear()
+        }
+    }
+
+    fun size(): Int = synchronized(lock) {
+        entries.size
+    }
+}
+
+internal val extractedUrlsCache = ExtractedUrlsLruCache()
 private val TITLE_TAG_REGEX = Regex("""<title[^>]*>([\s\S]*?)</title>""", RegexOption.IGNORE_CASE)
 private val META_TAG_REGEX = Regex("""<meta\b([^>]*)/?>""", RegexOption.IGNORE_CASE)
 private val ATTR_REGEX = Regex(
@@ -133,9 +223,11 @@ private val ATTR_REGEX = Regex(
  */
 fun extractPreviewableUrls(
     text: String,
-    maxUrls: Int = 3,
+    maxUrls: Int = DEFAULT_MAX_PREVIEW_URLS,
 ): List<String> {
     if (text.isBlank() || maxUrls <= 0) return emptyList()
+    if (!hasPotentialPreviewableUrl(text)) return emptyList()
+    onLinkPreviewMarkdownParse?.invoke()
     val doc = linkPreviewMarkdownParser.parse(text)
     val candidates = mutableListOf<String>()
 
@@ -592,7 +684,21 @@ fun ChatLinkPreviewStrip(
     onOpenUrl: ((String) -> Unit)? = null,
 ) {
     if (!enabled || text.isBlank()) return
-    val urls = remember(text) { extractPreviewableUrls(text) }
+    val hasPotentialUrl = remember(text) { hasPotentialPreviewableUrl(text) }
+    if (!hasPotentialUrl) return
+
+    val cacheKey = remember(text) { extractedUrlsCache.keyFor(text) }
+    val cachedUrls = remember(cacheKey) { extractedUrlsCache.get(cacheKey) }
+    val urls = cachedUrls ?: produceState<List<String>>(
+        initialValue = emptyList(),
+        key1 = cacheKey,
+    ) {
+        value = withContext(Dispatchers.Default) {
+            extractedUrlsCache.get(cacheKey) ?: extractPreviewableUrls(text).also { extracted ->
+                extractedUrlsCache.put(cacheKey, extracted)
+            }
+        }
+    }.value
     if (urls.isEmpty()) return
 
     val context = LocalContext.current
