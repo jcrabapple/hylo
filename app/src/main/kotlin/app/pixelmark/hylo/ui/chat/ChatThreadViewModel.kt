@@ -222,6 +222,13 @@ private data class ActiveThreadWorkingState(
     val armedInstruction: QuickPhrase? = null,
     val pendingScrollToMessageId: String? = null,
     val pendingScrollToRowId: Long? = null,
+    val isFindBarOpen: Boolean = false,
+    val findQuery: String = "",
+    val findCommittedQuery: String = "",
+    val findMatches: List<ChatFindMatch> = emptyList(),
+    val findActiveMatchIndex: Int = -1,
+    val findFocusPulseNonce: Int = 0,
+    val isAutoSearchingOlderForFind: Boolean = false,
 )
 
 internal fun appendSnippetToDraft(
@@ -333,6 +340,8 @@ class ChatThreadViewModel internal constructor(
     private var slashCompleteJob: Job? = null
     private var draftPersistJob: Job? = null
     private var waitTimerJob: Job? = null
+    private var findDebounceJob: Job? = null
+    private var findAutoSearchJob: Job? = null
     private val attachmentUploadJobs = ConcurrentHashMap<String, Job>()
     private val timelineRowRangesByKey = ConcurrentHashMap<String, LongRange>()
     private val messageIdCache = TimelineMessageIdCache()
@@ -367,6 +376,10 @@ class ChatThreadViewModel internal constructor(
         slashCompleteJob?.cancel()
         waitTimerJob?.cancel()
         waitTimerJob = null
+        findDebounceJob?.cancel()
+        findDebounceJob = null
+        findAutoSearchJob?.cancel()
+        findAutoSearchJob = null
         val abandonedPreviews = mutableSetOf<String>()
         workingState.update { state ->
             val remaining = state.draftAttachments.filterNot { att ->
@@ -642,6 +655,13 @@ class ChatThreadViewModel internal constructor(
             sessionStarredMessages = sessionFavorites,
             pendingScrollToMessageId = work.pendingScrollToMessageId,
             pendingScrollToRowId = work.pendingScrollToRowId,
+            isFindBarOpen = work.isFindBarOpen,
+            findQuery = work.findQuery,
+            findCommittedQuery = work.findCommittedQuery,
+            findMatches = work.findMatches,
+            findActiveMatchIndex = work.findActiveMatchIndex,
+            findFocusPulseNonce = work.findFocusPulseNonce,
+            isAutoSearchingOlderForFind = work.isAutoSearchingOlderForFind,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -1011,8 +1031,10 @@ class ChatThreadViewModel internal constructor(
         fallbackTitle: String = "",
         fallbackModel: String = "",
         isAutoResume: Boolean = false,
+        initialFindQuery: String? = null,
     ) {
         if (machineId.isBlank() || sessionId.isBlank()) return
+        val normalizedHandedOffQuery = initialFindQuery?.trim()?.takeIf { it.isNotEmpty() }
         val cur = workingState.value
         if (
             cur.machineId == machineId &&
@@ -1021,6 +1043,9 @@ class ChatThreadViewModel internal constructor(
             !cur.isLoadingTranscript &&
             cur.transcriptLoadError == null
         ) {
+            if (normalizedHandedOffQuery != null) {
+                startHandedOffFind(normalizedHandedOffQuery)
+            }
             return
         }
 
@@ -1046,6 +1071,9 @@ class ChatThreadViewModel internal constructor(
             draftText = restoredDraft,
             draftAttachments = restoredAttachments,
             isHydratingDraft = shouldHydrateDraft,
+            isFindBarOpen = normalizedHandedOffQuery != null,
+            findQuery = normalizedHandedOffQuery.orEmpty(),
+            findCommittedQuery = normalizedHandedOffQuery.orEmpty(),
         )
 
         if (shouldHydrateDraft) {
@@ -1093,6 +1121,9 @@ class ChatThreadViewModel internal constructor(
             )
             if (workingState.value.activeSessionId.isNullOrBlank()) {
                 return@launch
+            }
+            if (normalizedHandedOffQuery != null) {
+                evaluateHandedOffFindQuery(normalizedHandedOffQuery)
             }
             restoreFailedSubmissionsForSession(machineId, profileName, sessionId)
             flushPendingOutboxForMachine(machineId)
@@ -1461,6 +1492,224 @@ class ChatThreadViewModel internal constructor(
         }
     }
 
+    fun openFindBar() {
+        workingState.update { state ->
+            if (state.isFindBarOpen) state else state.copy(isFindBarOpen = true)
+        }
+    }
+
+    fun closeFindBar() {
+        findDebounceJob?.cancel()
+        findDebounceJob = null
+        findAutoSearchJob?.cancel()
+        findAutoSearchJob = null
+        workingState.update { state ->
+            if (
+                !state.isFindBarOpen &&
+                state.findQuery.isEmpty() &&
+                state.findCommittedQuery.isEmpty() &&
+                state.findMatches.isEmpty() &&
+                !state.isAutoSearchingOlderForFind
+            ) {
+                state
+            } else {
+                state.copy(
+                    isFindBarOpen = false,
+                    findQuery = "",
+                    findCommittedQuery = "",
+                    findMatches = emptyList(),
+                    findActiveMatchIndex = -1,
+                    isAutoSearchingOlderForFind = false,
+                )
+            }
+        }
+    }
+
+    fun updateFindQuery(query: String) {
+        findDebounceJob?.cancel()
+        findDebounceJob = null
+        findAutoSearchJob?.cancel()
+        findAutoSearchJob = null
+
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            workingState.update { state ->
+                state.copy(
+                    isFindBarOpen = true,
+                    findQuery = query,
+                    findCommittedQuery = "",
+                    findMatches = emptyList(),
+                    findActiveMatchIndex = -1,
+                    isAutoSearchingOlderForFind = false,
+                )
+            }
+            return
+        }
+
+        workingState.update { state ->
+            state.copy(
+                isFindBarOpen = true,
+                findQuery = query,
+                isAutoSearchingOlderForFind = false,
+            )
+        }
+
+        findDebounceJob = sessionScope.launch {
+            delay(FIND_DEBOUNCE_MS)
+            applyFindQueryMatches(
+                committedQuery = trimmed,
+                selectNewest = true,
+                triggerScrollAndPulse = true,
+            )
+        }
+    }
+
+    fun stepToPreviousFindMatch() {
+        navigateFindMatch(step = -1)
+    }
+
+    fun stepToNextFindMatch() {
+        navigateFindMatch(step = 1)
+    }
+
+    private fun navigateFindMatch(step: Int) {
+        workingState.update { state ->
+            val matches = state.findMatches
+            if (!state.isFindBarOpen || matches.isEmpty()) return@update state
+            val currentIdx = if (state.findActiveMatchIndex in matches.indices) {
+                state.findActiveMatchIndex
+            } else {
+                matches.lastIndex
+            }
+            val nextIdx = ((currentIdx + step) % matches.size + matches.size) % matches.size
+            val target = matches[nextIdx]
+            state.copy(
+                findActiveMatchIndex = nextIdx,
+                findFocusPulseNonce = state.findFocusPulseNonce + 1,
+                pendingScrollToMessageId = target.messageId,
+                pendingScrollToRowId = target.rowId,
+            )
+        }
+    }
+
+    private fun startHandedOffFind(query: String) {
+        findDebounceJob?.cancel()
+        findDebounceJob = null
+        findAutoSearchJob?.cancel()
+        workingState.update { state ->
+            state.copy(
+                isFindBarOpen = true,
+                findQuery = query,
+                findCommittedQuery = query,
+            )
+        }
+        findAutoSearchJob = sessionScope.launch {
+            evaluateHandedOffFindQuery(query)
+        }
+    }
+
+    private suspend fun evaluateHandedOffFindQuery(query: String) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return
+        val initialMatches = applyFindQueryMatches(
+            committedQuery = trimmed,
+            selectNewest = true,
+            triggerScrollAndPulse = true,
+        )
+        if (initialMatches.isNotEmpty()) return
+
+        var pagesFetched = 0
+        workingState.update { state ->
+            if (!state.isFindBarOpen || state.findCommittedQuery != trimmed) return@update state
+            state.copy(isAutoSearchingOlderForFind = true)
+        }
+        try {
+            while (pagesFetched < MAX_FIND_AUTO_LOAD_OLDER_PAGES) {
+                val snapshot = workingState.value
+                if (!snapshot.isFindBarOpen || snapshot.findCommittedQuery != trimmed) return
+                if (snapshot.nextTranscriptCursor.isNullOrBlank()) break
+                val loaded = loadOlderTranscriptPageInternal(showErrorNotice = false)
+                if (!loaded) break
+                pagesFetched += 1
+                val current = workingState.value
+                if (!current.isFindBarOpen || current.findCommittedQuery != trimmed) return
+                if (current.findMatches.isNotEmpty()) {
+                    // Focus newest match in the newly loaded page and scroll to it.
+                    val targetIdx = current.findActiveMatchIndex.takeIf { it in current.findMatches.indices }
+                        ?: current.findMatches.lastIndex
+                    val target = current.findMatches[targetIdx]
+                    workingState.update { state ->
+                        if (!state.isFindBarOpen || state.findCommittedQuery != trimmed) return@update state
+                        state.copy(
+                            findActiveMatchIndex = targetIdx,
+                            findFocusPulseNonce = state.findFocusPulseNonce + 1,
+                            pendingScrollToMessageId = target.messageId,
+                            pendingScrollToRowId = target.rowId,
+                            isAutoSearchingOlderForFind = false,
+                        )
+                    }
+                    return
+                }
+            }
+        } finally {
+            workingState.update { state ->
+                if (!state.isAutoSearchingOlderForFind) state else state.copy(isAutoSearchingOlderForFind = false)
+            }
+        }
+    }
+
+    private fun applyFindQueryMatches(
+        committedQuery: String,
+        selectNewest: Boolean,
+        triggerScrollAndPulse: Boolean,
+    ): List<ChatFindMatch> {
+        var resolvedMatches: List<ChatFindMatch> = emptyList()
+        workingState.update { state ->
+            if (!state.isFindBarOpen) return@update state
+            val messageIds = messageIdCache.resolve(state.timeline)
+            val matches = computeTimelineFindMatches(
+                timeline = state.timeline,
+                query = committedQuery,
+                messageIdsByItemKey = messageIds,
+            )
+            resolvedMatches = matches
+            val nextIdx = if (matches.isEmpty()) {
+                -1
+            } else if (selectNewest) {
+                matches.lastIndex
+            } else {
+                resolveAnchoredFindMatchIndex(
+                    previousMatches = state.findMatches,
+                    previousActiveIndex = state.findActiveMatchIndex,
+                    newMatches = matches,
+                    selectNewestWhenUnanchored = true,
+                )
+            }
+            val target = matches.getOrNull(nextIdx)
+            state.copy(
+                findCommittedQuery = committedQuery,
+                findMatches = matches,
+                findActiveMatchIndex = nextIdx,
+                findFocusPulseNonce = if (triggerScrollAndPulse && target != null) {
+                    state.findFocusPulseNonce + 1
+                } else {
+                    state.findFocusPulseNonce
+                },
+                pendingScrollToMessageId = if (triggerScrollAndPulse && target != null) {
+                    target.messageId
+                } else {
+                    state.pendingScrollToMessageId
+                },
+                pendingScrollToRowId = if (triggerScrollAndPulse && target != null) {
+                    target.rowId
+                } else {
+                    state.pendingScrollToRowId
+                },
+            )
+        }
+        return resolvedMatches
+    }
+
     fun dismissSlashSuggestions() {
         slashCompleteJob?.cancel()
         workingState.update {
@@ -1479,102 +1728,156 @@ class ChatThreadViewModel internal constructor(
     fun loadOlderTranscript() {
         val cur = workingState.value
         val machineId = cur.machineId
-        val activeSid = cur.activeSessionId
-        val sid = cur.storedSessionId ?: activeSid ?: return
-        val profileName = cur.profileName
+        val sid = cur.storedSessionId ?: cur.activeSessionId ?: return
         val cursor = cur.nextTranscriptCursor?.takeIf { it.isNotBlank() } ?: return
         if (machineId.isBlank() || cur.isLoadingOlderTranscript) return
 
         olderTranscriptJob?.cancel()
         olderTranscriptJob = sessionScope.launch {
+            loadOlderTranscriptPageInternal(showErrorNotice = true)
+        }
+    }
+
+    private suspend fun loadOlderTranscriptPageInternal(
+        showErrorNotice: Boolean,
+    ): Boolean {
+        val cur = workingState.value
+        val machineId = cur.machineId
+        val activeSid = cur.activeSessionId
+        val sid = cur.storedSessionId ?: activeSid ?: return false
+        val profileName = cur.profileName
+        val cursor = cur.nextTranscriptCursor?.takeIf { it.isNotBlank() } ?: return false
+        if (machineId.isBlank() || cur.isLoadingOlderTranscript) return false
+
+        workingState.update { state ->
+            if (!state.matchesSession(machineId, activeSid, sid)) return@update state
+            state.copy(isLoadingOlderTranscript = true)
+        }
+        return try {
+            val result = gatewaySessionEngine.sendRpc<StoredTranscriptParams, StoredTranscriptResult>(
+                machineId = machineId,
+                method = GatewayMethods.SESSION_TRANSCRIPT,
+                params = StoredTranscriptParams(
+                    sessionId = sid,
+                    profile = profileName,
+                    cursor = cursor,
+                    limit = DEFAULT_TRANSCRIPT_LIMIT,
+                    order = "latest",
+                ),
+            )
+            val normalizedRows = normalizeChronologicalOrder(result.rows)
+            val mappedPage = mapStoredRowsToTimelineWithRanges(normalizedRows, keyPrefix = "hist_${cursor.hashCode()}")
+
             workingState.update { state ->
                 if (!state.matchesSession(machineId, activeSid, sid)) return@update state
-                state.copy(isLoadingOlderTranscript = true)
-            }
-            try {
-                val result = gatewaySessionEngine.sendRpc<StoredTranscriptParams, StoredTranscriptResult>(
-                    machineId = machineId,
-                    method = GatewayMethods.SESSION_TRANSCRIPT,
-                    params = StoredTranscriptParams(
-                        sessionId = sid,
-                        profile = profileName,
-                        cursor = cursor,
-                        limit = DEFAULT_TRANSCRIPT_LIMIT,
-                        order = "latest",
-                    ),
-                )
-                val normalizedRows = normalizeChronologicalOrder(result.rows)
-                val mappedPage = mapStoredRowsToTimelineWithRanges(normalizedRows, keyPrefix = "hist_${cursor.hashCode()}")
-
-                workingState.update { state ->
-                    if (!state.matchesSession(machineId, activeSid, sid)) return@update state
-                    val updatedTimeline = if (result.reset) {
-                        val activeStreamingTail = if (state.isRunning) {
-                            state.timeline.lastOrNull()
-                                ?.takeIf { it is TimelineItem.AssistantTurn && it.isTurnStreaming }
-                        } else {
-                            null
-                        }
-                        if (activeStreamingTail != null) {
-                            mappedPage.items + activeStreamingTail
-                        } else {
-                            mappedPage.items
-                        }
+                val updatedTimeline = if (result.reset) {
+                    val activeStreamingTail = if (state.isRunning) {
+                        state.timeline.lastOrNull()
+                            ?.takeIf { it is TimelineItem.AssistantTurn && it.isTurnStreaming }
                     } else {
-                        val existingRanges = state.timeline.mapNotNull { item ->
-                            when (item) {
-                                is TimelineItem.UserMessage -> item.rowId?.let { it..it }
-                                else -> timelineRowRangesByKey[item.itemKey]
-                            }
-                        }.toMutableList()
-                        val dedupedOlder = mappedPage.items.filter { item ->
-                            val range = mappedPage.rowIdRangesByKey[item.itemKey]
-                                ?: (item as? TimelineItem.UserMessage)?.rowId?.let { it..it }
-                            if (range == null) return@filter true
-                            val overlaps = existingRanges.any { existing ->
-                                range.first <= existing.last && existing.first <= range.last
-                            }
-                            if (!overlaps) existingRanges += range
-                            !overlaps
+                        null
+                    }
+                    if (activeStreamingTail != null) {
+                        mappedPage.items + activeStreamingTail
+                    } else {
+                        mappedPage.items
+                    }
+                } else {
+                    val existingRanges = state.timeline.mapNotNull { item ->
+                        when (item) {
+                            is TimelineItem.UserMessage -> item.rowId?.let { it..it }
+                            else -> timelineRowRangesByKey[item.itemKey]
                         }
-                        dedupedOlder + state.timeline
+                    }.toMutableList()
+                    val dedupedOlder = mappedPage.items.filter { item ->
+                        val range = mappedPage.rowIdRangesByKey[item.itemKey]
+                            ?: (item as? TimelineItem.UserMessage)?.rowId?.let { it..it }
+                        if (range == null) return@filter true
+                        val overlaps = existingRanges.any { existing ->
+                            range.first <= existing.last && existing.first <= range.last
+                        }
+                        if (!overlaps) existingRanges += range
+                        !overlaps
                     }
+                    dedupedOlder + state.timeline
+                }
 
-                    val keptKeys = updatedTimeline.mapTo(HashSet()) { it.itemKey }
-                    timelineRowRangesByKey.keys.retainAll(keptKeys)
-                    mappedPage.rowIdRangesByKey.forEach { (key, range) ->
-                        if (key in keptKeys) timelineRowRangesByKey[key] = range
+                val keptKeys = updatedTimeline.mapTo(HashSet()) { it.itemKey }
+                timelineRowRangesByKey.keys.retainAll(keptKeys)
+                mappedPage.rowIdRangesByKey.forEach { (key, range) ->
+                    if (key in keptKeys) timelineRowRangesByKey[key] = range
+                }
+
+                val effectiveSid = state.activeSessionId.orEmpty()
+                if (result.reset && effectiveSid.isNotBlank()) {
+                    genUiLivingBoardRegistry.retainOccurrences(
+                        sessionId = effectiveSid,
+                        activeOccurrenceKeys = boardOccurrenceCache.resolveKeys(updatedTimeline),
+                    )
+                }
+
+                val activeFindQuery = state.findCommittedQuery.trim()
+                if (state.isFindBarOpen && activeFindQuery.isNotEmpty()) {
+                    val hadNoMatches = state.findMatches.isEmpty()
+                    val messageIds = messageIdCache.resolve(updatedTimeline)
+                    val updatedMatches = computeTimelineFindMatches(
+                        timeline = updatedTimeline,
+                        query = activeFindQuery,
+                        messageIdsByItemKey = messageIds,
+                    )
+                    val anchoredIdx = resolveAnchoredFindMatchIndex(
+                        previousMatches = state.findMatches,
+                        previousActiveIndex = state.findActiveMatchIndex,
+                        newMatches = updatedMatches,
+                        selectNewestWhenUnanchored = true,
+                    )
+                    val newlyFoundTarget = if (hadNoMatches && updatedMatches.isNotEmpty()) {
+                        updatedMatches.getOrNull(anchoredIdx)
+                    } else {
+                        null
                     }
-
-                    val effectiveSid = state.activeSessionId.orEmpty()
-                    if (result.reset && effectiveSid.isNotBlank()) {
-                        genUiLivingBoardRegistry.retainOccurrences(
-                            sessionId = effectiveSid,
-                            activeOccurrenceKeys = boardOccurrenceCache.resolveKeys(updatedTimeline),
-                        )
-                    }
-
+                    state.copy(
+                        isLoadingOlderTranscript = false,
+                        timeline = updatedTimeline,
+                        nextTranscriptCursor = result.nextCursor?.takeIf { it.isNotBlank() },
+                        findMatches = updatedMatches,
+                        findActiveMatchIndex = anchoredIdx,
+                        findFocusPulseNonce = if (newlyFoundTarget != null) {
+                            state.findFocusPulseNonce + 1
+                        } else {
+                            state.findFocusPulseNonce
+                        },
+                        pendingScrollToMessageId = newlyFoundTarget?.messageId ?: state.pendingScrollToMessageId,
+                        pendingScrollToRowId = newlyFoundTarget?.rowId ?: state.pendingScrollToRowId,
+                    )
+                } else {
                     state.copy(
                         isLoadingOlderTranscript = false,
                         timeline = updatedTimeline,
                         nextTranscriptCursor = result.nextCursor?.takeIf { it.isNotBlank() },
                     )
                 }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (err: Throwable) {
-                workingState.update { state ->
-                    if (!state.matchesSession(machineId, activeSid, sid)) return@update state
-                    state.copy(
-                        isLoadingOlderTranscript = false,
-                        notice = GatewayErrorMapper.map(
+            }
+            true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (err: Throwable) {
+            workingState.update { state ->
+                if (!state.matchesSession(machineId, activeSid, sid)) return@update state
+                state.copy(
+                    isLoadingOlderTranscript = false,
+                    notice = if (showErrorNotice) {
+                        GatewayErrorMapper.map(
                             throwable = err,
                             fallbackMessage = "Failed to load older history. Please try again.",
                             retryAction = { loadOlderTranscript() },
-                        ),
-                    )
-                }
+                        )
+                    } else {
+                        state.notice
+                    },
+                )
             }
+            false
         }
     }
 
@@ -6498,6 +6801,8 @@ class ChatThreadViewModel internal constructor(
 
     companion object {
         const val DEFAULT_TRANSCRIPT_LIMIT: Int = 100
+        const val FIND_DEBOUNCE_MS: Long = 150L
+        const val MAX_FIND_AUTO_LOAD_OLDER_PAGES: Int = 5
         const val FULL_TOOL_OUTPUT_TRANSCRIPT_LIMIT: Int = 200
         const val SERVER_PREVIEW_ONLY_MESSAGE: String =
             "Server only saved a preview for this tool call."

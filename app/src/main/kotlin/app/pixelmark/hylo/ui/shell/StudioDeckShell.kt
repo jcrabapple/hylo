@@ -791,6 +791,11 @@ fun StudioDeckShell(
                 onToggleStarMessage = compactThreadVm::toggleStarMessage,
                 onUnstarMessage = compactThreadVm::unstarMessage,
                 onConsumePendingScrollTarget = compactThreadVm::consumePendingScrollTarget,
+                onOpenFindBar = compactThreadVm::openFindBar,
+                onCloseFindBar = compactThreadVm::closeFindBar,
+                onFindQueryChanged = compactThreadVm::updateFindQuery,
+                onPreviousFindMatch = compactThreadVm::stepToPreviousFindMatch,
+                onNextFindMatch = compactThreadVm::stepToNextFindMatch,
                 canOpenAsBubble = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && compactPrefs.chatBubblesEnabled,
                 canSaveAsRoutine = routinesViewModel != null,
                 onSaveTaskAsTemplate = { template -> routinesViewModel?.saveManualTemplate(template) },
@@ -1529,7 +1534,7 @@ private fun StudioChatsHubWorkspace(
             }
         }
     }
-    val onOpenSession: (app.pixelmark.hylo.core.database.entity.SessionSummaryEntity) -> Unit = { session ->
+    val openSessionWithOptionalQuery: (app.pixelmark.hylo.core.database.entity.SessionSummaryEntity, String?) -> Unit = { session, searchQuery ->
         chatsHubViewModel?.markSessionRead(session)
         if (
             chatsHubState.appMode == AppExperienceMode.BOT_FIRST &&
@@ -1544,6 +1549,13 @@ private fun StudioChatsHubWorkspace(
             sessionId = session.sessionId,
             fallbackTitle = session.title,
             fallbackModel = session.model,
+            initialFindQuery = searchQuery,
+        )
+    }
+    val onOpenSession: (app.pixelmark.hylo.core.database.entity.SessionSummaryEntity) -> Unit = { session ->
+        openSessionWithOptionalQuery(
+            session,
+            chatsHubState.searchQuery.trim().takeIf { it.isNotEmpty() },
         )
     }
     val onOpenTeammate: (AgentProfileEntity) -> Unit = { profile ->
@@ -1693,6 +1705,7 @@ private fun StudioChatsHubWorkspace(
                         onToggleShowOtherProfiles = { chatsHubViewModel?.toggleShowOtherProfiles() },
                         onToggleShowArchivedSessions = { chatsHubViewModel?.toggleShowArchivedSessions() },
                         onOpenSession = onOpenSession,
+                        onOpenSessionWithQuery = openSessionWithOptionalQuery,
                         onTogglePin = { chatsHubViewModel?.togglePin(it) },
                         onArchiveSession = onArchiveFromRoster,
                         onUnarchiveSession = { chatsHubViewModel?.unarchiveSession(it) },
@@ -1812,6 +1825,11 @@ private fun StudioChatsHubWorkspace(
                                 onToggleStarMessage = chatThreadViewModel::toggleStarMessage,
                                 onUnstarMessage = chatThreadViewModel::unstarMessage,
                                 onConsumePendingScrollTarget = chatThreadViewModel::consumePendingScrollTarget,
+                                onOpenFindBar = chatThreadViewModel::openFindBar,
+                                onCloseFindBar = chatThreadViewModel::closeFindBar,
+                                onFindQueryChanged = chatThreadViewModel::updateFindQuery,
+                                onPreviousFindMatch = chatThreadViewModel::stepToPreviousFindMatch,
+                                onNextFindMatch = chatThreadViewModel::stepToNextFindMatch,
                                 canOpenAsBubble = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && preferences.chatBubblesEnabled,
                                 canSaveAsRoutine = routinesViewModel != null,
                                 onSaveTaskAsTemplate = { template -> routinesViewModel?.saveManualTemplate(template) },
@@ -1962,6 +1980,7 @@ private fun StudioChatsHubWorkspace(
             onToggleShowOtherProfiles = { chatsHubViewModel?.toggleShowOtherProfiles() },
             onToggleShowArchivedSessions = { chatsHubViewModel?.toggleShowArchivedSessions() },
             onOpenSession = onOpenSession,
+            onOpenSessionWithQuery = openSessionWithOptionalQuery,
             onTogglePin = { chatsHubViewModel?.togglePin(it) },
             onArchiveSession = onArchiveFromRoster,
             onUnarchiveSession = { chatsHubViewModel?.unarchiveSession(it) },
