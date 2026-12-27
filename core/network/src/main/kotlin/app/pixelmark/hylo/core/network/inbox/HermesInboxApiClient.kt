@@ -7,7 +7,6 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import okhttp3.Call
 import okhttp3.Callback
@@ -181,36 +180,6 @@ class HermesInboxApiClient(
         serverConfig = serverConfig,
     )
 
-    suspend fun getItems(
-        view: String = "results",
-        source: String? = null,
-        group: String? = null,
-        profile: String? = null,
-        queryText: String? = null,
-        archived: String? = null,
-        snoozed: String? = null,
-        batch: Long? = null,
-        before: String? = null,
-        limit: Int = 60,
-        serverConfig: InboxServerConfig? = null,
-    ): InboxItemsListResponse = get(
-        pathSegments = listOf("api", "items"),
-        serializer = InboxItemsListResponse.serializer(),
-        query = mapOf(
-            "view" to view,
-            "source" to source,
-            "group" to group,
-            "profile" to profile,
-            "q" to queryText,
-            "archived" to archived,
-            "snoozed" to snoozed,
-            "batch" to batch?.toString(),
-            "before" to before,
-            "limit" to limit.toString(),
-        ),
-        serverConfig = serverConfig,
-    )
-
     suspend fun getItemDetail(
         itemId: Long,
         serverConfig: InboxServerConfig? = null,
@@ -337,23 +306,6 @@ class HermesInboxApiClient(
         ),
         serverConfig = serverConfig,
     )
-
-    suspend fun ackNotifications(
-        deviceId: String,
-        upto: Long,
-        serverConfig: InboxServerConfig? = null,
-    ): InboxOkResponse {
-        val body = buildJsonObject {
-            put("device_id", JsonPrimitive(deviceId))
-            put("upto", JsonPrimitive(upto))
-        }
-        return postJson(
-            pathSegments = listOf("api", "notifications", "ack"),
-            bodyJson = body.toString(),
-            serializer = InboxOkResponse.serializer(),
-            serverConfig = serverConfig,
-        )
-    }
 
     suspend fun registerPush(
         deviceId: String,

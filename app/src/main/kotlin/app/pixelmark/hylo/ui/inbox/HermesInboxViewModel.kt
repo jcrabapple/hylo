@@ -376,10 +376,6 @@ class HermesInboxViewModel @Inject constructor(
         controlsState.update { it.copy(searchQuery = query) }
     }
 
-    fun clearSearch() {
-        controlsState.update { it.copy(searchQuery = "") }
-    }
-
     // ── Reader Lifecycle ──────────────────────────────────────────────────
 
     fun openItem(remoteId: Long) {
