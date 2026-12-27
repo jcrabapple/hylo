@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import androidx.compose.ui.platform.LocalView
@@ -153,6 +154,15 @@ class HtmlPreviewCardTest {
         // User-tapped https link opens cleanly
         assertTrue(client.shouldOverrideUrlLoading(null, fakeRequest("https://example.com/safe", hasGesture = true)))
         assertEquals(listOf("https://example.com/safe"), opened)
+
+        // Renderer process termination returns true and invokes recovery callback
+        var recovered = false
+        val recoveryClient = ChatHtmlPreviewSecurity.createHardenedWebViewClient(
+            onOpenExternalUrl = {},
+            onRenderProcessGone = { _, _ -> recovered = true },
+        )
+        assertTrue(recoveryClient.onRenderProcessGone(null, fakeRenderProcessGoneDetail()))
+        assertTrue(recovered)
     }
 
     @Test
@@ -253,6 +263,16 @@ class HtmlPreviewCardTest {
         composeTestRule.onNodeWithTag("${HtmlPreviewCardTestTags.WEBVIEW_PREFIX}$blockKey").assertIsDisplayed()
         composeTestRule.onNodeWithText("Offline preview").assertIsDisplayed()
 
+        // Segmented toggle tabs meet >= 48dp minimum touch targets
+        composeTestRule
+            .onNodeWithTag("${HtmlPreviewCardTestTags.TAB_PREVIEW_PREFIX}$blockKey")
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+        composeTestRule
+            .onNodeWithTag("${HtmlPreviewCardTestTags.TAB_CODE_PREFIX}$blockKey")
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+
         // Switch to Code tab
         composeTestRule.onNodeWithTag("${HtmlPreviewCardTestTags.TAB_CODE_PREFIX}$blockKey").performClick()
         composeTestRule.waitForIdle()
@@ -287,6 +307,16 @@ class HtmlPreviewCardTest {
         composeTestRule.onNodeWithText("HTML preview").assertIsDisplayed()
         composeTestRule.onNodeWithText("Offline").assertIsDisplayed()
 
+        // Fullscreen reload button meets >= 48dp touch target and reloads without error
+        composeTestRule
+            .onNodeWithTag(HtmlPreviewCardTestTags.FULLSCREEN_RELOAD)
+            .assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag(HtmlPreviewCardTestTags.FULLSCREEN_DIALOG).assertIsDisplayed()
+
         composeTestRule
             .onNodeWithTag(HtmlPreviewCardTestTags.FULLSCREEN_CLOSE)
             .assertWidthIsAtLeast(48.dp)
@@ -320,6 +350,91 @@ class HtmlPreviewCardTest {
         }
         composeTestRule.onNodeWithTag("${HtmlPreviewCardTestTags.CODE_VIEW_PREFIX}$blockKey").assertIsDisplayed()
     }
+
+    @Test
+    fun htmlPreviewCard_showsLoadingUntilFinishedSignalsOverflowWithTapToExpandAndRecoversOnCrash() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        var rootView: View? = null
+        val md = """
+            ```html
+            <div style="height: 900px">Tall preview content</div>
+            ```
+        """.trimIndent()
+
+        composeTestRule.setContent {
+            rootView = LocalView.current.rootView
+            HyloExpressiveTheme {
+                MarkdownContent(
+                    markdown = md,
+                    keyPrefix = "overflow",
+                )
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        val blockKey = "overflow_0"
+
+        // Loading indicator is displayed until onPageFinished completes
+        composeTestRule.onNodeWithTag("${HtmlPreviewCardTestTags.LOADING_PREFIX}$blockKey").assertIsDisplayed()
+
+        val webView = findFirstWebView(rootView)
+        assertNotNull(webView)
+        val tallWebView = object : WebView(context) {
+            override fun getContentHeight(): Int = 640
+        }
+        composeTestRule.runOnUiThread {
+            webView!!.webViewClient.onPageFinished(tallWebView, ChatHtmlPreviewSecurity.SANDBOX_BASE_URL)
+        }
+        composeTestRule.waitForIdle()
+
+        // Loading clears and overflow cue ("Tap to expand") appears for content > 360dp
+        composeTestRule.onNodeWithTag("${HtmlPreviewCardTestTags.LOADING_PREFIX}$blockKey").assertDoesNotExist()
+        composeTestRule
+            .onNodeWithTag("${HtmlPreviewCardTestTags.OVERFLOW_CUE_PREFIX}$blockKey")
+            .assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeTestRule.waitForIdle()
+
+        // Tapping overflow cue opens fullscreen dialog
+        composeTestRule.onNodeWithTag(HtmlPreviewCardTestTags.FULLSCREEN_DIALOG).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(HtmlPreviewCardTestTags.FULLSCREEN_CLOSE).performClick()
+        composeTestRule.waitForIdle()
+
+        // Simulated renderer crash shows recovery UI and Reload remounts a fresh WebView
+        val crashedWebView = findFirstWebView(rootView)
+        assertNotNull(crashedWebView)
+        var handled = false
+        composeTestRule.runOnUiThread {
+            handled = crashedWebView!!.webViewClient.onRenderProcessGone(
+                crashedWebView,
+                fakeRenderProcessGoneDetail(),
+            )
+        }
+        assertTrue(handled)
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("${HtmlPreviewCardTestTags.CRASH_FALLBACK_PREFIX}$blockKey").assertIsDisplayed()
+        composeTestRule
+            .onNodeWithTag("${HtmlPreviewCardTestTags.CRASH_RELOAD_PREFIX}$blockKey")
+            .assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("${HtmlPreviewCardTestTags.CRASH_FALLBACK_PREFIX}$blockKey").assertDoesNotExist()
+        val recoveredWebView = findFirstWebView(rootView)
+        assertNotNull(recoveredWebView)
+        assertTrue("Expected a fresh WebView instance after recovery", recoveredWebView !== crashedWebView)
+    }
+
+    private fun fakeRenderProcessGoneDetail(): RenderProcessGoneDetail =
+        object : RenderProcessGoneDetail() {
+            override fun didCrash(): Boolean = true
+            override fun rendererPriorityAtExit(): Int = 0
+        }
 
     private fun fakeRequest(url: String, hasGesture: Boolean): WebResourceRequest =
         object : WebResourceRequest {

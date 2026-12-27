@@ -34,7 +34,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -71,9 +70,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
@@ -81,10 +78,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
@@ -97,6 +90,8 @@ import app.pixelmark.hylo.core.designsystem.color.HyloSyntaxPalette
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
 import app.pixelmark.hylo.core.designsystem.type.HyloMonoFontFamily
+import app.pixelmark.hylo.ui.common.ArtifactSegmentedToggle
+import app.pixelmark.hylo.ui.common.ArtifactToggleOption
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -217,21 +212,105 @@ internal fun saveDiagramPngToGallery(
     }
 }.getOrDefault(false)
 
+internal sealed interface DiagramExportResult {
+    data object Success : DiagramExportResult
+    data class Failure(val message: String) : DiagramExportResult
+}
+
 internal fun shareDiagramFile(
     context: Context,
     uri: Uri,
     mimeType: String,
     chooserTitle: String,
-) {
+): Boolean {
     val shareIntent = Intent(Intent.ACTION_SEND).apply {
         type = mimeType
         putExtra(Intent.EXTRA_STREAM, uri)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
-    try {
+    return try {
         context.startActivity(Intent.createChooser(shareIntent, chooserTitle))
+        true
     } catch (_: ActivityNotFoundException) {
-        // Ignore when no share target handles the diagram file intent.
+        false
+    }
+}
+
+internal suspend fun exportDiagramPngToGallery(
+    context: Context,
+    pngBytes: ByteArray,
+    suggestedName: String,
+    saveToGallery: (Context, ByteArray, String) -> Boolean = ::saveDiagramPngToGallery,
+    showToast: (Context, String) -> Unit = { ctx, msg ->
+        Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+    },
+): DiagramExportResult {
+    val ok = withContext(Dispatchers.IO) {
+        saveToGallery(context, pngBytes, suggestedName)
+    }
+    return if (ok) {
+        showToast(context, "Saved to Pictures/Hylo")
+        DiagramExportResult.Success
+    } else {
+        val message = "Couldn't save PNG to Photos"
+        showToast(context, message)
+        DiagramExportResult.Failure(message)
+    }
+}
+
+internal suspend fun exportAndShareDiagramPng(
+    context: Context,
+    pngBytes: ByteArray,
+    suggestedName: String,
+    writeShareCache: (Context, ByteArray, String) -> Uri? = ::saveDiagramPngToShareCache,
+    launchShare: (Context, Uri, String, String) -> Boolean = ::shareDiagramFile,
+    showToast: (Context, String) -> Unit = { ctx, msg ->
+        Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+    },
+): DiagramExportResult {
+    val uri = withContext(Dispatchers.IO) {
+        writeShareCache(context, pngBytes, suggestedName)
+    }
+    if (uri == null) {
+        val message = "Couldn't prepare PNG for sharing"
+        showToast(context, message)
+        return DiagramExportResult.Failure(message)
+    }
+    val launched = launchShare(context, uri, "image/png", "Share diagram PNG")
+    return if (launched) {
+        DiagramExportResult.Success
+    } else {
+        val message = "No app available to share diagram"
+        showToast(context, message)
+        DiagramExportResult.Failure(message)
+    }
+}
+
+internal suspend fun exportAndShareDiagramSvg(
+    context: Context,
+    sanitizedSvg: String,
+    suggestedName: String,
+    writeShareCache: (Context, String, String) -> Uri? = ::saveDiagramSvgToShareCache,
+    launchShare: (Context, Uri, String, String) -> Boolean = ::shareDiagramFile,
+    showToast: (Context, String) -> Unit = { ctx, msg ->
+        Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+    },
+): DiagramExportResult {
+    val uri = withContext(Dispatchers.IO) {
+        writeShareCache(context, sanitizedSvg, suggestedName)
+    }
+    if (uri == null) {
+        val message = "Couldn't prepare SVG for sharing"
+        showToast(context, message)
+        return DiagramExportResult.Failure(message)
+    }
+    val launched = launchShare(context, uri, "image/svg+xml", "Share diagram SVG")
+    return if (launched) {
+        DiagramExportResult.Success
+    } else {
+        val message = "No app available to share diagram"
+        showToast(context, message)
+        DiagramExportResult.Failure(message)
     }
 }
 
@@ -370,10 +449,21 @@ internal fun DiagramBlockCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        DiagramSegmentedToggle(
-                            mode = mode,
-                            blockKey = blockKey,
-                            onSelectMode = { mode = it },
+                        ArtifactSegmentedToggle(
+                            options = listOf(
+                                ArtifactToggleOption(
+                                    value = DiagramCardMode.DIAGRAM,
+                                    label = "Diagram",
+                                    testTag = "${DiagramCardTestTags.TAB_DIAGRAM_PREFIX}$blockKey",
+                                ),
+                                ArtifactToggleOption(
+                                    value = DiagramCardMode.CODE,
+                                    label = "Code",
+                                    testTag = "${DiagramCardTestTags.TAB_CODE_PREFIX}$blockKey",
+                                ),
+                            ),
+                            selectedValue = mode,
+                            onSelect = { mode = it },
                         )
                         IconButton(
                             onClick = {
@@ -612,16 +702,11 @@ internal fun DiagramBlockCard(
                                         showExportMenu = false
                                         val diagram = readyDiagram ?: return@DropdownMenuItem
                                         scope.launch {
-                                            val uri = withContext(Dispatchers.IO) {
-                                                saveDiagramPngToShareCache(
-                                                    context = context,
-                                                    pngBytes = diagram.pngBytes,
-                                                    suggestedName = "hylo_${language.fenceTag}",
-                                                )
-                                            }
-                                            if (uri != null) {
-                                                shareDiagramFile(context, uri, "image/png", "Share diagram PNG")
-                                            }
+                                            exportAndShareDiagramPng(
+                                                context = context,
+                                                pngBytes = diagram.pngBytes,
+                                                suggestedName = "hylo_${language.fenceTag}",
+                                            )
                                         }
                                     },
                                 )
@@ -638,16 +723,11 @@ internal fun DiagramBlockCard(
                                         showExportMenu = false
                                         val diagram = readyDiagram ?: return@DropdownMenuItem
                                         scope.launch {
-                                            val uri = withContext(Dispatchers.IO) {
-                                                saveDiagramSvgToShareCache(
-                                                    context = context,
-                                                    sanitizedSvg = diagram.sanitizedSvg,
-                                                    suggestedName = "hylo_${language.fenceTag}",
-                                                )
-                                            }
-                                            if (uri != null) {
-                                                shareDiagramFile(context, uri, "image/svg+xml", "Share diagram SVG")
-                                            }
+                                            exportAndShareDiagramSvg(
+                                                context = context,
+                                                sanitizedSvg = diagram.sanitizedSvg,
+                                                suggestedName = "hylo_${language.fenceTag}",
+                                            )
                                         }
                                     },
                                 )
@@ -664,20 +744,11 @@ internal fun DiagramBlockCard(
                                         showExportMenu = false
                                         val diagram = readyDiagram ?: return@DropdownMenuItem
                                         scope.launch {
-                                            val ok = withContext(Dispatchers.IO) {
-                                                saveDiagramPngToGallery(
-                                                    context = context,
-                                                    pngBytes = diagram.pngBytes,
-                                                    suggestedName = "hylo_${language.fenceTag}",
-                                                )
-                                            }
-                                            if (ok) {
-                                                Toast.makeText(
-                                                    context,
-                                                    "Saved to Pictures/Hylo",
-                                                    Toast.LENGTH_SHORT,
-                                                ).show()
-                                            }
+                                            exportDiagramPngToGallery(
+                                                context = context,
+                                                pngBytes = diagram.pngBytes,
+                                                suggestedName = "hylo_${language.fenceTag}",
+                                            )
                                         }
                                     },
                                 )
@@ -695,69 +766,6 @@ internal fun DiagramBlockCard(
                 onDismiss = { showLightbox = false },
             )
         }
-    }
-}
-
-@Composable
-private fun DiagramSegmentedToggle(
-    mode: DiagramCardMode,
-    blockKey: String,
-    onSelectMode: (DiagramCardMode) -> Unit,
-) {
-    val colorScheme = MaterialTheme.colorScheme
-    Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = colorScheme.surface,
-        border = BorderStroke(1.dp, colorScheme.outlineVariant),
-    ) {
-        Row(
-            modifier = Modifier.padding(2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            SegmentedTogglePill(
-                label = "Diagram",
-                selected = mode == DiagramCardMode.DIAGRAM,
-                onClick = { onSelectMode(DiagramCardMode.DIAGRAM) },
-                modifier = Modifier.testTag("${DiagramCardTestTags.TAB_DIAGRAM_PREFIX}$blockKey"),
-            )
-            SegmentedTogglePill(
-                label = "Code",
-                selected = mode == DiagramCardMode.CODE,
-                onClick = { onSelectMode(DiagramCardMode.CODE) },
-                modifier = Modifier.testTag("${DiagramCardTestTags.TAB_CODE_PREFIX}$blockKey"),
-            )
-        }
-    }
-}
-
-@Composable
-private fun SegmentedTogglePill(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colorScheme = MaterialTheme.colorScheme
-    val bgColor = if (selected) colorScheme.secondaryContainer else Color.Transparent
-    val textColor = if (selected) colorScheme.primary else colorScheme.onSurfaceVariant
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(bgColor)
-            .semantics {
-                this.role = Role.Tab
-                this.selected = selected
-            }
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 5.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium.copy(fontFamily = HyloMonoFontFamily),
-            color = textColor,
-            maxLines = 1,
-        )
     }
 }
 
@@ -800,6 +808,7 @@ internal fun DiagramLightboxDialog(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    val colorScheme = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
@@ -822,7 +831,7 @@ internal fun DiagramLightboxDialog(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black)
+                .background(colorScheme.surface)
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .testTag(DiagramCardTestTags.LIGHTBOX),
@@ -838,7 +847,7 @@ internal fun DiagramLightboxDialog(
                 Text(
                     text = title.ifBlank { "diagram" },
                     style = MaterialTheme.typography.titleSmall.copy(fontFamily = HyloMonoFontFamily),
-                    color = Color.White,
+                    color = colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
@@ -846,14 +855,14 @@ internal fun DiagramLightboxDialog(
                 Text(
                     text = "${(scale * 100f).roundToInt()}%",
                     style = MaterialTheme.typography.labelMedium.copy(fontFamily = HyloMonoFontFamily),
-                    color = Color.White.copy(alpha = 0.78f),
+                    color = colorScheme.onSurfaceVariant,
                 )
                 IconButton(
                     onClick = {
                         scale = 1f
                         offset = Offset.Zero
                     },
-                    colors = IconButtonDefaults.iconButtonColors(contentColor = Color.White),
+                    colors = IconButtonDefaults.iconButtonColors(contentColor = colorScheme.onSurface),
                     modifier = Modifier
                         .defaultMinSize(
                             minWidth = HyloMotion.MinimumTouchTarget,
@@ -868,7 +877,7 @@ internal fun DiagramLightboxDialog(
                 }
                 IconButton(
                     onClick = onDismiss,
-                    colors = IconButtonDefaults.iconButtonColors(contentColor = Color.White),
+                    colors = IconButtonDefaults.iconButtonColors(contentColor = colorScheme.onSurface),
                     modifier = Modifier
                         .defaultMinSize(
                             minWidth = HyloMotion.MinimumTouchTarget,
@@ -929,7 +938,7 @@ internal fun DiagramLightboxDialog(
                 )
             }
 
-            HorizontalDivider(thickness = 1.dp, color = Color.White.copy(alpha = 0.14f))
+            HorizontalDivider(thickness = 1.dp, color = colorScheme.outlineVariant)
 
             // Bottom export controls: Save PNG, Share PNG, Share SVG.
             Row(
@@ -942,21 +951,23 @@ internal fun DiagramLightboxDialog(
                 TextButton(
                     onClick = {
                         scope.launch {
-                            val ok = withContext(Dispatchers.IO) {
-                                saveDiagramPngToGallery(
-                                    context = context,
-                                    pngBytes = diagram.pngBytes,
-                                    suggestedName = "hylo_$title",
-                                )
-                            }
-                            if (ok) {
+                            val result = exportDiagramPngToGallery(
+                                context = context,
+                                pngBytes = diagram.pngBytes,
+                                suggestedName = "hylo_$title",
+                            )
+                            if (result is DiagramExportResult.Success) {
                                 savedRecently = true
-                                Toast.makeText(context, "Saved to Pictures/Hylo", Toast.LENGTH_SHORT).show()
                             }
                         }
                     },
-                    colors = ButtonDefaults.textButtonColors(contentColor = Color.White),
-                    modifier = Modifier.testTag(DiagramCardTestTags.LIGHTBOX_SAVE_PNG),
+                    colors = ButtonDefaults.textButtonColors(contentColor = colorScheme.onSurface),
+                    modifier = Modifier
+                        .defaultMinSize(
+                            minWidth = HyloMotion.MinimumTouchTarget,
+                            minHeight = HyloMotion.MinimumTouchTarget,
+                        )
+                        .testTag(DiagramCardTestTags.LIGHTBOX_SAVE_PNG),
                 ) {
                     Icon(
                         imageVector = if (savedRecently) Icons.Rounded.Check else Icons.Rounded.Download,
@@ -973,20 +984,20 @@ internal fun DiagramLightboxDialog(
                 TextButton(
                     onClick = {
                         scope.launch {
-                            val uri = withContext(Dispatchers.IO) {
-                                saveDiagramPngToShareCache(
-                                    context = context,
-                                    pngBytes = diagram.pngBytes,
-                                    suggestedName = "hylo_$title",
-                                )
-                            }
-                            if (uri != null) {
-                                shareDiagramFile(context, uri, "image/png", "Share diagram PNG")
-                            }
+                            exportAndShareDiagramPng(
+                                context = context,
+                                pngBytes = diagram.pngBytes,
+                                suggestedName = "hylo_$title",
+                            )
                         }
                     },
-                    colors = ButtonDefaults.textButtonColors(contentColor = Color.White),
-                    modifier = Modifier.testTag(DiagramCardTestTags.LIGHTBOX_SHARE_PNG),
+                    colors = ButtonDefaults.textButtonColors(contentColor = colorScheme.onSurface),
+                    modifier = Modifier
+                        .defaultMinSize(
+                            minWidth = HyloMotion.MinimumTouchTarget,
+                            minHeight = HyloMotion.MinimumTouchTarget,
+                        )
+                        .testTag(DiagramCardTestTags.LIGHTBOX_SHARE_PNG),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Share,
@@ -1003,20 +1014,20 @@ internal fun DiagramLightboxDialog(
                 TextButton(
                     onClick = {
                         scope.launch {
-                            val uri = withContext(Dispatchers.IO) {
-                                saveDiagramSvgToShareCache(
-                                    context = context,
-                                    sanitizedSvg = diagram.sanitizedSvg,
-                                    suggestedName = "hylo_$title",
-                                )
-                            }
-                            if (uri != null) {
-                                shareDiagramFile(context, uri, "image/svg+xml", "Share diagram SVG")
-                            }
+                            exportAndShareDiagramSvg(
+                                context = context,
+                                sanitizedSvg = diagram.sanitizedSvg,
+                                suggestedName = "hylo_$title",
+                            )
                         }
                     },
-                    colors = ButtonDefaults.textButtonColors(contentColor = Color.White),
-                    modifier = Modifier.testTag(DiagramCardTestTags.LIGHTBOX_SHARE_SVG),
+                    colors = ButtonDefaults.textButtonColors(contentColor = colorScheme.onSurface),
+                    modifier = Modifier
+                        .defaultMinSize(
+                            minWidth = HyloMotion.MinimumTouchTarget,
+                            minHeight = HyloMotion.MinimumTouchTarget,
+                        )
+                        .testTag(DiagramCardTestTags.LIGHTBOX_SHARE_SVG),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Share,

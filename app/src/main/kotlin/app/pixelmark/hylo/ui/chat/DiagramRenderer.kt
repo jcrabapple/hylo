@@ -7,7 +7,7 @@ import android.util.Base64
 import android.util.LruCache
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
-import android.webkit.WebResourceRequest
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -17,6 +17,7 @@ import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import app.pixelmark.hylo.ui.common.HardenedWebViewFactory
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
@@ -33,7 +34,6 @@ import org.xml.sax.ErrorHandler
 import org.xml.sax.InputSource
 import org.xml.sax.SAXException
 import org.xml.sax.SAXParseException
-import java.io.ByteArrayInputStream
 import java.io.StringReader
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
@@ -688,33 +688,17 @@ val LocalDiagramRenderer: ProvidableCompositionLocal<DiagramRenderer?> =
 object DiagramWebViewHardening {
     const val SANDBOX_BASE_URL = "https://hylo-diagram.local/"
 
-    fun createBlockedWebResourceResponse(): WebResourceResponse = WebResourceResponse(
-        "text/plain",
-        "utf-8",
-        403,
-        "Blocked",
-        emptyMap(),
-        ByteArrayInputStream(ByteArray(0)),
-    )
+    fun createBlockedWebResourceResponse(): WebResourceResponse =
+        HardenedWebViewFactory.createBlockedWebResourceResponse()
 
     fun createHardenedWebViewClient(
         onPageReady: () -> Unit = {},
-    ): WebViewClient = object : WebViewClient() {
-        override fun shouldInterceptRequest(
-            view: WebView?,
-            request: WebResourceRequest?,
-        ): WebResourceResponse = createBlockedWebResourceResponse()
-
-        override fun shouldOverrideUrlLoading(
-            view: WebView?,
-            request: WebResourceRequest?,
-        ): Boolean = true
-
-        override fun onPageFinished(view: WebView?, url: String?) {
-            super.onPageFinished(view, url)
-            onPageReady()
-        }
-    }
+        onRenderProcessGone: (WebView?, RenderProcessGoneDetail?) -> Unit = { _, _ -> },
+    ): WebViewClient = HardenedWebViewFactory.createHardenedWebViewClient(
+        onOpenExternalUrl = null,
+        onPageFinished = { _, _ -> onPageReady() },
+        onRenderProcessGone = onRenderProcessGone,
+    )
 
     @SuppressLint("SetJavaScriptEnabled")
     fun configureSandboxedDiagramWebView(webView: WebView) {
@@ -747,7 +731,7 @@ object DiagramWebViewHardening {
  * into sanitized SVG + theme-matched PNG/ImageBitmap previews without mounting any [WebView] in
  * the chat `LazyColumn`.
  */
-class HeadlessWebViewDiagramRenderer private constructor(
+class HeadlessWebViewDiagramRenderer internal constructor(
     private val appContext: Context,
     private val cache: DiagramRenderCache = DiagramRenderCache(),
 ) : DiagramRenderer {
@@ -921,6 +905,9 @@ class HeadlessWebViewDiagramRenderer private constructor(
                 addJavascriptInterface(DiagramJsBridge(), JS_BRIDGE_NAME)
                 webViewClient = DiagramWebViewHardening.createHardenedWebViewClient(
                     onPageReady = { readyDeferred.complete(Unit) },
+                    onRenderProcessGone = { deadView, _ ->
+                        handleRenderProcessGone(deadView)
+                    },
                 )
                 loadDataWithBaseURL(
                     DiagramWebViewHardening.SANDBOX_BASE_URL,
@@ -939,20 +926,63 @@ class HeadlessWebViewDiagramRenderer private constructor(
 
     private suspend fun resetWebViewOnMain() {
         val stale = webView
+        val staleReady = pageReady
         webView = null
         pageReady = null
+        staleReady?.cancel()
         pendingCallbacks.values.forEach { it.cancel() }
         pendingCallbacks.clear()
         if (stale != null) {
             withContext(Dispatchers.Main.immediate) {
-                runCatching {
-                    stale.stopLoading()
-                    stale.removeJavascriptInterface(JS_BRIDGE_NAME)
-                    stale.destroy()
+                runCatching { stale.removeJavascriptInterface(JS_BRIDGE_NAME) }
+                HardenedWebViewFactory.destroyWebViewSafely(stale)
+            }
+        }
+    }
+
+    internal fun handleRenderProcessGone(deadView: WebView?) {
+        val active = webView
+        if (deadView != null && active != null && active !== deadView) {
+            runCatching { deadView.removeJavascriptInterface(JS_BRIDGE_NAME) }
+            HardenedWebViewFactory.destroyWebViewSafely(deadView)
+            return
+        }
+        val stale = active ?: deadView
+        val staleReady = pageReady
+        webView = null
+        pageReady = null
+        staleReady?.completeExceptionally(IllegalStateException(RENDER_PROCESS_GONE_MESSAGE))
+        val pending = pendingCallbacks.entries.toList()
+        pendingCallbacks.clear()
+        pending.forEach { (_, deferred) ->
+            deferred.complete(JsBridgePayload(ok = false, payload = RENDER_PROCESS_GONE_MESSAGE))
+        }
+        if (stale != null) {
+            runCatching { stale.removeJavascriptInterface(JS_BRIDGE_NAME) }
+            HardenedWebViewFactory.destroyWebViewSafely(stale)
+        }
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    internal fun registerPendingCallbackForTest(
+        requestId: Long,
+        onCompleted: (Boolean, String) -> Unit,
+    ) {
+        val deferred = CompletableDeferred<JsBridgePayload>()
+        pendingCallbacks[requestId] = deferred
+        deferred.invokeOnCompletion {
+            if (!deferred.isCancelled) {
+                val value = runCatching { deferred.getCompleted() }.getOrNull()
+                if (value != null) {
+                    onCompleted(value.ok, value.payload)
                 }
             }
         }
     }
+
+    internal fun hasActiveWebViewForTest(): Boolean = webView != null
+
+    internal fun pendingCallbackCountForTest(): Int = pendingCallbacks.size
 
     private suspend fun callMermaidRender(
         webView: WebView,
@@ -1013,6 +1043,9 @@ class HeadlessWebViewDiagramRenderer private constructor(
         const val RENDER_TIMEOUT_MS = 5_000L
         const val MAX_RASTER_DIMENSION_PX = 2048
         const val MERMAID_ASSET_PATH = "diagrams/mermaid.min.js"
+        const val DARK_PNG_BACKDROP = "#1b1b1f"
+        const val LIGHT_PNG_BACKDROP = "#ffffff"
+        internal const val RENDER_PROCESS_GONE_MESSAGE = "Diagram renderer process terminated"
         private const val JS_BRIDGE_NAME = "HyloDiagramBridge"
 
         @Volatile
@@ -1149,7 +1182,8 @@ $mermaidBundleJs
           canvas.width = outW;
           canvas.height = outH;
           var ctx = canvas.getContext('2d');
-          ctx.clearRect(0, 0, outW, outH);
+          ctx.fillStyle = isDark ? '$DARK_PNG_BACKDROP' : '$LIGHT_PNG_BACKDROP';
+          ctx.fillRect(0, 0, outW, outH);
           ctx.drawImage(img, 0, 0, outW, outH);
           var pngDataUrl = canvas.toDataURL('image/png');
           window.$JS_BRIDGE_NAME.onRasterResult(requestId, true, pngDataUrl, outW, outH);
