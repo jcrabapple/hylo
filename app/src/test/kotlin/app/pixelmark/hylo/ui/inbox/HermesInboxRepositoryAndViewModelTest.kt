@@ -12,6 +12,7 @@ import app.pixelmark.hylo.core.database.entity.InboxJobRuleEntity
 import app.pixelmark.hylo.core.database.entity.InboxServerEntity
 import app.pixelmark.hylo.core.database.entity.MachineEntity
 import app.pixelmark.hylo.core.network.inbox.HermesInboxApiClient
+import app.pixelmark.hylo.core.network.inbox.HermesInboxApiException
 import app.pixelmark.hylo.core.network.inbox.HermesInboxJson
 import app.pixelmark.hylo.core.network.inbox.HermesInboxSseClient
 import app.pixelmark.hylo.core.network.inbox.InboxJobRuleUpdateRequest
@@ -1319,6 +1320,133 @@ class HermesInboxRepositoryAndViewModelTest {
         }
         assertEquals(InboxWorkspaceLane.ACTIVITY, archivedState.selectedLane)
         assertFalse(archivedState.activityLatestPerJob)
+
+        collector.cancel()
+    }
+
+    @Test
+    fun formatError_mapsHermesInboxApiExceptionsToPlainLanguageAndRedactsSecrets() {
+        val viewModel = HermesInboxViewModel(
+            machineDao = machineDao,
+            repository = repository,
+        )
+
+        assertTrue(
+            viewModel.formatError(HermesInboxApiException.Unauthorized())
+                .contains("device token is no longer valid", ignoreCase = true),
+        )
+        assertTrue(
+            viewModel.formatError(HermesInboxApiException.Forbidden())
+                .contains("Access to Hermes Inbox was denied", ignoreCase = true),
+        )
+        assertTrue(
+            viewModel.formatError(
+                HermesInboxApiException.SecurityBlocked(
+                    message = "CF redirect",
+                    cloudflareAccessLocation = "https://team.cloudflareaccess.com/cdn-cgi/access/login",
+                ),
+            ).contains("Cloudflare Access blocked", ignoreCase = true),
+        )
+        assertTrue(
+            viewModel.formatError(
+                HermesInboxApiException.SecurityBlocked(message = "Cleartext rejected"),
+            ).contains("security policy", ignoreCase = true),
+        )
+        assertTrue(
+            viewModel.formatError(HermesInboxApiException.NetworkError("SocketTimeoutException"))
+                .contains("Couldn't reach your Hermes Inbox server", ignoreCase = true),
+        )
+        assertTrue(
+            viewModel.formatError(HermesInboxApiException.HttpError(502, "Bad Gateway"))
+                .contains("HTTP 502"),
+        )
+        assertTrue(
+            viewModel.formatError(HermesInboxApiException.HttpError(404, "Not Found"))
+                .contains("HTTP 404"),
+        )
+        assertTrue(
+            viewModel.formatError(HermesInboxApiException.HttpError(429, "Rate Limited"))
+                .contains("HTTP 429"),
+        )
+        assertTrue(
+            viewModel.formatError(HermesInboxApiException.HttpError(400, "Invalid payload"))
+                .contains("HTTP 400"),
+        )
+
+        val fallback = viewModel.formatError(
+            IllegalStateException("Authorization: Bearer super-secret-token-12345"),
+        )
+        assertFalse("Secrets must be redacted from fallback errors", fallback.contains("super-secret-token-12345"))
+    }
+
+    @Test
+    fun viewModel_tracksCanUndoLastActionAcrossMutationsUndoDismissAndMarkAllRead() = runTest {
+        seedPrimaryMachine("m-undo")
+        inboxDao.upsertServer(
+            InboxServerEntity(
+                machineId = "m-undo",
+                serverUrl = serverBaseUrl(),
+                deviceId = "dev-undo",
+            ),
+        )
+        inboxDao.upsertItems(
+            listOf(
+                InboxItemEntity(
+                    machineId = "m-undo",
+                    remoteId = 10L,
+                    source = "cron",
+                    lane = InboxItemEntity.LANE_RESULTS,
+                    title = "Daily summary",
+                    read = false,
+                    starred = false,
+                    archived = false,
+                ),
+            ),
+        )
+        mockServer.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                MockResponse().setResponseCode(200).setBody("""{"ok":true}""")
+        }
+
+        val viewModel = HermesInboxViewModel(
+            machineDao = machineDao,
+            repository = repository,
+        )
+        val collector = backgroundScope.launch { viewModel.uiState.collect {} }
+
+        val initial = viewModel.uiState.first { it.isPaired && it.items.size == 1 }
+        assertFalse(initial.canUndoLastAction)
+        assertNull(initial.statusMessage)
+
+        // Item mutation enables undo
+        viewModel.setItemArchived(10L, archived = true)
+        val archivedState = viewModel.uiState.first { it.items.isEmpty() && it.canUndoLastAction }
+        assertEquals("Archived", archivedState.statusMessage)
+        assertTrue(archivedState.canUndoLastAction)
+
+        // Undo reverts mutation and clears canUndoLastAction
+        viewModel.undoLastItemAction()
+        val undoneState = viewModel.uiState.first { it.items.size == 1 && it.statusMessage == "Undone" }
+        assertFalse(undoneState.canUndoLastAction)
+        assertFalse(undoneState.items.first().archived)
+
+        // Dismissing status clears both statusMessage and canUndoLastAction
+        viewModel.setItemStarred(10L, starred = true)
+        val starredState = viewModel.uiState.first { it.items.firstOrNull()?.starred == true && it.canUndoLastAction }
+        assertEquals("Starred", starredState.statusMessage)
+
+        viewModel.dismissStatusMessage()
+        val dismissedState = viewModel.uiState.first { it.statusMessage == null }
+        assertFalse(dismissedState.canUndoLastAction)
+
+        // Undo after dismiss is a no-op
+        viewModel.undoLastItemAction()
+        assertTrue(viewModel.uiState.value.items.first().starred)
+
+        // markAllRead emits statusMessage without Undo
+        viewModel.markAllRead(InboxWorkspaceLane.INBOX)
+        val markedAllState = viewModel.uiState.first { it.statusMessage == "Marked all inbox items read" }
+        assertFalse(markedAllState.canUndoLastAction)
 
         collector.cancel()
     }

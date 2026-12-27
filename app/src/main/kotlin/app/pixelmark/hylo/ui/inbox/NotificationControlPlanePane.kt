@@ -34,11 +34,13 @@ import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.DoNotDisturbOn
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.NotificationsPaused
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -59,6 +61,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -111,6 +114,13 @@ object NotificationControlPlaneTestTags {
     const val UNIFIED_PUSH_CARD: String = "notif_cp_unified_push_card"
     const val PAIR_INBOX_BUTTON: String = "notif_cp_pair_inbox_button"
     const val UNPAIR_INBOX_BUTTON: String = "notif_cp_unpair_inbox_button"
+    const val UNPAIR_CONFIRM_DIALOG: String = "notif_cp_unpair_confirm_dialog"
+    const val UNPAIR_CONFIRM_BUTTON: String = "notif_cp_unpair_confirm_button"
+    const val UNPAIR_CANCEL_BUTTON: String = "notif_cp_unpair_cancel_button"
+    const val ERROR_BANNER: String = "notif_cp_error_banner"
+    const val ERROR_DISMISS_BUTTON: String = "notif_cp_error_dismiss_button"
+    const val STATUS_BANNER: String = "notif_cp_status_banner"
+    const val STATUS_DISMISS_BUTTON: String = "notif_cp_status_dismiss_button"
 }
 
 /**
@@ -204,13 +214,111 @@ fun NotificationControlPlanePane(
     onSelectDistributor: (String) -> Unit,
     onDisablePush: () -> Unit,
     modifier: Modifier = Modifier,
+    errorMessage: String? = null,
+    statusMessage: String? = null,
+    onDismissError: () -> Unit = {},
+    onDismissStatus: () -> Unit = {},
     nowEpochSec: Double = System.currentTimeMillis() / 1000.0,
     zoneId: ZoneId = ZoneId.systemDefault(),
 ) {
+    val scheme = MaterialTheme.colorScheme
+    val haptics = rememberHyloHaptics()
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        val visibleError = errorMessage?.takeIf { it.isNotBlank() }
+        if (visibleError != null) {
+            Surface(
+                shape = HyloShapeTokens.Large,
+                color = scheme.errorContainer,
+                contentColor = scheme.onErrorContainer,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics { liveRegion = LiveRegionMode.Polite }
+                    .testTag(NotificationControlPlaneTestTags.ERROR_BANNER),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ErrorOutline,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = visibleError,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        onClick = {
+                            haptics(HyloHapticEvent.TICK)
+                            onDismissError()
+                        },
+                        colors = ButtonDefaults.textButtonColors(
+                            contentColor = scheme.onErrorContainer,
+                        ),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                            .testTag(NotificationControlPlaneTestTags.ERROR_DISMISS_BUTTON),
+                    ) {
+                        Text("Dismiss", style = MaterialTheme.typography.labelLargeEmphasized)
+                    }
+                }
+            }
+        }
+
+        val visibleStatus = statusMessage?.takeIf { it.isNotBlank() }
+        if (visibleStatus != null) {
+            Surface(
+                shape = HyloShapeTokens.Large,
+                color = scheme.secondaryContainer,
+                contentColor = scheme.onSecondaryContainer,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .semantics { liveRegion = LiveRegionMode.Polite }
+                    .testTag(NotificationControlPlaneTestTags.STATUS_BANNER),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = visibleStatus,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        onClick = {
+                            haptics(HyloHapticEvent.TICK)
+                            onDismissStatus()
+                        },
+                        colors = ButtonDefaults.textButtonColors(
+                            contentColor = scheme.onSecondaryContainer,
+                        ),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                            .testTag(NotificationControlPlaneTestTags.STATUS_DISMISS_BUTTON),
+                    ) {
+                        Text("Dismiss", style = MaterialTheme.typography.labelLargeEmphasized)
+                    }
+                }
+            }
+        }
+
         OsChannelBlockedBanner(
             blockedChannels = blockedChannels,
             onOpenChannelSettings = onOpenChannelSettings,
@@ -1440,6 +1548,8 @@ fun InboxConnectionAndPushCard(
                         }
                     }
 
+                    var showUnpairConfirmDialog by rememberSaveable { mutableStateOf(false) }
+
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1462,8 +1572,8 @@ fun InboxConnectionAndPushCard(
                         }
                         TextButton(
                             onClick = {
-                                haptics(HyloHapticEvent.REJECT)
-                                onUnpairServer()
+                                haptics(HyloHapticEvent.TICK)
+                                showUnpairConfirmDialog = true
                             },
                             colors = ButtonDefaults.textButtonColors(contentColor = scheme.error),
                             modifier = Modifier
@@ -1475,6 +1585,53 @@ fun InboxConnectionAndPushCard(
                         ) {
                             Text("Unpair Inbox", style = MaterialTheme.typography.labelLargeEmphasized)
                         }
+                    }
+
+                    if (showUnpairConfirmDialog) {
+                        AlertDialog(
+                            onDismissRequest = { showUnpairConfirmDialog = false },
+                            modifier = Modifier.testTag(NotificationControlPlaneTestTags.UNPAIR_CONFIRM_DIALOG),
+                            title = {
+                                Text(
+                                    text = "Unpair Hermes Inbox?",
+                                    style = MaterialTheme.typography.titleLargeEmphasized,
+                                )
+                            },
+                            text = {
+                                Text(
+                                    text = "Unpairing removes the server link to ${server.serverUrl} and unregisters push delivery on this device. You can pair again at any time.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                            },
+                            confirmButton = {
+                                Button(
+                                    onClick = {
+                                        haptics(HyloHapticEvent.REJECT)
+                                        showUnpairConfirmDialog = false
+                                        onUnpairServer()
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = scheme.error,
+                                        contentColor = scheme.onError,
+                                    ),
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                        .testTag(NotificationControlPlaneTestTags.UNPAIR_CONFIRM_BUTTON),
+                                ) {
+                                    Text("Unpair", style = MaterialTheme.typography.labelLargeEmphasized)
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(
+                                    onClick = { showUnpairConfirmDialog = false },
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                        .testTag(NotificationControlPlaneTestTags.UNPAIR_CANCEL_BUTTON),
+                                ) {
+                                    Text("Cancel", style = MaterialTheme.typography.labelLargeEmphasized)
+                                }
+                            },
+                        )
                     }
                 }
             }

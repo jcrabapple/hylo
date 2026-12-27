@@ -8,6 +8,7 @@ import app.pixelmark.hylo.core.database.entity.InboxJobRuleEntity
 import app.pixelmark.hylo.core.database.entity.InboxNotificationEventEntity
 import app.pixelmark.hylo.core.database.entity.InboxScheduleEntity
 import app.pixelmark.hylo.core.database.entity.InboxServerEntity
+import app.pixelmark.hylo.core.network.inbox.HermesInboxApiException
 import app.pixelmark.hylo.core.network.inbox.InboxDigestFlushResponse
 import app.pixelmark.hylo.core.network.inbox.InboxJobRuleUpdateRequest
 import app.pixelmark.hylo.core.network.inbox.InboxSecretRedactor
@@ -81,6 +82,7 @@ data class HermesInboxUiState(
     val isSyncing: Boolean = false,
     val isBusy: Boolean = false,
     val statusMessage: String? = null,
+    val canUndoLastAction: Boolean = false,
     val errorMessage: String? = null,
 )
 
@@ -99,6 +101,7 @@ private data class InboxTransientState(
     val isSyncing: Boolean = false,
     val isBusy: Boolean = false,
     val statusMessage: String? = null,
+    val canUndoLastAction: Boolean = false,
     val errorMessage: String? = null,
 )
 
@@ -293,6 +296,7 @@ class HermesInboxViewModel @Inject constructor(
             isSyncing = transient.isSyncing,
             isBusy = transient.isBusy,
             statusMessage = transient.statusMessage,
+            canUndoLastAction = transient.canUndoLastAction,
             errorMessage = transient.errorMessage,
         )
     }.stateIn(
@@ -431,7 +435,15 @@ class HermesInboxViewModel @Inject constructor(
                 transientState.update { it.copy(errorMessage = "Select a machine before pairing Hermes Inbox") }
                 return@launch
             }
-            transientState.update { it.copy(isBusy = true, errorMessage = null, statusMessage = null) }
+            transientState.update {
+                it.copy(
+                    isBusy = true,
+                    errorMessage = null,
+                    statusMessage = null,
+                    canUndoLastAction = false,
+                )
+            }
+            lastUndoAction = null
             val result = repository.pairServer(
                 machineId = machineId,
                 serverUrl = serverUrl,
@@ -447,6 +459,7 @@ class HermesInboxViewModel @Inject constructor(
                         it.copy(
                             isBusy = false,
                             statusMessage = "Hermes Inbox paired",
+                            canUndoLastAction = false,
                             errorMessage = null,
                         )
                     }
@@ -469,7 +482,15 @@ class HermesInboxViewModel @Inject constructor(
             val machineId = resolveActiveMachineId() ?: return@launch
             closeItem()
             stopSseConnection()
-            transientState.update { it.copy(isBusy = true, errorMessage = null, statusMessage = null) }
+            lastUndoAction = null
+            transientState.update {
+                it.copy(
+                    isBusy = true,
+                    errorMessage = null,
+                    statusMessage = null,
+                    canUndoLastAction = false,
+                )
+            }
             val result = repository.unpairServer(machineId)
             result.fold(
                 onSuccess = {
@@ -477,6 +498,7 @@ class HermesInboxViewModel @Inject constructor(
                         it.copy(
                             isBusy = false,
                             statusMessage = "Hermes Inbox unpaired",
+                            canUndoLastAction = false,
                             errorMessage = null,
                         )
                     }
@@ -523,15 +545,17 @@ class HermesInboxViewModel @Inject constructor(
         viewModelScope.launch {
             val machineId = resolveActiveMachineId() ?: return@launch
             val existing = findCachedItem(remoteId)
-            lastUndoAction = InboxUndoAction.Read(
+            val undoAction = InboxUndoAction.Read(
                 machineId = machineId,
                 remoteId = remoteId,
                 previousRead = existing?.read ?: !read,
             )
+            lastUndoAction = undoAction
             val result = repository.setItemRead(machineId, remoteId, read)
             handleActionResult(
                 result = result,
                 successMessage = if (read) "Marked read" else "Marked unread",
+                undoAction = undoAction,
             )
         }
     }
@@ -540,15 +564,17 @@ class HermesInboxViewModel @Inject constructor(
         viewModelScope.launch {
             val machineId = resolveActiveMachineId() ?: return@launch
             val existing = findCachedItem(remoteId)
-            lastUndoAction = InboxUndoAction.Starred(
+            val undoAction = InboxUndoAction.Starred(
                 machineId = machineId,
                 remoteId = remoteId,
                 previousStarred = existing?.starred ?: !starred,
             )
+            lastUndoAction = undoAction
             val result = repository.setItemStarred(machineId, remoteId, starred)
             handleActionResult(
                 result = result,
                 successMessage = if (starred) "Starred" else "Removed star",
+                undoAction = undoAction,
             )
         }
     }
@@ -557,11 +583,12 @@ class HermesInboxViewModel @Inject constructor(
         viewModelScope.launch {
             val machineId = resolveActiveMachineId() ?: return@launch
             val existing = findCachedItem(remoteId)
-            lastUndoAction = InboxUndoAction.Archived(
+            val undoAction = InboxUndoAction.Archived(
                 machineId = machineId,
                 remoteId = remoteId,
                 previousArchived = existing?.archived ?: !archived,
             )
+            lastUndoAction = undoAction
             if (archived && selectedItemRemoteId.value == remoteId) {
                 closeItem()
             }
@@ -569,6 +596,7 @@ class HermesInboxViewModel @Inject constructor(
             handleActionResult(
                 result = result,
                 successMessage = if (archived) "Archived" else "Restored from archive",
+                undoAction = undoAction,
             )
         }
     }
@@ -577,11 +605,12 @@ class HermesInboxViewModel @Inject constructor(
         viewModelScope.launch {
             val machineId = resolveActiveMachineId() ?: return@launch
             val existing = findCachedItem(remoteId)
-            lastUndoAction = InboxUndoAction.Snoozed(
+            val undoAction = InboxUndoAction.Snoozed(
                 machineId = machineId,
                 remoteId = remoteId,
                 previousSnoozedUntilEpochSec = existing?.snoozedUntilEpochSec,
             )
+            lastUndoAction = undoAction
             if (snoozedUntilEpochSec != null && snoozedUntilEpochSec > 0.0 && selectedItemRemoteId.value == remoteId) {
                 closeItem()
             }
@@ -593,6 +622,7 @@ class HermesInboxViewModel @Inject constructor(
                 } else {
                     "Snooze cleared"
                 },
+                undoAction = undoAction,
             )
         }
     }
@@ -600,6 +630,12 @@ class HermesInboxViewModel @Inject constructor(
     fun undoLastItemAction() {
         val action = lastUndoAction ?: return
         lastUndoAction = null
+        transientState.update {
+            it.copy(
+                statusMessage = null,
+                canUndoLastAction = false,
+            )
+        }
         viewModelScope.launch {
             val result = when (action) {
                 is InboxUndoAction.Read ->
@@ -687,6 +723,7 @@ class HermesInboxViewModel @Inject constructor(
             val result = repository.flushDigestNow(machineId)
             result.fold(
                 onSuccess = { response ->
+                    lastUndoAction = null
                     transientState.update {
                         it.copy(
                             isBusy = false,
@@ -695,6 +732,7 @@ class HermesInboxViewModel @Inject constructor(
                             } else {
                                 "No held digest items to flush"
                             },
+                            canUndoLastAction = false,
                             errorMessage = null,
                         )
                     }
@@ -733,7 +771,13 @@ class HermesInboxViewModel @Inject constructor(
     }
 
     fun dismissStatusMessage() {
-        transientState.update { it.copy(statusMessage = null) }
+        lastUndoAction = null
+        transientState.update {
+            it.copy(
+                statusMessage = null,
+                canUndoLastAction = false,
+            )
+        }
     }
 
     fun dismissErrorMessage() {
@@ -768,19 +812,34 @@ class HermesInboxViewModel @Inject constructor(
     private fun handleActionResult(
         result: Result<Unit>,
         successMessage: String?,
+        undoAction: InboxUndoAction? = null,
     ) {
         result.fold(
             onSuccess = {
+                val undoStillAvailable = if (undoAction != null) {
+                    lastUndoAction == undoAction
+                } else {
+                    lastUndoAction = null
+                    false
+                }
                 transientState.update {
                     it.copy(
                         statusMessage = successMessage,
+                        canUndoLastAction = undoStillAvailable,
                         errorMessage = null,
                     )
                 }
             },
             onFailure = { error ->
+                val clearedCurrentUndo = undoAction != null && lastUndoAction == undoAction
+                if (clearedCurrentUndo) {
+                    lastUndoAction = null
+                }
                 transientState.update {
-                    it.copy(errorMessage = formatError(error))
+                    it.copy(
+                        canUndoLastAction = if (clearedCurrentUndo) false else it.canUndoLastAction,
+                        errorMessage = formatError(error),
+                    )
                 }
             },
         )
@@ -806,9 +865,35 @@ class HermesInboxViewModel @Inject constructor(
         activeSseTarget = null
     }
 
-    private fun formatError(error: Throwable): String {
-        val raw = error.message?.takeIf { it.isNotBlank() } ?: error::class.java.simpleName
-        return InboxSecretRedactor.redact(raw)
+    internal fun formatError(error: Throwable): String {
+        val message = when (error) {
+            is HermesInboxApiException.Unauthorized ->
+                "Your Hermes Inbox device token is no longer valid. Pair this device again."
+
+            is HermesInboxApiException.Forbidden ->
+                "Access to Hermes Inbox was denied. Check your server permissions or pairing."
+
+            is HermesInboxApiException.SecurityBlocked ->
+                if (error.cloudflareAccessLocation != null) {
+                    "Cloudflare Access blocked this request. Check your Access service token in pairing settings."
+                } else {
+                    "Connection blocked by security policy. Use HTTPS or enable local network HTTP in pairing settings."
+                }
+
+            is HermesInboxApiException.NetworkError ->
+                "Couldn't reach your Hermes Inbox server. Check your connection and try again."
+
+            is HermesInboxApiException.HttpError -> when (error.statusCode) {
+                in 500..599 -> "Hermes Inbox server error (HTTP ${error.statusCode}). Try again in a moment."
+                404 -> "This Hermes Inbox endpoint wasn't found (HTTP 404). Update your server or re-pair."
+                429 -> "Too many requests to Hermes Inbox (HTTP 429). Wait a moment and try again."
+                else -> "Hermes Inbox rejected the request (HTTP ${error.statusCode})."
+            }
+
+            else ->
+                error.message?.takeIf { it.isNotBlank() } ?: "Something went wrong. Please try again."
+        }
+        return InboxSecretRedactor.redact(message)
     }
 
     private fun InboxWorkspaceLane.toRepositoryLane(): String = when (this) {

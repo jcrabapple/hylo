@@ -273,4 +273,96 @@ class InboxItemActionsTest {
         assertEquals(1, fired.size)
         assertTrue(fired.first() is InboxItemAction.CreateKanbanCard)
     }
+
+    @Test
+    fun workspace_showsUndoSnackbarAndInvokesUndoCallback() {
+        val server = InboxServerEntity(
+            machineId = "m-1",
+            serverUrl = "https://inbox.example.com",
+            deviceId = "dev-1",
+            deviceName = "Pixel",
+        )
+        var undoClicks = 0
+        var dismissClicks = 0
+
+        composeTestRule.setContent {
+            HyloExpressiveTheme {
+                HermesInboxWorkspace(
+                    state = HermesInboxWorkspaceState(
+                        server = server,
+                        statusMessage = "Archived",
+                        canUndoLastAction = true,
+                    ),
+                    onUndoLastItemAction = { undoClicks++ },
+                    onDismissStatus = { dismissClicks++ },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithText("Archived").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Undo").assertIsDisplayed().performClick()
+        assertEquals(1, undoClicks)
+        assertEquals(0, dismissClicks)
+    }
+
+    @Test
+    fun workspace_showsStatusSnackbarWithoutUndoWhenNotUndoable() {
+        val server = InboxServerEntity(
+            machineId = "m-1",
+            serverUrl = "https://inbox.example.com",
+            deviceId = "dev-1",
+            deviceName = "Pixel",
+        )
+
+        composeTestRule.setContent {
+            HyloExpressiveTheme {
+                HermesInboxWorkspace(
+                    state = HermesInboxWorkspaceState(
+                        server = server,
+                        statusMessage = "Marked all inbox items read",
+                        canUndoLastAction = false,
+                    ),
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithText("Marked all inbox items read").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Undo").assertDoesNotExist()
+    }
+
+    @Test
+    fun workspace_syncErrorBannerSupportsRetryAndDismissWithLocalSuppression() {
+        val server = InboxServerEntity(
+            machineId = "m-1",
+            serverUrl = "https://inbox.example.com",
+            deviceId = "dev-1",
+            deviceName = "Pixel",
+            lastSyncError = "Couldn't reach your Hermes Inbox server.",
+        )
+        var refreshClicks = 0
+        var dismissErrorClicks = 0
+
+        composeTestRule.setContent {
+            HyloExpressiveTheme {
+                HermesInboxWorkspace(
+                    state = HermesInboxWorkspaceState(
+                        server = server,
+                    ),
+                    onRefresh = { refreshClicks++ },
+                    onDismissError = { dismissErrorClicks++ },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithText("Couldn't reach your Hermes Inbox server.").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Retry").assertIsDisplayed().performClick()
+        assertEquals(1, refreshClicks)
+
+        composeTestRule.onNodeWithText("Dismiss").assertIsDisplayed().performClick()
+        assertEquals(1, dismissErrorClicks)
+        composeTestRule.onNodeWithText("Couldn't reach your Hermes Inbox server.").assertDoesNotExist()
+    }
 }

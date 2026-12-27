@@ -71,6 +71,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
@@ -131,6 +135,10 @@ object InboxWorkspaceTestTags {
     const val PAIR_BANNER_BUTTON = "inbox_pair_banner_button"
     const val OPEN_RULES_BUTTON = "inbox_open_rules_button"
     const val WIDE_TWO_PANE = "inbox_wide_two_pane"
+    const val SNACKBAR_HOST = "inbox_snackbar_host"
+    const val SYNC_ERROR_BANNER = "inbox_sync_error_banner"
+    const val SYNC_ERROR_RETRY_BUTTON = "inbox_sync_error_retry_button"
+    const val SYNC_ERROR_DISMISS_BUTTON = "inbox_sync_error_dismiss_button"
 }
 
 enum class InboxWorkspaceLane(
@@ -178,6 +186,8 @@ data class HermesInboxWorkspaceState(
     val isMutedAll: Boolean = false,
     val isQuietActive: Boolean = false,
     val syncError: String? = null,
+    val statusMessage: String? = null,
+    val canUndoLastAction: Boolean = false,
     val profiles: List<AgentProfileEntity> = emptyList(),
     val fallbackGatewayItems: List<InboxItem> = emptyList(),
     val activeProfileName: String = "default",
@@ -208,6 +218,9 @@ fun HermesInboxWorkspace(
     onToggleStar: (InboxItemEntity) -> Unit = {},
     onSnoozeUntil: (InboxItemEntity, Double?) -> Unit = { _, _ -> },
     onToggleArchive: (InboxItemEntity) -> Unit = {},
+    onUndoLastItemAction: () -> Unit = {},
+    onDismissStatus: () -> Unit = {},
+    onDismissError: () -> Unit = {},
     onMarkAllRead: () -> Unit = {},
     onDiscussInChat: (InboxItemEntity) -> Unit = {},
     onExecuteAction: ((InboxItemAction) -> Unit)? = null,
@@ -224,10 +237,31 @@ fun HermesInboxWorkspace(
             .testTag(InboxWorkspaceTestTags.WORKSPACE_ROOT),
     ) {
         val server = state.server
+        val snackbarHostState = remember { SnackbarHostState() }
+        val latestOnUndoLastItemAction by rememberUpdatedState(onUndoLastItemAction)
+        val latestOnDismissStatus by rememberUpdatedState(onDismissStatus)
+        val floatingBarInset = LocalHyloFloatingBarInset.current
         var preferBuiltInGatewayInbox by rememberSaveable { mutableStateOf(false) }
         LaunchedEffect(server?.serverUrl) {
             if (server != null) {
                 preferBuiltInGatewayInbox = false
+            }
+        }
+        LaunchedEffect(state.statusMessage, state.canUndoLastAction) {
+            val message = state.statusMessage?.takeIf { it.isNotBlank() }
+            if (message == null) {
+                snackbarHostState.currentSnackbarData?.dismiss()
+            } else {
+                val result = snackbarHostState.showSnackbar(
+                    message = message,
+                    actionLabel = if (state.canUndoLastAction) "Undo" else null,
+                    withDismissAction = !state.canUndoLastAction,
+                    duration = SnackbarDuration.Short,
+                )
+                when (result) {
+                    SnackbarResult.ActionPerformed -> latestOnUndoLastItemAction()
+                    SnackbarResult.Dismissed -> latestOnDismissStatus()
+                }
             }
         }
 
@@ -256,6 +290,7 @@ fun HermesInboxWorkspace(
                 onSelectProfileFilter = onSelectProfileFilter,
                 onSearchQueryChange = onSearchQueryChange,
                 onRefresh = onRefresh,
+                onDismissError = onDismissError,
                 onSelectItem = onSelectItem,
                 onDismissSelectedItem = onDismissSelectedItem,
                 onToggleRead = onToggleRead,
@@ -273,6 +308,15 @@ fun HermesInboxWorkspace(
                 modifier = Modifier.fillMaxSize(),
             )
         }
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .padding(bottom = floatingBarInset)
+                .testTag(InboxWorkspaceTestTags.SNACKBAR_HOST),
+        )
     }
 }
 
@@ -721,6 +765,7 @@ private fun PairedHermesInboxPane(
     onSelectProfileFilter: (String?) -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onRefresh: () -> Unit,
+    onDismissError: () -> Unit,
     onSelectItem: (InboxItemEntity) -> Unit,
     onDismissSelectedItem: () -> Unit,
     onToggleRead: (InboxItemEntity) -> Unit,
@@ -763,6 +808,7 @@ private fun PairedHermesInboxPane(
                 onSelectProfileFilter = onSelectProfileFilter,
                 onSearchQueryChange = onSearchQueryChange,
                 onRefresh = onRefresh,
+                onDismissError = onDismissError,
                 onSelectItem = onSelectItem,
                 onToggleRead = onToggleRead,
                 onToggleArchive = onToggleArchive,
@@ -892,6 +938,7 @@ private fun InboxListPane(
     onSelectProfileFilter: (String?) -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onRefresh: () -> Unit,
+    onDismissError: () -> Unit,
     onSelectItem: (InboxItemEntity) -> Unit,
     onToggleRead: (InboxItemEntity) -> Unit,
     onToggleArchive: (InboxItemEntity) -> Unit,
@@ -905,6 +952,13 @@ private fun InboxListPane(
     val haptics = rememberHyloHaptics()
     val colorScheme = MaterialTheme.colorScheme
     var overflowExpanded by remember { mutableStateOf(false) }
+    val rawServerSyncError = server.lastSyncError?.takeIf { it.isNotBlank() }
+    var dismissedServerSyncError by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(rawServerSyncError) {
+        if (rawServerSyncError != dismissedServerSyncError) {
+            dismissedServerSyncError = null
+        }
+    }
 
     val nowSec = System.currentTimeMillis() / 1000.0
     val muteAllUntil = server.muteAllUntilEpochSec
@@ -1117,8 +1171,9 @@ private fun InboxListPane(
                 }
             }
 
-            // Optional inline sync error banner
-            val syncErr = state.syncError?.takeIf { it.isNotBlank() } ?: server.lastSyncError?.takeIf { it.isNotBlank() }
+            // Optional inline sync error banner with Retry & Dismiss recovery
+            val visibleServerSyncError = rawServerSyncError?.takeUnless { it == dismissedServerSyncError }
+            val syncErr = state.syncError?.takeIf { it.isNotBlank() } ?: visibleServerSyncError
             if (syncErr != null) {
                 item(key = "inbox_sync_error") {
                     Surface(
@@ -1127,27 +1182,69 @@ private fun InboxListPane(
                         contentColor = colorScheme.onErrorContainer,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(bottom = 6.dp),
+                            .padding(bottom = 6.dp)
+                            .testTag(InboxWorkspaceTestTags.SYNC_ERROR_BANNER),
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                .padding(start = 12.dp, end = 8.dp, top = 10.dp, bottom = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.ErrorOutline,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Text(
-                                text = syncErr,
-                                style = MaterialTheme.typography.bodySmall,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ErrorOutline,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = syncErr,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                TextButton(
+                                    onClick = {
+                                        haptics(HyloHapticEvent.TICK)
+                                        dismissedServerSyncError = rawServerSyncError
+                                        onDismissError()
+                                    },
+                                    colors = ButtonDefaults.textButtonColors(
+                                        contentColor = colorScheme.onErrorContainer,
+                                    ),
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                        .testTag(InboxWorkspaceTestTags.SYNC_ERROR_DISMISS_BUTTON),
+                                ) {
+                                    Text("Dismiss", style = MaterialTheme.typography.labelLargeEmphasized)
+                                }
+                                TextButton(
+                                    onClick = {
+                                        haptics(HyloHapticEvent.TICK)
+                                        dismissedServerSyncError = null
+                                        onRefresh()
+                                    },
+                                    colors = ButtonDefaults.textButtonColors(
+                                        contentColor = colorScheme.onErrorContainer,
+                                    ),
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                        .testTag(InboxWorkspaceTestTags.SYNC_ERROR_RETRY_BUTTON),
+                                ) {
+                                    Text("Retry", style = MaterialTheme.typography.labelLargeEmphasized)
+                                }
+                            }
                         }
                     }
                 }

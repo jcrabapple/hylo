@@ -496,6 +496,21 @@ class NotificationControlPlaneTest {
         composeTestRule.onNodeWithTag(NotificationControlPlaneTestTags.UNPAIR_INBOX_BUTTON)
             .assertHeightIsAtLeast(48.dp)
             .performClick()
+        assertFalse("Single tap on Unpair Inbox must not unpair without confirmation", unpaired.get())
+        composeTestRule.onNodeWithTag(NotificationControlPlaneTestTags.UNPAIR_CONFIRM_DIALOG).assertIsDisplayed()
+
+        // Cancel keeps the server paired
+        composeTestRule.onNodeWithTag(NotificationControlPlaneTestTags.UNPAIR_CANCEL_BUTTON)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        assertFalse(unpaired.get())
+        composeTestRule.onNodeWithTag(NotificationControlPlaneTestTags.UNPAIR_CONFIRM_DIALOG).assertDoesNotExist()
+
+        // Re-open and confirm unpair
+        composeTestRule.onNodeWithTag(NotificationControlPlaneTestTags.UNPAIR_INBOX_BUTTON).performClick()
+        composeTestRule.onNodeWithTag(NotificationControlPlaneTestTags.UNPAIR_CONFIRM_BUTTON)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
         assertTrue(unpaired.get())
     }
 
@@ -648,5 +663,68 @@ class NotificationControlPlaneTest {
         assertEquals(false, finalSave.alwaysPushFailures)
         assertEquals(false, finalSave.collapseRepeatAlerts)
         assertEquals(true, finalSave.excludeNoise)
+    }
+
+    @Test
+    fun notificationControlPlanePane_rendersDismissibleErrorAndStatusBanners() {
+        val errorDismissed = AtomicBoolean(false)
+        val statusDismissed = AtomicBoolean(false)
+        val pairedServer = InboxServerEntity(
+            machineId = "m1",
+            serverUrl = "https://inbox.example.com",
+            deviceName = "Pixel 9",
+        )
+
+        composeTestRule.setContent {
+            HyloExpressiveTheme {
+                NotificationControlPlanePane(
+                    blockedChannels = emptyList(),
+                    muteAllUntilEpochSec = null,
+                    schedules = emptyList(),
+                    quietBreakthrough = "critical",
+                    dndHard = false,
+                    heldDigestCount = 0,
+                    nextDigestAtEpochSec = null,
+                    isDigestBusy = false,
+                    auditEvents = emptyList(),
+                    server = pairedServer,
+                    isFossFlavor = false,
+                    installedDistributors = emptyList(),
+                    activeDistributor = null,
+                    pushRegistered = false,
+                    onOpenChannelSettings = {},
+                    onMuteDurationSeconds = {},
+                    onMuteUntil8Am = {},
+                    onResumeAlerts = {},
+                    onSelectBreakthrough = {},
+                    onToggleHardDnd = {},
+                    onEditQuietWindow = null,
+                    onDeliverDigestNow = {},
+                    onToggleSchedule = { _, _ -> },
+                    onPairServer = {},
+                    onUnpairServer = {},
+                    onSelectDistributor = {},
+                    onDisablePush = {},
+                    errorMessage = "Couldn't reach your Hermes Inbox server.",
+                    statusMessage = "Notifications muted",
+                    onDismissError = { errorDismissed.set(true) },
+                    onDismissStatus = { statusDismissed.set(true) },
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag(NotificationControlPlaneTestTags.ERROR_BANNER).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Couldn't reach your Hermes Inbox server.").assertIsDisplayed()
+        composeTestRule.onNodeWithTag(NotificationControlPlaneTestTags.ERROR_DISMISS_BUTTON)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        assertTrue(errorDismissed.get())
+
+        composeTestRule.onNodeWithTag(NotificationControlPlaneTestTags.STATUS_BANNER).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Notifications muted").assertIsDisplayed()
+        composeTestRule.onNodeWithTag(NotificationControlPlaneTestTags.STATUS_DISMISS_BUTTON)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        assertTrue(statusDismissed.get())
     }
 }
