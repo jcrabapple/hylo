@@ -231,6 +231,7 @@ fun ChatsHubScreen(
     onToggleSessionTag: (SessionSummaryEntity, String) -> Unit = { _, _ -> },
     onBulkAssignFolderSelected: (String?) -> Unit = {},
     onBulkApplyTagSelected: (tagId: String, attach: Boolean) -> Unit = { _, _ -> },
+    onOpenSessionWithQuery: ((SessionSummaryEntity, String?) -> Unit)? = null,
 ) {
     val containerColor = if (isTwoPaneBench) {
         MaterialTheme.colorScheme.surfaceContainerLow
@@ -263,6 +264,15 @@ fun ChatsHubScreen(
     val isBotDrillDown = uiState.appMode == AppExperienceMode.BOT_FIRST &&
         uiState.focusedBotProfile != null
 
+    val openSessionForwardingQuery: (SessionSummaryEntity) -> Unit = { session ->
+        val activeQuery = uiState.searchQuery.trim().takeIf { it.isNotEmpty() }
+        if (onOpenSessionWithQuery != null) {
+            onOpenSessionWithQuery(session, activeQuery)
+        } else {
+            onOpenSession(session)
+        }
+    }
+
     if (isBotDrillDown) {
         BackHandler(enabled = true) { onFocusBotSessions(null) }
     }
@@ -289,7 +299,7 @@ fun ChatsHubScreen(
                 onSignInAgain = onSignInAgain,
                 onOpenAttentionItem = onOpenAttentionItem,
                 onOpenTeammate = onOpenTeammate,
-                onOpenSession = onOpenSession,
+                onOpenSession = openSessionForwardingQuery,
                 onCreateNewChat = onCreateNewChat,
                 onTogglePinSession = onTogglePin,
                 onArchiveSession = { session ->
@@ -532,7 +542,7 @@ fun ChatsHubScreen(
                                                 session = pinned,
                                                 shapeId = resolveProfileShape(pinned.profileName, uiState.profiles),
                                                 seedColorArgb = resolveProfileSeedColor(pinned.profileName, uiState.profiles),
-                                                onClick = { onOpenSession(pinned) },
+                                                onClick = { openSessionForwardingQuery(pinned) },
                                             )
                                         }
                                     }
@@ -568,7 +578,7 @@ fun ChatsHubScreen(
                                     if (uiState.isSelectionMode) {
                                         onToggleSessionSelected(session)
                                     } else {
-                                        onOpenSession(session)
+                                        openSessionForwardingQuery(session)
                                     }
                                 },
                                 onTogglePin = { onTogglePin(session) },
@@ -1972,24 +1982,13 @@ private fun SwipeableUnsegmentedSessionRow(
     onEnterSelectionMode: () -> Unit,
 ) {
     val haptics = rememberHyloHaptics()
+    val coroutineScope = rememberCoroutineScope()
     val spotlightKey = "session_${session.profileName}_${session.sessionId}"
     var contextMenuOpen by remember { mutableStateOf(false) }
     var thresholdHapticFired by remember { mutableStateOf(false) }
 
     val dismissState = rememberSwipeToDismissBoxState(
-        confirmValueChange = { value ->
-            when (value) {
-                SwipeToDismissBoxValue.StartToEnd -> {
-                    onTogglePin()
-                    false
-                }
-                SwipeToDismissBoxValue.EndToStart -> {
-                    onArchive()
-                    false
-                }
-                SwipeToDismissBoxValue.Settled -> true
-            }
-        },
+        initialValue = SwipeToDismissBoxValue.Settled,
         positionalThreshold = { totalDistance -> totalDistance * 0.35f },
     )
 
@@ -2011,6 +2010,18 @@ private fun SwipeableUnsegmentedSessionRow(
             state = dismissState,
             enableDismissFromStartToEnd = !isSelectionMode,
             enableDismissFromEndToStart = !isSelectionMode,
+            onDismiss = { direction ->
+                when (direction) {
+                    SwipeToDismissBoxValue.StartToEnd -> onTogglePin()
+                    SwipeToDismissBoxValue.EndToStart -> onArchive()
+                    SwipeToDismissBoxValue.Settled -> Unit
+                }
+                if (direction != SwipeToDismissBoxValue.Settled) {
+                    coroutineScope.launch {
+                        dismissState.reset()
+                    }
+                }
+            },
             modifier = Modifier.hyloSpotlightDim(spotlightKey),
             backgroundContent = {
                 val direction = dismissState.dismissDirection

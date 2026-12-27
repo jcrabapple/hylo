@@ -1604,8 +1604,19 @@ private fun MarkdownBlockView(
                     border = BorderStroke(1.dp, chipBorder),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
+                    val findHighlight = LocalChatFindHighlight.current
+                    val highlightStyle = rememberChatFindHighlightSpanStyle(
+                        isActiveMatchItem = findHighlight.isActiveMatchItem,
+                    )
+                    val codeText = remember(standaloneLongCode.code, findHighlight, highlightStyle) {
+                        if (findHighlight.isActive) {
+                            applyFindHighlights(standaloneLongCode.code, findHighlight.query, highlightStyle)
+                        } else {
+                            AnnotatedString(standaloneLongCode.code)
+                        }
+                    }
                     Text(
-                        text = standaloneLongCode.code,
+                        text = codeText,
                         style = MaterialTheme.typography.bodyMedium.copy(
                             fontFamily = HyloMonoFontFamily,
                             fontSize = metrics.inlineCodeSizeSp.sp,
@@ -1888,7 +1899,17 @@ private fun MarkdownFencedCodeCard(
             }
         }
     }
-    val highlighted = highlightedState.value
+    val findHighlight = LocalChatFindHighlight.current
+    val findHighlightStyle = rememberChatFindHighlightSpanStyle(
+        isActiveMatchItem = findHighlight.isActiveMatchItem,
+    )
+    val highlighted = remember(highlightedState.value, findHighlight, findHighlightStyle) {
+        if (findHighlight.isActive) {
+            applyFindHighlights(highlightedState.value, findHighlight.query, findHighlightStyle)
+        } else {
+            highlightedState.value
+        }
+    }
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -2495,6 +2516,45 @@ private fun copyPlainTextToClipboard(
 }
 
 @Composable
+internal fun rememberChatFindHighlightSpanStyle(
+    isActiveMatchItem: Boolean,
+    onPrimaryContainerSurface: Boolean = false,
+): SpanStyle {
+    val colorScheme = MaterialTheme.colorScheme
+    return remember(colorScheme, isActiveMatchItem, onPrimaryContainerSurface) {
+        if (onPrimaryContainerSurface) {
+            if (isActiveMatchItem) {
+                SpanStyle(
+                    background = colorScheme.primary,
+                    color = colorScheme.onPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            } else {
+                SpanStyle(
+                    background = colorScheme.primary.copy(alpha = 0.28f),
+                    color = colorScheme.onPrimaryContainer,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+        } else {
+            if (isActiveMatchItem) {
+                SpanStyle(
+                    background = colorScheme.primaryContainer,
+                    color = colorScheme.onPrimaryContainer,
+                    fontWeight = FontWeight.Medium,
+                )
+            } else {
+                SpanStyle(
+                    background = colorScheme.primary.copy(alpha = 0.24f),
+                    color = colorScheme.onSurface,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun MarkdownInlineText(
     annotated: AnnotatedString,
     style: TextStyle,
@@ -2502,10 +2562,21 @@ private fun MarkdownInlineText(
     onLinkLongPress: (MarkdownLinkActionTarget) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val links = remember(annotated) { findMarkdownLinkTargets(annotated) }
+    val findHighlight = LocalChatFindHighlight.current
+    val findHighlightStyle = rememberChatFindHighlightSpanStyle(
+        isActiveMatchItem = findHighlight.isActiveMatchItem,
+    )
+    val displayAnnotated = remember(annotated, findHighlight, findHighlightStyle) {
+        if (findHighlight.isActive) {
+            applyFindHighlights(annotated, findHighlight.query, findHighlightStyle)
+        } else {
+            annotated
+        }
+    }
+    val links = remember(displayAnnotated) { findMarkdownLinkTargets(displayAnnotated) }
     if (links.isEmpty()) {
         Text(
-            text = annotated,
+            text = displayAnnotated,
             style = style,
             color = color,
             modifier = modifier,
@@ -2518,7 +2589,7 @@ private fun MarkdownInlineText(
     var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
 
     Text(
-        text = annotated,
+        text = displayAnnotated,
         style = style,
         color = color,
         onTextLayout = { textLayoutResult = it },
@@ -2531,7 +2602,7 @@ private fun MarkdownInlineText(
                     }
                 }
             }
-            .pointerInput(annotated) {
+            .pointerInput(displayAnnotated) {
                 awaitEachGesture {
                     val downEvent = awaitPointerEvent(PointerEventPass.Initial)
                     val down = downEvent.changes.firstOrNull { it.changedToDownIgnoreConsumed() }
@@ -2539,7 +2610,7 @@ private fun MarkdownInlineText(
                     val layout = textLayoutResult ?: return@awaitEachGesture
                     val target = findLinkTargetAtPosition(
                         layout = layout,
-                        annotated = annotated,
+                        annotated = displayAnnotated,
                         position = down.position,
                         slopPx = viewConfiguration.touchSlop,
                     ) ?: return@awaitEachGesture
