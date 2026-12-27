@@ -210,6 +210,7 @@ fun ChatsHubScreen(
     latestUnreadInboxTitle: String? = null,
     latestUnreadInboxAttention: Boolean = false,
     onOpenInbox: () -> Unit = {},
+    onOpenSessionWithQuery: ((SessionSummaryEntity, String?) -> Unit)? = null,
 ) {
     val containerColor = if (isTwoPaneBench) {
         MaterialTheme.colorScheme.surfaceContainerLow
@@ -231,6 +232,15 @@ fun ChatsHubScreen(
         uiState.focusedBotProfile == null
     val isBotDrillDown = uiState.appMode == AppExperienceMode.BOT_FIRST &&
         uiState.focusedBotProfile != null
+
+    val openSessionForwardingQuery: (SessionSummaryEntity) -> Unit = { session ->
+        val activeQuery = uiState.searchQuery.trim().takeIf { it.isNotEmpty() }
+        if (onOpenSessionWithQuery != null) {
+            onOpenSessionWithQuery(session, activeQuery)
+        } else {
+            onOpenSession(session)
+        }
+    }
 
     if (isBotDrillDown) {
         BackHandler(enabled = true) { onFocusBotSessions(null) }
@@ -258,7 +268,7 @@ fun ChatsHubScreen(
                 onSignInAgain = onSignInAgain,
                 onOpenAttentionItem = onOpenAttentionItem,
                 onOpenTeammate = onOpenTeammate,
-                onOpenSession = onOpenSession,
+                onOpenSession = openSessionForwardingQuery,
                 onCreateNewChat = onCreateNewChat,
                 onTogglePinSession = onTogglePin,
                 onArchiveSession = { session ->
@@ -484,7 +494,7 @@ fun ChatsHubScreen(
                                                 session = pinned,
                                                 shapeId = resolveProfileShape(pinned.profileName, uiState.profiles),
                                                 seedColorArgb = resolveProfileSeedColor(pinned.profileName, uiState.profiles),
-                                                onClick = { onOpenSession(pinned) },
+                                                onClick = { openSessionForwardingQuery(pinned) },
                                             )
                                         }
                                     }
@@ -514,7 +524,7 @@ fun ChatsHubScreen(
                                     if (uiState.isSelectionMode) {
                                         onToggleSessionSelected(session)
                                     } else {
-                                        onOpenSession(session)
+                                        openSessionForwardingQuery(session)
                                     }
                                 },
                                 onTogglePin = { onTogglePin(session) },

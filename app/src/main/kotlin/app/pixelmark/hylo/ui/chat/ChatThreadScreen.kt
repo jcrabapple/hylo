@@ -35,6 +35,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.content.MediaType
@@ -79,6 +80,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
@@ -115,6 +117,8 @@ import androidx.compose.material.icons.rounded.Error
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreVert
@@ -126,6 +130,7 @@ import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Queue
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.Star
@@ -162,6 +167,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -189,6 +195,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -237,6 +245,7 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -431,6 +440,11 @@ fun ChatThreadScreen(
     onToggleStarMessage: (String) -> Unit = {},
     onUnstarMessage: (StarredMessageRecord) -> Unit = {},
     onConsumePendingScrollTarget: () -> Unit = {},
+    onOpenFindBar: () -> Unit = {},
+    onCloseFindBar: () -> Unit = {},
+    onFindQueryChanged: (String) -> Unit = {},
+    onPreviousFindMatch: () -> Unit = {},
+    onNextFindMatch: () -> Unit = {},
     connectionBannerContent: (@Composable () -> Unit)? = null,
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -565,6 +579,9 @@ fun ChatThreadScreen(
         if (next) {
             screenKeyboardController?.hide()
         }
+    }
+    BackHandler(enabled = uiState.isFindBarOpen && !isReadingMode) {
+        onCloseFindBar()
     }
     BackHandler(enabled = isReadingMode) {
         isReadingMode = false
@@ -1054,13 +1071,22 @@ fun ChatThreadScreen(
         if (uiState.isLoadingTranscript || totalTimelineCount <= 0 || tailItemKey == null) return@LaunchedEffect
         val isNewTail = seenTailItemKeys.add(tailItemKey)
         if (!hasCompletedInitialScroll) {
-            isPinnedToBottom = true
-            hasNewReplyBelow = false
-            requestScrollToBottom(
-                animated = false,
-                expectedMinCount = totalTimelineCount,
-                startSettleWindow = true,
-            )
+            val hasPendingJumpTarget = uiState.pendingScrollToMessageId != null ||
+                uiState.pendingScrollToRowId != null ||
+                (uiState.isFindBarOpen && uiState.findActiveMatchItemKey != null)
+            if (hasPendingJumpTarget) {
+                hasCompletedInitialScroll = true
+                isPinnedToBottom = false
+                hasNewReplyBelow = false
+            } else {
+                isPinnedToBottom = true
+                hasNewReplyBelow = false
+                requestScrollToBottom(
+                    animated = false,
+                    expectedMinCount = totalTimelineCount,
+                    startSettleWindow = true,
+                )
+            }
         } else if (isNewTail && !uiState.isLoadingOlderTranscript) {
             val tailIsUserOrigin = uiState.pendingOutbox.isNotEmpty() ||
                 uiState.timeline.lastOrNull() is TimelineItem.UserMessage
@@ -1292,6 +1318,25 @@ fun ChatThreadScreen(
                         val colorScheme = MaterialTheme.colorScheme
                         val emptyStageMinHeight = (maxHeight - effectiveTopPadding - effectiveBottomPadding - 4.dp)
                             .coerceAtLeast(0.dp)
+                        var pulsedFindItemKey by remember(sessionScrollEpoch) { mutableStateOf<String?>(null) }
+                        LaunchedEffect(
+                            sessionScrollEpoch,
+                            uiState.findFocusPulseNonce,
+                            uiState.findActiveMatchItemKey,
+                            uiState.isFindBarOpen,
+                        ) {
+                            val activeKey = if (uiState.isFindBarOpen) uiState.findActiveMatchItemKey else null
+                            if (uiState.findFocusPulseNonce > 0 && activeKey != null) {
+                                pulsedFindItemKey = activeKey
+                                delay(2_200L)
+                                if (pulsedFindItemKey == activeKey) {
+                                    pulsedFindItemKey = null
+                                }
+                            } else {
+                                pulsedFindItemKey = null
+                            }
+                        }
+                        val activeFindQuery = if (uiState.isFindBarOpen) uiState.findCommittedQuery else ""
 
                         LazyColumn(
                             state = listState,
@@ -1393,98 +1438,124 @@ fun ChatThreadScreen(
 
                                             is TimelineItem.UserMessage -> {
                                                 val itemMessageId = uiState.messageIdsByItemKey[item.itemKey]
-                                                UserPromptCapsule(
-                                                    item = item,
-                                                    canRewind = !uiState.isRunning && item.rowId != null,
-                                                    linkPreviewsEnabled = effectiveDisplay.showLinkPreviews,
-                                                    isStarred = itemMessageId != null && itemMessageId in uiState.starredMessageIds,
-                                                    onCopy = {
-                                                        coroutineScope.launch {
-                                                            clipboard.setClipEntry(
-                                                                ClipData.newPlainText("Message", item.text).toClipEntry(),
+                                                val isActiveFindMatch = uiState.isFindBarOpen &&
+                                                    item.itemKey == uiState.findActiveMatchItemKey
+                                                val isFindFocusPulsing = isActiveFindMatch &&
+                                                    item.itemKey == pulsedFindItemKey
+                                                CompositionLocalProvider(
+                                                    LocalChatFindHighlight provides ChatFindHighlightSpec(
+                                                        query = activeFindQuery,
+                                                        isActiveMatchItem = isActiveFindMatch,
+                                                    ),
+                                                ) {
+                                                    UserPromptCapsule(
+                                                        item = item,
+                                                        canRewind = !uiState.isRunning && item.rowId != null,
+                                                        linkPreviewsEnabled = effectiveDisplay.showLinkPreviews,
+                                                        isStarred = itemMessageId != null && itemMessageId in uiState.starredMessageIds,
+                                                        isActiveFindMatch = isActiveFindMatch,
+                                                        isFindFocusPulsing = isFindFocusPulsing,
+                                                        onCopy = {
+                                                            coroutineScope.launch {
+                                                                clipboard.setClipEntry(
+                                                                    ClipData.newPlainText("Message", item.text).toClipEntry(),
+                                                                )
+                                                            }
+                                                        },
+                                                        onToggleStar = { onToggleStarMessage(item.itemKey) },
+                                                        onEditAndRewind = { rowId ->
+                                                            pendingRewindConfirmation = PendingRewindConfirmation(
+                                                                rowId = rowId,
+                                                                promptText = item.text,
+                                                                subsequentTurnCount = countSubsequentTurnsForRewind(
+                                                                    timeline = uiState.timeline,
+                                                                    targetItemKey = item.itemKey,
+                                                                ),
                                                             )
-                                                        }
-                                                    },
-                                                    onToggleStar = { onToggleStarMessage(item.itemKey) },
-                                                    onEditAndRewind = { rowId ->
-                                                        pendingRewindConfirmation = PendingRewindConfirmation(
-                                                            rowId = rowId,
-                                                            promptText = item.text,
-                                                            subsequentTurnCount = countSubsequentTurnsForRewind(
-                                                                timeline = uiState.timeline,
-                                                                targetItemKey = item.itemKey,
-                                                            ),
-                                                        )
-                                                    },
-                                                )
+                                                        },
+                                                    )
+                                                }
                                             }
 
                                             is TimelineItem.AssistantTurn -> {
                                                 val itemMessageId = uiState.messageIdsByItemKey[item.itemKey]
-                                                AssistantTurnBlock(
-                                                    turn = item,
-                                                    sessionId = uiState.activeSessionId.orEmpty(),
-                                                    genUiTarget = uiState.genUiTarget,
-                                                    genUiRepository = genUiRepository,
-                                                    genUiLivingRegistry = genUiLivingRegistry,
-                                                    availableProfiles = uiState.availableProfiles,
-                                                    activeSubagents = uiState.activeSubagents,
-                                                    onLoadSubagentTail = onLoadSubagentTail,
-                                                    onStopSubagent = onStopSubagent,
-                                                    onLoadFullToolOutput = onLoadFullToolOutput,
-                                                    agentDisplayName = uiState.agentDisplayName,
-                                                    agentShapeId = uiState.agentShapeId,
-                                                    agentSeedColorArgb = activeAgentSeedColorArgb,
-                                                    isExpandedWidth = isExpandedWidth,
-                                                    isLatestAssistantTurn = item.itemKey == lastAssistantTurnKey,
-                                                    canRegenerate = !uiState.isRunning &&
-                                                        hasRegeneratableUserRow &&
-                                                        item.itemKey == lastAssistantTurnKey,
-                                                    chatStyle = chatStyle,
-                                                    streamReplies = streamReplies,
-                                                    displaySettings = effectiveDisplay,
-                                                    isStarred = itemMessageId != null && itemMessageId in uiState.starredMessageIds,
-                                                    onCopyTurn = { text ->
-                                                        coroutineScope.launch {
-                                                            clipboard.setClipEntry(
-                                                                ClipData.newPlainText("Message", text).toClipEntry(),
-                                                            )
-                                                        }
-                                                    },
-                                                    onToggleStar = { onToggleStarMessage(item.itemKey) },
-                                                    isSpeakingThisTurn = ttsState.activeTurnKey == item.itemKey &&
-                                                        (ttsState.isSpeaking || ttsState.isInitializing),
-                                                    onToggleReadAloud = { text ->
-                                                        val active = ttsState.activeTurnKey == item.itemKey &&
-                                                            (ttsState.isSpeaking || ttsState.isInitializing)
-                                                        if (active) {
-                                                            ttsEngine.stop()
-                                                        } else {
-                                                            ttsEngine.speak(
-                                                                turnKey = item.itemKey,
-                                                                rawMarkdown = text,
-                                                                speechRate = ttsSpeechRate,
-                                                                voiceName = ttsVoiceName,
-                                                            )
-                                                        }
-                                                    },
-                                                    onRegenerate = {
-                                                        isPinnedToBottom = true
-                                                        hasNewReplyBelow = false
-                                                        onRegenerateLastTurn()
-                                                    },
-                                                    onSendGenUiPrompt = { prompt ->
-                                                        GenUiSafetyFilter.sanitizePromptToRun(prompt)?.let { safePrompt ->
+                                                val isActiveFindMatch = uiState.isFindBarOpen &&
+                                                    item.itemKey == uiState.findActiveMatchItemKey
+                                                val isFindFocusPulsing = isActiveFindMatch &&
+                                                    item.itemKey == pulsedFindItemKey
+                                                CompositionLocalProvider(
+                                                    LocalChatFindHighlight provides ChatFindHighlightSpec(
+                                                        query = activeFindQuery,
+                                                        isActiveMatchItem = isActiveFindMatch,
+                                                    ),
+                                                ) {
+                                                    AssistantTurnBlock(
+                                                        turn = item,
+                                                        sessionId = uiState.activeSessionId.orEmpty(),
+                                                        genUiTarget = uiState.genUiTarget,
+                                                        genUiRepository = genUiRepository,
+                                                        genUiLivingRegistry = genUiLivingRegistry,
+                                                        availableProfiles = uiState.availableProfiles,
+                                                        activeSubagents = uiState.activeSubagents,
+                                                        onLoadSubagentTail = onLoadSubagentTail,
+                                                        onStopSubagent = onStopSubagent,
+                                                        onLoadFullToolOutput = onLoadFullToolOutput,
+                                                        agentDisplayName = uiState.agentDisplayName,
+                                                        agentShapeId = uiState.agentShapeId,
+                                                        agentSeedColorArgb = activeAgentSeedColorArgb,
+                                                        isExpandedWidth = isExpandedWidth,
+                                                        isLatestAssistantTurn = item.itemKey == lastAssistantTurnKey,
+                                                        canRegenerate = !uiState.isRunning &&
+                                                            hasRegeneratableUserRow &&
+                                                            item.itemKey == lastAssistantTurnKey,
+                                                        chatStyle = chatStyle,
+                                                        streamReplies = streamReplies,
+                                                        displaySettings = effectiveDisplay,
+                                                        isStarred = itemMessageId != null && itemMessageId in uiState.starredMessageIds,
+                                                        isActiveFindMatch = isActiveFindMatch,
+                                                        isFindFocusPulsing = isFindFocusPulsing,
+                                                        onCopyTurn = { text ->
+                                                            coroutineScope.launch {
+                                                                clipboard.setClipEntry(
+                                                                    ClipData.newPlainText("Message", text).toClipEntry(),
+                                                                )
+                                                            }
+                                                        },
+                                                        onToggleStar = { onToggleStarMessage(item.itemKey) },
+                                                        isSpeakingThisTurn = ttsState.activeTurnKey == item.itemKey &&
+                                                            (ttsState.isSpeaking || ttsState.isInitializing),
+                                                        onToggleReadAloud = { text ->
+                                                            val active = ttsState.activeTurnKey == item.itemKey &&
+                                                                (ttsState.isSpeaking || ttsState.isInitializing)
+                                                            if (active) {
+                                                                ttsEngine.stop()
+                                                            } else {
+                                                                ttsEngine.speak(
+                                                                    turnKey = item.itemKey,
+                                                                    rawMarkdown = text,
+                                                                    speechRate = ttsSpeechRate,
+                                                                    voiceName = ttsVoiceName,
+                                                                )
+                                                            }
+                                                        },
+                                                        onRegenerate = {
                                                             isPinnedToBottom = true
                                                             hasNewReplyBelow = false
-                                                            requestScrollToBottom(animated = true, startSettleWindow = true)
-                                                            onSendPrompt(safePrompt, false)
-                                                        }
-                                                    },
-                                                    onPrefillComposer = onDraftChanged,
-                                                    onJumpToOwner = onJumpToOwner,
-                                                    pinnedBoards = effectivePinnedBoards,
-                                                )
+                                                            onRegenerateLastTurn()
+                                                        },
+                                                        onSendGenUiPrompt = { prompt ->
+                                                            GenUiSafetyFilter.sanitizePromptToRun(prompt)?.let { safePrompt ->
+                                                                isPinnedToBottom = true
+                                                                hasNewReplyBelow = false
+                                                                requestScrollToBottom(animated = true, startSettleWindow = true)
+                                                                onSendPrompt(safePrompt, false)
+                                                            }
+                                                        },
+                                                        onPrefillComposer = onDraftChanged,
+                                                        onJumpToOwner = onJumpToOwner,
+                                                        pinnedBoards = effectivePinnedBoards,
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -1597,6 +1668,7 @@ fun ChatThreadScreen(
                             onLoadModelOptions()
                         },
                         onOpenDisplaySettings = { showDisplaySettingsSheet = true },
+                        onOpenFindInChat = onOpenFindBar,
                         onToggleReadingMode = toggleReadingMode,
                         canOpenAsBubble = canOpenAsBubble,
                         onOpenAsBubble = {
@@ -1633,6 +1705,41 @@ fun ChatThreadScreen(
                         onArchiveSession = onArchiveSession,
                         onRequestDelete = { showDeleteDialog = true },
                     )
+
+                    AnimatedVisibility(
+                        visible = uiState.isFindBarOpen,
+                        enter = if (preferInstantJump) {
+                            EnterTransition.None
+                        } else {
+                            fadeIn(animationSpec = HyloMotion.effectsFast())
+                        },
+                        exit = if (preferInstantJump) {
+                            ExitTransition.None
+                        } else {
+                            fadeOut(animationSpec = HyloMotion.effectsFast())
+                        },
+                    ) {
+                        ChatInlineFindBar(
+                            query = uiState.findQuery,
+                            counterLabel = uiState.findCounterLabel,
+                            hasMatches = uiState.findMatchCount > 0,
+                            canLoadOlder = uiState.canLoadOlderTranscript,
+                            isLoadingOlder = uiState.isLoadingOlderTranscript,
+                            isAutoSearchingOlder = uiState.isAutoSearchingOlderForFind,
+                            onQueryChanged = onFindQueryChanged,
+                            onPreviousMatch = onPreviousFindMatch,
+                            onNextMatch = onNextFindMatch,
+                            onClose = onCloseFindBar,
+                            onLoadOlder = {
+                                isPinnedToBottom = false
+                                keepBottomSettling = false
+                                onLoadOlderTranscript()
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
 
                     if (connectionBannerContent != null) {
                         connectionBannerContent()
@@ -2802,6 +2909,7 @@ private fun ActiveChatTopBar(
     onOpenRename: () -> Unit,
     onOpenModelPicker: () -> Unit,
     onOpenDisplaySettings: () -> Unit,
+    onOpenFindInChat: () -> Unit = {},
     onToggleReadingMode: () -> Unit = {},
     canOpenAsBubble: Boolean = false,
     onOpenAsBubble: () -> Unit = {},
@@ -3215,6 +3323,15 @@ private fun ActiveChatTopBar(
                     )
                 }
                 HyloSegmentedMenuItem(
+                    text = "Find in chat",
+                    icon = Icons.Rounded.Search,
+                    modifier = Modifier.testTag(ChatTestTags.CHAT_MENU_FIND_IN_CHAT),
+                    onClick = {
+                        actionsMenuOpen = false
+                        onOpenFindInChat()
+                    },
+                )
+                HyloSegmentedMenuItem(
                     text = if (starredCount > 0) "Starred in chat ($starredCount)" else "Starred in chat",
                     icon = Icons.Rounded.StarOutline,
                     modifier = Modifier.testTag(ChatTestTags.CHAT_MENU_STARRED_MESSAGES),
@@ -3299,6 +3416,210 @@ private fun ActiveChatTopBar(
                         onRequestDelete()
                     },
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatInlineFindBar(
+    query: String,
+    counterLabel: String,
+    hasMatches: Boolean,
+    canLoadOlder: Boolean,
+    isLoadingOlder: Boolean,
+    isAutoSearchingOlder: Boolean,
+    onQueryChanged: (String) -> Unit,
+    onPreviousMatch: () -> Unit,
+    onNextMatch: () -> Unit,
+    onClose: () -> Unit,
+    onLoadOlder: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        runCatching { focusRequester.requestFocus() }
+    }
+
+    Column(
+        modifier = modifier.testTag(ChatTestTags.CHAT_FIND_BAR),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+            color = colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.55f)),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 44.dp)
+                    .padding(start = 12.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = null,
+                    tint = colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 36.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (query.isEmpty()) {
+                        Text(
+                            text = "Find in thread...",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    BasicTextField(
+                        value = query,
+                        onValueChange = onQueryChanged,
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                            color = colorScheme.onSurface,
+                        ),
+                        cursorBrush = SolidColor(colorScheme.primary),
+                        keyboardOptions = KeyboardOptions(
+                            imeAction = ImeAction.Search,
+                            capitalization = KeyboardCapitalization.None,
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onSearch = {
+                                if (hasMatches) onNextMatch()
+                            },
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(focusRequester)
+                            .semantics { contentDescription = "Find in chat" }
+                            .testTag(ChatTestTags.CHAT_FIND_INPUT),
+                    )
+                }
+
+                if (isAutoSearchingOlder) {
+                    HyloLoadingIndicator(
+                        modifier = Modifier.size(14.dp),
+                        contentDescription = "Searching older messages",
+                    )
+                } else if (counterLabel.isNotEmpty()) {
+                    Text(
+                        text = counterLabel,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontFamily = HyloMonoFontFamily,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .semantics { liveRegion = LiveRegionMode.Polite }
+                            .testTag(ChatTestTags.CHAT_FIND_COUNTER),
+                    )
+                }
+
+                VerticalDivider(
+                    modifier = Modifier
+                        .height(20.dp)
+                        .padding(horizontal = 2.dp),
+                    thickness = 1.dp,
+                    color = colorScheme.outlineVariant.copy(alpha = 0.45f),
+                )
+
+                IconButton(
+                    onClick = onPreviousMatch,
+                    enabled = hasMatches,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .testTag(ChatTestTags.CHAT_FIND_PREV_BUTTON),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowUp,
+                        contentDescription = "Previous match",
+                        tint = if (hasMatches) {
+                            colorScheme.onSurfaceVariant
+                        } else {
+                            colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                        },
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                IconButton(
+                    onClick = onNextMatch,
+                    enabled = hasMatches,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .testTag(ChatTestTags.CHAT_FIND_NEXT_BUTTON),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = "Next match",
+                        tint = if (hasMatches) {
+                            colorScheme.onSurfaceVariant
+                        } else {
+                            colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                        },
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .testTag(ChatTestTags.CHAT_FIND_CLOSE_BUTTON),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Close find bar",
+                        tint = colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+
+        if (canLoadOlder) {
+            Surface(
+                onClick = onLoadOlder,
+                enabled = !isLoadingOlder && !isAutoSearchingOlder,
+                shape = HyloShapeTokens.Full,
+                color = colorScheme.surfaceContainerLow,
+                contentColor = colorScheme.onSurfaceVariant,
+                border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                modifier = Modifier.testTag(ChatTestTags.CHAT_FIND_LOAD_OLDER_BUTTON),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (isLoadingOlder || isAutoSearchingOlder) {
+                        HyloLoadingIndicator(
+                            modifier = Modifier.size(14.dp),
+                            contentDescription = "Loading older messages",
+                        )
+                    }
+                    Text(
+                        text = if (isLoadingOlder || isAutoSearchingOlder) {
+                            "Loading older..."
+                        } else {
+                            "Load older matches"
+                        },
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontFamily = HyloMonoFontFamily,
+                        ),
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }
@@ -3585,6 +3906,8 @@ private fun UserPromptCapsule(
     canRewind: Boolean = false,
     linkPreviewsEnabled: Boolean = true,
     isStarred: Boolean = false,
+    isActiveFindMatch: Boolean = false,
+    isFindFocusPulsing: Boolean = false,
     onCopy: () -> Unit = {},
     onToggleStar: () -> Unit = {},
     onEditAndRewind: (Long) -> Unit = {},
@@ -3599,7 +3922,16 @@ private fun UserPromptCapsule(
         bottomStart = 6.dp,
     )
     val accentRailColor = colorScheme.primary
-    val borderColor = colorScheme.primary.copy(alpha = if (isDark) 0.40f else 0.30f)
+    val defaultBorderColor = colorScheme.primary.copy(alpha = if (isDark) 0.40f else 0.30f)
+    val animatedBorderColor by animateColorAsState(
+        targetValue = when {
+            isFindFocusPulsing -> colorScheme.primary
+            isActiveFindMatch -> colorScheme.primary.copy(alpha = 0.78f)
+            else -> defaultBorderColor
+        },
+        label = "user_find_focus_border",
+    )
+    val borderWidth = if (isFindFocusPulsing) 2.dp else if (isActiveFindMatch) 1.5.dp else 1.dp
     var justCopied by remember(item.itemKey) { mutableStateOf(false) }
     var actionsExpanded by remember(item.itemKey) { mutableStateOf(false) }
     LaunchedEffect(justCopied) {
@@ -3627,7 +3959,7 @@ private fun UserPromptCapsule(
             shape = cardShape,
             color = colorScheme.primaryContainer,
             contentColor = colorScheme.onPrimaryContainer,
-            border = BorderStroke(1.dp, borderColor),
+            border = BorderStroke(borderWidth, animatedBorderColor),
         ) {
             Box(
                 modifier = Modifier
@@ -3797,8 +4129,20 @@ private fun UserPromptCapsule(
                                     dividerColor = colorScheme.primary.copy(alpha = if (isDark) 0.35f else 0.28f),
                                 )
                             } else {
+                                val findHighlight = LocalChatFindHighlight.current
+                                val findHighlightStyle = rememberChatFindHighlightSpanStyle(
+                                    isActiveMatchItem = findHighlight.isActiveMatchItem,
+                                    onPrimaryContainerSurface = true,
+                                )
+                                val promptText = remember(item.text, findHighlight, findHighlightStyle) {
+                                    if (findHighlight.isActive) {
+                                        applyFindHighlights(item.text, findHighlight.query, findHighlightStyle)
+                                    } else {
+                                        AnnotatedString(item.text)
+                                    }
+                                }
                                 Text(
-                                    text = item.text,
+                                    text = promptText,
                                     style = MaterialTheme.typography.bodyLarge.copy(
                                         fontSize = readingMetrics.bodySizeSp.sp,
                                         lineHeight = (readingMetrics.bodySizeSp * 1.45f).sp,
@@ -3900,6 +4244,11 @@ private fun StructuredPromptContent(
     metaColor: Color = contentColor.copy(alpha = 0.82f),
     dividerColor: Color = hairlineBorderColor(MaterialTheme.colorScheme),
 ) {
+    val findHighlight = LocalChatFindHighlight.current
+    val findHighlightStyle = rememberChatFindHighlightSpanStyle(
+        isActiveMatchItem = findHighlight.isActiveMatchItem,
+        onPrimaryContainerSurface = true,
+    )
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -3913,8 +4262,12 @@ private fun StructuredPromptContent(
                             color = dividerColor,
                         )
                     }
+                    val sectionText = remember(entry.title, findHighlight, findHighlightStyle) {
+                        val upper = entry.title.uppercase(Locale.ROOT)
+                        if (findHighlight.isActive) applyFindHighlights(upper, findHighlight.query, findHighlightStyle) else AnnotatedString(upper)
+                    }
                     Text(
-                        text = entry.title.uppercase(Locale.ROOT),
+                        text = sectionText,
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontFamily = HyloMonoFontFamily,
                             fontSize = 11.sp,
@@ -3934,8 +4287,11 @@ private fun StructuredPromptContent(
                             ),
                             color = metaColor,
                         )
+                        val valueText = remember(entry.value, findHighlight, findHighlightStyle) {
+                            if (findHighlight.isActive) applyFindHighlights(entry.value, findHighlight.query, findHighlightStyle) else AnnotatedString(entry.value)
+                        }
                         Text(
-                            text = entry.value,
+                            text = valueText,
                             style = MaterialTheme.typography.bodyMedium.copy(
                                 fontSize = 14.sp,
                                 lineHeight = 19.sp,
@@ -3963,8 +4319,14 @@ private fun StructuredPromptContent(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            val col0 = remember(columns[0], findHighlight, findHighlightStyle) {
+                                if (findHighlight.isActive) applyFindHighlights(columns[0], findHighlight.query, findHighlightStyle) else AnnotatedString(columns[0])
+                            }
+                            val col1 = remember(columns[1], findHighlight, findHighlightStyle) {
+                                if (findHighlight.isActive) applyFindHighlights(columns[1], findHighlight.query, findHighlightStyle) else AnnotatedString(columns[1])
+                            }
                             Text(
-                                text = columns[0],
+                                text = col0,
                                 style = MaterialTheme.typography.bodyMedium.copy(
                                     fontFamily = HyloMonoFontFamily,
                                     fontSize = 13.5.sp,
@@ -3974,7 +4336,7 @@ private fun StructuredPromptContent(
                                 color = contentColor,
                             )
                             Text(
-                                text = columns[1],
+                                text = col1,
                                 style = MaterialTheme.typography.bodyMedium.copy(
                                     fontFamily = HyloMonoFontFamily,
                                     fontSize = 13.5.sp,
@@ -3985,8 +4347,11 @@ private fun StructuredPromptContent(
                             )
                         }
                     } else {
+                        val routeText = remember(entry.text, findHighlight, findHighlightStyle) {
+                            if (findHighlight.isActive) applyFindHighlights(entry.text, findHighlight.query, findHighlightStyle) else AnnotatedString(entry.text)
+                        }
                         Text(
-                            text = entry.text,
+                            text = routeText,
                             style = MaterialTheme.typography.bodyMedium.copy(
                                 fontFamily = HyloMonoFontFamily,
                                 fontSize = 13.5.sp,
@@ -3999,8 +4364,11 @@ private fun StructuredPromptContent(
                 }
 
                 is StructuredPromptEntry.PlainLine -> {
+                    val plainText = remember(entry.text, findHighlight, findHighlightStyle) {
+                        if (findHighlight.isActive) applyFindHighlights(entry.text, findHighlight.query, findHighlightStyle) else AnnotatedString(entry.text)
+                    }
                     Text(
-                        text = entry.text,
+                        text = plainText,
                         style = MaterialTheme.typography.bodyMedium.copy(
                             fontSize = 14.sp,
                             lineHeight = 19.sp,
@@ -4139,6 +4507,8 @@ internal fun AssistantTurnBlock(
     streamReplies: Boolean = true,
     displaySettings: EffectiveChatDisplaySettings = EffectiveChatDisplaySettings(),
     isStarred: Boolean = false,
+    isActiveFindMatch: Boolean = false,
+    isFindFocusPulsing: Boolean = false,
     onCopyTurn: (String) -> Unit = {},
     onToggleStar: () -> Unit = {},
     isSpeakingThisTurn: Boolean = false,
@@ -4196,10 +4566,42 @@ internal fun AssistantTurnBlock(
     val showActionRow = !turn.isTurnStreaming &&
         copyableText.isNotEmpty() &&
         (isLatestAssistantTurn || revealOlderActions)
+    val focusShape = RoundedCornerShape(16.dp)
+    val findFocusBorderColor by animateColorAsState(
+        targetValue = when {
+            isFindFocusPulsing -> colorScheme.primary
+            isActiveFindMatch -> colorScheme.primaryContainer
+            else -> Color.Transparent
+        },
+        label = "assistant_find_focus_border",
+    )
+    val findFocusContainerColor by animateColorAsState(
+        targetValue = when {
+            isFindFocusPulsing -> colorScheme.primaryContainer.copy(alpha = 0.20f)
+            isActiveFindMatch -> colorScheme.surfaceContainer.copy(alpha = 0.65f)
+            else -> Color.Transparent
+        },
+        label = "assistant_find_focus_bg",
+    )
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .then(
+                if (isActiveFindMatch || isFindFocusPulsing) {
+                    Modifier
+                        .clip(focusShape)
+                        .background(findFocusContainerColor, focusShape)
+                        .border(
+                            width = if (isFindFocusPulsing) 1.5.dp else 1.dp,
+                            color = findFocusBorderColor,
+                            shape = focusShape,
+                        )
+                        .padding(12.dp)
+                } else {
+                    Modifier
+                },
+            )
             .then(
                 if (!isLatestAssistantTurn && !turn.isTurnStreaming && copyableText.isNotEmpty()) {
                     Modifier.clickable(
