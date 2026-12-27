@@ -108,10 +108,112 @@ interface SessionSummaryDao {
     )
 
     @Upsert
-    suspend fun upsert(summary: SessionSummaryEntity)
+    suspend fun upsertRaw(summary: SessionSummaryEntity)
 
     @Upsert
-    suspend fun upsertAll(summaries: List<SessionSummaryEntity>)
+    suspend fun upsertAllRaw(summaries: List<SessionSummaryEntity>)
+
+    /**
+     * Upserts a single session while preserving any existing local folder assignment and cached
+     * Gateway project metadata when the incoming row omits them.
+     */
+    @Transaction
+    suspend fun upsert(summary: SessionSummaryEntity) {
+        val existing = getSession(summary.machineId, summary.profileName, summary.sessionId)
+        val merged = if (existing != null) {
+            summary.copy(
+                folderId = summary.folderId ?: existing.folderId,
+                projectId = summary.projectId ?: existing.projectId,
+                projectName = summary.projectName ?: existing.projectName,
+            )
+        } else {
+            summary
+        }
+        upsertRaw(merged)
+    }
+
+    /**
+     * Upserts a batch of sessions while preserving existing local folder assignments and cached
+     * Gateway project metadata whenever incoming rows leave those columns null.
+     */
+    @Transaction
+    suspend fun upsertAll(summaries: List<SessionSummaryEntity>) {
+        if (summaries.isEmpty()) return
+        val existingByKey = HashMap<Triple<String, String, String>, SessionSummaryEntity>()
+        summaries
+            .groupBy { it.machineId to it.profileName }
+            .forEach { (key, _) ->
+                listForProfile(key.first, key.second, includeArchived = true).forEach { row ->
+                    existingByKey[Triple(row.machineId, row.profileName, row.sessionId)] = row
+                }
+            }
+        val merged = summaries.map { incoming ->
+            val existing = existingByKey[Triple(incoming.machineId, incoming.profileName, incoming.sessionId)]
+            if (existing != null) {
+                incoming.copy(
+                    folderId = incoming.folderId ?: existing.folderId,
+                    projectId = incoming.projectId ?: existing.projectId,
+                    projectName = incoming.projectName ?: existing.projectName,
+                )
+            } else {
+                incoming
+            }
+        }
+        upsertAllRaw(merged)
+    }
+
+    @Query(
+        "UPDATE session_summaries " +
+            "SET folderId = :folderId, updatedAtEpochMs = :updatedAtEpochMs " +
+            "WHERE machineId = :machineId AND profileName = :profileName AND sessionId = :sessionId",
+    )
+    suspend fun setFolder(
+        machineId: String,
+        profileName: String,
+        sessionId: String,
+        folderId: String?,
+        updatedAtEpochMs: Long = System.currentTimeMillis(),
+    )
+
+    @Query(
+        "UPDATE session_summaries " +
+            "SET folderId = :folderId, updatedAtEpochMs = :updatedAtEpochMs " +
+            "WHERE machineId = :machineId AND profileName = :profileName AND sessionId IN (:sessionIds)",
+    )
+    suspend fun setFolderForSessions(
+        machineId: String,
+        profileName: String,
+        sessionIds: List<String>,
+        folderId: String?,
+        updatedAtEpochMs: Long = System.currentTimeMillis(),
+    )
+
+    @Query(
+        "UPDATE session_summaries " +
+            "SET projectId = :projectId, projectName = :projectName, updatedAtEpochMs = :updatedAtEpochMs " +
+            "WHERE machineId = :machineId AND profileName = :profileName AND sessionId = :sessionId",
+    )
+    suspend fun updateProject(
+        machineId: String,
+        profileName: String,
+        sessionId: String,
+        projectId: String?,
+        projectName: String?,
+        updatedAtEpochMs: Long = System.currentTimeMillis(),
+    )
+
+    @Query(
+        "UPDATE session_summaries " +
+            "SET projectId = :projectId, projectName = :projectName, updatedAtEpochMs = :updatedAtEpochMs " +
+            "WHERE machineId = :machineId AND sessionId = :sessionId",
+    )
+    suspend fun updateProjectAcrossProfiles(
+        machineId: String,
+        sessionId: String,
+        projectId: String?,
+        projectName: String?,
+        updatedAtEpochMs: Long = System.currentTimeMillis(),
+    )
 
     @Query(
         "UPDATE session_summaries " +

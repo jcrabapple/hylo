@@ -1758,6 +1758,27 @@ private fun StudioChatsHubWorkspace(
                         latestUnreadInboxTitle = effectiveLatestUnreadInboxTitle,
                         latestUnreadInboxAttention = effectiveLatestUnreadInboxAttention,
                         onOpenInbox = onOpenInbox,
+                        onSelectFolderFilter = { chatsHubViewModel?.selectFolderFilter(it) },
+                        onToggleTagFilter = { chatsHubViewModel?.toggleTagFilter(it) },
+                        onSelectProjectFilter = { chatsHubViewModel?.selectProjectFilter(it) },
+                        onClearOrganizationFilters = { chatsHubViewModel?.clearOrganizationFilters() },
+                        onCreateFolder = { name, parentId -> chatsHubViewModel?.createFolder(name, parentId) },
+                        onRenameFolder = { id, newName -> chatsHubViewModel?.renameFolder(id, newName) },
+                        onMoveFolderOrder = { id, dir -> chatsHubViewModel?.moveFolderOrder(id, dir) },
+                        onDeleteFolder = { chatsHubViewModel?.deleteFolder(it) },
+                        onCreateTag = { chatsHubViewModel?.createTag(it) },
+                        onRenameTag = { id, newName -> chatsHubViewModel?.renameTag(id, newName) },
+                        onDeleteTag = { chatsHubViewModel?.deleteTag(it) },
+                        onAssignSessionFolder = { session, folderId ->
+                            chatsHubViewModel?.assignSessionFolder(session, folderId)
+                        },
+                        onToggleSessionTag = { session, tagId ->
+                            chatsHubViewModel?.toggleSessionTag(session, tagId)
+                        },
+                        onBulkAssignFolderSelected = { chatsHubViewModel?.bulkAssignFolderToSelected(it) },
+                        onBulkApplyTagSelected = { tagId, attach ->
+                            chatsHubViewModel?.bulkApplyTagToSelected(tagId, attach)
+                        },
                         modifier = Modifier
                             .width(rosterPaneWidth)
                             .fillMaxHeight(),
@@ -2027,6 +2048,27 @@ private fun StudioChatsHubWorkspace(
             latestUnreadInboxTitle = effectiveLatestUnreadInboxTitle,
             latestUnreadInboxAttention = effectiveLatestUnreadInboxAttention,
             onOpenInbox = onOpenInbox,
+            onSelectFolderFilter = { chatsHubViewModel?.selectFolderFilter(it) },
+            onToggleTagFilter = { chatsHubViewModel?.toggleTagFilter(it) },
+            onSelectProjectFilter = { chatsHubViewModel?.selectProjectFilter(it) },
+            onClearOrganizationFilters = { chatsHubViewModel?.clearOrganizationFilters() },
+            onCreateFolder = { name, parentId -> chatsHubViewModel?.createFolder(name, parentId) },
+            onRenameFolder = { id, newName -> chatsHubViewModel?.renameFolder(id, newName) },
+            onMoveFolderOrder = { id, dir -> chatsHubViewModel?.moveFolderOrder(id, dir) },
+            onDeleteFolder = { chatsHubViewModel?.deleteFolder(it) },
+            onCreateTag = { chatsHubViewModel?.createTag(it) },
+            onRenameTag = { id, newName -> chatsHubViewModel?.renameTag(id, newName) },
+            onDeleteTag = { chatsHubViewModel?.deleteTag(it) },
+            onAssignSessionFolder = { session, folderId ->
+                chatsHubViewModel?.assignSessionFolder(session, folderId)
+            },
+            onToggleSessionTag = { session, tagId ->
+                chatsHubViewModel?.toggleSessionTag(session, tagId)
+            },
+            onBulkAssignFolderSelected = { chatsHubViewModel?.bulkAssignFolderToSelected(it) },
+            onBulkApplyTagSelected = { tagId, attach ->
+                chatsHubViewModel?.bulkApplyTagToSelected(tagId, attach)
+            },
             modifier = modifier.fillMaxSize(),
         )
     }

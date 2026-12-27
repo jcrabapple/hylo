@@ -2,6 +2,8 @@ package app.pixelmark.hylo.ui.chat
 
 import androidx.compose.runtime.Immutable
 import app.pixelmark.hylo.core.database.entity.AgentProfileEntity
+import app.pixelmark.hylo.core.database.entity.ChatFolderEntity
+import app.pixelmark.hylo.core.database.entity.ChatTagEntity
 import app.pixelmark.hylo.core.database.entity.MachineEntity
 import app.pixelmark.hylo.core.database.entity.PendingSubmissionEntity
 import app.pixelmark.hylo.core.database.entity.SessionSummaryEntity
@@ -40,6 +42,18 @@ object ChatTestTags {
     const val CHATS_FILTER_OTHER_PROFILES = "chats_filter_other_profiles"
     const val CHATS_FILTER_ARCHIVED = "chats_filter_archived"
     const val CHATS_FILTER_STARRED = "chats_filter_starred"
+    const val CHATS_MANAGE_ORGANIZATION_CHIP = "chats_manage_organization_chip"
+    const val CHATS_FILTER_FOLDER_PREFIX = "chats_filter_folder_"
+    const val CHATS_FILTER_TAG_PREFIX = "chats_filter_tag_"
+    const val CHATS_FILTER_PROJECT_PREFIX = "chats_filter_project_"
+    const val CHATS_FILTER_CLEAR_ORG = "chats_filter_clear_org"
+    const val CHATS_ORG_MANAGER_SHEET = "chats_org_manager_sheet"
+    const val CHATS_SESSION_ORG_SHEET = "chats_session_org_sheet"
+    const val CHATS_BATCH_ORGANIZE_BUTTON = "chats_batch_organize_button"
+    const val CHATS_FOLDER_CREATE_INPUT = "chats_folder_create_input"
+    const val CHATS_FOLDER_CREATE_BUTTON = "chats_folder_create_button"
+    const val CHATS_TAG_CREATE_INPUT = "chats_tag_create_input"
+    const val CHATS_TAG_CREATE_BUTTON = "chats_tag_create_button"
     const val BOT_MODE_STARRED_BUTTON = "bot_mode_starred_button"
     const val CHATS_PINNED_STRIP = "chats_pinned_strip"
     const val CHATS_TODAY_PILL = "chats_today_pill"
@@ -323,6 +337,12 @@ data class BotRosterGroup(
 }
 
 @Immutable
+data class CachedGatewayProject(
+    val projectId: String,
+    val projectName: String,
+)
+
+@Immutable
 data class ChatsHubUiState(
     val machineId: String = "",
     val machineDisplayName: String = "Hermes host",
@@ -364,10 +384,20 @@ data class ChatsHubUiState(
     val isTodaySheetOpen: Boolean = false,
     val isTodayBoardRefreshing: Boolean = false,
     val todayBoardRefreshedThisSession: Boolean = false,
+    val folders: List<ChatFolderEntity> = emptyList(),
+    val tags: List<ChatTagEntity> = emptyList(),
+    val tagIdsBySessionKey: Map<String, Set<String>> = emptyMap(),
+    val availableProjects: List<CachedGatewayProject> = emptyList(),
+    val selectedFolderId: String? = null,
+    val selectedTagIds: Set<String> = emptySet(),
+    val selectedProjectId: String? = null,
 ) {
     /** `P5-D3`: the `Today` entry collapses while searching or multi-selecting. */
     val showTodayEntry: Boolean
         get() = pinnedTodayBoardId != null && !isSelectionMode && searchQuery.isBlank()
+
+    val hasActiveOrganizationFilter: Boolean
+        get() = selectedFolderId != null || selectedTagIds.isNotEmpty() || selectedProjectId != null
 
     val hasMoreStoredSessions: Boolean
         get() = !nextCursor.isNullOrBlank()

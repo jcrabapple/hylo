@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 
 package app.pixelmark.hylo.ui.chat
 
@@ -16,6 +16,8 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -31,10 +33,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.Label
 import androidx.compose.material.icons.rounded.AddComment
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Check
@@ -42,6 +47,8 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.FilterList
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -51,8 +58,10 @@ import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.Workspaces
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -150,6 +159,12 @@ internal fun BotModeChatsContent(
     onOpenInbox: () -> Unit = {},
     onReconnect: () -> Unit = {},
     onSignInAgain: () -> Unit = {},
+    onSelectFolderFilter: (String?) -> Unit = {},
+    onToggleTagFilter: (String) -> Unit = {},
+    onSelectProjectFilter: (String?) -> Unit = {},
+    onClearOrganizationFilters: () -> Unit = {},
+    onOpenOrganizationManager: () -> Unit = {},
+    onRequestOrganizeSession: (SessionSummaryEntity) -> Unit = {},
 ) {
     val floatingBarInset = LocalHyloFloatingBarInset.current
     val haptics = rememberHyloHaptics()
@@ -158,10 +173,18 @@ internal fun BotModeChatsContent(
     var showNewChatBotPicker by remember { mutableStateOf(false) }
     var sessionMenuTarget by remember { mutableStateOf<SessionSummaryEntity?>(null) }
 
+    val folderNameById = remember(uiState.folders) {
+        uiState.folders.associate { it.folderId to it.name }
+    }
+    val tagNameById = remember(uiState.tags) {
+        uiState.tags.associate { it.tagId to it.name }
+    }
+
     val hasActiveFilter = uiState.showHiddenBots ||
         uiState.showCronSessions ||
         uiState.showArchivedSessions ||
-        uiState.showAttentionOnly
+        uiState.showAttentionOnly ||
+        uiState.hasActiveOrganizationFilter
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -401,6 +424,11 @@ internal fun BotModeChatsContent(
                                             }
                                         },
                                         onRequestDelete = { onRequestDeleteSession(session) },
+                                        folderName = session.folderId?.let { folderNameById[it] },
+                                        tagNames = uiState.tagIdsBySessionKey[
+                                            chatsSessionCompositeKey(session.profileName, session.sessionId),
+                                        ].orEmpty().mapNotNull { tagNameById[it] },
+                                        onRequestOrganize = { onRequestOrganizeSession(session) },
                                     )
                                 }
                                 if (showMoreRow) {
@@ -531,6 +559,14 @@ internal fun BotModeChatsContent(
             onToggleShowCronSessions = onToggleShowCronSessions,
             onToggleShowArchivedSessions = onToggleShowArchivedSessions,
             onToggleShowAttentionOnly = onToggleShowAttentionOnly,
+            onSelectFolderFilter = onSelectFolderFilter,
+            onToggleTagFilter = onToggleTagFilter,
+            onSelectProjectFilter = onSelectProjectFilter,
+            onClearOrganizationFilters = onClearOrganizationFilters,
+            onOpenOrganizationManager = {
+                showFilterSheet = false
+                onOpenOrganizationManager()
+            },
         )
     }
 
@@ -552,6 +588,10 @@ internal fun BotModeChatsContent(
             onTogglePin = {
                 sessionMenuTarget = null
                 onTogglePinSession(session)
+            },
+            onOrganize = {
+                sessionMenuTarget = null
+                onRequestOrganizeSession(session)
             },
             onRename = {
                 sessionMenuTarget = null
@@ -819,6 +859,9 @@ private fun BotTreeSessionRow(
     onRequestRename: () -> Unit,
     onArchiveOrRestore: () -> Unit,
     onRequestDelete: () -> Unit,
+    folderName: String? = null,
+    tagNames: List<String> = emptyList(),
+    onRequestOrganize: () -> Unit = {},
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val trunkColor = colorScheme.outlineVariant.copy(alpha = 0.72f)
@@ -838,6 +881,10 @@ private fun BotTreeSessionRow(
                 customActions = listOf(
                     CustomAccessibilityAction(if (session.isPinned) "Unpin" else "Pin") {
                         onTogglePin()
+                        true
+                    },
+                    CustomAccessibilityAction("Folder and tags") {
+                        onRequestOrganize()
                         true
                     },
                     CustomAccessibilityAction("Rename") {
@@ -872,42 +919,52 @@ private fun BotTreeSessionRow(
                     )
                 },
         )
-        Row(
+        Column(
             modifier = Modifier
                 .weight(1f)
                 .defaultMinSize(minHeight = 42.dp)
                 .padding(start = 6.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            if (session.isRunning || isUnread) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(colorScheme.primary),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (session.isRunning || isUnread) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(colorScheme.primary),
+                    )
+                }
+                if (session.isPinned) {
+                    Icon(
+                        imageVector = Icons.Rounded.PushPin,
+                        contentDescription = "Pinned",
+                        tint = colorScheme.tertiary,
+                        modifier = Modifier.size(13.dp),
+                    )
+                }
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = formatRelativeTime(session.lastActiveAtEpochMs),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colorScheme.onSurfaceVariant,
                 )
             }
-            if (session.isPinned) {
-                Icon(
-                    imageVector = Icons.Rounded.PushPin,
-                    contentDescription = "Pinned",
-                    tint = colorScheme.tertiary,
-                    modifier = Modifier.size(13.dp),
-                )
-            }
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyMedium,
-                color = colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = formatRelativeTime(session.lastActiveAtEpochMs),
-                style = MaterialTheme.typography.labelSmall,
-                color = colorScheme.onSurfaceVariant,
+            SessionOrganizationBadges(
+                folderName = folderName,
+                tagNames = tagNames,
+                projectName = session.projectName,
             )
         }
     }
@@ -1187,11 +1244,17 @@ private fun BotModeFilterSheet(
     onToggleShowCronSessions: () -> Unit,
     onToggleShowArchivedSessions: () -> Unit,
     onToggleShowAttentionOnly: () -> Unit,
+    onSelectFolderFilter: (String?) -> Unit = {},
+    onToggleTagFilter: (String) -> Unit = {},
+    onSelectProjectFilter: (String?) -> Unit = {},
+    onClearOrganizationFilters: () -> Unit = {},
+    onOpenOrganizationManager: () -> Unit = {},
 ) {
     HyloBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp)
                 .testTag(ChatTestTags.BOT_MODE_FILTER_SHEET),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1250,6 +1313,108 @@ private fun BotModeFilterSheet(
                         onCheckedChange = { onToggleShowArchivedSessions() },
                     )
                 }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "FOLDERS, TAGS & PROJECTS",
+                    style = MaterialTheme.typography.labelSmallEmphasized,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (uiState.hasActiveOrganizationFilter) {
+                        TextButton(
+                            onClick = onClearOrganizationFilters,
+                            modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+                        ) {
+                            Text("Clear")
+                        }
+                    }
+                    TextButton(
+                        onClick = onOpenOrganizationManager,
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                            .testTag(ChatTestTags.CHATS_MANAGE_ORGANIZATION_CHIP),
+                    ) {
+                        Text("Manage")
+                    }
+                }
+            }
+
+            if (uiState.folders.isNotEmpty() || uiState.tags.isNotEmpty() || uiState.availableProjects.isNotEmpty()) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    uiState.folders.forEach { folder ->
+                        val selected = uiState.selectedFolderId == folder.folderId
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onSelectFolderFilter(folder.folderId) },
+                            label = { Text(folder.name) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (selected) Icons.Rounded.Check else Icons.Rounded.Folder,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            },
+                            shape = HyloShapeTokens.Full,
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                .testTag("${ChatTestTags.CHATS_FILTER_FOLDER_PREFIX}${folder.folderId}"),
+                        )
+                    }
+                    uiState.tags.forEach { tag ->
+                        val selected = tag.tagId in uiState.selectedTagIds
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onToggleTagFilter(tag.tagId) },
+                            label = { Text("#${tag.name}") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (selected) Icons.Rounded.Check else Icons.AutoMirrored.Rounded.Label,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            },
+                            shape = HyloShapeTokens.Full,
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                .testTag("${ChatTestTags.CHATS_FILTER_TAG_PREFIX}${tag.tagId}"),
+                        )
+                    }
+                    uiState.availableProjects.forEach { project ->
+                        val selected = uiState.selectedProjectId == project.projectId
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onSelectProjectFilter(project.projectId) },
+                            label = { Text(project.projectName) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (selected) Icons.Rounded.Check else Icons.Rounded.Workspaces,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            },
+                            shape = HyloShapeTokens.Full,
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                .testTag("${ChatTestTags.CHATS_FILTER_PROJECT_PREFIX}${project.projectId}"),
+                        )
+                    }
+                }
+            } else {
+                Text(
+                    text = "Tap Manage to create local folders or tags.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             Spacer(modifier = Modifier.height(12.dp))
         }
@@ -1401,6 +1566,7 @@ private fun BotSessionQuickActionSheet(
     session: SessionSummaryEntity,
     onDismiss: () -> Unit,
     onTogglePin: () -> Unit,
+    onOrganize: () -> Unit,
     onRename: () -> Unit,
     onArchiveOrRestore: () -> Unit,
     onDelete: () -> Unit,
@@ -1424,6 +1590,13 @@ private fun BotSessionQuickActionSheet(
                         icon = if (session.isPinned) Icons.Rounded.Check else Icons.Rounded.PushPin,
                         title = if (session.isPinned) "Unpin session" else "Pin session",
                         onClick = onTogglePin,
+                    )
+                }
+                HyloSegmentedCardItem {
+                    BotActionRow(
+                        icon = Icons.Rounded.FolderOpen,
+                        title = "Folder & tags",
+                        onClick = onOrganize,
                     )
                 }
                 HyloSegmentedCardItem {

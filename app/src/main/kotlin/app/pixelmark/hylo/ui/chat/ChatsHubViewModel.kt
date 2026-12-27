@@ -28,12 +28,16 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.longOrNull
 import app.pixelmark.hylo.BuildConfig
 import app.pixelmark.hylo.core.database.dao.AgentProfileDao
+import app.pixelmark.hylo.core.database.dao.ChatOrganizationDao
 import app.pixelmark.hylo.core.database.dao.MachineDao
 import app.pixelmark.hylo.core.database.dao.SessionSummaryDao
 import app.pixelmark.hylo.core.database.entity.AgentIdentityDefaults
 import app.pixelmark.hylo.core.database.entity.AgentProfileEntity
+import app.pixelmark.hylo.core.database.entity.ChatFolderEntity
+import app.pixelmark.hylo.core.database.entity.ChatTagEntity
 import app.pixelmark.hylo.core.database.entity.MachineEntity
 import app.pixelmark.hylo.core.database.entity.SessionSummaryEntity
+import app.pixelmark.hylo.core.database.entity.SessionTagCrossRefEntity
 import app.pixelmark.hylo.core.database.prefs.AppExperienceMode
 import app.pixelmark.hylo.core.database.prefs.HyloPreferencesRepository
 import app.pixelmark.hylo.core.designsystem.component.AgentShapeId
@@ -111,6 +115,9 @@ private data class LocalRosterTransientState(
     val isTodaySheetOpen: Boolean = false,
     val isTodayBoardRefreshing: Boolean = false,
     val todayBoardRefreshedThisSession: Boolean = false,
+    val selectedFolderId: String? = null,
+    val selectedTagIds: Set<String> = emptySet(),
+    val selectedProjectId: String? = null,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
@@ -124,6 +131,7 @@ class ChatsHubViewModel private constructor(
     private val restClient: HermesGatewayRestClient?,
     private val preferencesRepository: HyloPreferencesRepository?,
     private val pinnedBoardsManager: PinnedBoardsManager?,
+    private val chatOrganizationDao: ChatOrganizationDao?,
     @Suppress("UNUSED_PARAMETER") unusedConstructorTag: Boolean,
 ) : ViewModel() {
 
@@ -132,6 +140,7 @@ class ChatsHubViewModel private constructor(
         machineDao: MachineDao,
         agentProfileDao: AgentProfileDao,
         sessionSummaryDao: SessionSummaryDao,
+        chatOrganizationDao: ChatOrganizationDao,
         gatewaySessionEngine: GatewaySessionEngine,
         genUiLivingBoardRegistry: GenUiLivingBoardRegistry,
         restClient: HermesGatewayRestClient,
@@ -146,6 +155,7 @@ class ChatsHubViewModel private constructor(
         restClient = restClient,
         preferencesRepository = preferencesRepository,
         pinnedBoardsManager = pinnedBoardsManager,
+        chatOrganizationDao = chatOrganizationDao,
         unusedConstructorTag = false,
     )
 
@@ -157,6 +167,7 @@ class ChatsHubViewModel private constructor(
         genUiLivingBoardRegistry: GenUiLivingBoardRegistry,
         preferencesRepository: HyloPreferencesRepository? = null,
         pinnedBoardsManager: PinnedBoardsManager? = null,
+        chatOrganizationDao: ChatOrganizationDao? = null,
     ) : this(
         machineDao = machineDao,
         agentProfileDao = agentProfileDao,
@@ -166,6 +177,7 @@ class ChatsHubViewModel private constructor(
         restClient = null,
         preferencesRepository = preferencesRepository,
         pinnedBoardsManager = pinnedBoardsManager,
+        chatOrganizationDao = chatOrganizationDao,
         unusedConstructorTag = true,
     )
 
@@ -176,6 +188,7 @@ class ChatsHubViewModel private constructor(
         gatewaySessionEngine: GatewaySessionEngine,
         genUiLivingBoardRegistry: GenUiLivingBoardRegistry,
         restClient: HermesGatewayRestClient,
+        chatOrganizationDao: ChatOrganizationDao? = null,
     ) : this(
         machineDao = machineDao,
         agentProfileDao = agentProfileDao,
@@ -185,6 +198,7 @@ class ChatsHubViewModel private constructor(
         restClient = restClient,
         preferencesRepository = null,
         pinnedBoardsManager = null,
+        chatOrganizationDao = chatOrganizationDao,
         unusedConstructorTag = true,
     )
 
@@ -277,16 +291,43 @@ class ChatsHubViewModel private constructor(
         }
     }
 
+    private val organizationFlow = primaryMachineFlow
+        .map { it?.machineId }
+        .distinctUntilChanged()
+        .flatMapLatest { machineId ->
+            val dao = chatOrganizationDao
+            if (machineId.isNullOrBlank() || dao == null) {
+                flowOf(LocalOrganizationSnapshot())
+            } else {
+                combine(
+                    dao.observeFoldersForMachine(machineId),
+                    dao.observeTagsForMachine(machineId),
+                    dao.observeTagLinksForMachine(machineId),
+                ) { folders, tags, links ->
+                    val tagIdsByKey = HashMap<String, MutableSet<String>>()
+                    for (link in links) {
+                        val key = chatsSessionCompositeKey(link.profileName, link.sessionId)
+                        tagIdsByKey.getOrPut(key) { LinkedHashSet() }.add(link.tagId)
+                    }
+                    LocalOrganizationSnapshot(
+                        folders = folders,
+                        tags = tags,
+                        tagIdsBySessionKey = tagIdsByKey.mapValues { it.value.toSet() },
+                    )
+                }
+            }
+        }
+
     val uiState: StateFlow<ChatsHubUiState> = combine(
         combine(primaryMachineFlow, effectiveAppModeFlow) { machine, appMode -> machine to appMode },
-        profilesFlow,
+        combine(profilesFlow, organizationFlow) { profiles, org -> profiles to org },
         activeRosterFlow,
         transientState,
         combine(
             gatewaySessionEngine.pendingServerRequests,
             gatewaySessionEngine.pendingConnectionOperations,
         ) { reqs, conns -> reqs to conns },
-    ) { (primaryMachine, appMode), profiles, allActiveSessions, transient, (pendingRequests, pendingConnections) ->
+    ) { (primaryMachine, appMode), (profiles, organization), allActiveSessions, transient, (pendingRequests, pendingConnections) ->
         val profileName = primaryMachine?.activeProfileName
             ?.ifBlank { MachineEntity.DEFAULT_PROFILE_NAME }
             ?: MachineEntity.DEFAULT_PROFILE_NAME
@@ -308,6 +349,50 @@ class ChatsHubViewModel private constructor(
                 chatsSessionCompositeKey(p.profileName, sid)
             }
         }
+        val validFolderIds = organization.folders.mapTo(HashSet()) { it.folderId }
+        val activeSelectedFolderId = transient.selectedFolderId?.takeIf { it in validFolderIds }
+        val matchingFolderIds: Set<String>? = activeSelectedFolderId?.let { selectedId ->
+            buildSet {
+                add(selectedId)
+                organization.folders
+                    .filter { it.parentFolderId == selectedId }
+                    .forEach { add(it.folderId) }
+            }
+        }
+        val validTagIds = organization.tags.mapTo(HashSet()) { it.tagId }
+        val activeSelectedTagIds = transient.selectedTagIds.filterTo(LinkedHashSet()) { it in validTagIds }
+        val availableProjects = allActiveSessions
+            .mapNotNull { row ->
+                val pid = row.projectId?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+                val pname = row.projectName?.trim()?.takeIf { it.isNotEmpty() } ?: pid
+                CachedGatewayProject(projectId = pid, projectName = pname)
+            }
+            .distinctBy { it.projectId }
+            .sortedBy { it.projectName.lowercase(Locale.ROOT) }
+        val validProjectIds = availableProjects.mapTo(HashSet()) { it.projectId }
+        val activeSelectedProjectId = transient.selectedProjectId?.takeIf { it in validProjectIds }
+        val hasOrganizationFilter = activeSelectedFolderId != null ||
+            activeSelectedTagIds.isNotEmpty() ||
+            activeSelectedProjectId != null
+
+        fun matchesOrganizationFilters(row: SessionSummaryEntity): Boolean {
+            if (matchingFolderIds != null && row.folderId !in matchingFolderIds) {
+                return false
+            }
+            if (activeSelectedTagIds.isNotEmpty()) {
+                val sessionTags = organization.tagIdsBySessionKey[
+                    chatsSessionCompositeKey(row.profileName, row.sessionId),
+                ].orEmpty()
+                if (!sessionTags.containsAll(activeSelectedTagIds)) {
+                    return false
+                }
+            }
+            if (activeSelectedProjectId != null && row.projectId != activeSelectedProjectId) {
+                return false
+            }
+            return true
+        }
+
         val categoryFiltered = allActiveSessions.filter { row ->
             val profileMatches = when {
                 focusedBot != null -> row.profileName == focusedBot
@@ -319,7 +404,7 @@ class ChatsHubViewModel private constructor(
             val botAllowed = isCanonicalTeammate ||
                 (focusedBot == null && appMode == AppExperienceMode.CLASSIC && transient.showOtherProfiles) ||
                 !SessionCategoryClassifier.isBot(row)
-            profileMatches && cronAllowed && botAllowed
+            profileMatches && cronAllowed && botAllowed && matchesOrganizationFilters(row)
         }
         val filtered = if (queryTrimmed.isEmpty()) {
             categoryFiltered
@@ -330,6 +415,7 @@ class ChatsHubViewModel private constructor(
                     row.lastReply.contains(queryTrimmed, ignoreCase = true) ||
                     row.gitBranch?.contains(queryTrimmed, ignoreCase = true) == true ||
                     row.cwd?.contains(queryTrimmed, ignoreCase = true) == true ||
+                    row.projectName?.contains(queryTrimmed, ignoreCase = true) == true ||
                     row.profileName.contains(queryTrimmed, ignoreCase = true) ||
                     row.sessionId.contains(queryTrimmed, ignoreCase = true)
             }
@@ -343,6 +429,9 @@ class ChatsHubViewModel private constructor(
                         cwd = hitRow.cwd ?: existing.cwd,
                         workspace = hitRow.workspace ?: existing.workspace,
                         lastReadAtEpochMs = existing.lastReadAtEpochMs,
+                        folderId = existing.folderId,
+                        projectId = existing.projectId,
+                        projectName = existing.projectName,
                     )
                 } ?: hitRow
                 val profileMatches = when {
@@ -356,7 +445,11 @@ class ChatsHubViewModel private constructor(
                     (focusedBot == null && appMode == AppExperienceMode.CLASSIC && transient.showOtherProfiles) ||
                     !SessionCategoryClassifier.isBot(merged)
                 val archiveMatches = merged.isArchived == transient.showArchivedSessions
-                if (profileMatches && cronAllowed && botAllowed && archiveMatches) merged else null
+                if (profileMatches && cronAllowed && botAllowed && archiveMatches && matchesOrganizationFilters(merged)) {
+                    merged
+                } else {
+                    null
+                }
             }
             if (remoteMatches.isEmpty()) {
                 localMatches
@@ -414,6 +507,9 @@ class ChatsHubViewModel private constructor(
                         profile.displayLabel().contains(queryTrimmed, ignoreCase = true) ||
                             profile.profileName.contains(queryTrimmed, ignoreCase = true)
                         )
+                    if (hasOrganizationFilter && matchedProfileSessions.isEmpty()) {
+                        return@mapNotNull null
+                    }
                     if (queryTrimmed.isNotEmpty() && matchedProfileSessions.isEmpty() && !botNameMatches) {
                         return@mapNotNull null
                     }
@@ -517,6 +613,13 @@ class ChatsHubViewModel private constructor(
             isTodaySheetOpen = transient.isTodaySheetOpen && transient.pinnedTodayBoardId != null,
             isTodayBoardRefreshing = transient.isTodayBoardRefreshing,
             todayBoardRefreshedThisSession = transient.todayBoardRefreshedThisSession,
+            folders = organization.folders,
+            tags = organization.tags,
+            tagIdsBySessionKey = organization.tagIdsBySessionKey,
+            availableProjects = availableProjects,
+            selectedFolderId = activeSelectedFolderId,
+            selectedTagIds = activeSelectedTagIds,
+            selectedProjectId = activeSelectedProjectId,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -543,6 +646,9 @@ class ChatsHubViewModel private constructor(
                             remoteSearchSnippets = emptyMap(),
                             unreadInboxCountByProfile = emptyMap(),
                             notice = null,
+                            selectedFolderId = null,
+                            selectedTagIds = emptySet(),
+                            selectedProjectId = null,
                         )
                     }
                 }
@@ -1195,6 +1301,265 @@ class ChatsHubViewModel private constructor(
                 isSelectionMode = false,
                 selectedSessionKeys = emptySet(),
             )
+        }
+    }
+
+    // ── Local Folders, Tags & Gateway Project Filters ────────────────────────────────────────
+
+    fun selectFolderFilter(folderId: String?) {
+        transientState.update { state ->
+            val next = if (folderId != null && state.selectedFolderId == folderId) null else folderId
+            state.copy(selectedFolderId = next)
+        }
+    }
+
+    fun toggleTagFilter(tagId: String) {
+        if (tagId.isBlank()) return
+        transientState.update { state ->
+            val next = if (tagId in state.selectedTagIds) {
+                state.selectedTagIds - tagId
+            } else {
+                state.selectedTagIds + tagId
+            }
+            state.copy(selectedTagIds = next)
+        }
+    }
+
+    fun selectProjectFilter(projectId: String?) {
+        transientState.update { state ->
+            val next = if (projectId != null && state.selectedProjectId == projectId) null else projectId
+            state.copy(selectedProjectId = next)
+        }
+    }
+
+    fun clearOrganizationFilters() {
+        transientState.update {
+            it.copy(
+                selectedFolderId = null,
+                selectedTagIds = emptySet(),
+                selectedProjectId = null,
+            )
+        }
+    }
+
+    fun createFolder(name: String, parentFolderId: String? = null) {
+        val trimmed = name.trim()
+        val machineId = uiState.value.machineId
+        val dao = chatOrganizationDao ?: return
+        if (trimmed.isEmpty() || machineId.isBlank()) return
+        viewModelScope.launch {
+            val existing = dao.listFoldersForMachine(machineId)
+            // Enforce one-level parent nesting: if requested parent already has a parent, attach to its root.
+            val resolvedParentId = parentFolderId?.let { requestedId ->
+                val parent = existing.firstOrNull { it.folderId == requestedId }
+                if (parent == null) null else parent.parentFolderId ?: parent.folderId
+            }
+            val nextOrder = (existing.maxOfOrNull { it.sortOrder } ?: -1) + 1
+            val now = System.currentTimeMillis()
+            dao.upsertFolder(
+                ChatFolderEntity(
+                    folderId = UUID.randomUUID().toString(),
+                    machineId = machineId,
+                    name = trimmed,
+                    parentFolderId = resolvedParentId,
+                    sortOrder = nextOrder,
+                    createdAtEpochMs = now,
+                    updatedAtEpochMs = now,
+                ),
+            )
+        }
+    }
+
+    fun renameFolder(folderId: String, newName: String) {
+        val trimmed = newName.trim()
+        val dao = chatOrganizationDao ?: return
+        if (folderId.isBlank() || trimmed.isEmpty()) return
+        viewModelScope.launch {
+            dao.renameFolder(folderId = folderId, name = trimmed)
+        }
+    }
+
+    fun moveFolderOrder(folderId: String, direction: Int) {
+        val machineId = uiState.value.machineId
+        val dao = chatOrganizationDao ?: return
+        if (folderId.isBlank() || machineId.isBlank() || direction == 0) return
+        viewModelScope.launch {
+            val folders = dao.listFoldersForMachine(machineId)
+            val target = folders.firstOrNull { it.folderId == folderId } ?: return@launch
+            val siblings = folders.filter { it.parentFolderId == target.parentFolderId }.toMutableList()
+            val idx = siblings.indexOfFirst { it.folderId == folderId }
+            val newIdx = (idx + if (direction > 0) 1 else -1).coerceIn(0, siblings.lastIndex)
+            if (idx < 0 || idx == newIdx) return@launch
+            val moved = siblings.removeAt(idx)
+            siblings.add(newIdx, moved)
+            // Flatten all folders preserving sibling order
+            val orderedIds = buildList {
+                val roots = if (target.parentFolderId == null) {
+                    siblings
+                } else {
+                    folders.filter { it.parentFolderId == null }
+                }
+                for (root in roots) {
+                    add(root.folderId)
+                    val children = if (target.parentFolderId == root.folderId) {
+                        siblings
+                    } else {
+                        folders.filter { it.parentFolderId == root.folderId }
+                    }
+                    children.forEach { add(it.folderId) }
+                }
+            }
+            dao.reorderFolders(orderedFolderIds = orderedIds)
+        }
+    }
+
+    fun deleteFolder(folderId: String) {
+        val dao = chatOrganizationDao ?: return
+        if (folderId.isBlank()) return
+        viewModelScope.launch {
+            dao.deleteFolder(folderId)
+            transientState.update { state ->
+                if (state.selectedFolderId == folderId) state.copy(selectedFolderId = null) else state
+            }
+        }
+    }
+
+    fun createTag(name: String) {
+        val trimmed = name.trim()
+        val machineId = uiState.value.machineId
+        val dao = chatOrganizationDao ?: return
+        if (trimmed.isEmpty() || machineId.isBlank()) return
+        viewModelScope.launch {
+            val existing = dao.listTagsForMachine(machineId)
+            if (existing.any { it.name.equals(trimmed, ignoreCase = true) }) return@launch
+            val now = System.currentTimeMillis()
+            dao.upsertTag(
+                ChatTagEntity(
+                    tagId = UUID.randomUUID().toString(),
+                    machineId = machineId,
+                    name = trimmed,
+                    createdAtEpochMs = now,
+                    updatedAtEpochMs = now,
+                ),
+            )
+        }
+    }
+
+    fun renameTag(tagId: String, newName: String) {
+        val trimmed = newName.trim()
+        val dao = chatOrganizationDao ?: return
+        if (tagId.isBlank() || trimmed.isEmpty()) return
+        viewModelScope.launch {
+            dao.renameTag(tagId = tagId, name = trimmed)
+        }
+    }
+
+    fun deleteTag(tagId: String) {
+        val dao = chatOrganizationDao ?: return
+        if (tagId.isBlank()) return
+        viewModelScope.launch {
+            dao.deleteTag(tagId)
+            transientState.update { state ->
+                if (tagId in state.selectedTagIds) {
+                    state.copy(selectedTagIds = state.selectedTagIds - tagId)
+                } else {
+                    state
+                }
+            }
+        }
+    }
+
+    fun assignSessionFolder(session: SessionSummaryEntity, folderId: String?) {
+        viewModelScope.launch {
+            sessionSummaryDao.setFolder(
+                machineId = session.machineId,
+                profileName = session.profileName,
+                sessionId = session.sessionId,
+                folderId = folderId,
+            )
+        }
+    }
+
+    fun toggleSessionTag(session: SessionSummaryEntity, tagId: String) {
+        val dao = chatOrganizationDao ?: return
+        if (tagId.isBlank()) return
+        viewModelScope.launch {
+            val currentTagIds = dao.listTagIdsForSession(
+                machineId = session.machineId,
+                profileName = session.profileName,
+                sessionId = session.sessionId,
+            )
+            if (tagId in currentTagIds) {
+                dao.detachTag(
+                    machineId = session.machineId,
+                    profileName = session.profileName,
+                    sessionId = session.sessionId,
+                    tagId = tagId,
+                )
+            } else {
+                dao.attachTag(
+                    SessionTagCrossRefEntity(
+                        machineId = session.machineId,
+                        profileName = session.profileName,
+                        sessionId = session.sessionId,
+                        tagId = tagId,
+                    ),
+                )
+            }
+        }
+    }
+
+    fun bulkAssignFolderToSelected(folderId: String?) {
+        val current = uiState.value
+        val selectedKeys = current.selectedSessionKeys
+        val targets = current.sessions.filter {
+            chatsSessionCompositeKey(it.profileName, it.sessionId) in selectedKeys
+        }
+        if (targets.isEmpty()) return
+        viewModelScope.launch {
+            targets.groupBy { it.machineId to it.profileName }.forEach { (key, rows) ->
+                sessionSummaryDao.setFolderForSessions(
+                    machineId = key.first,
+                    profileName = key.second,
+                    sessionIds = rows.map { it.sessionId },
+                    folderId = folderId,
+                )
+            }
+            exitSelectionMode()
+        }
+    }
+
+    fun bulkApplyTagToSelected(tagId: String, attach: Boolean) {
+        val dao = chatOrganizationDao ?: return
+        if (tagId.isBlank()) return
+        val current = uiState.value
+        val selectedKeys = current.selectedSessionKeys
+        val targets = current.sessions.filter {
+            chatsSessionCompositeKey(it.profileName, it.sessionId) in selectedKeys
+        }
+        if (targets.isEmpty()) return
+        viewModelScope.launch {
+            if (attach) {
+                dao.attachTags(
+                    targets.map { session ->
+                        SessionTagCrossRefEntity(
+                            machineId = session.machineId,
+                            profileName = session.profileName,
+                            sessionId = session.sessionId,
+                            tagId = tagId,
+                        )
+                    },
+                )
+            } else {
+                targets.groupBy { it.machineId to it.profileName }.forEach { (key, rows) ->
+                    dao.detachTagFromSessions(
+                        machineId = key.first,
+                        profileName = key.second,
+                        sessionIds = rows.map { it.sessionId },
+                        tagId = tagId,
+                    )
+                }
+            }
         }
     }
 
@@ -2378,6 +2743,9 @@ class ChatsHubViewModel private constructor(
             updatedAtEpochMs = nowEpochMs,
             workspace = resolvedWorkspace,
             lastReadAtEpochMs = existing?.lastReadAtEpochMs ?: resolvedLastActiveMs,
+            folderId = existing?.folderId,
+            projectId = existing?.projectId,
+            projectName = existing?.projectName,
         )
     }
 
@@ -2540,4 +2908,10 @@ private data class RemoteSearchTrigger(
     val showOtherProfiles: Boolean,
     val focusedBotProfile: String?,
     val appMode: AppExperienceMode,
+)
+
+private data class LocalOrganizationSnapshot(
+    val folders: List<ChatFolderEntity> = emptyList(),
+    val tags: List<ChatTagEntity> = emptyList(),
+    val tagIdsBySessionKey: Map<String, Set<String>> = emptyMap(),
 )

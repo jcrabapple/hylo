@@ -14,6 +14,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import app.pixelmark.hylo.core.database.HyloDatabase
 import app.pixelmark.hylo.core.database.dao.AgentProfileDao
+import app.pixelmark.hylo.core.database.dao.ChatOrganizationDao
 import app.pixelmark.hylo.core.database.dao.HermesInboxDao
 import app.pixelmark.hylo.core.database.dao.MachineDao
 import app.pixelmark.hylo.core.database.dao.PendingSubmissionDao
@@ -83,6 +84,11 @@ object DatabaseModule {
     fun provideSessionTranscriptCacheDao(
         database: HyloDatabase,
     ): SessionTranscriptCacheDao = database.sessionTranscriptCacheDao()
+
+    @Provides
+    fun provideChatOrganizationDao(
+        database: HyloDatabase,
+    ): ChatOrganizationDao = database.chatOrganizationDao()
 
     @Provides
     @Singleton
