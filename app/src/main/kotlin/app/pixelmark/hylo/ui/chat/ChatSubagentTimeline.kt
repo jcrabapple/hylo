@@ -21,9 +21,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Stop
@@ -370,7 +370,7 @@ internal fun InlineSubagentTimeline(
                                                 }
                                             }
                                             Icon(
-                                                imageVector = if (rowExpanded) Icons.Rounded.ExpandMore else Icons.Rounded.ChevronRight,
+                                                imageVector = if (rowExpanded) Icons.Rounded.ExpandMore else Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                                                 contentDescription = null,
                                                 tint = metaInk,
                                                 modifier = Modifier.size(15.dp),

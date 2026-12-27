@@ -89,6 +89,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.CallSplit
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Archive
@@ -121,7 +122,6 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Queue
 import androidx.compose.material.icons.rounded.Refresh
@@ -3106,7 +3106,7 @@ private fun ActiveChatTopBar(
                 if (canSaveAsRoutine) {
                     HyloSegmentedMenuItem(
                         text = "Save as routine",
-                        icon = Icons.Rounded.PlaylistAdd,
+                        icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
                         enabled = uiState.timeline.any { it is TimelineItem.UserMessage && it.text.isNotBlank() },
                         modifier = Modifier.testTag(ChatTestTags.CHAT_MENU_SAVE_AS_ROUTINE),
                         onClick = {

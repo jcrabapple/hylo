@@ -1661,24 +1661,13 @@ private fun SwipeableUnsegmentedSessionRow(
     onEnterSelectionMode: () -> Unit,
 ) {
     val haptics = rememberHyloHaptics()
+    val coroutineScope = rememberCoroutineScope()
     val spotlightKey = "session_${session.profileName}_${session.sessionId}"
     var contextMenuOpen by remember { mutableStateOf(false) }
     var thresholdHapticFired by remember { mutableStateOf(false) }
 
     val dismissState = rememberSwipeToDismissBoxState(
-        confirmValueChange = { value ->
-            when (value) {
-                SwipeToDismissBoxValue.StartToEnd -> {
-                    onTogglePin()
-                    false
-                }
-                SwipeToDismissBoxValue.EndToStart -> {
-                    onArchive()
-                    false
-                }
-                SwipeToDismissBoxValue.Settled -> true
-            }
-        },
+        initialValue = SwipeToDismissBoxValue.Settled,
         positionalThreshold = { totalDistance -> totalDistance * 0.35f },
     )
 
@@ -1700,6 +1689,18 @@ private fun SwipeableUnsegmentedSessionRow(
             state = dismissState,
             enableDismissFromStartToEnd = !isSelectionMode,
             enableDismissFromEndToStart = !isSelectionMode,
+            onDismiss = { direction ->
+                when (direction) {
+                    SwipeToDismissBoxValue.StartToEnd -> onTogglePin()
+                    SwipeToDismissBoxValue.EndToStart -> onArchive()
+                    SwipeToDismissBoxValue.Settled -> Unit
+                }
+                if (direction != SwipeToDismissBoxValue.Settled) {
+                    coroutineScope.launch {
+                        dismissState.reset()
+                    }
+                }
+            },
             modifier = Modifier.hyloSpotlightDim(spotlightKey),
             backgroundContent = {
                 val direction = dismissState.dismissDirection
