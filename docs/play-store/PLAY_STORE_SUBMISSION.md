@@ -1,4 +1,4 @@
-# Hylo Play Store Submission Guide (`v1.19.3` / `versionCode 38`)
+# Hylo Play Store Submission Guide (`v1.20.0` / `versionCode 39`)
 
 *Package ID:* `app.pixelmark.hylo`  
 *Target SDK:* Android 16 (API 36), Min SDK: Android 10 (API 29), Compile SDK: Android 17 (API 37)<br>
@@ -51,10 +51,12 @@
   Privacy & Security First
   Hylo includes zero third-party analytics, ads, or trackers. Tokens are encrypted at rest in the Android Keystore, cloud backups of local data are disabled, and HTTPS/WSS is enforced by default (with explicit opt-in required for private LAN or Tailscale hosts).
   ```
-- **What's New (`v1.19.3` Release Notes):**
+- **What's New (`v1.20.0` Release Notes):**
   ```text
-  • Parallelized composite Living Board include and metadata fetches in GenUiBoardRepository, significantly reducing load times for multi-panel boards.
-  • Deduplicated timeline state updates and cached per-turn Living Board occurrences so typing drafts and live wait-timer ticks avoid redundant transcript scans.
+  • Custom display name & profile picture across chat messages, group rooms, bubbles, and notifications.
+  • Local chat folders, multi-tags, and read-only Gateway project filtering in the Chats Hub.
+  • In-chat find bar with Chats Hub search handoff and prompt rewind confirmation with a "Branch instead" option.
+  • Stricter XML allowlist SVG/HTML sanitization, gesture-gated WebView links, Hermes Inbox polish, and background-offloaded transcript and link-preview processing.
   ```
 
 ---

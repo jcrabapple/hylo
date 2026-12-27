@@ -2,6 +2,38 @@
 
 All notable changes to Hylo are documented in this file.
 
+## [1.20.0] - 2026-12-27
+
+Major feature, security, and performance release adding customizable user display names and profile pictures, local chat folders/tags and read-only Gateway project surfacing, in-chat find with Chats Hub query handoff, prompt rewind confirmation with branch-instead option, Hermes Inbox polish, WebView/SVG sanitization hardening, and background-offloaded transcript and link-preview pipelines.
+
+### Added
+- **Customizable User Display Name & Profile Picture (`HyloPreferencesRepository`, `UserAvatarStorage`, `UserProfileAvatar`, `UserProfileEditorSheet`, `AppSettingsScreen`, `ChatSettingsSubScreen`, `ChatThreadScreen`, `GroupRoomsStage`, `StarredMessagesSheet`, `HyloLiveUpdateManager`, `UserProfileCustomizationTest`)**:
+  - Lets you set a custom display name and local photo avatar (photo picker with center-cropped 512px downsampling stored in app-private storage, with instant clear/reset) from **Settings → Profile** or **Chat & Reading Settings**, replacing the generic `"You"` label and person badge across chat prompts, outbox messages, bubble chats, group rooms, starred messages, and Android 16 Live Update notifications.
+- **Local Chat Folders, Multi-Tags & Read-Only Gateway Project Surfacing (`:core:database` v8, `ChatOrganizationDao`, `ChatOrganizationSheets`, `ChatsHubViewModel`, `ChatsHubScreen`, `ChatsHubOrganizationTest`)**:
+  - Upgraded Room database to version 8 (`MIGRATION_7_8`) with local hierarchical folders and multi-tags, single-session and bulk organization sheets, combined folder/tag/project filtering in the Chats Hub, and read-only Gateway project badge surfacing (`#29`).
+- **In-Chat Find Bar & Chats Hub Query Handoff (`ChatFindSupport`, `ChatThreadViewModel`, `ChatThreadScreen`, `ChatsHubScreen`, `InChatFindBarTest`)**:
+  - Added an in-chat find bar with live match counts, next/previous navigation, highlighted match focus pulse, incremental older-page history search, and automatic query handoff when opening a session from Chats Hub search (`#28`).
+- **Prompt Rewind Confirmation & Branch Option (`ChatThreadScreen`, `FullWidthChatLayoutTest`)**:
+  - Added a confirmation dialog before destructive prompt rewinds offering both **Rewind here** and a non-destructive **Branch instead** action (`#25`).
+
+### Changed & Fixed
+- **Hermes Inbox Polish (`HermesInboxViewModel`, `HermesInboxDao`, `HermesInboxApiClient`, `InboxNotificationChannels`)**:
+  - Wired undo snackbar, unpair confirmation, and inline error recovery (`#22`), decoupled Inbox filter setters from lane state with Activity filter support (`#20`), and removed 9 orphaned methods and 1 unused DTO (`#24`).
+- **Unified Artifact Card Chrome & Shared WebView Crash Recovery (`DiagramBlockCard`, `HtmlPreviewCard`)**:
+  - Unified inline artifact card header chrome and shared `WebView` render-process crash recovery (`#21`).
+- **Compose Material API Modernization (`ChatThreadScreen`, `ChatModelEffortSheet`, `ChatSubagentTimeline`, `ChatToolTimeline`, `MarkdownContent`)**:
+  - Migrated deprecated Compose Material calls across the chat UI (`#26`).
+
+### Security
+- **XML Allowlist SVG Sanitizer & Gesture-Gated WebView Links (`DiagramSvgSanitizer`, `SafeHtmlSanitizer`, `HtmlPreviewCard`)**:
+  - Replaced regex SVG sanitization with a strict XML allowlist serializer (`#18`), enforced user-gesture gating on WebView external links, and applied fixed-point HTML/SVG sanitization (`#19`).
+
+### Performance
+- **Background Transcript Mapping & Cache Writes (`ChatThreadViewModel`, `RoomTranscriptCacheTest`, `TranscriptOffloadBenchmarkTest`)**:
+  - Offloaded transcript normalization/mapping to `Dispatchers.Default` and Room transcript cache writes to `Dispatchers.IO` (`#27`).
+- **Fast-Path Async Link Previews (`ChatLinkPreviews`, `ChatLinkPreviewsTest`)**:
+  - Added HTTPS fast-path validation, async URL extraction, and a bounded LRU cache for chat link previews (`#23`).
+
 ## [1.19.3] - 2026-12-25
 
 Performance patch release parallelizing composite Living Board include and metadata fetches and eliminating redundant timeline Living Board scans during chat drafting and wait-timer ticks.
