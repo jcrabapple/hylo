@@ -627,6 +627,7 @@ class HermesInboxRepositoryAndViewModelTest {
         assertEquals(listOf(1L), initialState.items.map { it.remoteId })
 
         // Switch to Digests -> Reports
+        viewModel.selectLane(InboxWorkspaceLane.DIGESTS)
         viewModel.selectDigestFilter(DigestCategoryChip.REPORTS)
         val digestState = viewModel.uiState.first {
             it.selectedLane == InboxWorkspaceLane.DIGESTS && it.items.map { item -> item.remoteId } == listOf(2L)
@@ -634,6 +635,7 @@ class HermesInboxRepositoryAndViewModelTest {
         assertEquals(DigestCategoryChip.REPORTS, digestState.digestFilter)
 
         // Switch back to Inbox, archive item 1, then undo
+        viewModel.selectLane(InboxWorkspaceLane.INBOX)
         viewModel.selectInboxFilter(InboxFilterChip.ALL)
         viewModel.uiState.first { it.selectedLane == InboxWorkspaceLane.INBOX && it.items.size == 1 }
 
@@ -1059,6 +1061,267 @@ class HermesInboxRepositoryAndViewModelTest {
         val events = inboxDao.observeNotificationEvents(machineId).first()
         assertEquals(1, events.size)
         assertEquals("Nightly Job", events.single().jobLabel)
+    }
+
+    @Test
+    fun filterSettersAndResetCallbacks_preserveSelectedLaneInInboxAndActivity() = runTest {
+        seedPrimaryMachine("m-reset")
+        inboxDao.upsertServer(
+            InboxServerEntity(
+                machineId = "m-reset",
+                serverUrl = serverBaseUrl(),
+                deviceId = "dev-reset",
+                deviceName = "Pixel",
+                allowInsecureLanHttp = true,
+            ),
+        )
+        inboxDao.upsertItems(
+            listOf(
+                InboxItemEntity(
+                    machineId = "m-reset",
+                    remoteId = 10L,
+                    source = "cron",
+                    lane = InboxItemEntity.LANE_RESULTS,
+                    title = "Inbox Attention Item",
+                    attention = true,
+                    tsEpochSec = 1_798_000_000.0,
+                    rev = 1L,
+                ),
+                InboxItemEntity(
+                    machineId = "m-reset",
+                    remoteId = 11L,
+                    source = "cron",
+                    lane = InboxItemEntity.LANE_ACTIVITY,
+                    title = "Activity Attention Item",
+                    attention = true,
+                    tsEpochSec = 1_798_000_010.0,
+                    rev = 2L,
+                ),
+            ),
+        )
+
+        val viewModel = HermesInboxViewModel(
+            machineDao = machineDao,
+            repository = repository,
+        )
+        val collector = backgroundScope.launch { viewModel.uiState.collect {} }
+        val context = ApplicationProvider.getApplicationContext<Context>()
+
+        viewModel.uiState.first { it.isPaired && it.selectedLane == InboxWorkspaceLane.INBOX }
+
+        // Direct filter setters must not mutate selectedLane.
+        viewModel.selectDigestFilter(DigestCategoryChip.REPORTS)
+        viewModel.selectActivityFilter(ActivityFilterChip.STARRED)
+        val stillInbox = viewModel.uiState.first {
+            it.digestFilter == DigestCategoryChip.REPORTS && it.activityFilter == ActivityFilterChip.STARRED
+        }
+        assertEquals(InboxWorkspaceLane.INBOX, stillInbox.selectedLane)
+
+        // Resetting from Inbox via bindings (same sequence as empty-state Clear filters / Reset chip) stays in Inbox.
+        viewModel.selectInboxFilter(InboxFilterChip.ATTENTION)
+        val inboxFiltered = viewModel.uiState.first { it.inboxFilter == InboxFilterChip.ATTENTION }
+        val inboxBindings = buildInboxHubBindings(
+            context = context,
+            uiState = inboxFiltered,
+            viewModel = viewModel,
+            pushTransport = null,
+        )
+        inboxBindings.onSelectFilter(InboxWorkspaceFilter.ALL)
+        inboxBindings.onSelectDigestCategory(null)
+        val inboxAfterReset = viewModel.uiState.first {
+            it.inboxFilter == InboxFilterChip.ALL && it.digestFilter == DigestCategoryChip.ALL
+        }
+        assertEquals(InboxWorkspaceLane.INBOX, inboxAfterReset.selectedLane)
+
+        // Resetting from Activity via bindings stays in Activity and clears activityFilter.
+        viewModel.selectLane(InboxWorkspaceLane.ACTIVITY)
+        viewModel.selectActivityFilter(ActivityFilterChip.ATTENTION)
+        viewModel.selectDigestFilter(DigestCategoryChip.DIGESTS)
+        val activityFiltered = viewModel.uiState.first {
+            it.selectedLane == InboxWorkspaceLane.ACTIVITY &&
+                it.activityFilter == ActivityFilterChip.ATTENTION &&
+                it.digestFilter == DigestCategoryChip.DIGESTS
+        }
+        val activityBindings = buildInboxHubBindings(
+            context = context,
+            uiState = activityFiltered,
+            viewModel = viewModel,
+            pushTransport = null,
+        )
+        activityBindings.onSelectFilter(InboxWorkspaceFilter.ALL)
+        activityBindings.onSelectDigestCategory(null)
+        val activityAfterReset = viewModel.uiState.first {
+            it.activityFilter == ActivityFilterChip.ALL && it.digestFilter == DigestCategoryChip.ALL
+        }
+        assertEquals(InboxWorkspaceLane.ACTIVITY, activityAfterReset.selectedLane)
+
+        collector.cancel()
+    }
+
+    @Test
+    fun activityLane_supportsAttentionStarredArchiveAndIndependentLatestPerJob() = runTest {
+        seedPrimaryMachine("m-act")
+        inboxDao.upsertServer(
+            InboxServerEntity(
+                machineId = "m-act",
+                serverUrl = serverBaseUrl(),
+                deviceId = "dev-act",
+                deviceName = "Pixel",
+                allowInsecureLanHttp = true,
+            ),
+        )
+        inboxDao.upsertItems(
+            listOf(
+                // Non-activity items that must never leak into Activity lane filters.
+                InboxItemEntity(
+                    machineId = "m-act",
+                    remoteId = 1L,
+                    source = "cron",
+                    lane = InboxItemEntity.LANE_RESULTS,
+                    title = "Inbox Attention Starred",
+                    attention = true,
+                    starred = true,
+                    tsEpochSec = 1_798_000_100.0,
+                    rev = 1L,
+                ),
+                InboxItemEntity(
+                    machineId = "m-act",
+                    remoteId = 2L,
+                    source = "cron",
+                    lane = InboxItemEntity.LANE_RESULTS,
+                    title = "Inbox Archived",
+                    archived = true,
+                    tsEpochSec = 1_798_000_090.0,
+                    rev = 2L,
+                ),
+                // Two attention runs for the same Activity job to verify LATEST_PER_JOB collapsing.
+                InboxItemEntity(
+                    machineId = "m-act",
+                    remoteId = 10L,
+                    source = "cron",
+                    lane = InboxItemEntity.LANE_ACTIVITY,
+                    groupKey = "nightly-sync",
+                    profileName = "ops",
+                    title = "Nightly Sync Run #2",
+                    attention = true,
+                    tsEpochSec = 1_798_000_080.0,
+                    rev = 3L,
+                ),
+                InboxItemEntity(
+                    machineId = "m-act",
+                    remoteId = 11L,
+                    source = "cron",
+                    lane = InboxItemEntity.LANE_ACTIVITY,
+                    groupKey = "nightly-sync",
+                    profileName = "ops",
+                    title = "Nightly Sync Run #1",
+                    attention = true,
+                    tsEpochSec = 1_798_000_070.0,
+                    rev = 4L,
+                ),
+                InboxItemEntity(
+                    machineId = "m-act",
+                    remoteId = 12L,
+                    source = "cron",
+                    lane = InboxItemEntity.LANE_ACTIVITY,
+                    groupKey = "cleanup",
+                    profileName = "ops",
+                    title = "Cleanup Starred Run",
+                    starred = true,
+                    tsEpochSec = 1_798_000_060.0,
+                    rev = 5L,
+                ),
+                InboxItemEntity(
+                    machineId = "m-act",
+                    remoteId = 13L,
+                    source = "cron",
+                    lane = InboxItemEntity.LANE_ACTIVITY,
+                    groupKey = "legacy",
+                    profileName = "ops",
+                    title = "Legacy Archived Run",
+                    archived = true,
+                    tsEpochSec = 1_798_000_050.0,
+                    rev = 6L,
+                ),
+            ),
+        )
+
+        // Repository-level check for FILTER_ATTENTION in LANE_ACTIVITY.
+        val repoAttention = repository.observeItems(
+            machineId = "m-act",
+            lane = InboxItemEntity.LANE_ACTIVITY,
+            filter = HermesInboxRepository.FILTER_ATTENTION,
+            nowSec = 1_798_000_200.0,
+        ).first()
+        assertEquals(listOf(10L, 11L), repoAttention.map { it.remoteId })
+
+        val viewModel = HermesInboxViewModel(
+            machineDao = machineDao,
+            repository = repository,
+        )
+        val collector = backgroundScope.launch { viewModel.uiState.collect {} }
+        val context = ApplicationProvider.getApplicationContext<Context>()
+
+        viewModel.selectLane(InboxWorkspaceLane.ACTIVITY)
+        val activityAllCollapsed = viewModel.uiState.first {
+            it.selectedLane == InboxWorkspaceLane.ACTIVITY && it.items.map { item -> item.remoteId } == listOf(10L, 12L)
+        }
+        assertTrue(activityAllCollapsed.activityLatestPerJob)
+        assertEquals(ActivityFilterChip.ALL, activityAllCollapsed.activityFilter)
+
+        // Select ATTENTION via bindings -> stays in ACTIVITY, applies LATEST_PER_JOB collapse.
+        buildInboxHubBindings(context, activityAllCollapsed, viewModel, pushTransport = null)
+            .onSelectFilter(InboxWorkspaceFilter.ATTENTION)
+        val attentionCollapsed = viewModel.uiState.first {
+            it.activityFilter == ActivityFilterChip.ATTENTION && it.items.map { item -> item.remoteId } == listOf(10L)
+        }
+        assertEquals(InboxWorkspaceLane.ACTIVITY, attentionCollapsed.selectedLane)
+        assertTrue(attentionCollapsed.activityLatestPerJob)
+
+        val collapsedWorkspace = mapToWorkspaceState(
+            uiState = attentionCollapsed,
+            profiles = emptyList(),
+            fallbackGatewayItems = emptyList(),
+        )
+        assertEquals(InboxWorkspaceFilter.ATTENTION, collapsedWorkspace.activeFilter)
+        assertTrue(collapsedWorkspace.activityLatestPerJob)
+
+        // Toggle LATEST_PER_JOB off while ATTENTION is active -> both runs appear, ATTENTION remains active.
+        buildInboxHubBindings(context, attentionCollapsed, viewModel, pushTransport = null)
+            .onSelectFilter(InboxWorkspaceFilter.LATEST_PER_JOB)
+        val attentionExpanded = viewModel.uiState.first {
+            !it.activityLatestPerJob && it.items.map { item -> item.remoteId } == listOf(10L, 11L)
+        }
+        assertEquals(InboxWorkspaceLane.ACTIVITY, attentionExpanded.selectedLane)
+        assertEquals(ActivityFilterChip.ATTENTION, attentionExpanded.activityFilter)
+
+        val expandedWorkspace = mapToWorkspaceState(
+            uiState = attentionExpanded,
+            profiles = emptyList(),
+            fallbackGatewayItems = emptyList(),
+        )
+        assertEquals(InboxWorkspaceFilter.ATTENTION, expandedWorkspace.activeFilter)
+        assertFalse(expandedWorkspace.activityLatestPerJob)
+
+        // STARRED in Activity returns only Activity starred items and keeps activityLatestPerJob = false.
+        buildInboxHubBindings(context, attentionExpanded, viewModel, pushTransport = null)
+            .onSelectFilter(InboxWorkspaceFilter.STARRED)
+        val starredState = viewModel.uiState.first {
+            it.activityFilter == ActivityFilterChip.STARRED && it.items.map { item -> item.remoteId } == listOf(12L)
+        }
+        assertEquals(InboxWorkspaceLane.ACTIVITY, starredState.selectedLane)
+        assertFalse(starredState.activityLatestPerJob)
+
+        // ARCHIVE in Activity returns only Activity archived items and keeps activityLatestPerJob = false.
+        buildInboxHubBindings(context, starredState, viewModel, pushTransport = null)
+            .onSelectFilter(InboxWorkspaceFilter.ARCHIVE)
+        val archivedState = viewModel.uiState.first {
+            it.activityFilter == ActivityFilterChip.ARCHIVE && it.items.map { item -> item.remoteId } == listOf(13L)
+        }
+        assertEquals(InboxWorkspaceLane.ACTIVITY, archivedState.selectedLane)
+        assertFalse(archivedState.activityLatestPerJob)
+
+        collector.cancel()
     }
 
     @Test

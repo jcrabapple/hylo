@@ -4,10 +4,12 @@ import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.view.GestureDetector
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
-import android.webkit.WebResourceRequest
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -19,17 +21,20 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -38,15 +43,21 @@ import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.OpenInFull
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -54,15 +65,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
@@ -75,13 +82,15 @@ import app.pixelmark.hylo.core.designsystem.color.HyloSyntaxPalette
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
 import app.pixelmark.hylo.core.designsystem.type.HyloMonoFontFamily
+import app.pixelmark.hylo.ui.common.ArtifactSegmentedToggle
+import app.pixelmark.hylo.ui.common.ArtifactToggleOption
+import app.pixelmark.hylo.ui.common.HardenedWebViewFactory
 import app.pixelmark.hylo.ui.inbox.DarkModeHtmlAdapter
 import app.pixelmark.hylo.ui.inbox.InboxHtmlDocumentBuilder
 import app.pixelmark.hylo.ui.inbox.SafeHtmlSanitizer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayInputStream
 import java.util.Locale
 
 object HtmlPreviewCardTestTags {
@@ -92,12 +101,19 @@ object HtmlPreviewCardTestTags {
     const val EXPAND_PREFIX = "html_preview_expand_"
     const val LIGHT_PAPER_PREFIX = "html_preview_light_paper_"
     const val WEBVIEW_PREFIX = "html_preview_webview_"
+    const val LOADING_PREFIX = "html_preview_loading_"
+    const val OVERFLOW_CUE_PREFIX = "html_preview_overflow_cue_"
+    const val CRASH_FALLBACK_PREFIX = "html_preview_crash_fallback_"
+    const val CRASH_RELOAD_PREFIX = "html_preview_crash_reload_"
     const val CODE_VIEW_PREFIX = "html_preview_code_view_"
     const val ERROR_BANNER_PREFIX = "html_preview_error_"
     const val FULLSCREEN_DIALOG = "html_preview_fullscreen_dialog"
     const val FULLSCREEN_CLOSE = "html_preview_fullscreen_close"
+    const val FULLSCREEN_RELOAD = "html_preview_fullscreen_reload"
     const val FULLSCREEN_LIGHT_PAPER = "html_preview_fullscreen_light_paper"
     const val FULLSCREEN_WEBVIEW = "html_preview_fullscreen_webview"
+    const val FULLSCREEN_CRASH_FALLBACK = "html_preview_fullscreen_crash_fallback"
+    const val FULLSCREEN_CRASH_RELOAD = "html_preview_fullscreen_crash_reload"
 }
 
 private enum class HtmlPreviewCardMode {
@@ -118,6 +134,7 @@ private enum class HtmlPreviewCardMode {
 object ChatHtmlPreviewSecurity {
     const val SANDBOX_BASE_URL: String = "https://hylo-html-preview.local/"
     const val MAX_HTML_PREVIEW_CHARS: Int = 128_000
+    internal const val INLINE_PREVIEW_MAX_HEIGHT_DP: Int = 360
     internal const val MAX_SANITIZE_PASSES = 10
 
     internal const val INLINE_CSP: String =
@@ -277,38 +294,26 @@ $adapted
         return "$cspTag\n$document"
     }
 
-    fun createBlockedWebResourceResponse(): WebResourceResponse = WebResourceResponse(
-        "text/plain",
-        "utf-8",
-        403,
-        "Blocked",
-        emptyMap(),
-        ByteArrayInputStream(ByteArray(0)),
-    )
+    fun isInlinePreviewOverflowing(
+        contentHeightDp: Int,
+        maxHeightDp: Int = INLINE_PREVIEW_MAX_HEIGHT_DP,
+    ): Boolean = contentHeightDp > maxHeightDp
+
+    fun createBlockedWebResourceResponse(): WebResourceResponse =
+        HardenedWebViewFactory.createBlockedWebResourceResponse()
 
     fun createHardenedWebViewClient(
         onOpenExternalUrl: (String) -> Unit,
         requireUserGestureForLinks: Boolean = true,
-    ): WebViewClient = object : WebViewClient() {
-        override fun shouldInterceptRequest(
-            view: WebView?,
-            request: WebResourceRequest?,
-        ): WebResourceResponse = createBlockedWebResourceResponse()
-
-        override fun shouldOverrideUrlLoading(
-            view: WebView?,
-            request: WebResourceRequest?,
-        ): Boolean {
-            val gestureAllowed = !requireUserGestureForLinks || (request?.hasGesture() == true)
-            if (gestureAllowed) {
-                val safe = SafeHtmlSanitizer.sanitizeExternalUrl(request?.url?.toString())
-                if (safe != null) {
-                    onOpenExternalUrl(safe)
-                }
-            }
-            return true
-        }
-    }
+        onPageFinished: ((WebView?, String?) -> Unit)? = null,
+        onRenderProcessGone: (WebView?, RenderProcessGoneDetail?) -> Unit = { _, _ -> },
+    ): WebViewClient = HardenedWebViewFactory.createHardenedWebViewClient(
+        onOpenExternalUrl = onOpenExternalUrl,
+        requireUserGestureForLinks = requireUserGestureForLinks,
+        sanitizeExternalUrl = SafeHtmlSanitizer::sanitizeExternalUrl,
+        onPageFinished = onPageFinished,
+        onRenderProcessGone = onRenderProcessGone,
+    )
 
     @SuppressLint("SetJavaScriptEnabled")
     fun configureSandboxedWebView(
@@ -363,6 +368,8 @@ internal fun HtmlPreviewCard(
     var lightPaperOverride by rememberSaveable("${blockKey}_paper") { mutableStateOf(false) }
     var copied by remember { mutableStateOf(false) }
     var showFullscreen by remember { mutableStateOf(false) }
+    var isPreviewLoading by remember(html, isDarkTheme, lightPaperOverride) { mutableStateOf(true) }
+    var isOverflowing by remember(html, isDarkTheme, lightPaperOverride) { mutableStateOf(false) }
 
     LaunchedEffect(copied) {
         if (copied) {
@@ -419,10 +426,21 @@ internal fun HtmlPreviewCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    HtmlPreviewSegmentedToggle(
-                        mode = mode,
-                        blockKey = blockKey,
-                        onSelectMode = { mode = it },
+                    ArtifactSegmentedToggle(
+                        options = listOf(
+                            ArtifactToggleOption(
+                                value = HtmlPreviewCardMode.PREVIEW,
+                                label = "Preview",
+                                testTag = "${HtmlPreviewCardTestTags.TAB_PREVIEW_PREFIX}$blockKey",
+                            ),
+                            ArtifactToggleOption(
+                                value = HtmlPreviewCardMode.CODE,
+                                label = "Code",
+                                testTag = "${HtmlPreviewCardTestTags.TAB_CODE_PREFIX}$blockKey",
+                            ),
+                        ),
+                        selectedValue = mode,
+                        onSelect = { mode = it },
                     )
                     IconButton(
                         onClick = {
@@ -501,7 +519,7 @@ internal fun HtmlPreviewCard(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 120.dp, max = 360.dp)
+                                .heightIn(min = 120.dp, max = ChatHtmlPreviewSecurity.INLINE_PREVIEW_MAX_HEIGHT_DP.dp)
                                 .background(canvasColor)
                                 .testTag("${HtmlPreviewCardTestTags.WEBVIEW_PREFIX}$blockKey"),
                         ) {
@@ -511,10 +529,102 @@ internal fun HtmlPreviewCard(
                                 lightPaperOverride = lightPaperOverride,
                                 allowOfflineScripts = false,
                                 onOpenExternalUrl = onOpenUrl,
+                                onLoadStarted = {
+                                    isPreviewLoading = true
+                                    isOverflowing = false
+                                },
+                                onPageLoaded = { isPreviewLoading = false },
+                                onOverflowChanged = { overflowing -> isOverflowing = overflowing },
+                                onTapToExpand = { showFullscreen = true },
+                                crashFallbackTag = "${HtmlPreviewCardTestTags.CRASH_FALLBACK_PREFIX}$blockKey",
+                                crashReloadTag = "${HtmlPreviewCardTestTags.CRASH_RELOAD_PREFIX}$blockKey",
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 120.dp, max = 360.dp),
+                                    .heightIn(min = 120.dp, max = ChatHtmlPreviewSecurity.INLINE_PREVIEW_MAX_HEIGHT_DP.dp),
                             )
+
+                            if (isPreviewLoading) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 120.dp)
+                                        .background(canvasColor.copy(alpha = 0.86f))
+                                        .testTag("${HtmlPreviewCardTestTags.LOADING_PREFIX}$blockKey"),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = colorScheme.primary,
+                                        )
+                                        Text(
+                                            text = "Loading preview…",
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontFamily = HyloMonoFontFamily,
+                                            ),
+                                            color = colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (isOverflowing && !isPreviewLoading) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .fillMaxWidth()
+                                        .height(64.dp)
+                                        .background(
+                                            Brush.verticalGradient(
+                                                colors = listOf(
+                                                    Color.Transparent,
+                                                    canvasColor.copy(alpha = 0.94f),
+                                                ),
+                                            ),
+                                        ),
+                                    contentAlignment = Alignment.BottomCenter,
+                                ) {
+                                    Surface(
+                                        shape = HyloShapeTokens.Full,
+                                        color = colorScheme.secondaryContainer,
+                                        contentColor = colorScheme.onSecondaryContainer,
+                                        border = BorderStroke(1.dp, colorScheme.outlineVariant),
+                                        modifier = Modifier
+                                            .padding(bottom = 8.dp)
+                                            .defaultMinSize(
+                                                minWidth = HyloMotion.MinimumTouchTarget,
+                                                minHeight = HyloMotion.MinimumTouchTarget,
+                                            )
+                                            .clickable(
+                                                onClickLabel = "Expand full HTML preview",
+                                                onClick = { showFullscreen = true },
+                                            )
+                                            .testTag("${HtmlPreviewCardTestTags.OVERFLOW_CUE_PREFIX}$blockKey"),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.OpenInFull,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                            Text(
+                                                text = "Tap to expand",
+                                                style = MaterialTheme.typography.labelMedium.copy(
+                                                    fontFamily = HyloMonoFontFamily,
+                                                ),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -605,69 +715,6 @@ internal fun HtmlPreviewCard(
 }
 
 @Composable
-private fun HtmlPreviewSegmentedToggle(
-    mode: HtmlPreviewCardMode,
-    blockKey: String,
-    onSelectMode: (HtmlPreviewCardMode) -> Unit,
-) {
-    val colorScheme = MaterialTheme.colorScheme
-    Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = colorScheme.surface,
-        border = BorderStroke(1.dp, colorScheme.outlineVariant),
-    ) {
-        Row(
-            modifier = Modifier.padding(2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            HtmlPreviewTogglePill(
-                label = "Preview",
-                selected = mode == HtmlPreviewCardMode.PREVIEW,
-                onClick = { onSelectMode(HtmlPreviewCardMode.PREVIEW) },
-                modifier = Modifier.testTag("${HtmlPreviewCardTestTags.TAB_PREVIEW_PREFIX}$blockKey"),
-            )
-            HtmlPreviewTogglePill(
-                label = "Code",
-                selected = mode == HtmlPreviewCardMode.CODE,
-                onClick = { onSelectMode(HtmlPreviewCardMode.CODE) },
-                modifier = Modifier.testTag("${HtmlPreviewCardTestTags.TAB_CODE_PREFIX}$blockKey"),
-            )
-        }
-    }
-}
-
-@Composable
-private fun HtmlPreviewTogglePill(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colorScheme = MaterialTheme.colorScheme
-    val bgColor = if (selected) colorScheme.secondaryContainer else Color.Transparent
-    val textColor = if (selected) colorScheme.primary else colorScheme.onSurfaceVariant
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(bgColor)
-            .semantics {
-                this.role = Role.Tab
-                this.selected = selected
-            }
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 5.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium.copy(fontFamily = HyloMonoFontFamily),
-            color = textColor,
-            maxLines = 1,
-        )
-    }
-}
-
-@Composable
 private fun HtmlSourceCodeBody(
     highlighted: AnnotatedString,
     metrics: ResolvedReadingMetrics,
@@ -695,6 +742,7 @@ private fun HtmlSourceCodeBody(
     }
 }
 
+@SuppressLint("ClickableViewAccessibility")
 @Composable
 private fun SandboxedChatHtmlWebView(
     html: String,
@@ -704,8 +752,19 @@ private fun SandboxedChatHtmlWebView(
     onOpenExternalUrl: (String) -> Unit,
     modifier: Modifier = Modifier,
     fillHeight: Boolean = false,
+    reloadNonce: Int = 0,
+    onLoadStarted: () -> Unit = {},
+    onPageLoaded: () -> Unit = {},
+    onOverflowChanged: (Boolean) -> Unit = {},
+    onTapToExpand: (() -> Unit)? = null,
+    crashFallbackTag: String = HtmlPreviewCardTestTags.FULLSCREEN_CRASH_FALLBACK,
+    crashReloadTag: String = HtmlPreviewCardTestTags.FULLSCREEN_CRASH_RELOAD,
 ) {
     val latestOnOpenExternalUrl by rememberUpdatedState(onOpenExternalUrl)
+    val latestOnLoadStarted by rememberUpdatedState(onLoadStarted)
+    val latestOnPageLoaded by rememberUpdatedState(onPageLoaded)
+    val latestOnOverflowChanged by rememberUpdatedState(onOverflowChanged)
+    val latestOnTapToExpand by rememberUpdatedState(onTapToExpand)
     val document = remember(html, useDarkPalette, lightPaperOverride, allowOfflineScripts) {
         if (allowOfflineScripts) {
             ChatHtmlPreviewSecurity.buildFullscreenDocument(
@@ -726,52 +785,161 @@ private fun SandboxedChatHtmlWebView(
     } else {
         InboxHtmlDocumentBuilder.LIGHT_CANVAS_ARGB
     }
+    var renderProcessCrashed by remember(html, useDarkPalette, lightPaperOverride, allowOfflineScripts, reloadNonce) {
+        mutableStateOf(false)
+    }
+    var recoveryGeneration by remember { mutableIntStateOf(0) }
 
-    AndroidView(
-        modifier = modifier,
-        factory = { ctx ->
-            WebView(ctx).apply {
-                layoutParams = ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    if (fillHeight) ViewGroup.LayoutParams.MATCH_PARENT else ViewGroup.LayoutParams.WRAP_CONTENT,
+    if (renderProcessCrashed) {
+        val colorScheme = MaterialTheme.colorScheme
+        Box(
+            modifier = modifier
+                .background(colorScheme.errorContainer)
+                .padding(16.dp)
+                .testTag(crashFallbackTag),
+            contentAlignment = Alignment.Center,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ErrorOutline,
+                    contentDescription = null,
+                    tint = colorScheme.onErrorContainer,
+                    modifier = Modifier.size(18.dp),
                 )
-                setBackgroundColor(backgroundArgb)
-                isVerticalScrollBarEnabled = fillHeight
-                if (!fillHeight) {
-                    overScrollMode = View.OVER_SCROLL_NEVER
+                Text(
+                    text = "Preview renderer stopped",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colorScheme.onErrorContainer,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                TextButton(
+                    onClick = {
+                        latestOnLoadStarted()
+                        recoveryGeneration++
+                        renderProcessCrashed = false
+                    },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = colorScheme.onErrorContainer,
+                    ),
+                    modifier = Modifier
+                        .defaultMinSize(
+                            minWidth = HyloMotion.MinimumTouchTarget,
+                            minHeight = HyloMotion.MinimumTouchTarget,
+                        )
+                        .testTag(crashReloadTag),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "Reload",
+                        style = MaterialTheme.typography.labelMedium,
+                    )
                 }
-                ChatHtmlPreviewSecurity.configureSandboxedWebView(
-                    webView = this,
-                    allowJavaScript = allowOfflineScripts,
-                )
-                webViewClient = ChatHtmlPreviewSecurity.createHardenedWebViewClient(
-                    onOpenExternalUrl = { safeUrl -> latestOnOpenExternalUrl(safeUrl) },
-                    requireUserGestureForLinks = true,
-                )
             }
-        },
-        update = { webView ->
-            webView.setBackgroundColor(backgroundArgb)
-            val prevDoc = webView.tag as? String
-            if (prevDoc != document) {
-                webView.tag = document
-                webView.loadDataWithBaseURL(
-                    ChatHtmlPreviewSecurity.SANDBOX_BASE_URL,
-                    document,
-                    "text/html",
-                    "utf-8",
-                    null,
-                )
-            }
-        },
-        onRelease = { webView ->
-            runCatching {
-                webView.stopLoading()
-                webView.loadUrl("about:blank")
-                webView.destroy()
-            }
-        },
-    )
+        }
+        return
+    }
+
+    key(recoveryGeneration, reloadNonce) {
+        AndroidView(
+            modifier = modifier,
+            factory = { ctx ->
+                WebView(ctx).apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        if (fillHeight) ViewGroup.LayoutParams.MATCH_PARENT else ViewGroup.LayoutParams.WRAP_CONTENT,
+                    )
+                    setBackgroundColor(backgroundArgb)
+                    isVerticalScrollBarEnabled = fillHeight
+                    if (!fillHeight) {
+                        overScrollMode = View.OVER_SCROLL_NEVER
+                        val tapDetector = GestureDetector(
+                            ctx,
+                            object : GestureDetector.SimpleOnGestureListener() {
+                                override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                                    val hitType = runCatching { hitTestResult.type }.getOrDefault(
+                                        WebView.HitTestResult.UNKNOWN_TYPE,
+                                    )
+                                    val isLink = hitType == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
+                                        hitType == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
+                                    if (!isLink) {
+                                        latestOnTapToExpand?.invoke()
+                                    }
+                                    return false
+                                }
+                            },
+                        )
+                        setOnTouchListener { _, event ->
+                            tapDetector.onTouchEvent(event)
+                            false
+                        }
+                        addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
+                            val wv = view as? WebView ?: return@addOnLayoutChangeListener
+                            if (wv.contentHeight > 0) {
+                                latestOnOverflowChanged(
+                                    ChatHtmlPreviewSecurity.isInlinePreviewOverflowing(wv.contentHeight),
+                                )
+                            }
+                        }
+                    }
+                    ChatHtmlPreviewSecurity.configureSandboxedWebView(
+                        webView = this,
+                        allowJavaScript = allowOfflineScripts,
+                    )
+                    webViewClient = ChatHtmlPreviewSecurity.createHardenedWebViewClient(
+                        onOpenExternalUrl = { safeUrl -> latestOnOpenExternalUrl(safeUrl) },
+                        requireUserGestureForLinks = true,
+                        onPageFinished = { view, _ ->
+                            latestOnPageLoaded()
+                            if (!fillHeight && view != null) {
+                                val overflowing = ChatHtmlPreviewSecurity.isInlinePreviewOverflowing(view.contentHeight)
+                                latestOnOverflowChanged(overflowing)
+                                view.post {
+                                    if (view.contentHeight > 0) {
+                                        latestOnOverflowChanged(
+                                            ChatHtmlPreviewSecurity.isInlinePreviewOverflowing(view.contentHeight),
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                        onRenderProcessGone = { deadView, _ ->
+                            HardenedWebViewFactory.destroyWebViewSafely(deadView)
+                            latestOnPageLoaded()
+                            latestOnOverflowChanged(false)
+                            renderProcessCrashed = true
+                        },
+                    )
+                }
+            },
+            update = { webView ->
+                webView.setBackgroundColor(backgroundArgb)
+                val prevDoc = webView.tag as? String
+                if (prevDoc != document) {
+                    webView.tag = document
+                    latestOnLoadStarted()
+                    webView.loadDataWithBaseURL(
+                        ChatHtmlPreviewSecurity.SANDBOX_BASE_URL,
+                        document,
+                        "text/html",
+                        "utf-8",
+                        null,
+                    )
+                }
+            },
+            onRelease = { webView ->
+                HardenedWebViewFactory.destroyWebViewSafely(webView)
+            },
+        )
+    }
 }
 
 @Composable
@@ -784,6 +952,7 @@ internal fun HtmlPreviewFullscreenDialog(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     var lightPaper by rememberSaveable { mutableStateOf(initialLightPaper) }
+    var reloadNonce by remember { mutableIntStateOf(0) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -840,6 +1009,21 @@ internal fun HtmlPreviewFullscreenDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
+                        IconButton(
+                            onClick = { reloadNonce++ },
+                            modifier = Modifier
+                                .defaultMinSize(
+                                    minWidth = HyloMotion.MinimumTouchTarget,
+                                    minHeight = HyloMotion.MinimumTouchTarget,
+                                )
+                                .testTag(HtmlPreviewCardTestTags.FULLSCREEN_RELOAD),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "Reload HTML preview",
+                                tint = colorScheme.onSurfaceVariant,
+                            )
+                        }
                         if (useDarkPalette) {
                             IconButton(
                                 onClick = { lightPaper = !lightPaper },
@@ -888,6 +1072,9 @@ internal fun HtmlPreviewFullscreenDialog(
                         allowOfflineScripts = true,
                         onOpenExternalUrl = onOpenUrl,
                         fillHeight = true,
+                        reloadNonce = reloadNonce,
+                        crashFallbackTag = HtmlPreviewCardTestTags.FULLSCREEN_CRASH_FALLBACK,
+                        crashReloadTag = HtmlPreviewCardTestTags.FULLSCREEN_CRASH_RELOAD,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
