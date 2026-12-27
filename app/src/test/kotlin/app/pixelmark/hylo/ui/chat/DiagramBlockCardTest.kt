@@ -156,6 +156,40 @@ class DiagramBlockCardTest {
     }
 
     @Test
+    fun diagramSvgSanitizer_stripsNestedReconstructedTagsAndFailsClosedPastPassCap() {
+        val nestedSvg = """
+            <svg viewBox="0 0 120 60" on<meta>load="alert(1)">
+              <me<meta>ta http-equiv="refresh" content="0;url=https://evil.example" />
+              <scr<script>x</script>ipt>alert('nested')</script>
+              <scr<meta>ipt>alert('cross')</script>
+              <foreign<meta>Object><div>bad</div></foreignObject>
+              <text x="10" y="30">Safe Diagram</text>
+            </svg>
+        """.trimIndent()
+
+        val sanitized = DiagramSvgSanitizer.extractValidSvgOrNull(nestedSvg)
+        assertNotNull(sanitized)
+        sanitized!!
+
+        assertFalse(sanitized.contains("<meta", ignoreCase = true))
+        assertFalse(sanitized.contains("refresh", ignoreCase = true))
+        assertFalse(sanitized.contains("<script", ignoreCase = true))
+        assertFalse(sanitized.contains("nested", ignoreCase = true))
+        assertFalse(sanitized.contains("cross", ignoreCase = true))
+        assertFalse(sanitized.contains("foreignObject", ignoreCase = true))
+        assertFalse(sanitized.contains("onload=", ignoreCase = true))
+        assertTrue(sanitized.contains("Safe Diagram"))
+
+        val deeplyNested = "<svg>" +
+            "<me".repeat(DiagramSvgSanitizer.MAX_SANITIZE_PASSES + 2) +
+            "<meta>" +
+            "ta>".repeat(DiagramSvgSanitizer.MAX_SANITIZE_PASSES + 2) +
+            "</svg>"
+        assertEquals("", DiagramSvgSanitizer.sanitize(deeplyNested))
+        assertNull(DiagramSvgSanitizer.extractValidSvgOrNull(deeplyNested))
+    }
+
+    @Test
     fun diagramWebViewHardening_blocksAllRequestsWithHttp403AndHardensSettings() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val webView = WebView(context)

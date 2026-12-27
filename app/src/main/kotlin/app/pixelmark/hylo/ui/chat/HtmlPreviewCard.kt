@@ -118,6 +118,7 @@ private enum class HtmlPreviewCardMode {
 object ChatHtmlPreviewSecurity {
     const val SANDBOX_BASE_URL: String = "https://hylo-html-preview.local/"
     const val MAX_HTML_PREVIEW_CHARS: Int = 128_000
+    internal const val MAX_SANITIZE_PASSES = 10
 
     internal const val INLINE_CSP: String =
         "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none';"
@@ -158,13 +159,28 @@ object ChatHtmlPreviewSecurity {
 
     fun sanitizeForFullscreenOffline(rawHtml: String): String {
         var out = rawHtml
-        repeat(3) {
-            val next = DANGEROUS_NON_SCRIPT_BLOCK_RE.replace(out, "")
-            if (next == out) return@repeat
+        repeat(MAX_SANITIZE_PASSES) {
+            val afterBlocks = stripDangerousBlocksOnce(out)
+            if (afterBlocks != out) {
+                out = afterBlocks
+                return@repeat
+            }
+            val next = sanitizeTagsAttrsAndCssOnce(out)
+            if (next == out) return out
             out = next
         }
+        if (stripDangerousBlocksOnce(out) != out) return ""
+        return if (sanitizeTagsAttrsAndCssOnce(out) == out) out else ""
+    }
+
+    private fun stripDangerousBlocksOnce(html: String): String {
+        var out = DANGEROUS_NON_SCRIPT_BLOCK_RE.replace(html, "")
         out = EXTERNAL_SCRIPT_BLOCK_RE.replace(out, "")
-        out = EXTERNAL_SCRIPT_TAG_RE.replace(out, "")
+        return out
+    }
+
+    private fun sanitizeTagsAttrsAndCssOnce(html: String): String {
+        var out = EXTERNAL_SCRIPT_TAG_RE.replace(html, "")
         out = DANGEROUS_NON_SCRIPT_TAG_RE.replace(out, "")
         out = UNSAFE_QUOTED_ATTR_URL_RE.replace(out, "$1$2#$2")
         out = UNSAFE_UNQUOTED_ATTR_URL_RE.replace(out, "$1#")
@@ -272,7 +288,7 @@ $adapted
 
     fun createHardenedWebViewClient(
         onOpenExternalUrl: (String) -> Unit,
-        requireUserGestureForLinks: Boolean,
+        requireUserGestureForLinks: Boolean = true,
     ): WebViewClient = object : WebViewClient() {
         override fun shouldInterceptRequest(
             view: WebView?,
@@ -730,7 +746,7 @@ private fun SandboxedChatHtmlWebView(
                 )
                 webViewClient = ChatHtmlPreviewSecurity.createHardenedWebViewClient(
                     onOpenExternalUrl = { safeUrl -> latestOnOpenExternalUrl(safeUrl) },
-                    requireUserGestureForLinks = allowOfflineScripts,
+                    requireUserGestureForLinks = true,
                 )
             }
         },

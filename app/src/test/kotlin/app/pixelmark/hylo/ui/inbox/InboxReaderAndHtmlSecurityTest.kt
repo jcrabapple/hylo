@@ -1,8 +1,14 @@
 package app.pixelmark.hylo.ui.inbox
 
+import android.net.Uri
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsAtLeast
@@ -98,6 +104,136 @@ class InboxReaderAndHtmlSecurityTest {
         assertTrue(clean.contains("border-collapse: collapse", ignoreCase = true))
         assertTrue(clean.contains("<table class=\"digest\">", ignoreCase = true))
         assertTrue(clean.contains("href=\"https://news.ycombinator.com/item?id=42\""))
+    }
+
+    @Test
+    fun safeHtmlSanitizer_stripsNestedReconstructedTagsAndFailsClosedPastPassCap() {
+        val nestedHostile = """
+            <me<meta>ta http-equiv="refresh" content="0;url=https://evil.test/redirect" />
+            <scr<script>x</script>ipt>alert('nested-script')</script>
+            <scr<meta>ipt>alert('cross-rule')</script>
+            <div on<meta>click="alert(1)">Safe text</div>
+            <a href="java<meta>script:alert(2)">Bad</a>
+            <a href="https://example.com/ok">Good</a>
+        """.trimIndent()
+
+        val clean = SafeHtmlSanitizer.sanitize(nestedHostile)
+
+        assertFalse(clean.contains("<meta", ignoreCase = true))
+        assertFalse(clean.contains("refresh", ignoreCase = true))
+        assertFalse(clean.contains("<script", ignoreCase = true))
+        assertFalse(clean.contains("nested-script", ignoreCase = true))
+        assertFalse(clean.contains("cross-rule", ignoreCase = true))
+        assertFalse(clean.contains("onclick=", ignoreCase = true))
+        assertFalse(clean.contains("javascript:", ignoreCase = true))
+        assertTrue(clean.contains("Safe text"))
+        assertTrue(clean.contains("https://example.com/ok"))
+
+        val deeplyNested = "<me".repeat(SafeHtmlSanitizer.MAX_SANITIZE_PASSES + 2) +
+            "<meta>" +
+            "ta>".repeat(SafeHtmlSanitizer.MAX_SANITIZE_PASSES + 2)
+        assertEquals("", SafeHtmlSanitizer.sanitize(deeplyNested))
+    }
+
+    @Test
+    fun sandboxedHtmlWebView_blocksNonGestureNavigationsAndAllowsUserTappedHttpLinks() {
+        val opened = mutableListOf<String>()
+        val client = SafeHtmlSanitizer.createHardenedWebViewClient(
+            onOpenExternalUrl = { opened += it },
+        )
+
+        val blockedSubresource = client.shouldInterceptRequest(
+            null,
+            fakeWebResourceRequest("https://evil.test/pixel.png", hasGesture = false),
+        )
+        assertEquals(403, blockedSubresource?.statusCode)
+
+        // Programmatic/meta-refresh navigation without user gesture must be blocked
+        assertTrue(
+            client.shouldOverrideUrlLoading(
+                null,
+                fakeWebResourceRequest("https://evil.test/redirect", hasGesture = false),
+            ),
+        )
+        assertTrue(opened.isEmpty())
+
+        // Unsafe scheme even with user gesture must be blocked
+        assertTrue(
+            client.shouldOverrideUrlLoading(
+                null,
+                fakeWebResourceRequest("javascript:alert(1)", hasGesture = true),
+            ),
+        )
+        assertTrue(opened.isEmpty())
+
+        // Explicit user-tapped https:// and http:// links open cleanly
+        assertTrue(
+            client.shouldOverrideUrlLoading(
+                null,
+                fakeWebResourceRequest("https://example.com/story", hasGesture = true),
+            ),
+        )
+        assertTrue(
+            client.shouldOverrideUrlLoading(
+                null,
+                fakeWebResourceRequest("http://example.com/plain", hasGesture = true),
+            ),
+        )
+        assertEquals(listOf("https://example.com/story", "http://example.com/plain"), opened)
+
+        // Also verify mounted SandboxedHtmlWebView wires the gesture-enforcing client
+        val mountedOpened = mutableListOf<String>()
+        var rootView: View? = null
+        composeTestRule.setContent {
+            rootView = LocalView.current.rootView
+            HyloExpressiveTheme {
+                SandboxedHtmlWebView(
+                    html = """<a href="https://example.com/digest">Read</a>""",
+                    useDarkPalette = false,
+                    lightPaperOverride = false,
+                    onOpenExternalUrl = { mountedOpened += it },
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        val webView = findFirstWebView(rootView)
+        assertNotNull(webView)
+        val mountedClient = webView!!.webViewClient
+        assertTrue(
+            mountedClient.shouldOverrideUrlLoading(
+                webView,
+                fakeWebResourceRequest("https://evil.test/auto", hasGesture = false),
+            ),
+        )
+        assertTrue(mountedOpened.isEmpty())
+        assertTrue(
+            mountedClient.shouldOverrideUrlLoading(
+                webView,
+                fakeWebResourceRequest("https://example.com/digest", hasGesture = true),
+            ),
+        )
+        assertEquals(listOf("https://example.com/digest"), mountedOpened)
+    }
+
+    private fun fakeWebResourceRequest(url: String, hasGesture: Boolean): WebResourceRequest =
+        object : WebResourceRequest {
+            override fun getUrl(): Uri = Uri.parse(url)
+            override fun isForMainFrame(): Boolean = true
+            override fun isRedirect(): Boolean = false
+            override fun hasGesture(): Boolean = hasGesture
+            override fun getMethod(): String = "GET"
+            override fun getRequestHeaders(): MutableMap<String, String> = mutableMapOf()
+        }
+
+    private fun findFirstWebView(root: View?): WebView? {
+        if (root == null) return null
+        if (root is WebView) return root
+        if (root is ViewGroup) {
+            for (i in 0 until root.childCount) {
+                findFirstWebView(root.getChildAt(i))?.let { return it }
+            }
+        }
+        return null
     }
 
     // ── DarkModeHtmlAdapter Tests ────────────────────────────────────────────────────────────────

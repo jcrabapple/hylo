@@ -62,7 +62,11 @@ enum class DiagramLanguage(val fenceTag: String) {
 object DiagramSvgSanitizer {
     const val MAX_DIAGRAM_SOURCE_CHARS = 32_768
     const val MAX_SVG_OUTPUT_CHARS = 512_000
+    internal const val MAX_SANITIZE_PASSES = 10
 
+    private val DANGEROUS_VOID_TAG_RE = Regex(
+        """(?is)<\s*/?\s*(meta|link)\b[^>]*/?>""",
+    )
     private val DANGEROUS_BLOCK_RE = Regex(
         """(?is)<\s*(script|foreignObject|iframe|object|embed|applet|base|form)\b[^>]*>.*?</\s*\1\s*>""",
     )
@@ -99,13 +103,28 @@ object DiagramSvgSanitizer {
     fun sanitize(rawSvg: String): String {
         var out = rawSvg.trim()
         if (out.isEmpty()) return ""
-        // Multi-pass block stripping handles nested dangerous tags cleanly.
-        repeat(3) {
-            val next = DANGEROUS_BLOCK_RE.replace(out, "")
-            if (next == out) return@repeat
+        repeat(MAX_SANITIZE_PASSES) {
+            val afterBlocks = stripVoidTagsAndBlocksOnce(out)
+            if (afterBlocks != out) {
+                out = afterBlocks
+                return@repeat
+            }
+            val next = sanitizeTagsAttrsAndCssOnce(out)
+            if (next == out) return ensureSvgXmlns(out)
             out = next
         }
-        out = DANGEROUS_TAG_RE.replace(out, "")
+        if (stripVoidTagsAndBlocksOnce(out) != out) return ""
+        return if (sanitizeTagsAttrsAndCssOnce(out) == out) ensureSvgXmlns(out) else ""
+    }
+
+    private fun stripVoidTagsAndBlocksOnce(svg: String): String {
+        var out = DANGEROUS_VOID_TAG_RE.replace(svg, "")
+        out = DANGEROUS_BLOCK_RE.replace(out, "")
+        return out
+    }
+
+    private fun sanitizeTagsAttrsAndCssOnce(svg: String): String {
+        var out = DANGEROUS_TAG_RE.replace(svg, "")
         out = EVENT_HANDLER_RE.replace(out, "")
         out = EXTERNAL_QUOTED_HREF_RE.replace(out, "")
         out = EXTERNAL_UNQUOTED_HREF_RE.replace(out, "")
@@ -113,7 +132,7 @@ object DiagramSvgSanitizer {
         out = CSS_IMPORT_RE.replace(out, "")
         out = CSS_EXTERNAL_URL_RE.replace(out, "none")
         out = CSS_EXPRESSION_RE.replace(out, "none")
-        return ensureSvgXmlns(out)
+        return out
     }
 
     fun extractValidSvgOrNull(raw: String): String? {

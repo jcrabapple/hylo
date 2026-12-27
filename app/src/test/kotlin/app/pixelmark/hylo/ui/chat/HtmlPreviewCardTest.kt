@@ -3,7 +3,11 @@ package app.pixelmark.hylo.ui.chat
 import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
+import android.view.View
+import android.view.ViewGroup
 import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsAtLeast
@@ -16,6 +20,7 @@ import androidx.test.core.app.ApplicationProvider
 import app.pixelmark.hylo.core.designsystem.theme.HyloExpressiveTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -151,6 +156,79 @@ class HtmlPreviewCardTest {
     }
 
     @Test
+    fun chatHtmlPreviewSecurity_stripsNestedReconstructedTagsAndFailsClosedPastPassCap() {
+        val nestedHostile = """
+            <me<meta>ta http-equiv="refresh" content="0;url=https://evil.test/redirect" />
+            <scr<meta>ipt src="https://evil.test/tracker.js">bad()</script>
+            <scr<script src="https://evil.test/a.js"></script>ipt src="https://evil.test/b.js">worse()</script>
+            <if<iframe src="x"></iframe>rame src="https://evil.test/f">inner</iframe>
+            <script>document.getElementById('ok').textContent = 'inline-ok';</script>
+            <div id="ok">Preview</div>
+        """.trimIndent()
+
+        val inlineDoc = ChatHtmlPreviewSecurity.buildInlineDocument(
+            rawHtml = nestedHostile,
+            useDarkPalette = false,
+            lightPaperOverride = false,
+        )
+        assertFalse(inlineDoc.contains("evil.test", ignoreCase = true))
+        assertFalse(inlineDoc.contains("refresh", ignoreCase = true))
+        assertFalse(inlineDoc.contains("<script", ignoreCase = true))
+        assertFalse(inlineDoc.contains("<iframe", ignoreCase = true))
+
+        val fullscreenSanitized = ChatHtmlPreviewSecurity.sanitizeForFullscreenOffline(nestedHostile)
+        assertFalse(fullscreenSanitized.contains("<meta", ignoreCase = true))
+        assertFalse(fullscreenSanitized.contains("refresh", ignoreCase = true))
+        assertFalse(fullscreenSanitized.contains("tracker.js", ignoreCase = true))
+        assertFalse(fullscreenSanitized.contains("evil.test", ignoreCase = true))
+        assertFalse(fullscreenSanitized.contains("<iframe", ignoreCase = true))
+        assertTrue(
+            "Valid inline script should remain intact in fullscreen offline mode",
+            fullscreenSanitized.contains("inline-ok"),
+        )
+
+        val deeplyNested = "<me".repeat(ChatHtmlPreviewSecurity.MAX_SANITIZE_PASSES + 2) +
+            "<meta>" +
+            "ta>".repeat(ChatHtmlPreviewSecurity.MAX_SANITIZE_PASSES + 2)
+        assertEquals("", ChatHtmlPreviewSecurity.sanitizeForFullscreenOffline(deeplyNested))
+    }
+
+    @Test
+    fun htmlPreviewCard_inlinePreviewEnforcesUserGestureForExternalLinks() {
+        val opened = mutableListOf<String>()
+        var rootView: View? = null
+        val md = """
+            ```html
+            <a href="https://example.com/inline-link">Open</a>
+            ```
+        """.trimIndent()
+
+        composeTestRule.setContent {
+            rootView = LocalView.current.rootView
+            HyloExpressiveTheme {
+                MarkdownContent(
+                    markdown = md,
+                    keyPrefix = "inline_gesture",
+                    onOpenUrl = { opened += it },
+                )
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        val webView = findFirstWebView(rootView)
+        assertNotNull("Expected inline HtmlPreviewCard to mount a WebView", webView)
+        val client = webView!!.webViewClient
+
+        // Non-gesture navigation in inline preview must be blocked
+        assertTrue(client.shouldOverrideUrlLoading(webView, fakeRequest("https://evil.test/auto", hasGesture = false)))
+        assertTrue(opened.isEmpty())
+
+        // Explicit user-tapped link in inline preview opens via onOpenUrl
+        assertTrue(client.shouldOverrideUrlLoading(webView, fakeRequest("https://example.com/inline-link", hasGesture = true)))
+        assertEquals(listOf("https://example.com/inline-link"), opened)
+    }
+
+    @Test
     fun htmlPreviewCard_rendersInlinePreviewTogglesCodeCopiesAndOpensFullscreenDialog() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val clipboard = context.getSystemService(ClipboardManager::class.java)
@@ -252,4 +330,15 @@ class HtmlPreviewCardTest {
             override fun getMethod(): String = "GET"
             override fun getRequestHeaders(): MutableMap<String, String> = mutableMapOf()
         }
+
+    private fun findFirstWebView(root: View?): WebView? {
+        if (root == null) return null
+        if (root is WebView) return root
+        if (root is ViewGroup) {
+            for (i in 0 until root.childCount) {
+                findFirstWebView(root.getChildAt(i))?.let { return it }
+            }
+        }
+        return null
+    }
 }
