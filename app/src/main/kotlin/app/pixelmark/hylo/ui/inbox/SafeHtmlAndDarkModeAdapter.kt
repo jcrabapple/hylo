@@ -28,6 +28,11 @@ import kotlin.math.roundToInt
  * and blocking script execution, external network leaks, and unsafe link schemes.
  */
 object SafeHtmlSanitizer {
+    internal const val MAX_SANITIZE_PASSES = 10
+
+    private val DANGEROUS_VOID_TAG_RE = Regex(
+        """(?is)<\s*/?\s*(meta|link)\b[^>]*/?>""",
+    )
     private val DANGEROUS_BLOCK_RE = Regex(
         """(?is)<\s*(script|iframe|object|embed|applet|base|form)\b[^>]*>.*?</\s*\1\s*>""",
     )
@@ -55,8 +60,28 @@ object SafeHtmlSanitizer {
 
     fun sanitize(html: String): String {
         var out = html
+        repeat(MAX_SANITIZE_PASSES) {
+            val afterBlocks = stripVoidTagsAndBlocksOnce(out)
+            if (afterBlocks != out) {
+                out = afterBlocks
+                return@repeat
+            }
+            val next = sanitizeTagsAttrsAndCssOnce(out)
+            if (next == out) return out
+            out = next
+        }
+        if (stripVoidTagsAndBlocksOnce(out) != out) return ""
+        return if (sanitizeTagsAttrsAndCssOnce(out) == out) out else ""
+    }
+
+    private fun stripVoidTagsAndBlocksOnce(html: String): String {
+        var out = DANGEROUS_VOID_TAG_RE.replace(html, "")
         out = DANGEROUS_BLOCK_RE.replace(out, "")
-        out = DANGEROUS_TAG_RE.replace(out, "")
+        return out
+    }
+
+    private fun sanitizeTagsAttrsAndCssOnce(html: String): String {
+        var out = DANGEROUS_TAG_RE.replace(html, "")
         out = EVENT_HANDLER_RE.replace(out, "")
         out = UNSAFE_QUOTED_ATTR_URL_RE.replace(out, "$1$2#$2")
         out = UNSAFE_UNQUOTED_ATTR_URL_RE.replace(out, "$1#")
@@ -72,6 +97,35 @@ object SafeHtmlSanitizer {
      */
     fun sanitizeExternalUrl(rawUrl: String?): String? =
         GenUiSafetyFilter.sanitizeHttpUrl(rawUrl)
+
+    fun createHardenedWebViewClient(
+        onOpenExternalUrl: (String) -> Unit,
+    ): WebViewClient = object : WebViewClient() {
+        override fun shouldInterceptRequest(
+            view: WebView?,
+            request: WebResourceRequest?,
+        ): WebResourceResponse = WebResourceResponse(
+            "text/plain",
+            "utf-8",
+            403,
+            "Blocked",
+            emptyMap(),
+            ByteArrayInputStream(ByteArray(0)),
+        )
+
+        override fun shouldOverrideUrlLoading(
+            view: WebView?,
+            request: WebResourceRequest?,
+        ): Boolean {
+            if (request?.hasGesture() == true) {
+                val safe = sanitizeExternalUrl(request.url?.toString())
+                if (safe != null) {
+                    onOpenExternalUrl(safe)
+                }
+            }
+            return true
+        }
+    }
 }
 
 /**
@@ -458,30 +512,9 @@ fun SandboxedHtmlWebView(
                     builtInZoomControls = false
                     displayZoomControls = false
                 }
-                webViewClient = object : WebViewClient() {
-                    override fun shouldInterceptRequest(
-                        view: WebView?,
-                        request: WebResourceRequest?,
-                    ): WebResourceResponse = WebResourceResponse(
-                        "text/plain",
-                        "utf-8",
-                        403,
-                        "Blocked",
-                        emptyMap(),
-                        ByteArrayInputStream(ByteArray(0)),
-                    )
-
-                    override fun shouldOverrideUrlLoading(
-                        view: WebView?,
-                        request: WebResourceRequest?,
-                    ): Boolean {
-                        val safe = SafeHtmlSanitizer.sanitizeExternalUrl(request?.url?.toString())
-                        if (safe != null) {
-                            latestOnOpenExternalUrl(safe)
-                        }
-                        return true
-                    }
-                }
+                webViewClient = SafeHtmlSanitizer.createHardenedWebViewClient(
+                    onOpenExternalUrl = { safeUrl -> latestOnOpenExternalUrl(safeUrl) },
+                )
             }
         },
         update = { webView ->
