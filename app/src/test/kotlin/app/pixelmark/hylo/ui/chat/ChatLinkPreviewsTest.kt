@@ -1,5 +1,6 @@
 package app.pixelmark.hylo.ui.chat
 
+import android.os.Looper
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.CompositionLocalProvider
@@ -22,6 +23,9 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import org.commonmark.ext.gfm.strikethrough.StrikethroughExtension
+import org.commonmark.ext.gfm.tables.TablesExtension
+import org.commonmark.parser.Parser
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -40,6 +44,7 @@ import java.net.InetAddress
 import java.net.UnknownHostException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
@@ -53,12 +58,16 @@ class ChatLinkPreviewsTest {
 
     @Before
     fun setUp() {
+        extractedUrlsCache.clear()
+        onLinkPreviewMarkdownParse = null
         server = MockWebServer()
         server.start(InetAddress.getByName("127.0.0.1"), 0)
     }
 
     @After
     fun tearDown() {
+        onLinkPreviewMarkdownParse = null
+        extractedUrlsCache.clear()
         server.shutdown()
     }
 
@@ -379,6 +388,254 @@ class ChatLinkPreviewsTest {
                 null
             }
             assertNull(waiterResult)
+        }
+    }
+
+    @Test
+    fun extractPreviewableUrls_skipsCommonMarkParseWhenTextHasNoHttps() {
+        val parseCount = AtomicInteger(0)
+        onLinkPreviewMarkdownParse = { parseCount.incrementAndGet() }
+
+        val longMarkdownWithoutHttps = buildLongMarkdownMessage(includeHttpsLinks = false)
+        assertEquals(emptyList<String>(), extractPreviewableUrls(longMarkdownWithoutHttps))
+        assertEquals(
+            "Text without https:// must bypass linkPreviewMarkdownParser.parse",
+            0,
+            parseCount.get(),
+        )
+
+        val uppercaseSchemeUrls = extractPreviewableUrls("See HTTPS://EXAMPLE.ORG/guide for details.")
+        assertEquals(listOf("https://example.org/guide"), uppercaseSchemeUrls)
+        assertEquals(1, parseCount.get())
+    }
+
+    @Test
+    fun extractedUrlsLruCache_evictsLeastRecentlyUsedAndBoundsSize() {
+        val lru = ExtractedUrlsLruCache(maxEntries = 3)
+        val keyA = lru.keyFor("Message A https://a.example.com")
+        val keyB = lru.keyFor("Message B https://b.example.com")
+        val keyC = lru.keyFor("Message C https://c.example.com")
+        val keyD = lru.keyFor("Message D https://d.example.com")
+
+        lru.put(keyA, listOf("https://a.example.com/"))
+        lru.put(keyB, listOf("https://b.example.com/"))
+        lru.put(keyC, listOf("https://c.example.com/"))
+        assertEquals(3, lru.size())
+
+        // Touch A so B becomes the least-recently-used entry.
+        assertEquals(listOf("https://a.example.com/"), lru.get(keyA))
+
+        lru.put(keyD, listOf("https://d.example.com/"))
+        assertEquals(3, lru.size())
+        assertNull("Least-recently-used entry B should be evicted", lru.get(keyB))
+        assertEquals(listOf("https://a.example.com/"), lru.get(keyA))
+        assertEquals(listOf("https://c.example.com/"), lru.get(keyC))
+        assertEquals(listOf("https://d.example.com/"), lru.get(keyD))
+    }
+
+    @Test
+    fun linkPreviewStrip_parsesLongHttpsMessageOffMainThreadAndRendersCard() {
+        val parseCount = AtomicInteger(0)
+        val parsedOnMainThread = AtomicBoolean(false)
+        val parseThreadNames = mutableListOf<String>()
+        onLinkPreviewMarkdownParse = {
+            parseCount.incrementAndGet()
+            val isMain = Looper.myLooper() == Looper.getMainLooper()
+            if (isMain) {
+                parsedOnMainThread.set(true)
+            }
+            synchronized(parseThreadNames) {
+                parseThreadNames += Thread.currentThread().name
+            }
+        }
+
+        val fakeFetcher = object : ChatLinkPreviewFetcher {
+            override suspend fun fetchPreview(url: String): LinkPreviewMetadata = LinkPreviewMetadata(
+                url = url,
+                domain = if ("kotlinlang.org" in url) "kotlinlang.org" else "developer.android.com",
+                title = if ("kotlinlang.org" in url) "Off-Thread Kotlin Card" else "Off-Thread Compose Card",
+                description = "Extracted on Dispatchers.Default",
+                siteName = if ("kotlinlang.org" in url) "Kotlin Docs" else "Android Developers",
+            )
+        }
+
+        val longMessageWithLink = buildLongMarkdownMessage(includeHttpsLinks = true)
+        composeTestRule.setContent {
+            HyloExpressiveTheme {
+                CompositionLocalProvider(LocalChatLinkPreviewFetcher provides fakeFetcher) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        ChatLinkPreviewStrip(
+                            text = longMessageWithLink,
+                            enabled = true,
+                        )
+                    }
+                }
+            }
+        }
+
+        composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+            parseCount.get() == 1 &&
+                runCatching {
+                    composeTestRule.onNodeWithText("Off-Thread Compose Card").fetchSemanticsNode()
+                    true
+                }.getOrDefault(false)
+        }
+        assertEquals(1, parseCount.get())
+        assertFalse(
+            "CommonMark parsing must not run on the Android main thread (threads=$parseThreadNames)",
+            parsedOnMainThread.get(),
+        )
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_LINK_PREVIEW_PREFIX}0").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_LINK_PREVIEW_PREFIX}1").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Off-Thread Compose Card").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Off-Thread Kotlin Card").assertIsDisplayed()
+    }
+
+    @Test
+    fun linkPreviewStrip_scrollBackReusesBoundedLruCacheWithoutReparsing() {
+        val parseCount = AtomicInteger(0)
+        onLinkPreviewMarkdownParse = { parseCount.incrementAndGet() }
+
+        val fakeFetcher = object : ChatLinkPreviewFetcher {
+            override suspend fun fetchPreview(url: String): LinkPreviewMetadata = LinkPreviewMetadata(
+                url = url,
+                domain = if ("kotlinlang.org" in url) "kotlinlang.org" else "developer.android.com",
+                title = if ("kotlinlang.org" in url) "Cached Kotlin Card" else "Cached Compose Card",
+                description = "Served from bounded LRU cache",
+                siteName = if ("kotlinlang.org" in url) "Kotlin Docs" else "Android Developers",
+            )
+        }
+
+        val noLinkMessage = buildLongMarkdownMessage(includeHttpsLinks = false)
+        val cachedMessage = buildLongMarkdownMessage(includeHttpsLinks = true)
+        var visible by mutableStateOf(true)
+
+        composeTestRule.setContent {
+            HyloExpressiveTheme {
+                CompositionLocalProvider(LocalChatLinkPreviewFetcher provides fakeFetcher) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        if (visible) {
+                            ChatLinkPreviewStrip(text = noLinkMessage, enabled = true)
+                            ChatLinkPreviewStrip(text = cachedMessage, enabled = true)
+                        }
+                    }
+                }
+            }
+        }
+
+        composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+            runCatching {
+                composeTestRule.onNodeWithText("Cached Compose Card").fetchSemanticsNode()
+                true
+            }.getOrDefault(false)
+        }
+        assertEquals("Only the HTTPS message should be parsed once", 1, parseCount.get())
+
+        // Simulate item scrolling out of a LazyColumn viewport and back in.
+        visible = false
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_LINK_PREVIEW_PREFIX}0").assertDoesNotExist()
+
+        visible = true
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_LINK_PREVIEW_PREFIX}0").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_LINK_PREVIEW_PREFIX}1").assertIsDisplayed()
+        assertEquals(
+            "Scrolling back in must hit the LRU cache with zero reparsing",
+            1,
+            parseCount.get(),
+        )
+    }
+
+    @Test
+    fun benchmark_mainThreadExtractionCostBeforeAndAfterOptimization() {
+        val noLinkMessage = buildLongMarkdownMessage(includeHttpsLinks = false)
+        val linkMessage = buildLongMarkdownMessage(includeHttpsLinks = true)
+        val baselineParser = Parser.builder()
+            .extensions(
+                listOf(
+                    TablesExtension.create(),
+                    StrikethroughExtension.create(),
+                ),
+            )
+            .build()
+
+        // Prime JIT and populate cache for the scroll-back benchmark.
+        repeat(20) {
+            baselineParser.parse(noLinkMessage)
+            baselineParser.parse(linkMessage)
+            extractPreviewableUrls(noLinkMessage)
+            extractPreviewableUrls(linkMessage)
+        }
+        val cachedKey = extractedUrlsCache.keyFor(linkMessage)
+        extractedUrlsCache.put(cachedKey, extractPreviewableUrls(linkMessage))
+
+        val iterations = 150
+        val parseCount = AtomicInteger(0)
+        onLinkPreviewMarkdownParse = { parseCount.incrementAndGet() }
+
+        val beforeNoLinkStartNs = System.nanoTime()
+        repeat(iterations) {
+            baselineParser.parse(noLinkMessage)
+        }
+        val beforeNoLinkNs = System.nanoTime() - beforeNoLinkStartNs
+
+        val afterNoLinkStartNs = System.nanoTime()
+        repeat(iterations) {
+            extractPreviewableUrls(noLinkMessage)
+        }
+        val afterNoLinkNs = System.nanoTime() - afterNoLinkStartNs
+
+        val beforeLinkStartNs = System.nanoTime()
+        repeat(iterations) {
+            baselineParser.parse(linkMessage)
+        }
+        val beforeLinkNs = System.nanoTime() - beforeLinkStartNs
+
+        val afterCachedLinkStartNs = System.nanoTime()
+        repeat(iterations) {
+            if (hasPotentialPreviewableUrl(linkMessage)) {
+                val key = extractedUrlsCache.keyFor(linkMessage)
+                assertTrue(extractedUrlsCache.get(key)!!.isNotEmpty())
+            }
+        }
+        val afterCachedLinkNs = System.nanoTime() - afterCachedLinkStartNs
+
+        println(
+            "ChatLinkPreviews benchmark ($iterations iterations): " +
+                "no-link before=${beforeNoLinkNs / 1_000_000.0}ms after=${afterNoLinkNs / 1_000_000.0}ms | " +
+                "with-link before=${beforeLinkNs / 1_000_000.0}ms after(cache-hit)=${afterCachedLinkNs / 1_000_000.0}ms",
+        )
+
+        assertEquals(0, parseCount.get())
+        assertTrue(
+            "Fast-path on no-link markdown (${afterNoLinkNs}ns) should be faster than full CommonMark parse (${beforeNoLinkNs}ns)",
+            afterNoLinkNs < beforeNoLinkNs,
+        )
+        assertTrue(
+            "LRU cache hit on link markdown (${afterCachedLinkNs}ns) should be faster than full CommonMark parse (${beforeLinkNs}ns)",
+            afterCachedLinkNs < beforeLinkNs,
+        )
+    }
+
+    private fun buildLongMarkdownMessage(includeHttpsLinks: Boolean): String = buildString {
+        appendLine("# Architecture Summary")
+        appendLine()
+        repeat(45) { idx ->
+            appendLine("## Section $idx")
+            appendLine(
+                "This paragraph describes **state management**, *rendering pipelines*, and ~~legacy paths~~ " +
+                    "with inline `code_sample_$idx()` and cleartext reference http://example.invalid/item/$idx.",
+            )
+            appendLine()
+            appendLine("| Metric | Baseline | Target |")
+            appendLine("| --- | --- | --- |")
+            appendLine("| Frame Time | 18ms | 6ms |")
+            appendLine("| Allocations | High | Low |")
+            appendLine()
+        }
+        if (includeHttpsLinks) {
+            appendLine("Read more at [Android Compose](https://developer.android.com/compose) and https://kotlinlang.org/docs/home.html.")
         }
     }
 }

@@ -57,9 +57,6 @@ interface HermesInboxDao {
     suspend fun getServer(machineId: String): InboxServerEntity?
 
     @Query("SELECT * FROM inbox_servers ORDER BY machineId ASC")
-    fun observeAllServers(): Flow<List<InboxServerEntity>>
-
-    @Query("SELECT * FROM inbox_servers ORDER BY machineId ASC")
     suspend fun listServers(): List<InboxServerEntity>
 
     @Upsert
@@ -288,16 +285,6 @@ interface HermesInboxDao {
     ): Flow<InboxItemEntity?>
 
     @Query(
-        "SELECT localId FROM inbox_items " +
-            "WHERE machineId = :machineId AND remoteId = :remoteId " +
-            "LIMIT 1",
-    )
-    suspend fun findLocalId(
-        machineId: String,
-        remoteId: Long,
-    ): Long?
-
-    @Query(
         "SELECT remoteId, localId FROM inbox_items " +
             "WHERE machineId = :machineId AND remoteId IN (:remoteIds)",
     )
@@ -307,13 +294,7 @@ interface HermesInboxDao {
     ): List<InboxItemLocalIdMapping>
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
-    suspend fun insertItemInternal(item: InboxItemEntity): Long
-
-    @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertItemsInternal(items: List<InboxItemEntity>): List<Long>
-
-    @Update
-    suspend fun updateItemInternal(item: InboxItemEntity)
 
     @Update
     suspend fun updateItemsInternal(items: List<InboxItemEntity>)
@@ -399,22 +380,6 @@ interface HermesInboxDao {
         starred: Boolean,
         archived: Boolean,
         snoozedUntilEpochSec: Double?,
-    )
-
-    @Query(
-        "UPDATE inbox_items " +
-            "SET body = :body, bodyContentType = :bodyContentType, diffJson = :diffJson, " +
-            "tokensIn = :tokensIn, tokensOut = :tokensOut, hasFullBody = 1 " +
-            "WHERE machineId = :machineId AND remoteId = :remoteId",
-    )
-    suspend fun updateItemBody(
-        machineId: String,
-        remoteId: Long,
-        body: String,
-        bodyContentType: String,
-        diffJson: String?,
-        tokensIn: Long?,
-        tokensOut: Long?,
     )
 
     @Query(
