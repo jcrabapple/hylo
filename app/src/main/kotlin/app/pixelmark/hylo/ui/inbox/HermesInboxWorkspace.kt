@@ -166,6 +166,7 @@ data class HermesInboxWorkspaceState(
     val isRefreshing: Boolean = false,
     val activeLane: InboxWorkspaceLane = InboxWorkspaceLane.INBOX,
     val activeFilter: InboxWorkspaceFilter = InboxWorkspaceFilter.ALL,
+    val activityLatestPerJob: Boolean = true,
     val selectedDigestCategory: String? = null,
     val availableDigestCategories: List<String> = emptyList(),
     val selectedProfileFilter: String? = null,
@@ -1589,12 +1590,20 @@ private fun InboxUnifiedFilterRail(
                     InboxWorkspaceFilter.STARRED,
                     InboxWorkspaceFilter.ARCHIVE,
                 ).forEach { filter ->
-                    val isSelected = state.activeFilter == filter
+                    val isSelected = if (filter == InboxWorkspaceFilter.LATEST_PER_JOB) {
+                        state.activityLatestPerJob
+                    } else {
+                        state.activeFilter == filter
+                    }
                     FilterChip(
                         selected = isSelected,
                         onClick = {
                             haptics(HyloHapticEvent.TICK)
-                            onSelectFilter(if (isSelected) InboxWorkspaceFilter.ALL else filter)
+                            if (filter == InboxWorkspaceFilter.LATEST_PER_JOB) {
+                                onSelectFilter(InboxWorkspaceFilter.LATEST_PER_JOB)
+                            } else {
+                                onSelectFilter(if (isSelected) InboxWorkspaceFilter.ALL else filter)
+                            }
                         },
                         shape = HyloShapeTokens.Full,
                         colors = if (filter == InboxWorkspaceFilter.ATTENTION) attentionChipColors else refineChipColors,

@@ -49,6 +49,13 @@ enum class DigestCategoryChip(val label: String) {
     ARCHIVE("Archive"),
 }
 
+enum class ActivityFilterChip(val label: String) {
+    ALL("All"),
+    ATTENTION("Attention"),
+    STARRED("Starred"),
+    ARCHIVE("Archive"),
+}
+
 data class HermesInboxUiState(
     val machineId: String? = null,
     val server: InboxServerEntity? = null,
@@ -56,6 +63,7 @@ data class HermesInboxUiState(
     val selectedLane: InboxWorkspaceLane = InboxWorkspaceLane.INBOX,
     val inboxFilter: InboxFilterChip = InboxFilterChip.ALL,
     val digestFilter: DigestCategoryChip = DigestCategoryChip.ALL,
+    val activityFilter: ActivityFilterChip = ActivityFilterChip.ALL,
     val activityLatestPerJob: Boolean = true,
     val selectedProfile: String? = null,
     val availableProfiles: List<String> = emptyList(),
@@ -80,6 +88,7 @@ private data class InboxControlsState(
     val selectedLane: InboxWorkspaceLane = InboxWorkspaceLane.INBOX,
     val inboxFilter: InboxFilterChip = InboxFilterChip.ALL,
     val digestFilter: DigestCategoryChip = DigestCategoryChip.ALL,
+    val activityFilter: ActivityFilterChip = ActivityFilterChip.ALL,
     val activityLatestPerJob: Boolean = true,
     val selectedProfile: String? = null,
     val searchQuery: String = "",
@@ -266,6 +275,7 @@ class HermesInboxViewModel @Inject constructor(
             selectedLane = controls.selectedLane,
             inboxFilter = controls.inboxFilter,
             digestFilter = controls.digestFilter,
+            activityFilter = controls.activityFilter,
             activityLatestPerJob = controls.activityLatestPerJob,
             selectedProfile = controls.selectedProfile,
             availableProfiles = profiles,
@@ -338,21 +348,15 @@ class HermesInboxViewModel @Inject constructor(
     }
 
     fun selectInboxFilter(filter: InboxFilterChip) {
-        controlsState.update {
-            it.copy(
-                selectedLane = InboxWorkspaceLane.INBOX,
-                inboxFilter = filter,
-            )
-        }
+        controlsState.update { it.copy(inboxFilter = filter) }
     }
 
     fun selectDigestFilter(filter: DigestCategoryChip) {
-        controlsState.update {
-            it.copy(
-                selectedLane = InboxWorkspaceLane.DIGESTS,
-                digestFilter = filter,
-            )
-        }
+        controlsState.update { it.copy(digestFilter = filter) }
+    }
+
+    fun selectActivityFilter(filter: ActivityFilterChip) {
+        controlsState.update { it.copy(activityFilter = filter) }
     }
 
     fun setActivityLatestPerJob(enabled: Boolean) {
@@ -833,7 +837,12 @@ class HermesInboxViewModel @Inject constructor(
             DigestCategoryChip.ARCHIVE -> HermesInboxRepository.FILTER_ARCHIVE
         }
 
-        InboxWorkspaceLane.ACTIVITY -> HermesInboxRepository.FILTER_ALL
+        InboxWorkspaceLane.ACTIVITY -> when (activityFilter) {
+            ActivityFilterChip.ALL -> HermesInboxRepository.FILTER_ALL
+            ActivityFilterChip.ATTENTION -> HermesInboxRepository.FILTER_ATTENTION
+            ActivityFilterChip.STARRED -> HermesInboxRepository.FILTER_STARRED
+            ActivityFilterChip.ARCHIVE -> HermesInboxRepository.FILTER_ARCHIVE
+        }
     }
 
     private fun collapseActivityLatestPerJob(items: List<InboxItemEntity>): List<InboxItemEntity> {
