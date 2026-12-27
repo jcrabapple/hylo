@@ -119,7 +119,7 @@ class DiagramBlockCardTest {
                 <div xmlns="http://www.w3.org/1999/xhtml"><img src="https://evil.example/px.gif" onerror="alert(1)"/></div>
               </foreignObject>
               <a href="https://evil.example/phish" xlink:href="javascript:alert(2)" onclick="evil()">
-                <rect x="10" y="10" width="80" height="40" onmouseover=alert(3) />
+                <rect x="10" y="10" width="80" height="40" onmouseover="alert(3)" />
               </a>
               <use href="#arrow" xlink:href="#arrow" />
               <line x1="0" y1="0" x2="50" y2="50" marker-end="url(#arrow)" />
@@ -147,6 +147,120 @@ class DiagramBlockCardTest {
         assertTrue(sanitized.contains("Gateway"))
         assertTrue(sanitized.contains("""href="#arrow""""))
         assertTrue(sanitized.contains("""url(#arrow)"""))
+    }
+
+    @Test
+    fun diagramSvgSanitizer_rejectsNestedTagAndAttributeReconstructionAndMalformedXml() {
+        val nestedTagSvg = """<svg viewBox="0 0 100 100"><scr<meta>ipt>INERT_MARKER_TAG</scr<meta>ipt></svg>"""
+        assertNull(DiagramSvgSanitizer.extractValidSvgOrNull(nestedTagSvg))
+        assertEquals("", DiagramSvgSanitizer.sanitize(nestedTagSvg))
+
+        val nestedAttrSvg = """<svg viewBox="0 0 100 100"><rect on onx="1"load="INERT_MARKER_ATTR" width="10" height="10"/></svg>"""
+        assertNull(DiagramSvgSanitizer.extractValidSvgOrNull(nestedAttrSvg))
+        assertEquals("", DiagramSvgSanitizer.sanitize(nestedAttrSvg))
+
+        val unquotedAttrSvg = """<svg viewBox="0 0 100 100"><rect x="10" y="10" onmouseover=INERT_MARKER_UNQUOTED /></svg>"""
+        assertNull(DiagramSvgSanitizer.extractValidSvgOrNull(unquotedAttrSvg))
+    }
+
+    @Test
+    fun diagramSvgSanitizer_stripsDeeplyNestedScriptsAnimateSetAndNamespacePrefixedScripts() {
+        val svg = """
+            <svg xmlns="http://www.w3.org/2000/svg" xmlns:svg="http://www.w3.org/2000/svg" viewBox="0 0 120 60">
+              <g><g><g><g><script>INERT_MARKER_DEEP_G</script></g></g></g></g>
+              <script><script><script><script>INERT_MARKER_DEEP_SCRIPT</script></script></script></script>
+              <svg:script>INERT_MARKER_NS_SCRIPT</svg:script>
+              <svg:rect x="5" y="5" width="40" height="20" fill="#336699">
+                <animate attributeName="x" from="5" to="50" dur="1s"/>
+                <set attributeName="href" to="INERT_MARKER_SET"/>
+              </svg:rect>
+              <handler>INERT_MARKER_HANDLER</handler>
+              <text x="10" y="40">SafeNode</text>
+            </svg>
+        """.trimIndent()
+
+        val sanitized = DiagramSvgSanitizer.extractValidSvgOrNull(svg)
+        assertNotNull(sanitized)
+        sanitized!!
+
+        assertFalse(sanitized.contains("script", ignoreCase = true))
+        assertFalse(sanitized.contains("INERT_MARKER_DEEP_G"))
+        assertFalse(sanitized.contains("INERT_MARKER_DEEP_SCRIPT"))
+        assertFalse(sanitized.contains("INERT_MARKER_NS_SCRIPT"))
+        assertFalse(sanitized.contains("<animate", ignoreCase = true))
+        assertFalse(sanitized.contains("<set", ignoreCase = true))
+        assertFalse(sanitized.contains("INERT_MARKER_SET"))
+        assertFalse(sanitized.contains("<handler", ignoreCase = true))
+        assertFalse(sanitized.contains("INERT_MARKER_HANDLER"))
+
+        assertTrue(sanitized.contains("<rect"))
+        assertTrue(sanitized.contains("SafeNode"))
+    }
+
+    @Test
+    fun diagramSvgSanitizer_rejectsDoctypeAndEntityDeclarations() {
+        val doctypeWithEntity = """
+            <!DOCTYPE svg [
+              <!ENTITY marker "INERT_MARKER_ENTITY">
+            ]>
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50">
+              <text x="10" y="25">&marker;</text>
+            </svg>
+        """.trimIndent()
+        assertNull(DiagramSvgSanitizer.extractValidSvgOrNull(doctypeWithEntity))
+
+        val externalDoctype = """
+            <!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50">
+              <rect width="100" height="50"/>
+            </svg>
+        """.trimIndent()
+        assertNull(DiagramSvgSanitizer.extractValidSvgOrNull(externalDoctype))
+    }
+
+    @Test
+    fun diagramSvgSanitizer_preservesValidMermaidAndSvgDiagramsAndSanitizesCssFixedPoint() {
+        val mermaidStyleSvg = """
+            <svg id="mermaid-1" viewBox="0 0 320 120" role="graphics-document document">
+              <style>
+                @imp@import url('https://evil.example/inner.css');ort url('https://evil.example/outer.css');
+                .node rect { fill: exp/**/ression(INERT_MARKER_CSS); stroke: #8083ff; }
+                .edge path { marker-end: url("#arrow-head"); }
+              </style>
+              <defs>
+                <marker id="arrow-head" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+                  <path d="M0,0 L10,5 L0,10 Z" fill="#8083ff"/>
+                </marker>
+                <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                  <stop offset="0%" stop-color="#111827"/>
+                  <stop offset="100%" stop-color="#1f2937"/>
+                </linearGradient>
+              </defs>
+              <g class="nodes">
+                <rect x="10" y="20" width="100" height="44" rx="8" fill="url(#bgGrad)" style="stroke: #8083ff; background: url(https://evil.example/bg.png)"/>
+                <text x="60" y="46" text-anchor="middle"><tspan>Mobile App</tspan></text>
+              </g>
+              <g class="edge">
+                <path d="M110,42 L210,42" stroke="#8083ff" stroke-width="2" marker-end="url(#arrow-head)"/>
+              </g>
+            </svg>
+        """.trimIndent()
+
+        val sanitized = DiagramSvgSanitizer.extractValidSvgOrNull(mermaidStyleSvg)
+        assertNotNull(sanitized)
+        sanitized!!
+
+        assertFalse(sanitized.contains("@import", ignoreCase = true))
+        assertFalse(sanitized.contains("evil.example", ignoreCase = true))
+        assertFalse(sanitized.contains("expression", ignoreCase = true))
+        assertFalse(sanitized.contains("INERT_MARKER_CSS"))
+
+        assertTrue(sanitized.contains("""xmlns="http://www.w3.org/2000/svg""""))
+        assertTrue(sanitized.contains("""viewBox="0 0 320 120""""))
+        assertTrue(sanitized.contains("<linearGradient"))
+        assertTrue(sanitized.contains("url(#bgGrad)"))
+        assertTrue(sanitized.contains("url(#arrow-head)"))
+        assertTrue(sanitized.contains("<tspan>Mobile App</tspan>"))
     }
 
     @Test
