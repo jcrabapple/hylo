@@ -2,20 +2,46 @@ package app.pixelmark.hylo.ui.inbox
 
 import android.view.ViewGroup
 import android.webkit.CookieManager
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
+import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
 import app.pixelmark.hylo.core.genui.safety.GenUiSafetyFilter
-import java.io.ByteArrayInputStream
+import app.pixelmark.hylo.ui.common.HardenedWebViewFactory
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
@@ -100,32 +126,13 @@ object SafeHtmlSanitizer {
 
     fun createHardenedWebViewClient(
         onOpenExternalUrl: (String) -> Unit,
-    ): WebViewClient = object : WebViewClient() {
-        override fun shouldInterceptRequest(
-            view: WebView?,
-            request: WebResourceRequest?,
-        ): WebResourceResponse = WebResourceResponse(
-            "text/plain",
-            "utf-8",
-            403,
-            "Blocked",
-            emptyMap(),
-            ByteArrayInputStream(ByteArray(0)),
-        )
-
-        override fun shouldOverrideUrlLoading(
-            view: WebView?,
-            request: WebResourceRequest?,
-        ): Boolean {
-            if (request?.hasGesture() == true) {
-                val safe = sanitizeExternalUrl(request.url?.toString())
-                if (safe != null) {
-                    onOpenExternalUrl(safe)
-                }
-            }
-            return true
-        }
-    }
+        onRenderProcessGone: (WebView?, RenderProcessGoneDetail?) -> Unit = { _, _ -> },
+    ): WebViewClient = HardenedWebViewFactory.createHardenedWebViewClient(
+        onOpenExternalUrl = onOpenExternalUrl,
+        requireUserGestureForLinks = true,
+        sanitizeExternalUrl = ::sanitizeExternalUrl,
+        onRenderProcessGone = onRenderProcessGone,
+    )
 }
 
 /**
@@ -456,6 +463,11 @@ $adapted
     }
 }
 
+object SandboxedHtmlWebViewTestTags {
+    const val CRASH_FALLBACK = "sandboxed_html_webview_crash_fallback"
+    const val CRASH_RELOAD_BUTTON = "sandboxed_html_webview_crash_reload"
+}
+
 /**
  * Hardened, zero-JS, zero-cookie, network-blocked Android [WebView] for rendering sanitized HTML
  * digests and email artifacts. Every subresource network request is intercepted and answered with
@@ -483,53 +495,127 @@ fun SandboxedHtmlWebView(
     } else {
         InboxHtmlDocumentBuilder.LIGHT_CANVAS_ARGB
     }
+    var renderProcessCrashed by remember(html, useDarkPalette, lightPaperOverride) {
+        mutableStateOf(false)
+    }
+    var recoveryGeneration by remember { mutableIntStateOf(0) }
 
-    AndroidView(
-        modifier = modifier.fillMaxWidth(),
-        factory = { ctx ->
-            runCatching { CookieManager.getInstance().setAcceptCookie(false) }
-            WebView(ctx).apply {
-                runCatching { CookieManager.getInstance().setAcceptThirdPartyCookies(this, false) }
-                layoutParams = ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
+    if (renderProcessCrashed) {
+        val colorScheme = MaterialTheme.colorScheme
+        Surface(
+            modifier = modifier
+                .fillMaxWidth()
+                .testTag(SandboxedHtmlWebViewTestTags.CRASH_FALLBACK),
+            shape = HyloShapeTokens.Medium,
+            color = colorScheme.errorContainer,
+            border = BorderStroke(1.dp, colorScheme.outlineVariant),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ErrorOutline,
+                    contentDescription = null,
+                    tint = colorScheme.onErrorContainer,
+                    modifier = Modifier.size(18.dp),
                 )
-                setBackgroundColor(backgroundArgb)
-                isVerticalScrollBarEnabled = false
-                settings.apply {
-                    javaScriptEnabled = false
-                    allowFileAccess = false
-                    allowContentAccess = false
-                    domStorageEnabled = false
-                    @Suppress("DEPRECATION")
-                    databaseEnabled = false
-                    blockNetworkLoads = true
-                    blockNetworkImage = true
-                    cacheMode = WebSettings.LOAD_NO_CACHE
-                    mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                    useWideViewPort = false
-                    loadWithOverviewMode = true
-                    builtInZoomControls = false
-                    displayZoomControls = false
+                Text(
+                    text = "HTML preview renderer stopped",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colorScheme.onErrorContainer,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    onClick = {
+                        recoveryGeneration++
+                        renderProcessCrashed = false
+                    },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = colorScheme.onErrorContainer,
+                    ),
+                    modifier = Modifier
+                        .defaultMinSize(
+                            minWidth = HyloMotion.MinimumTouchTarget,
+                            minHeight = HyloMotion.MinimumTouchTarget,
+                        )
+                        .testTag(SandboxedHtmlWebViewTestTags.CRASH_RELOAD_BUTTON),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "Reload",
+                        style = MaterialTheme.typography.labelMedium,
+                    )
                 }
-                webViewClient = SafeHtmlSanitizer.createHardenedWebViewClient(
-                    onOpenExternalUrl = { safeUrl -> latestOnOpenExternalUrl(safeUrl) },
-                )
             }
-        },
-        update = { webView ->
-            webView.setBackgroundColor(backgroundArgb)
-            val prevDocument = webView.tag as? String
-            if (prevDocument != document) {
-                webView.tag = document
-                webView.loadDataWithBaseURL(
-                    "https://hermes-inbox.local/",
-                    document,
-                    "text/html",
-                    "utf-8",
-                    null,
-                )
-            }
-        },
-    )
+        }
+        return
+    }
+
+    key(recoveryGeneration) {
+        AndroidView(
+            modifier = modifier.fillMaxWidth(),
+            factory = { ctx ->
+                runCatching { CookieManager.getInstance().setAcceptCookie(false) }
+                WebView(ctx).apply {
+                    runCatching { CookieManager.getInstance().setAcceptThirdPartyCookies(this, false) }
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    )
+                    setBackgroundColor(backgroundArgb)
+                    isVerticalScrollBarEnabled = false
+                    settings.apply {
+                        javaScriptEnabled = false
+                        allowFileAccess = false
+                        allowContentAccess = false
+                        domStorageEnabled = false
+                        @Suppress("DEPRECATION")
+                        databaseEnabled = false
+                        blockNetworkLoads = true
+                        blockNetworkImage = true
+                        cacheMode = WebSettings.LOAD_NO_CACHE
+                        mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                        useWideViewPort = false
+                        loadWithOverviewMode = true
+                        builtInZoomControls = false
+                        displayZoomControls = false
+                    }
+                    webViewClient = SafeHtmlSanitizer.createHardenedWebViewClient(
+                        onOpenExternalUrl = { safeUrl -> latestOnOpenExternalUrl(safeUrl) },
+                        onRenderProcessGone = { deadView, _ ->
+                            HardenedWebViewFactory.destroyWebViewSafely(deadView)
+                            renderProcessCrashed = true
+                        },
+                    )
+                }
+            },
+            update = { webView ->
+                webView.setBackgroundColor(backgroundArgb)
+                val prevDocument = webView.tag as? String
+                if (prevDocument != document) {
+                    webView.tag = document
+                    webView.loadDataWithBaseURL(
+                        "https://hermes-inbox.local/",
+                        document,
+                        "text/html",
+                        "utf-8",
+                        null,
+                    )
+                }
+            },
+            onRelease = { webView ->
+                HardenedWebViewFactory.destroyWebViewSafely(webView)
+            },
+        )
+    }
 }
