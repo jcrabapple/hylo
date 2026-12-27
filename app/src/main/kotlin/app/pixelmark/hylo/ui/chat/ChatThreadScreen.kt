@@ -542,6 +542,9 @@ fun ChatThreadScreen(
     var showRenameDialog by rememberSaveable { mutableStateOf(false) }
     var showDeleteDialog by rememberSaveable { mutableStateOf(false) }
     var showUndoConfirmDialog by rememberSaveable { mutableStateOf(false) }
+    var pendingRewindConfirmation by remember(uiState.activeSessionId) {
+        mutableStateOf<PendingRewindConfirmation?>(null)
+    }
     var showUsageSheet by rememberSaveable { mutableStateOf(false) }
     var showCheckpointsSheet by rememberSaveable { mutableStateOf(false) }
     var showModelPickerSheet by rememberSaveable { mutableStateOf(false) }
@@ -1404,7 +1407,14 @@ fun ChatThreadScreen(
                                                     },
                                                     onToggleStar = { onToggleStarMessage(item.itemKey) },
                                                     onEditAndRewind = { rowId ->
-                                                        onRewindToUserMessage(rowId, item.text)
+                                                        pendingRewindConfirmation = PendingRewindConfirmation(
+                                                            rowId = rowId,
+                                                            promptText = item.text,
+                                                            subsequentTurnCount = countSubsequentTurnsForRewind(
+                                                                timeline = uiState.timeline,
+                                                                targetItemKey = item.itemKey,
+                                                            ),
+                                                        )
                                                     },
                                                 )
                                             }
@@ -2320,6 +2330,76 @@ fun ChatThreadScreen(
         )
     }
 
+    val pendingRewind = pendingRewindConfirmation
+    if (pendingRewind != null) {
+        val rewindWarningText = when (pendingRewind.subsequentTurnCount) {
+            0 -> "This removes this prompt from the current chat and places it back in the composer to edit. You can also branch this chat first to keep the original thread intact."
+            1 -> "This removes this prompt and 1 subsequent turn from this chat so you can edit and resend. You can also branch this chat first to keep the original thread intact."
+            else -> "This removes this prompt and ${pendingRewind.subsequentTurnCount} subsequent turns from this chat so you can edit and resend. You can also branch this chat first to keep the original thread intact."
+        }
+        AlertDialog(
+            onDismissRequest = { pendingRewindConfirmation = null },
+            modifier = Modifier.testTag(ChatTestTags.CHAT_REWIND_CONFIRM_DIALOG),
+            title = {
+                Text(
+                    text = "Rewind and edit prompt?",
+                    style = MaterialTheme.typography.titleLargeEmphasized,
+                )
+            },
+            text = {
+                Text(
+                    text = rewindWarningText,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        onClick = {
+                            pendingRewindConfirmation = null
+                            onRewindToUserMessage(pendingRewind.rowId, pendingRewind.promptText)
+                        },
+                        enabled = !uiState.isRunning,
+                        shape = HyloShapeTokens.Full,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                            .testTag(ChatTestTags.CHAT_REWIND_CONFIRM_BUTTON),
+                    ) {
+                        Text("Rewind and edit")
+                    }
+                    FilledTonalButton(
+                        onClick = {
+                            pendingRewindConfirmation = null
+                            onBranchSession()
+                        },
+                        enabled = !uiState.isRunning,
+                        shape = HyloShapeTokens.Full,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                            .testTag(ChatTestTags.CHAT_REWIND_BRANCH_BUTTON),
+                    ) {
+                        Text("Branch from here instead")
+                    }
+                    TextButton(
+                        onClick = { pendingRewindConfirmation = null },
+                        shape = HyloShapeTokens.Full,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                            .testTag(ChatTestTags.CHAT_REWIND_CANCEL_BUTTON),
+                    ) {
+                        Text("Cancel")
+                    }
+                }
+            },
+        )
+    }
+
     if (showDisplaySettingsSheet) {
         ChatDisplaySettingsSheet(
             effective = effectiveDisplay,
@@ -2474,6 +2554,25 @@ fun ChatThreadScreen(
             onDismiss = { editingQueuedAdmission = null },
         )
     }
+}
+
+private data class PendingRewindConfirmation(
+    val rowId: Long,
+    val promptText: String,
+    val subsequentTurnCount: Int,
+)
+
+internal fun countSubsequentTurnsForRewind(
+    timeline: List<TimelineItem>,
+    targetItemKey: String,
+): Int {
+    val targetIndex = timeline.indexOfFirst { it.itemKey == targetItemKey }
+    if (targetIndex < 0) return 0
+    return timeline
+        .drop(targetIndex + 1)
+        .count { item ->
+            item is TimelineItem.UserMessage || item is TimelineItem.AssistantTurn
+        }
 }
 
 private data class ChatScrollRequest(

@@ -1,8 +1,12 @@
 package app.pixelmark.hylo.ui.chat
 
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
@@ -10,6 +14,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -19,6 +24,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import okhttp3.OkHttpClient
 import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -72,52 +79,59 @@ class FullWidthChatLayoutTest {
         isExpandedWidth: Boolean,
         chatStyle: ChatStyle,
         agentName: String,
+        timeline: List<TimelineItem> = listOf(
+            TimelineItem.UserMessage(
+                itemKey = "u1",
+                text = "Short prompt",
+                rowId = 10L,
+            ),
+            TimelineItem.AssistantTurn(
+                itemKey = "t1",
+                turnId = "t1",
+                isTurnStreaming = false,
+                parts = listOf(
+                    AssistantTurnPart.ProseSegment(
+                        partId = "p1",
+                        segmentIndex = 0,
+                        rawText = "Short reply.",
+                        isSealed = true,
+                    ),
+                ),
+            ),
+        ),
+        uiStateHolder: MutableState<ChatThreadUiState>? = null,
+        onRewindToUserMessage: (rowId: Long, prefillText: String?) -> Unit = { _, _ -> },
+        onBranchSession: () -> Unit = {},
     ) {
         val boardRepo = GenUiBoardRepository(restClient = restClient, scope = boardScope)
         val livingRegistry = GenUiLivingBoardRegistry()
+        val stateHolder = uiStateHolder ?: mutableStateOf(
+            ChatThreadUiState(
+                machineId = "m1",
+                profileName = agentName.lowercase(),
+                activeSessionId = "sess-full-width",
+                sessionTitle = "Full Width Layout",
+                agentDisplayName = agentName,
+                agentShapeId = AgentShapeId.SUNNY,
+                timeline = timeline,
+                pendingOutbox = listOf(
+                    PendingSubmissionEntity(
+                        submissionId = "sub-pending-1",
+                        machineId = "m1",
+                        profileName = agentName.lowercase(),
+                        sessionId = "sess-full-width",
+                        text = "Pending prompt",
+                        status = PendingSubmissionStatus.PENDING,
+                        createdAtEpochMs = 1_000L,
+                    ),
+                ),
+            ),
+        )
 
         composeTestRule.setContent {
             HyloExpressiveTheme(darkTheme = true) {
                 ChatThreadScreen(
-                    uiState = ChatThreadUiState(
-                        machineId = "m1",
-                        profileName = agentName.lowercase(),
-                        activeSessionId = "sess-full-width",
-                        sessionTitle = "Full Width Layout",
-                        agentDisplayName = agentName,
-                        agentShapeId = AgentShapeId.SUNNY,
-                        timeline = listOf(
-                            TimelineItem.UserMessage(
-                                itemKey = "u1",
-                                text = "Short prompt",
-                                rowId = 10L,
-                            ),
-                            TimelineItem.AssistantTurn(
-                                itemKey = "t1",
-                                turnId = "t1",
-                                isTurnStreaming = false,
-                                parts = listOf(
-                                    AssistantTurnPart.ProseSegment(
-                                        partId = "p1",
-                                        segmentIndex = 0,
-                                        rawText = "Short reply.",
-                                        isSealed = true,
-                                    ),
-                                ),
-                            ),
-                        ),
-                        pendingOutbox = listOf(
-                            PendingSubmissionEntity(
-                                submissionId = "sub-pending-1",
-                                machineId = "m1",
-                                profileName = agentName.lowercase(),
-                                sessionId = "sess-full-width",
-                                text = "Pending prompt",
-                                status = PendingSubmissionStatus.PENDING,
-                                createdAtEpochMs = 1_000L,
-                            ),
-                        ),
-                    ),
+                    uiState = stateHolder.value,
                     genUiRepository = boardRepo,
                     genUiLivingRegistry = livingRegistry,
                     isExpandedWidth = isExpandedWidth,
@@ -144,6 +158,8 @@ class FullWidthChatLayoutTest {
                     onRespondClarify = { _, _ -> },
                     onRespondSecret = { _, _ -> },
                     onRejectSecret = {},
+                    onRewindToUserMessage = onRewindToUserMessage,
+                    onBranchSession = onBranchSession,
                 )
             }
         }
@@ -246,5 +262,161 @@ class FullWidthChatLayoutTest {
                 useUnmergedTree = true,
             )
             .assertIsDisplayed()
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w412dp-h900dp")
+    fun rewindPrompt_opensConfirmationDialogWithSubsequentTurnCount_andSupportsCancelConfirmAndBranch() {
+        var rewindArgs: Pair<Long, String?>? = null
+        var branchCount = 0
+        val timeline = listOf(
+            TimelineItem.UserMessage(
+                itemKey = "u1",
+                text = "First prompt",
+                rowId = 10L,
+            ),
+            TimelineItem.AssistantTurn(
+                itemKey = "t1",
+                turnId = "t1",
+                isTurnStreaming = false,
+                parts = listOf(
+                    AssistantTurnPart.ProseSegment(
+                        partId = "p1",
+                        segmentIndex = 0,
+                        rawText = "First reply.",
+                        isSealed = true,
+                    ),
+                ),
+            ),
+            TimelineItem.CompactionDivider(
+                itemKey = "compact-1",
+                compactedMessages = 4,
+            ),
+            TimelineItem.UserMessage(
+                itemKey = "u2",
+                text = "Second prompt",
+                rowId = 20L,
+            ),
+            TimelineItem.AssistantTurn(
+                itemKey = "t2",
+                turnId = "t2",
+                isTurnStreaming = false,
+                parts = listOf(
+                    AssistantTurnPart.ProseSegment(
+                        partId = "p2",
+                        segmentIndex = 0,
+                        rawText = "Second reply.",
+                        isSealed = true,
+                    ),
+                ),
+            ),
+        )
+
+        mountThread(
+            isExpandedWidth = false,
+            chatStyle = ChatStyle.STANDARD,
+            agentName = "Default",
+            timeline = timeline,
+            onRewindToUserMessage = { rowId, prefillText ->
+                rewindArgs = rowId to prefillText
+            },
+            onBranchSession = {
+                branchCount += 1
+            },
+        )
+
+        // Reveal actions and tap rewind on u1 (3 subsequent turns: t1, u2, t2; CompactionDivider ignored)
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_USER_CAPSULE_PREFIX}u1").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_REWIND_MESSAGE_PREFIX}u1").performClick()
+        composeTestRule.waitForIdle()
+
+        assertNull("Rewind callback must not fire before confirmation", rewindArgs)
+        assertEquals("Branch callback must not fire before confirmation", 0, branchCount)
+
+        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_REWIND_CONFIRM_DIALOG).assertIsDisplayed()
+        composeTestRule.onNodeWithText("3 subsequent turns", substring = true).assertIsDisplayed()
+
+        // Cancel dismisses dialog without mutating
+        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_REWIND_CANCEL_BUTTON).performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_REWIND_CONFIRM_DIALOG).assertDoesNotExist()
+        assertNull(rewindArgs)
+        assertEquals(0, branchCount)
+
+        // Re-open and confirm rewind
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_REWIND_MESSAGE_PREFIX}u1").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_REWIND_CONFIRM_BUTTON).performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_REWIND_CONFIRM_DIALOG).assertDoesNotExist()
+        assertEquals(10L to "First prompt", rewindArgs)
+        assertEquals(0, branchCount)
+
+        // Re-open and choose Branch from here instead
+        rewindArgs = null
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_REWIND_MESSAGE_PREFIX}u1").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_REWIND_BRANCH_BUTTON).performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_REWIND_CONFIRM_DIALOG).assertDoesNotExist()
+        assertNull(rewindArgs)
+        assertEquals(1, branchCount)
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w412dp-h900dp")
+    fun rewindPrompt_zeroSubsequentTurns_usesSinglePromptCopy_andHandlesRunningAndSessionSwitch() {
+        val stateHolder = mutableStateOf(
+            ChatThreadUiState(
+                machineId = "m1",
+                profileName = "default",
+                activeSessionId = "sess-1",
+                sessionTitle = "Latest Prompt",
+                agentDisplayName = "Default",
+                agentShapeId = AgentShapeId.SUNNY,
+                timeline = listOf(
+                    TimelineItem.UserMessage(
+                        itemKey = "u-only",
+                        text = "Latest prompt",
+                        rowId = 42L,
+                    ),
+                ),
+            ),
+        )
+
+        mountThread(
+            isExpandedWidth = false,
+            chatStyle = ChatStyle.STANDARD,
+            agentName = "Default",
+            uiStateHolder = stateHolder,
+        )
+
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_USER_CAPSULE_PREFIX}u-only").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_REWIND_MESSAGE_PREFIX}u-only").performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_REWIND_CONFIRM_DIALOG).assertIsDisplayed()
+        composeTestRule
+            .onNodeWithText("removes this prompt from the current chat", substring = true)
+            .assertIsDisplayed()
+        composeTestRule.onNodeWithText("0 subsequent", substring = true).assertDoesNotExist()
+
+        // While running, mutating actions are disabled and Cancel stays enabled
+        composeTestRule.runOnUiThread {
+            stateHolder.value = stateHolder.value.copy(isRunning = true)
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_REWIND_CONFIRM_BUTTON).assertIsNotEnabled()
+        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_REWIND_BRANCH_BUTTON).assertIsNotEnabled()
+        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_REWIND_CANCEL_BUTTON).assertIsEnabled()
+
+        // Switching sessions dismisses the open dialog
+        composeTestRule.runOnUiThread {
+            stateHolder.value = stateHolder.value.copy(activeSessionId = "sess-2", isRunning = false)
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_REWIND_CONFIRM_DIALOG).assertDoesNotExist()
     }
 }
