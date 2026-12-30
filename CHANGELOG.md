@@ -2,6 +2,20 @@
 
 All notable changes to Hylo are documented in this file.
 
+## [1.20.1] - 2026-12-30
+
+Patch release adding Google AI Ultra on-demand quota fetching and replacing the Routing Studio quota ring grid with a compact, grouped Account Quotas card.
+
+### Added
+- **Google AI Ultra On-Demand Quota Fetching (`ModelOptionsParams`, `ProviderUsageSummary`, `getModelOptions`, `AgentsStudioViewModel`, `Wave3AgentsAndCapabilitiesTest`)**:
+  - Added `picker_usage` support on both JSON-RPC (`model.options`) and REST (`/api/model/options`) plus optional on-demand usage policy fields (`on_demand`, `unavailable`, `model_shares`, `display_mode`, `precision`, `warn_used_percent`, `danger_used_percent`, `show_unavailable`, `summary_label`).
+  - Fetches live quotas in a non-blocking follow-up call whenever a provider declares `fetch_mode: on_demand` with empty `windows`, merging fresh usage without overwriting provider models or capabilities.
+
+### Changed
+- **Minimalist Grouped Account Quotas Card (`QuotaRingMetric`, `ModelRoutingStudioPane`, `AgentsStudioViewModel`)**:
+  - Replaced the misaligned 84dp ring grid with a compact grouped card (`Account Quotas`) showing `% used` once in the header, aligned fixed-width labels, slim rounded progress bars, tabular-numeral percentages, and deduplicated reset dates.
+  - Shows uncapped dollar balances (e.g., Nous Top-up) as single inline rows instead of misleading 100%-filled rings, honors provider warning thresholds (`80%` for Google AI Ultra, `85%` default) and decimal precision, surfaces unavailable on-demand providers honestly when `show_unavailable` is true, and removes duplicate `Total` / `Free` chrome already shown on the Nous Portal card below.
+
 ## [1.20.0] - 2026-12-27
 
 Major feature, security, and performance release adding customizable user display names and profile pictures, local chat folders/tags and read-only Gateway project surfacing, in-chat find with Chats Hub query handoff, prompt rewind confirmation with branch-instead option, Hermes Inbox polish, WebView/SVG sanitization hardening, and background-offloaded transcript and link-preview pipelines.
