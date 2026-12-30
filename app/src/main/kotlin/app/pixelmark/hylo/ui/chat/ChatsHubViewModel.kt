@@ -9,6 +9,7 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -85,6 +86,8 @@ import java.util.UUID
 import javax.inject.Inject
 import kotlin.math.roundToLong
 
+private const val SESSIONS_CHANGED_DEBOUNCE_MS = 1_200L
+
 private data class LocalRosterTransientState(
     val searchQuery: String = "",
     val showCronSessions: Boolean = false,
@@ -92,6 +95,7 @@ private data class LocalRosterTransientState(
     val showOtherProfiles: Boolean = false,
     val showArchivedSessions: Boolean = false,
     val isLoading: Boolean = false,
+    val isManualRefreshing: Boolean = false,
     val isLoadingOlder: Boolean = false,
     val nextCursor: String? = null,
     val isCreatingSession: Boolean = false,
@@ -204,6 +208,7 @@ class ChatsHubViewModel private constructor(
 
     private val transientState = MutableStateFlow(LocalRosterTransientState())
     private var manualRefreshJob: Job? = null
+    private var backgroundRefreshJob: Job? = null
     private val teammateCoordinator = CanonicalTeammateCoordinator(
         machineDao = machineDao,
         agentProfileDao = agentProfileDao,
@@ -592,6 +597,7 @@ class ChatsHubViewModel private constructor(
             pinnedSessions = filtered.filter { it.isPinned },
             sessions = filtered,
             isLoading = transient.isLoading,
+            isManualRefreshing = transient.isManualRefreshing,
             isLoadingOlder = transient.isLoadingOlder,
             nextCursor = transient.nextCursor,
             isCreatingSession = transient.isCreatingSession,
@@ -634,8 +640,11 @@ class ChatsHubViewModel private constructor(
                 .map { it?.machineId }
                 .distinctUntilChanged()
                 .collect {
+                    manualRefreshJob?.cancel()
+                    backgroundRefreshJob?.cancel()
                     transientState.update { state ->
                         state.copy(
+                            isManualRefreshing = false,
                             selectedSessionKeys = emptySet(),
                             isSelectionMode = false,
                             focusedBotProfile = null,
@@ -725,7 +734,8 @@ class ChatsHubViewModel private constructor(
                         profileNames = req.profileNames.ifEmpty { listOf(primaryProfile) },
                     )
                 } else {
-                    transientState.update { it.copy(isLoading = false) }
+                    backgroundRefreshJob?.cancel()
+                    transientState.update { it.copy(isLoading = false, isManualRefreshing = false) }
                 }
             }
         }
@@ -955,12 +965,20 @@ class ChatsHubViewModel private constructor(
                             } else {
                                 emptyList()
                             }
-                            fetchAndMergeRoster(
-                                machineId = machineId,
-                                profileName = profileName,
-                                query = transientState.value.searchQuery.trim().takeIf { it.isNotBlank() },
-                                siblingProfiles = siblingProfiles,
-                            )
+                            backgroundRefreshJob?.cancel()
+                            backgroundRefreshJob = viewModelScope.launch {
+                                delay(SESSIONS_CHANGED_DEBOUNCE_MS)
+                                if (gatewaySessionEngine.connectionState.value !is ConnectionStatus.Connected) {
+                                    return@launch
+                                }
+                                fetchAndMergeRoster(
+                                    machineId = machineId,
+                                    profileName = profileName,
+                                    query = transientState.value.searchQuery.trim().takeIf { it.isNotBlank() },
+                                    siblingProfiles = siblingProfiles,
+                                    userInitiated = false,
+                                )
+                            }
                         }
                     }
 
@@ -1817,6 +1835,7 @@ class ChatsHubViewModel private constructor(
             else -> emptyList()
         }
         manualRefreshJob?.cancel()
+        backgroundRefreshJob?.cancel()
         transientState.update { it.copy(notice = it.notice?.takeUnless { n -> n.isError }) }
         manualRefreshJob = viewModelScope.launch {
             fetchAndMergeRoster(
@@ -1824,6 +1843,7 @@ class ChatsHubViewModel private constructor(
                 profileName = primaryProfile,
                 query = current.searchQuery.trim().takeIf { it.isNotBlank() },
                 siblingProfiles = siblingProfiles,
+                userInitiated = true,
             )
         }
     }
@@ -2428,8 +2448,15 @@ class ChatsHubViewModel private constructor(
         profileName: String,
         query: String?,
         siblingProfiles: List<String> = emptyList(),
+        userInitiated: Boolean = false,
     ) {
-        transientState.update { it.copy(isLoading = true) }
+        val showCenterSpinner = !userInitiated && uiState.value.sessions.isEmpty()
+        transientState.update { state ->
+            state.copy(
+                isLoading = if (showCenterSpinner) true else state.isLoading,
+                isManualRefreshing = if (userInitiated) true else state.isManualRefreshing,
+            )
+        }
         try {
             val primaryNextCursor = fetchAndMergeSingleProfile(
                 machineId = machineId,
@@ -2456,6 +2483,7 @@ class ChatsHubViewModel private constructor(
             transientState.update {
                 it.copy(
                     isLoading = false,
+                    isManualRefreshing = if (userInitiated) false else it.isManualRefreshing,
                     nextCursor = primaryNextCursor,
                 )
             }
@@ -2484,7 +2512,12 @@ class ChatsHubViewModel private constructor(
                 )
             }
         } finally {
-            transientState.update { it.copy(isLoading = false) }
+            transientState.update {
+                it.copy(
+                    isLoading = false,
+                    isManualRefreshing = if (userInitiated) false else it.isManualRefreshing,
+                )
+            }
         }
     }
 

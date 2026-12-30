@@ -222,6 +222,26 @@ class HermesInboxRepositoryAndViewModelTest {
                 allowInsecureLanHttp = true,
             ),
         )
+        inboxDao.upsertItem(
+            InboxItemEntity(
+                machineId = "m-unpair",
+                remoteId = 9001L,
+                source = "cron",
+                lane = InboxItemEntity.LANE_RESULTS,
+                category = "cron",
+                title = "Stale Item",
+                summary = "Should be wiped on unpair",
+                tsEpochSec = 1_798_000_000.0,
+                rev = 1L,
+            ),
+        )
+        inboxDao.markDeliverySeenIfNew(
+            app.pixelmark.hylo.core.database.entity.InboxSeenDeliveryEntity(
+                machineId = "m-unpair",
+                dedupKey = "dedup-9001",
+                seenAtEpochMs = 1_798_000_000_000L,
+            ),
+        )
         mockServer.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse =
                 MockResponse().setResponseCode(503).setBody("""{"error":"offline"}""")
@@ -231,6 +251,8 @@ class HermesInboxRepositoryAndViewModelTest {
         assertTrue(unpairResult.isSuccess)
         assertNull(inboxDao.getServer("m-unpair"))
         assertNull(vault.getInboxCredentials("m-unpair"))
+        assertNull(inboxDao.getItemByRemoteId("m-unpair", 9001L))
+        assertEquals(0, inboxDao.observeUnreadInboxCount("m-unpair", 1_798_000_001.0).first())
     }
 
     @Test
@@ -405,7 +427,7 @@ class HermesInboxRepositoryAndViewModelTest {
             lane = InboxItemEntity.LANE_RESULTS,
             nowSec = 1_798_000_050.0,
         ).first()
-        assertEquals(listOf(101L), inboxItems.map { it.remoteId })
+        assertEquals(listOf(102L, 101L), inboxItems.map { it.remoteId })
 
         val digestItems = repository.observeItems(
             machineId = "m-sync",
@@ -620,13 +642,24 @@ class HermesInboxRepositoryAndViewModelTest {
         )
         val collector = backgroundScope.launch { viewModel.uiState.collect {} }
 
-        // Advance until initial Room emissions arrive
-        val initialState = viewModel.uiState.first { it.isPaired && it.items.isNotEmpty() }
+        // Advance until initial Room emissions arrive (One Door unified Inbox shows results + delivery together)
+        val initialState = viewModel.uiState.first { it.isPaired && it.items.size == 2 }
         assertEquals("m-vm", initialState.machineId)
+        assertEquals(2, initialState.unreadInboxCount)
+        assertEquals(0, initialState.unreadDigestsCount)
         assertEquals(1, initialState.unreadAttentionCount)
-        assertEquals(listOf(1L), initialState.items.map { it.remoteId })
+        assertEquals(listOf(2L, 1L), initialState.items.map { it.remoteId })
+        assertEquals(1L, initialState.latestUnreadExplicitItem?.remoteId)
 
-        // Switch to Digests -> Reports
+        // Composable Type filter inside unified Inbox -> Reports
+        viewModel.selectTypeFilter("report")
+        val reportState = viewModel.uiState.first {
+            it.selectedTypeFilter == "report" && it.items.map { item -> item.remoteId } == listOf(2L)
+        }
+        assertEquals("report", reportState.selectedTypeFilter)
+        viewModel.selectTypeFilter(null)
+
+        // Switch to Digests -> Reports (legacy deep-link compatibility)
         viewModel.selectLane(InboxWorkspaceLane.DIGESTS)
         viewModel.selectDigestFilter(DigestCategoryChip.REPORTS)
         val digestState = viewModel.uiState.first {
@@ -634,17 +667,17 @@ class HermesInboxRepositoryAndViewModelTest {
         }
         assertEquals(DigestCategoryChip.REPORTS, digestState.digestFilter)
 
-        // Switch back to Inbox, archive item 1, then undo
+        // Switch back to unified Inbox, archive item 1, then undo
         viewModel.selectLane(InboxWorkspaceLane.INBOX)
         viewModel.selectInboxFilter(InboxFilterChip.ALL)
-        viewModel.uiState.first { it.selectedLane == InboxWorkspaceLane.INBOX && it.items.size == 1 }
+        viewModel.uiState.first { it.selectedLane == InboxWorkspaceLane.INBOX && it.items.size == 2 }
 
         viewModel.setItemArchived(1L, archived = true)
-        viewModel.uiState.first { it.items.isEmpty() }
+        viewModel.uiState.first { it.items.map { item -> item.remoteId } == listOf(2L) }
 
         viewModel.undoLastItemAction()
-        val restoredState = viewModel.uiState.first { it.items.map { item -> item.remoteId } == listOf(1L) }
-        assertFalse(restoredState.items.first().archived)
+        val restoredState = viewModel.uiState.first { it.items.map { item -> item.remoteId } == listOf(2L, 1L) }
+        assertFalse(restoredState.items.first { it.remoteId == 1L }.archived)
 
         collector.cancel()
     }
@@ -1447,6 +1480,153 @@ class HermesInboxRepositoryAndViewModelTest {
         viewModel.markAllRead(InboxWorkspaceLane.INBOX)
         val markedAllState = viewModel.uiState.first { it.statusMessage == "Marked all inbox items read" }
         assertFalse(markedAllState.canUndoLastAction)
+
+        collector.cancel()
+    }
+
+    @Test
+    fun oneDoorUnifiedInbox_enforcesSingleCountNoOverlapScopedBulkReadAndCleanLabels() = runTest {
+        seedPrimaryMachine("m-onedoor")
+        vault.saveInboxDeviceToken("m-onedoor", "hi_dev1_onedoor")
+        inboxDao.upsertServer(
+            InboxServerEntity(
+                machineId = "m-onedoor",
+                serverUrl = serverBaseUrl(),
+                deviceId = "dev-onedoor",
+                deviceName = "S26",
+                allowInsecureLanHttp = true,
+            ),
+        )
+        val recordedBulkBodies = mutableListOf<String>()
+        mockServer.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.path?.startsWith("/api/bulk") == true) {
+                    recordedBulkBodies.add(request.body.readUtf8())
+                }
+                return MockResponse().setResponseCode(200).setBody("""{"ok":true}""")
+            }
+        }
+        inboxDao.upsertItems(
+            listOf(
+                InboxItemEntity(
+                    machineId = "m-onedoor",
+                    remoteId = 1L,
+                    source = "kanban",
+                    lane = InboxItemEntity.LANE_RESULTS,
+                    category = "kanban",
+                    title = "Reviewed PR",
+                    summary = "Approved",
+                    profileName = "default",
+                    read = true,
+                    tsEpochSec = 1_798_000_010.0,
+                    rev = 1L,
+                ),
+                InboxItemEntity(
+                    machineId = "m-onedoor",
+                    remoteId = 2L,
+                    source = "delivery",
+                    lane = InboxItemEntity.LANE_DELIVERY,
+                    category = "digest",
+                    title = "Weird & Quirky Web Digest",
+                    summary = "8 oddities",
+                    profileName = "default",
+                    read = false,
+                    tsEpochSec = 1_798_000_020.0,
+                    rev = 2L,
+                ),
+                InboxItemEntity(
+                    machineId = "m-onedoor",
+                    remoteId = 3L,
+                    source = "cron",
+                    lane = InboxItemEntity.LANE_ACTIVITY,
+                    category = "digest",
+                    title = "Quiet Activity Digest",
+                    summary = "Background run",
+                    profileName = "ops",
+                    noise = true,
+                    read = false,
+                    tsEpochSec = 1_798_000_030.0,
+                    rev = 3L,
+                ),
+                InboxItemEntity(
+                    machineId = "m-onedoor",
+                    remoteId = 4L,
+                    source = "artifact",
+                    lane = InboxItemEntity.LANE_RESULTS,
+                    category = "artifact",
+                    title = "Generated Report PDF",
+                    summary = "Saved to workspace",
+                    profileName = "ops",
+                    read = false,
+                    tsEpochSec = 1_798_000_005.0,
+                    rev = 4L,
+                ),
+            ),
+        )
+
+        val viewModel = HermesInboxViewModel(
+            machineDao = machineDao,
+            repository = repository,
+        )
+        val collector = backgroundScope.launch { viewModel.uiState.collect {} }
+
+        val state = viewModel.uiState.first { it.isPaired && it.items.size == 3 }
+        // Exactly 2 distinct unread active inbox items (2L delivery digest + 4L artifact); activity 3L excluded
+        assertEquals(2, state.unreadInboxCount)
+        assertEquals(0, state.unreadDigestsCount)
+        assertEquals(listOf(2L, 1L, 4L), state.items.map { it.remoteId })
+        assertEquals(listOf("default", "ops"), state.availableProfiles)
+
+        // Activity view only shows 3L (zero overlap with unified Inbox)
+        viewModel.selectLane(InboxWorkspaceLane.ACTIVITY)
+        val activityState = viewModel.uiState.first {
+            it.selectedLane == InboxWorkspaceLane.ACTIVITY && it.items.map { item -> item.remoteId } == listOf(3L)
+        }
+        assertEquals(listOf("default", "ops"), activityState.availableProfiles)
+        // Global latestUnreadExplicitItem stays populated even while viewing Activity
+        assertNotNull(activityState.latestUnreadExplicitItem)
+        assertEquals(2L, activityState.latestUnreadExplicitItem?.remoteId)
+
+        // Back to Inbox: Files filter matches source="artifact"
+        viewModel.selectLane(InboxWorkspaceLane.INBOX)
+        viewModel.selectInboxFilter(InboxFilterChip.FILES)
+        val filesState = viewModel.uiState.first {
+            it.inboxFilter == InboxFilterChip.FILES && it.items.map { item -> item.remoteId } == listOf(4L)
+        }
+        assertEquals(listOf("default", "ops"), filesState.availableProfiles)
+
+        // Selecting profile @ops keeps @default in availableProfiles
+        viewModel.selectInboxFilter(InboxFilterChip.ALL)
+        viewModel.selectProfile("ops")
+        val opsState = viewModel.uiState.first {
+            it.selectedProfile == "ops" && it.items.map { item -> item.remoteId } == listOf(4L)
+        }
+        assertEquals(listOf("default", "ops"), opsState.availableProfiles)
+
+        // Scoped markAllRead while filtered to @ops marks ONLY 4L via explicit ids, leaving 2L unread!
+        viewModel.markAllRead(InboxWorkspaceLane.INBOX)
+        val afterScopedRead = viewModel.uiState.first { it.unreadInboxCount == 1 }
+        assertEquals(1, afterScopedRead.unreadInboxCount)
+        assertEquals(false, inboxDao.getItemByRemoteId("m-onedoor", 2L)?.read)
+        assertEquals(true, inboxDao.getItemByRemoteId("m-onedoor", 4L)?.read)
+        // Outbox flush runs right after optimistic local update; wait briefly for MockWebServer request
+        val pendingAfter = inboxDao.getPendingMutations("m-onedoor")
+        val payloadJson = if (recordedBulkBodies.isNotEmpty()) {
+            recordedBulkBodies.last()
+        } else {
+            pendingAfter.lastOrNull()?.payloadJson.orEmpty()
+        }
+        assertTrue("Expected bulk read payload with ids=[4], got: '$payloadJson'", payloadJson.contains("\"ids\":[4]"))
+        assertFalse(payloadJson.contains("\"filter\""))
+
+        // Single content-kind label per card — never "Digest · Digest" or "Digest · Report"
+        assertEquals("Digest", formatInboxSourceCategoryPill("delivery", "digest", ""))
+        assertEquals("Report", formatInboxSourceCategoryPill("delivery", "report", ""))
+        assertEquals("Briefing", formatInboxSourceCategoryPill("delivery", "briefing", ""))
+        assertEquals("Digest", formatInboxSourceCategoryPill("delivery", "delivery", ""))
+        assertEquals("Files", formatInboxSourceCategoryPill("artifact", "artifact", ""))
+        assertEquals("Routine", formatInboxSourceCategoryPill("cron", "cron", ""))
+        assertEquals("Kanban", formatInboxSourceCategoryPill("kanban", "kanban", ""))
 
         collector.cancel()
     }

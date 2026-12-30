@@ -108,10 +108,10 @@ data class InboxHubBindings(
         get() = uiState.isPaired
 
     val totalUnreadCount: Int
-        get() = uiState.unreadInboxCount + uiState.unreadDigestsCount
+        get() = uiState.unreadInboxCount
 
     val latestUnreadExplicitItem: InboxItemEntity?
-        get() = uiState.items.firstOrNull { !it.read && !it.archived && it.lane != InboxItemEntity.LANE_ACTIVITY }
+        get() = uiState.latestUnreadExplicitItem
 
     val jobRules: List<InboxJobRuleEntity>
         get() = uiState.jobRules
@@ -182,6 +182,7 @@ private fun createInboxHubCallbacks(
                     InboxWorkspaceLane.ACTIVITY -> viewModel.selectActivityFilter(ActivityFilterChip.ALL)
                 }
             }
+            InboxWorkspaceFilter.UNREAD -> viewModel.selectInboxFilter(InboxFilterChip.UNREAD)
             InboxWorkspaceFilter.ATTENTION -> {
                 if (state.selectedLane == InboxWorkspaceLane.ACTIVITY) {
                     viewModel.selectActivityFilter(ActivityFilterChip.ATTENTION)
@@ -209,13 +210,20 @@ private fun createInboxHubCallbacks(
         }
     },
     onSelectDigestCategory = { category ->
-        val chip = when (category?.lowercase()) {
-            "digest", "digests" -> DigestCategoryChip.DIGESTS
-            "report", "reports" -> DigestCategoryChip.REPORTS
-            "briefing", "briefings" -> DigestCategoryChip.BRIEFINGS
-            else -> DigestCategoryChip.ALL
+        if (currentUiState().selectedLane == InboxWorkspaceLane.DIGESTS) {
+            val chip = when (category?.lowercase()) {
+                "digest", "digests" -> DigestCategoryChip.DIGESTS
+                "report", "reports" -> DigestCategoryChip.REPORTS
+                "briefing", "briefings" -> DigestCategoryChip.BRIEFINGS
+                else -> DigestCategoryChip.ALL
+            }
+            viewModel.selectDigestFilter(chip)
+        } else {
+            viewModel.selectTypeFilter(category)
+            if (category == null) {
+                viewModel.selectDigestFilter(DigestCategoryChip.ALL)
+            }
         }
-        viewModel.selectDigestFilter(chip)
     },
     onSelectProfile = viewModel::selectProfile,
     onSearchQueryChange = viewModel::updateSearchQuery,
@@ -502,6 +510,7 @@ internal fun mapToWorkspaceState(
     val activeFilter = when (uiState.selectedLane) {
         InboxWorkspaceLane.INBOX -> when (uiState.inboxFilter) {
             InboxFilterChip.ALL -> InboxWorkspaceFilter.ALL
+            InboxFilterChip.UNREAD -> InboxWorkspaceFilter.UNREAD
             InboxFilterChip.ATTENTION -> InboxWorkspaceFilter.ATTENTION
             InboxFilterChip.KANBAN -> InboxWorkspaceFilter.KANBAN
             InboxFilterChip.FILES -> InboxWorkspaceFilter.FILES
@@ -521,11 +530,15 @@ internal fun mapToWorkspaceState(
             ActivityFilterChip.ARCHIVE -> InboxWorkspaceFilter.ARCHIVE
         }
     }
-    val digestCategory = when (uiState.digestFilter) {
-        DigestCategoryChip.DIGESTS -> "digest"
-        DigestCategoryChip.REPORTS -> "report"
-        DigestCategoryChip.BRIEFINGS -> "briefing"
-        else -> null
+    val digestCategory = if (uiState.selectedLane == InboxWorkspaceLane.DIGESTS) {
+        when (uiState.digestFilter) {
+            DigestCategoryChip.DIGESTS -> "digest"
+            DigestCategoryChip.REPORTS -> "report"
+            DigestCategoryChip.BRIEFINGS -> "briefing"
+            else -> null
+        }
+    } else {
+        uiState.selectedTypeFilter
     }
     val nowSec = System.currentTimeMillis() / 1000.0
     val server = uiState.server
@@ -548,12 +561,12 @@ internal fun mapToWorkspaceState(
         activeFilter = activeFilter,
         activityLatestPerJob = uiState.activityLatestPerJob,
         selectedDigestCategory = digestCategory,
-        availableDigestCategories = listOf("digest", "report", "briefing"),
+        availableDigestCategories = listOf("digest", "report", "briefing", "kanban", "files", "routine"),
         selectedProfileFilter = uiState.selectedProfile,
         availableProfiles = uiState.availableProfiles,
         searchQuery = uiState.searchQuery,
         inboxUnreadCount = uiState.unreadInboxCount,
-        digestsUnreadCount = uiState.unreadDigestsCount,
+        digestsUnreadCount = 0,
         attentionCount = uiState.unreadAttentionCount,
         isMutedAll = isMutedAll,
         isQuietActive = server?.dndHard == true || (server?.heldQuietCount ?: 0) > 0,

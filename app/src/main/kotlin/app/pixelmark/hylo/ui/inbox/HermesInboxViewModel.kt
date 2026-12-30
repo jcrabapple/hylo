@@ -13,8 +13,10 @@ import app.pixelmark.hylo.core.network.inbox.InboxDigestFlushResponse
 import app.pixelmark.hylo.core.network.inbox.InboxJobRuleUpdateRequest
 import app.pixelmark.hylo.core.network.inbox.InboxSecretRedactor
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -33,6 +35,7 @@ import javax.inject.Inject
 
 enum class InboxFilterChip(val label: String) {
     ALL("All"),
+    UNREAD("Unread"),
     ATTENTION("Attention"),
     KANBAN("Kanban"),
     FILES("Files"),
@@ -67,12 +70,14 @@ data class HermesInboxUiState(
     val activityFilter: ActivityFilterChip = ActivityFilterChip.ALL,
     val activityLatestPerJob: Boolean = true,
     val selectedProfile: String? = null,
+    val selectedTypeFilter: String? = null,
     val availableProfiles: List<String> = emptyList(),
     val searchQuery: String = "",
     val items: List<InboxItemEntity> = emptyList(),
     val unreadInboxCount: Int = 0,
     val unreadDigestsCount: Int = 0,
     val unreadAttentionCount: Int = 0,
+    val latestUnreadExplicitItem: InboxItemEntity? = null,
     val selectedItem: InboxItemEntity? = null,
     val isLoadingItemDetail: Boolean = false,
     val jobRules: List<InboxJobRuleEntity> = emptyList(),
@@ -93,6 +98,7 @@ private data class InboxControlsState(
     val activityFilter: ActivityFilterChip = ActivityFilterChip.ALL,
     val activityLatestPerJob: Boolean = true,
     val selectedProfile: String? = null,
+    val selectedTypeFilter: String? = null,
     val searchQuery: String = "",
 )
 
@@ -110,6 +116,7 @@ private data class InboxCountsSnapshot(
     val unreadDigestsCount: Int = 0,
     val unreadAttentionCount: Int = 0,
     val pendingMutationCount: Int = 0,
+    val latestUnreadExplicitItem: InboxItemEntity? = null,
 )
 
 private data class InboxRulesSnapshot(
@@ -124,6 +131,7 @@ private data class InboxMachineDataSnapshot(
     val items: List<InboxItemEntity> = emptyList(),
     val counts: InboxCountsSnapshot = InboxCountsSnapshot(),
     val rules: InboxRulesSnapshot = InboxRulesSnapshot(),
+    val distinctProfiles: List<String> = emptyList(),
     val selectedItem: InboxItemEntity? = null,
 )
 
@@ -174,6 +182,7 @@ class HermesInboxViewModel @Inject constructor(
     private val selectedItemRemoteId = MutableStateFlow<Long?>(null)
     private val isForegrounded = MutableStateFlow(false)
     private val latestPrimaryMachineId = MutableStateFlow<String?>(null)
+    private val clockSecFlow = MutableStateFlow(System.currentTimeMillis() / 1_000.0)
 
     private var detailLoadJob: Job? = null
     private var sseJob: Job? = null
@@ -190,13 +199,17 @@ class HermesInboxViewModel @Inject constructor(
                 flowOf(InboxMachineDataSnapshot())
             } else {
                 val serverFlow = repository.observeServer(machineId)
-                val itemsFlow = controlsState.flatMapLatest { controls ->
+                val itemsFlow = combine(controlsState, clockSecFlow) { controls, nowSec ->
+                    controls to nowSec
+                }.flatMapLatest { (controls, nowSec) ->
                     repository.observeItems(
                         machineId = machineId,
                         lane = controls.selectedLane.toRepositoryLane(),
                         filter = controls.activeFilterKey(),
                         profile = controls.selectedProfile,
                         searchQuery = controls.searchQuery,
+                        nowSec = nowSec,
+                        typeFilter = controls.selectedTypeFilter,
                     ).map { items ->
                         if (controls.selectedLane == InboxWorkspaceLane.ACTIVITY && controls.activityLatestPerJob) {
                             collapseActivityLatestPerJob(items)
@@ -205,19 +218,22 @@ class HermesInboxViewModel @Inject constructor(
                         }
                     }
                 }
-                val countsFlow = combine(
-                    repository.observeUnreadInboxCount(machineId),
-                    repository.observeUnreadDigestsCount(machineId),
-                    repository.observeUnreadAttentionCount(machineId),
-                    repository.observePendingMutationCount(machineId),
-                ) { unreadInbox, unreadDigests, unreadAttention, pendingMutations ->
-                    InboxCountsSnapshot(
-                        unreadInboxCount = unreadInbox,
-                        unreadDigestsCount = unreadDigests,
-                        unreadAttentionCount = unreadAttention,
-                        pendingMutationCount = pendingMutations,
-                    )
+                val countsFlow = clockSecFlow.flatMapLatest { nowSec ->
+                    combine(
+                        repository.observeUnreadCounts(machineId, nowSec),
+                        repository.observePendingMutationCount(machineId),
+                        repository.observeUnreadExplicitItems(machineId, limit = 1, nowSec = nowSec),
+                    ) { counts, pendingMutations, latestExplicitList ->
+                        InboxCountsSnapshot(
+                            unreadInboxCount = counts.inboxUnread,
+                            unreadDigestsCount = 0,
+                            unreadAttentionCount = counts.attentionUnread,
+                            pendingMutationCount = pendingMutations,
+                            latestUnreadExplicitItem = latestExplicitList.firstOrNull(),
+                        )
+                    }
                 }
+                val distinctProfilesFlow = repository.observeDistinctProfiles(machineId)
                 val rulesFlow = combine(
                     repository.observeJobRules(machineId),
                     repository.observeSchedules(machineId),
@@ -238,18 +254,20 @@ class HermesInboxViewModel @Inject constructor(
                 }
 
                 combine(
-                    serverFlow,
-                    itemsFlow,
-                    countsFlow,
-                    rulesFlow,
-                    selectedItemFlow,
-                ) { server, items, counts, rules, selectedItem ->
+                    combine(serverFlow, itemsFlow, countsFlow) { server, items, counts ->
+                        Triple(server, items, counts)
+                    },
+                    combine(rulesFlow, distinctProfilesFlow, selectedItemFlow) { rules, profiles, selectedItem ->
+                        Triple(rules, profiles, selectedItem)
+                    },
+                ) { (server, items, counts), (rules, distinctProfiles, selectedItem) ->
                     InboxMachineDataSnapshot(
                         machineId = machineId,
                         server = server,
                         items = items,
                         counts = counts,
                         rules = rules,
+                        distinctProfiles = distinctProfiles,
                         selectedItem = selectedItem,
                     )
                 }
@@ -262,14 +280,14 @@ class HermesInboxViewModel @Inject constructor(
         transientState,
     ) { data, controls, transient ->
         val profiles = buildSet {
-            data.items.forEach { item ->
-                item.profileName.trim().takeIf { it.isNotEmpty() }?.let(::add)
+            data.distinctProfiles.forEach { name ->
+                name.trim().takeIf { it.isNotEmpty() }?.let(::add)
             }
             data.rules.jobRules.forEach { rule ->
                 rule.profileName.trim().takeIf { it.isNotEmpty() }?.let(::add)
             }
             controls.selectedProfile?.trim()?.takeIf { it.isNotEmpty() }?.let(::add)
-        }.sorted()
+        }.sortedWith(String.CASE_INSENSITIVE_ORDER)
 
         HermesInboxUiState(
             machineId = data.machineId,
@@ -281,12 +299,14 @@ class HermesInboxViewModel @Inject constructor(
             activityFilter = controls.activityFilter,
             activityLatestPerJob = controls.activityLatestPerJob,
             selectedProfile = controls.selectedProfile,
+            selectedTypeFilter = controls.selectedTypeFilter,
             availableProfiles = profiles,
             searchQuery = controls.searchQuery,
             items = data.items,
             unreadInboxCount = data.counts.unreadInboxCount,
-            unreadDigestsCount = data.counts.unreadDigestsCount,
+            unreadDigestsCount = 0,
             unreadAttentionCount = data.counts.unreadAttentionCount,
+            latestUnreadExplicitItem = data.counts.latestUnreadExplicitItem,
             selectedItem = data.selectedItem,
             isLoadingItemDetail = transient.isLoadingItemDetail,
             jobRules = data.rules.jobRules,
@@ -313,6 +333,26 @@ class HermesInboxViewModel @Inject constructor(
                 if (previous != null && previous != machineId) {
                     closeItem()
                 }
+            }
+        }
+
+        // Advance clockSecFlow automatically when the earliest snoozed item expires.
+        viewModelScope.launch {
+            combine(activeMachineIdFlow, clockSecFlow) { machineId, nowSec ->
+                machineId to nowSec
+            }.flatMapLatest { (machineId, nowSec) ->
+                if (machineId == null) {
+                    flowOf(null)
+                } else {
+                    repository.observeNextSnoozeExpiry(machineId, nowSec)
+                }
+            }.collectLatest { nextExpirySec ->
+                if (nextExpirySec == null) return@collectLatest
+                val waitMs = ((nextExpirySec - (System.currentTimeMillis() / 1_000.0)) * 1_000.0)
+                    .toLong()
+                    .coerceAtLeast(0L) + 50L
+                delay(waitMs.coerceAtMost(24L * 60L * 60L * 1_000L))
+                clockSecFlow.value = System.currentTimeMillis() / 1_000.0
             }
         }
 
@@ -370,6 +410,11 @@ class HermesInboxViewModel @Inject constructor(
     fun selectProfile(profile: String?) {
         val normalized = profile?.trim()?.takeIf { it.isNotEmpty() && !it.equals("all", ignoreCase = true) }
         controlsState.update { it.copy(selectedProfile = normalized) }
+    }
+
+    fun selectTypeFilter(type: String?) {
+        val normalized = type?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() && it != "all" }
+        controlsState.update { it.copy(selectedTypeFilter = normalized) }
     }
 
     fun updateSearchQuery(query: String) {
@@ -650,11 +695,28 @@ class HermesInboxViewModel @Inject constructor(
     fun markAllRead(lane: InboxWorkspaceLane = controlsState.value.selectedLane) {
         viewModelScope.launch {
             val machineId = resolveActiveMachineId() ?: return@launch
-            val result = repository.markAllReadInLane(machineId, lane.toRepositoryLane())
-            handleActionResult(
-                result = result,
-                successMessage = "Marked all ${lane.label.lowercase(Locale.ROOT)} items read",
-            )
+            val state = uiState.value
+            val hasRefinements = state.searchQuery.isNotBlank() ||
+                state.selectedProfile != null ||
+                state.selectedTypeFilter != null ||
+                (lane == InboxWorkspaceLane.INBOX && state.inboxFilter != InboxFilterChip.ALL) ||
+                (lane == InboxWorkspaceLane.DIGESTS && state.digestFilter != DigestCategoryChip.ALL) ||
+                (lane == InboxWorkspaceLane.ACTIVITY && state.activityFilter != ActivityFilterChip.ALL)
+            if (hasRefinements) {
+                val visibleUnreadIds = state.items.filter { !it.read && !it.archived }.map { it.remoteId }
+                if (visibleUnreadIds.isEmpty()) return@launch
+                val result = repository.markReadByRemoteIds(machineId, visibleUnreadIds)
+                handleActionResult(
+                    result = result.map { },
+                    successMessage = "Marked ${visibleUnreadIds.size} ${if (visibleUnreadIds.size == 1) "item" else "items"} read",
+                )
+            } else {
+                val result = repository.markAllReadInLane(machineId, lane.toRepositoryLane())
+                handleActionResult(
+                    result = result,
+                    successMessage = "Marked all ${lane.label.lowercase(Locale.ROOT)} items read",
+                )
+            }
         }
     }
 
@@ -901,6 +963,7 @@ class HermesInboxViewModel @Inject constructor(
     private fun InboxControlsState.activeFilterKey(): String = when (selectedLane) {
         InboxWorkspaceLane.INBOX -> when (inboxFilter) {
             InboxFilterChip.ALL -> HermesInboxRepository.FILTER_ALL
+            InboxFilterChip.UNREAD -> HermesInboxRepository.FILTER_UNREAD
             InboxFilterChip.ATTENTION -> HermesInboxRepository.FILTER_ATTENTION
             InboxFilterChip.KANBAN -> HermesInboxRepository.FILTER_KANBAN
             InboxFilterChip.FILES -> HermesInboxRepository.FILTER_FILES
@@ -929,7 +992,9 @@ class HermesInboxViewModel @Inject constructor(
     private fun collapseActivityLatestPerJob(items: List<InboxItemEntity>): List<InboxItemEntity> {
         val seenKeys = HashSet<String>(items.size)
         return items.filter { item ->
-            val jobKey = "${item.profileName}:${item.groupKey.ifBlank { item.title }}"
+            val normalizedProfile = item.profileName.trim().lowercase(Locale.ROOT)
+            val normalizedGroup = item.groupKey.trim().ifBlank { item.title.trim() }.lowercase(Locale.ROOT)
+            val jobKey = "$normalizedProfile:$normalizedGroup"
             seenKeys.add(jobKey)
         }
     }

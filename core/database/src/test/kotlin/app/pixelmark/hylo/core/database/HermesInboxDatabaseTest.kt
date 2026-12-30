@@ -250,16 +250,21 @@ class HermesInboxDatabaseTest {
         val archived = inboxDao.observeArchivedItems("machine-a").first()
         assertEquals(listOf(106L), archived.map { it.remoteId })
 
-        // Unread explicit excludes activity lane, noise, archived, and snoozed; prioritizes attention first
+        // Unread explicit includes both results and delivery lanes, excludes activity, archived, and snoozed; prioritizes attention first.
+        // Because item 107 was inserted directly with lane=results (bypassing classifyLane), list and count stay 1:1 consistent.
         val unreadExplicit = inboxDao.observeUnreadExplicitItems("machine-a", now, limit = 10).first()
-        assertEquals(listOf(104L, 103L, 101L), unreadExplicit.map { it.remoteId })
-        assertEquals(3, inboxDao.observeUnreadInboxCount("machine-a", now).first())
+        assertEquals(listOf(104L, 107L, 103L, 101L), unreadExplicit.map { it.remoteId })
+        val counts = inboxDao.observeUnreadCounts("machine-a", now).first()
+        assertEquals(4, counts.inboxUnread)
+        assertEquals(1, counts.attentionUnread)
+        assertEquals(4, inboxDao.observeUnreadInboxCount("machine-a", now).first())
         assertEquals(1, inboxDao.observeUnreadDigestsCount("machine-a", now).first())
 
-        // After snooze expires, item 105 surfaces in results and digests (category="report")
+        // After snooze expires, item 105 surfaces in results ONLY — never leaks into delivery-only observeDigests
         val afterSnooze = now + 7200.0
         assertTrue(inboxDao.observeSnoozedItems("machine-a", afterSnooze).first().isEmpty())
-        assertEquals(listOf(105L, 103L), inboxDao.observeDigests("machine-a", afterSnooze).first().map { it.remoteId })
+        assertEquals(listOf(103L), inboxDao.observeDigests("machine-a", afterSnooze).first().map { it.remoteId })
+        assertTrue(inboxDao.observeItemsByLane("machine-a", InboxItemEntity.LANE_RESULTS, afterSnooze).first().any { it.remoteId == 105L })
 
         // Local state update + markAllReadInLane
         inboxDao.updateItemLocalState(

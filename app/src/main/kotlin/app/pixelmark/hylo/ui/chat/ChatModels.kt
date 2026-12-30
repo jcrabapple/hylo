@@ -379,6 +379,7 @@ data class ChatsHubUiState(
     val pinnedSessions: List<SessionSummaryEntity> = emptyList(),
     val sessions: List<SessionSummaryEntity> = emptyList(),
     val isLoading: Boolean = false,
+    val isManualRefreshing: Boolean = false,
     val isLoadingOlder: Boolean = false,
     val nextCursor: String? = null,
     val isCreatingSession: Boolean = false,

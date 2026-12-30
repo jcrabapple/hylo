@@ -335,7 +335,7 @@ internal fun BotModeChatsContent(
             }
 
             PullToRefreshBox(
-                isRefreshing = uiState.isLoading,
+                isRefreshing = uiState.isManualRefreshing,
                 onRefresh = onRefresh,
                 modifier = Modifier
                     .weight(1f)

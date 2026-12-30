@@ -1322,7 +1322,16 @@ class RoutinesViewModel private constructor(
                     }
                     current.copy(
                         inboxItems = updatedItems,
-                        unreadInboxCount = updatedItems.count { it.unread },
+                        unreadInboxCount = if (updatedItems.any { it.sessionId == result.sessionId }) {
+                            val wasUnread = current.inboxItems.firstOrNull { it.sessionId == result.sessionId }?.unread
+                            when {
+                                wasUnread == true && !result.unread -> (current.unreadInboxCount - 1).coerceAtLeast(0)
+                                wasUnread == false && result.unread -> current.unreadInboxCount + 1
+                                else -> current.unreadInboxCount
+                            }
+                        } else {
+                            current.unreadInboxCount
+                        },
                     )
                 }
             } catch (cancelled: CancellationException) {

@@ -33,6 +33,7 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.AutoStories
@@ -43,6 +44,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Link
@@ -155,6 +157,7 @@ enum class InboxWorkspaceFilter(
     val label: String,
 ) {
     ALL(key = "all", label = "All"),
+    UNREAD(key = "unread", label = "Unread"),
     ATTENTION(key = "attention", label = "Attention"),
     KANBAN(key = "kanban", label = "Kanban"),
     FILES(key = "files", label = "Files"),
@@ -965,11 +968,19 @@ private fun InboxListPane(
     val isMuted = state.isMutedAll ||
         (muteAllUntil != null && muteAllUntil > nowSec)
     val isQuiet = state.isQuietActive || server.dndHard
-    val totalUnread = state.inboxUnreadCount + state.digestsUnreadCount
+    val totalUnread = state.inboxUnreadCount
+    val isActivityView = state.activeLane == InboxWorkspaceLane.ACTIVITY
+    val visibleUnread = remember(state.items) { state.items.count { !it.read && !it.archived } }
     val hasActiveRefinements = state.searchQuery.isNotBlank() ||
         state.activeFilter != InboxWorkspaceFilter.ALL ||
         state.selectedDigestCategory != null ||
         state.selectedProfileFilter != null
+    val markReadTargetCount = if (hasActiveRefinements) visibleUnread else totalUnread
+    val markReadLabel = if (hasActiveRefinements) {
+        "Mark visible as read ($markReadTargetCount)"
+    } else {
+        "Mark Inbox as read ($markReadTargetCount)"
+    }
 
     PullToRefreshBox(
         isRefreshing = state.isRefreshing,
@@ -996,6 +1007,26 @@ private fun InboxListPane(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    if (isActivityView) {
+                        IconButton(
+                            onClick = {
+                                haptics(HyloHapticEvent.TICK)
+                                onSelectLane(InboxWorkspaceLane.INBOX)
+                            },
+                            modifier = Modifier
+                                .defaultMinSize(
+                                    minWidth = HyloMotion.MinimumTouchTarget,
+                                    minHeight = HyloMotion.MinimumTouchTarget,
+                                )
+                                .testTag("${InboxWorkspaceTestTags.LANE_PREFIX}INBOX"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Back to Inbox",
+                                tint = colorScheme.onSurface,
+                            )
+                        }
+                    }
                     Column(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(1.dp),
@@ -1005,13 +1036,13 @@ private fun InboxListPane(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Text(
-                                text = state.activeLane.label,
+                                text = if (isActivityView) "Activity" else "Inbox",
                                 style = MaterialTheme.typography.titleMediumEmphasized,
                                 color = colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            if (isMuted || isQuiet) {
+                            if (!isActivityView && (isMuted || isQuiet)) {
                                 Surface(
                                     shape = HyloShapeTokens.Full,
                                     color = colorScheme.tertiaryContainer,
@@ -1041,12 +1072,16 @@ private fun InboxListPane(
                             }
                         }
 
-                        val statusText = buildString {
-                            append(
-                                if (totalUnread > 0) "$totalUnread unread" else "All caught up",
-                            )
-                            if (state.attentionCount > 0) {
-                                append(" · ${state.attentionCount} attention")
+                        val statusText = when {
+                            isActivityView -> "${state.items.size} ${if (state.items.size == 1) "event" else "events"}"
+                            state.activeFilter == InboxWorkspaceFilter.SNOOZED -> "${state.items.size} snoozed"
+                            state.activeFilter == InboxWorkspaceFilter.ARCHIVE -> "${state.items.size} archived"
+                            hasActiveRefinements -> "${state.items.size} shown · $visibleUnread unread"
+                            else -> buildString {
+                                append(if (totalUnread > 0) "$totalUnread unread" else "All caught up")
+                                if (state.attentionCount > 0) {
+                                    append(" · ${state.attentionCount} attention")
+                                }
                             }
                         }
                         Text(
@@ -1055,7 +1090,7 @@ private fun InboxListPane(
                                 fontFamily = HyloMonoFontFamily,
                                 fontFeatureSettings = "tnum",
                             ),
-                            color = if (state.attentionCount > 0) {
+                            color = if (!isActivityView && !hasActiveRefinements && state.attentionCount > 0) {
                                 colorScheme.error
                             } else {
                                 colorScheme.onSurfaceVariant
@@ -1069,6 +1104,30 @@ private fun InboxListPane(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
+                        if (!isActivityView) {
+                            FilledTonalIconButton(
+                                onClick = {
+                                    haptics(HyloHapticEvent.TICK)
+                                    onSelectLane(InboxWorkspaceLane.ACTIVITY)
+                                },
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = colorScheme.surfaceContainerHigh,
+                                    contentColor = colorScheme.onSurface,
+                                ),
+                                modifier = Modifier
+                                    .defaultMinSize(
+                                        minWidth = HyloMotion.MinimumTouchTarget,
+                                        minHeight = HyloMotion.MinimumTouchTarget,
+                                    )
+                                    .testTag("${InboxWorkspaceTestTags.LANE_PREFIX}ACTIVITY"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.History,
+                                    contentDescription = "Activity history",
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
                         FilledTonalIconButton(
                             onClick = {
                                 haptics(HyloHapticEvent.TICK)
@@ -1125,14 +1184,20 @@ private fun InboxListPane(
                                 expanded = overflowExpanded,
                                 onDismissRequest = { overflowExpanded = false },
                             ) {
-                                HyloSegmentedMenuItem(
-                                    text = "Mark all read",
-                                    icon = Icons.Rounded.DoneAll,
-                                    onClick = {
-                                        overflowExpanded = false
-                                        onMarkAllRead()
-                                    },
-                                )
+                                if (!isActivityView &&
+                                    state.activeFilter != InboxWorkspaceFilter.ARCHIVE &&
+                                    state.activeFilter != InboxWorkspaceFilter.SNOOZED
+                                ) {
+                                    HyloSegmentedMenuItem(
+                                        text = markReadLabel,
+                                        icon = Icons.Rounded.DoneAll,
+                                        enabled = markReadTargetCount > 0,
+                                        onClick = {
+                                            overflowExpanded = false
+                                            onMarkAllRead()
+                                        },
+                                    )
+                                }
                                 HyloSegmentedMenuItem(
                                     text = "Sync now",
                                     icon = Icons.Rounded.Refresh,
@@ -1254,6 +1319,7 @@ private fun InboxListPane(
             item(key = "inbox_search_pill") {
                 InboxSearchPill(
                     query = state.searchQuery,
+                    placeholder = if (isActivityView) "Search activity" else "Search inbox",
                     onQueryChange = onSearchQueryChange,
                     onClear = { onSearchQueryChange("") },
                     modifier = Modifier
@@ -1368,6 +1434,10 @@ private fun InboxListPane(
                         count = state.items.size,
                         isSelected = selectedRemoteId == item.remoteId,
                         profiles = state.profiles,
+                        suppressUnreadDot = isActivityView ||
+                            state.activeFilter == InboxWorkspaceFilter.SNOOZED ||
+                            state.activeFilter == InboxWorkspaceFilter.ARCHIVE,
+                        nowSec = nowSec,
                         inlineActions = inlineActions,
                         onExecuteAction = onExecuteAction,
                         onClick = { onSelectItem(item) },
@@ -1383,6 +1453,7 @@ private fun InboxListPane(
 @Composable
 private fun InboxSearchPill(
     query: String,
+    placeholder: String = "Search inbox",
     onQueryChange: (String) -> Unit,
     onClear: () -> Unit,
     modifier: Modifier = Modifier,
@@ -1447,7 +1518,7 @@ private fun InboxSearchPill(
             ) {
                 if (query.isEmpty()) {
                     Text(
-                        text = "Search inbox & digests…",
+                        text = placeholder,
                         style = MaterialTheme.typography.bodyMedium,
                         color = colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -1500,12 +1571,16 @@ private fun InboxUnifiedFilterRail(
     val haptics = rememberHyloHaptics()
     val colorScheme = MaterialTheme.colorScheme
     var profileMenuExpanded by remember { mutableStateOf(false) }
+    var typeMenuExpanded by remember { mutableStateOf(false) }
+    var moreMenuExpanded by remember { mutableStateOf(false) }
 
-    val laneChipColors = FilterChipDefaults.filterChipColors(
+    val activeChipColors = FilterChipDefaults.filterChipColors(
         containerColor = colorScheme.surfaceContainerHigh,
         labelColor = colorScheme.onSurfaceVariant,
+        iconColor = colorScheme.onSurfaceVariant,
         selectedContainerColor = colorScheme.primaryContainer,
         selectedLabelColor = colorScheme.onPrimaryContainer,
+        selectedLeadingIconColor = colorScheme.onPrimaryContainer,
     )
     val refineChipColors = FilterChipDefaults.filterChipColors(
         containerColor = colorScheme.surfaceContainerHigh,
@@ -1527,33 +1602,193 @@ private fun InboxUnifiedFilterRail(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Lanes: Inbox (N), Digests (N), Activity (unbadged)
-        InboxWorkspaceLane.entries.forEach { lane ->
-            val isSelected = state.activeLane == lane
-            val label = when (lane) {
-                InboxWorkspaceLane.INBOX ->
-                    if (state.inboxUnreadCount > 0) "${lane.label} (${state.inboxUnreadCount})" else lane.label
-                InboxWorkspaceLane.DIGESTS ->
-                    if (state.digestsUnreadCount > 0) "${lane.label} (${state.digestsUnreadCount})" else lane.label
-                InboxWorkspaceLane.ACTIVITY -> lane.label
+        if (state.activeLane == InboxWorkspaceLane.ACTIVITY) {
+            listOf(
+                InboxWorkspaceFilter.LATEST_PER_JOB,
+                InboxWorkspaceFilter.ATTENTION,
+                InboxWorkspaceFilter.STARRED,
+                InboxWorkspaceFilter.ARCHIVE,
+            ).forEach { filter ->
+                val isSelected = if (filter == InboxWorkspaceFilter.LATEST_PER_JOB) {
+                    state.activityLatestPerJob
+                } else {
+                    state.activeFilter == filter
+                }
+                FilterChip(
+                    selected = isSelected,
+                    onClick = {
+                        haptics(HyloHapticEvent.TICK)
+                        if (filter == InboxWorkspaceFilter.LATEST_PER_JOB) {
+                            onSelectFilter(InboxWorkspaceFilter.LATEST_PER_JOB)
+                        } else {
+                            onSelectFilter(if (isSelected) InboxWorkspaceFilter.ALL else filter)
+                        }
+                    },
+                    shape = HyloShapeTokens.Full,
+                    colors = if (filter == InboxWorkspaceFilter.ATTENTION) attentionChipColors else refineChipColors,
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = isSelected,
+                        borderColor = colorScheme.outlineVariant.copy(alpha = 0.35f),
+                        selectedBorderColor = Color.Transparent,
+                    ),
+                    label = {
+                        Text(
+                            text = filter.label,
+                            style = MaterialTheme.typography.labelMediumEmphasized,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    },
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                        .testTag("${InboxWorkspaceTestTags.FILTER_CHIP_PREFIX}${filter.key}"),
+                )
             }
+        } else {
+            // One Door unified Inbox rail: scope + composable Type dropdown + More (no counts on chips).
+            listOf(
+                InboxWorkspaceFilter.ALL,
+                InboxWorkspaceFilter.UNREAD,
+            ).forEach { filter ->
+                val isSelected = state.activeFilter == filter
+                FilterChip(
+                    selected = isSelected,
+                    onClick = {
+                        haptics(HyloHapticEvent.TICK)
+                        onSelectFilter(filter)
+                    },
+                    shape = HyloShapeTokens.Full,
+                    colors = activeChipColors,
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = isSelected,
+                        borderColor = colorScheme.outlineVariant.copy(alpha = 0.35f),
+                        selectedBorderColor = Color.Transparent,
+                    ),
+                    leadingIcon = if (isSelected) {
+                        {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                    label = {
+                        Text(
+                            text = filter.label,
+                            style = MaterialTheme.typography.labelMediumEmphasized,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    },
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                        .testTag("${InboxWorkspaceTestTags.FILTER_CHIP_PREFIX}${filter.key}"),
+                )
+            }
+
+            // Type: All ▾ dropdown chip
+            val selectedType = state.selectedDigestCategory?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotEmpty() }
+            val typeOptions = listOf(
+                "digest" to "Digest",
+                "report" to "Report",
+                "briefing" to "Briefing",
+                "kanban" to "Kanban",
+                "files" to "Files",
+                "routine" to "Routine",
+            )
+            val selectedTypeLabel = typeOptions.firstOrNull { it.first == selectedType }?.second
+                ?: selectedType?.replaceFirstChar { it.uppercase() }
+                ?: "All"
+            Box {
+                FilterChip(
+                    selected = selectedType != null,
+                    onClick = {
+                        haptics(HyloHapticEvent.TICK)
+                        typeMenuExpanded = true
+                    },
+                    shape = HyloShapeTokens.Full,
+                    colors = refineChipColors,
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = selectedType != null,
+                        borderColor = colorScheme.outlineVariant.copy(alpha = 0.35f),
+                        selectedBorderColor = Color.Transparent,
+                    ),
+                    label = {
+                        Text(
+                            text = "Type: $selectedTypeLabel",
+                            style = MaterialTheme.typography.labelMediumEmphasized,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    },
+                    trailingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    },
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                        .testTag("${InboxWorkspaceTestTags.FILTER_CHIP_PREFIX}type"),
+                )
+                HyloSegmentedDropdownMenu(
+                    expanded = typeMenuExpanded,
+                    onDismissRequest = { typeMenuExpanded = false },
+                ) {
+                    HyloSegmentedMenuItem(
+                        text = "All types",
+                        icon = if (selectedType == null) Icons.Rounded.Check else null,
+                        onClick = {
+                            typeMenuExpanded = false
+                            onSelectDigestCategory(null)
+                        },
+                    )
+                    typeOptions.forEach { (key, label) ->
+                        HyloSegmentedMenuItem(
+                            text = label,
+                            icon = if (selectedType == key) Icons.Rounded.Check else null,
+                            onClick = {
+                                typeMenuExpanded = false
+                                onSelectDigestCategory(key)
+                            },
+                        )
+                    }
+                }
+            }
+
+            // Starred chip
+            val isStarredSelected = state.activeFilter == InboxWorkspaceFilter.STARRED
             FilterChip(
-                selected = isSelected,
+                selected = isStarredSelected,
                 onClick = {
                     haptics(HyloHapticEvent.TICK)
-                    onSelectLane(lane)
+                    onSelectFilter(if (isStarredSelected) InboxWorkspaceFilter.ALL else InboxWorkspaceFilter.STARRED)
                 },
                 shape = HyloShapeTokens.Full,
-                colors = laneChipColors,
+                colors = refineChipColors,
                 border = FilterChipDefaults.filterChipBorder(
                     enabled = true,
-                    selected = isSelected,
+                    selected = isStarredSelected,
                     borderColor = colorScheme.outlineVariant.copy(alpha = 0.35f),
                     selectedBorderColor = Color.Transparent,
                 ),
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Star,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                },
                 label = {
                     Text(
-                        text = label,
+                        text = "Starred",
                         style = MaterialTheme.typography.labelMediumEmphasized,
                         maxLines = 1,
                         softWrap = false,
@@ -1561,167 +1796,105 @@ private fun InboxUnifiedFilterRail(
                 },
                 modifier = Modifier
                     .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
-                    .testTag("${InboxWorkspaceTestTags.LANE_PREFIX}${lane.name}"),
+                    .testTag("${InboxWorkspaceTestTags.FILTER_CHIP_PREFIX}${InboxWorkspaceFilter.STARRED.key}"),
             )
-        }
 
-        VerticalDivider(
-            modifier = Modifier
-                .height(20.dp)
-                .padding(horizontal = 2.dp),
-            color = colorScheme.outlineVariant.copy(alpha = 0.5f),
-        )
-
-        // Context-aware chips
-        when (state.activeLane) {
-            InboxWorkspaceLane.INBOX -> {
-                val inboxFilters = listOf(
-                    InboxWorkspaceFilter.ATTENTION,
-                    InboxWorkspaceFilter.KANBAN,
-                    InboxWorkspaceFilter.FILES,
-                    InboxWorkspaceFilter.STARRED,
-                    InboxWorkspaceFilter.SNOOZED,
-                    InboxWorkspaceFilter.ARCHIVE,
+            // Active secondary scope chip (Attention / Snoozed / Archive) shown directly when picked
+            val secondaryScope = state.activeFilter.takeIf {
+                it == InboxWorkspaceFilter.ATTENTION ||
+                    it == InboxWorkspaceFilter.SNOOZED ||
+                    it == InboxWorkspaceFilter.ARCHIVE
+            }
+            if (secondaryScope != null) {
+                FilterChip(
+                    selected = true,
+                    onClick = {
+                        haptics(HyloHapticEvent.TICK)
+                        onSelectFilter(InboxWorkspaceFilter.ALL)
+                    },
+                    shape = HyloShapeTokens.Full,
+                    colors = if (secondaryScope == InboxWorkspaceFilter.ATTENTION) attentionChipColors else refineChipColors,
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = true,
+                        borderColor = Color.Transparent,
+                        selectedBorderColor = Color.Transparent,
+                    ),
+                    label = {
+                        Text(
+                            text = secondaryScope.label,
+                            style = MaterialTheme.typography.labelMediumEmphasized,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    },
+                    trailingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Clear,
+                            contentDescription = "Clear ${secondaryScope.label} filter",
+                            modifier = Modifier.size(15.dp),
+                        )
+                    },
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                        .testTag("${InboxWorkspaceTestTags.FILTER_CHIP_PREFIX}${secondaryScope.key}"),
                 )
-                inboxFilters.forEach { filter ->
-                    val isSelected = state.activeFilter == filter
-                    val label = if (filter == InboxWorkspaceFilter.ATTENTION && state.attentionCount > 0) {
-                        "${filter.label} (${state.attentionCount})"
-                    } else {
-                        filter.label
-                    }
-                    FilterChip(
-                        selected = isSelected,
-                        onClick = {
-                            haptics(HyloHapticEvent.TICK)
-                            onSelectFilter(if (isSelected) InboxWorkspaceFilter.ALL else filter)
-                        },
-                        shape = HyloShapeTokens.Full,
-                        colors = if (filter == InboxWorkspaceFilter.ATTENTION) attentionChipColors else refineChipColors,
-                        border = FilterChipDefaults.filterChipBorder(
-                            enabled = true,
-                            selected = isSelected,
-                            borderColor = colorScheme.outlineVariant.copy(alpha = 0.35f),
-                            selectedBorderColor = Color.Transparent,
-                        ),
-                        label = {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelMediumEmphasized,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                        },
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
-                            .testTag("${InboxWorkspaceTestTags.FILTER_CHIP_PREFIX}${filter.key}"),
-                    )
-                }
             }
 
-            InboxWorkspaceLane.DIGESTS -> {
-                state.availableDigestCategories.forEach { category ->
-                    val isSelected = state.selectedDigestCategory.equals(category, ignoreCase = true)
-                    FilterChip(
-                        selected = isSelected,
-                        onClick = {
-                            haptics(HyloHapticEvent.TICK)
-                            onSelectDigestCategory(if (isSelected) null else category)
-                        },
-                        shape = HyloShapeTokens.Full,
-                        colors = refineChipColors,
-                        border = FilterChipDefaults.filterChipBorder(
-                            enabled = true,
-                            selected = isSelected,
-                            borderColor = colorScheme.outlineVariant.copy(alpha = 0.35f),
-                            selectedBorderColor = Color.Transparent,
-                        ),
-                        label = {
-                            Text(
-                                text = category.replace('_', ' ').replaceFirstChar { it.uppercase() },
-                                style = MaterialTheme.typography.labelMediumEmphasized,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                        },
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
-                            .testTag("${InboxWorkspaceTestTags.FILTER_CHIP_PREFIX}cat_${category.lowercase(Locale.US)}"),
-                    )
-                }
-                listOf(InboxWorkspaceFilter.STARRED, InboxWorkspaceFilter.ARCHIVE).forEach { filter ->
-                    val isSelected = state.activeFilter == filter
-                    FilterChip(
-                        selected = isSelected,
-                        onClick = {
-                            haptics(HyloHapticEvent.TICK)
-                            onSelectFilter(if (isSelected) InboxWorkspaceFilter.ALL else filter)
-                        },
-                        shape = HyloShapeTokens.Full,
-                        colors = refineChipColors,
-                        border = FilterChipDefaults.filterChipBorder(
-                            enabled = true,
-                            selected = isSelected,
-                            borderColor = colorScheme.outlineVariant.copy(alpha = 0.35f),
-                            selectedBorderColor = Color.Transparent,
-                        ),
-                        label = {
-                            Text(
-                                text = filter.label,
-                                style = MaterialTheme.typography.labelMediumEmphasized,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                        },
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
-                            .testTag("${InboxWorkspaceTestTags.FILTER_CHIP_PREFIX}${filter.key}"),
-                    )
-                }
-            }
-
-            InboxWorkspaceLane.ACTIVITY -> {
-                listOf(
-                    InboxWorkspaceFilter.LATEST_PER_JOB,
-                    InboxWorkspaceFilter.ATTENTION,
-                    InboxWorkspaceFilter.STARRED,
-                    InboxWorkspaceFilter.ARCHIVE,
-                ).forEach { filter ->
-                    val isSelected = if (filter == InboxWorkspaceFilter.LATEST_PER_JOB) {
-                        state.activityLatestPerJob
-                    } else {
-                        state.activeFilter == filter
-                    }
-                    FilterChip(
-                        selected = isSelected,
-                        onClick = {
-                            haptics(HyloHapticEvent.TICK)
-                            if (filter == InboxWorkspaceFilter.LATEST_PER_JOB) {
-                                onSelectFilter(InboxWorkspaceFilter.LATEST_PER_JOB)
-                            } else {
+            // More ▾ dropdown for Attention, Snoozed, Archive
+            Box {
+                FilterChip(
+                    selected = false,
+                    onClick = {
+                        haptics(HyloHapticEvent.TICK)
+                        moreMenuExpanded = true
+                    },
+                    shape = HyloShapeTokens.Full,
+                    colors = refineChipColors,
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = false,
+                        borderColor = colorScheme.outlineVariant.copy(alpha = 0.35f),
+                        selectedBorderColor = Color.Transparent,
+                    ),
+                    label = {
+                        Text(
+                            text = "More",
+                            style = MaterialTheme.typography.labelMediumEmphasized,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    },
+                    trailingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    },
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                        .testTag("${InboxWorkspaceTestTags.FILTER_CHIP_PREFIX}more"),
+                )
+                HyloSegmentedDropdownMenu(
+                    expanded = moreMenuExpanded,
+                    onDismissRequest = { moreMenuExpanded = false },
+                ) {
+                    listOf(
+                        InboxWorkspaceFilter.ATTENTION to Icons.Rounded.ErrorOutline,
+                        InboxWorkspaceFilter.SNOOZED to Icons.Rounded.Snooze,
+                        InboxWorkspaceFilter.ARCHIVE to Icons.Rounded.Archive,
+                    ).forEach { (filter, icon) ->
+                        val isSelected = state.activeFilter == filter
+                        HyloSegmentedMenuItem(
+                            text = filter.label,
+                            icon = if (isSelected) Icons.Rounded.Check else icon,
+                            onClick = {
+                                moreMenuExpanded = false
                                 onSelectFilter(if (isSelected) InboxWorkspaceFilter.ALL else filter)
-                            }
-                        },
-                        shape = HyloShapeTokens.Full,
-                        colors = if (filter == InboxWorkspaceFilter.ATTENTION) attentionChipColors else refineChipColors,
-                        border = FilterChipDefaults.filterChipBorder(
-                            enabled = true,
-                            selected = isSelected,
-                            borderColor = colorScheme.outlineVariant.copy(alpha = 0.35f),
-                            selectedBorderColor = Color.Transparent,
-                        ),
-                        label = {
-                            Text(
-                                text = filter.label,
-                                style = MaterialTheme.typography.labelMediumEmphasized,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                        },
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
-                            .testTag("${InboxWorkspaceTestTags.FILTER_CHIP_PREFIX}${filter.key}"),
-                    )
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -1840,6 +2013,8 @@ private fun SwipeableInboxItemCard(
     count: Int,
     isSelected: Boolean,
     profiles: List<AgentProfileEntity>,
+    suppressUnreadDot: Boolean = false,
+    nowSec: Double = System.currentTimeMillis() / 1_000.0,
     inlineActions: List<InboxItemAction> = emptyList(),
     onExecuteAction: ((InboxItemAction) -> Unit)? = null,
     onClick: () -> Unit,
@@ -1978,7 +2153,8 @@ private fun SwipeableInboxItemCard(
         }
         val isAttention = item.attention || item.status.equals("failed", ignoreCase = true)
         val snoozedUntil = item.snoozedUntilEpochSec
-        val isSnoozed = snoozedUntil != null && snoozedUntil > 0.0
+        val isSnoozed = snoozedUntil != null && snoozedUntil > nowSec
+        val showUnreadStyle = !suppressUnreadDot && !item.read
         val timestamp = remember(item.tsEpochSec) { formatInboxEpochTimestamp(item.tsEpochSec) }
         val sourceLabel = remember(item.source, item.category, item.groupLabel) {
             formatInboxSourceCategoryPill(item.source, item.category, item.groupLabel)
@@ -1987,7 +2163,7 @@ private fun SwipeableInboxItemCard(
 
         val containerColor = when {
             isSelected -> colorScheme.primaryContainer.copy(alpha = 0.34f)
-            !item.read -> colorScheme.surfaceContainerHigh
+            showUnreadStyle -> colorScheme.surfaceContainerHigh
             else -> colorScheme.surfaceContainerLow
         }
 
@@ -2031,7 +2207,7 @@ private fun SwipeableInboxItemCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        if (!item.read || isAttention) {
+                        if (showUnreadStyle || isAttention) {
                             Box(
                                 modifier = Modifier
                                     .size(8.dp)

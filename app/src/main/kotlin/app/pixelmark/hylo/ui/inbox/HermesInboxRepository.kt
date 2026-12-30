@@ -111,6 +111,20 @@ class HermesInboxRepository internal constructor(
     fun observeServer(machineId: String): Flow<InboxServerEntity?> =
         dao.observeServer(machineId)
 
+    fun observeUnreadCounts(
+        machineId: String,
+        nowSec: Double = currentEpochSec(),
+    ): Flow<app.pixelmark.hylo.core.database.dao.InboxUnreadCounts> =
+        dao.observeUnreadCounts(machineId, nowSec)
+
+    fun observeNextSnoozeExpiry(
+        machineId: String,
+        nowSec: Double = currentEpochSec(),
+    ): Flow<Double?> = dao.observeNextSnoozeExpiry(machineId, nowSec)
+
+    fun observeDistinctProfiles(machineId: String): Flow<List<String>> =
+        dao.observeDistinctProfiles(machineId)
+
     fun observeUnreadInboxCount(
         machineId: String,
         nowSec: Double = currentEpochSec(),
@@ -124,8 +138,8 @@ class HermesInboxRepository internal constructor(
     fun observeUnreadAttentionCount(
         machineId: String,
         nowSec: Double = currentEpochSec(),
-    ): Flow<Int> = dao.observeAttentionItems(machineId, nowSec)
-        .map { items -> items.count { !it.read } }
+    ): Flow<Int> = dao.observeUnreadCounts(machineId, nowSec)
+        .map { it.attentionUnread }
 
     fun observeUnreadExplicitItems(
         machineId: String,
@@ -144,18 +158,18 @@ class HermesInboxRepository internal constructor(
         profile: String? = null,
         searchQuery: String = "",
         nowSec: Double = currentEpochSec(),
+        typeFilter: String? = null,
     ): Flow<List<InboxItemEntity>> {
         val normalizedLane = lane.trim().lowercase(Locale.ROOT)
         val normalizedFilter = filter.trim().lowercase(Locale.ROOT)
+        val normalizedType = typeFilter?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() && it != "all" }
         val normalizedProfile = profile?.trim()?.takeIf { it.isNotEmpty() && !it.equals("all", ignoreCase = true) }
         val trimmedQuery = searchQuery.trim()
 
         val baseFlow: Flow<List<InboxItemEntity>> = when (normalizedLane) {
             InboxItemEntity.LANE_DELIVERY -> when (normalizedFilter) {
-                FILTER_STARRED -> dao.observeStarredItems(machineId)
-                    .map { items -> items.filter(::isDigestItem) }
-                FILTER_ARCHIVE -> dao.observeArchivedItems(machineId)
-                    .map { items -> items.filter(::isDigestItem) }
+                FILTER_STARRED -> dao.observeStarredItemsByLane(machineId, InboxItemEntity.LANE_DELIVERY, nowSec)
+                FILTER_ARCHIVE -> dao.observeArchivedItemsByLane(machineId, InboxItemEntity.LANE_DELIVERY)
                 FILTER_DIGESTS -> dao.observeDigests(machineId, nowSec)
                     .map { items -> items.filter(::isDigestCategoryOnly) }
                 FILTER_REPORTS -> dao.observeDigests(machineId, nowSec)
@@ -166,40 +180,45 @@ class HermesInboxRepository internal constructor(
             }
 
             InboxItemEntity.LANE_ACTIVITY -> when (normalizedFilter) {
-                FILTER_ATTENTION -> dao.observeAttentionItems(machineId, nowSec)
-                    .map { items -> items.filter { it.lane == InboxItemEntity.LANE_ACTIVITY } }
-                FILTER_STARRED -> dao.observeStarredItems(machineId)
-                    .map { items -> items.filter { it.lane == InboxItemEntity.LANE_ACTIVITY } }
-                FILTER_ARCHIVE -> dao.observeArchivedItems(machineId)
-                    .map { items -> items.filter { it.lane == InboxItemEntity.LANE_ACTIVITY } }
+                FILTER_ATTENTION -> dao.observeAttentionItemsByLane(machineId, InboxItemEntity.LANE_ACTIVITY, nowSec)
+                FILTER_STARRED -> dao.observeStarredItemsByLane(machineId, InboxItemEntity.LANE_ACTIVITY, nowSec)
+                FILTER_ARCHIVE -> dao.observeArchivedItemsByLane(machineId, InboxItemEntity.LANE_ACTIVITY)
                 FILTER_SNOOZED -> dao.observeSnoozedItems(machineId, nowSec)
                     .map { items -> items.filter { it.lane == InboxItemEntity.LANE_ACTIVITY } }
                 else -> dao.observeItemsByLane(machineId, InboxItemEntity.LANE_ACTIVITY, nowSec)
             }
 
             else -> when (normalizedFilter) {
+                FILTER_UNREAD -> dao.observeUnifiedInboxItems(machineId, nowSec)
+                    .map { items -> items.filter { !it.read } }
                 FILTER_ATTENTION -> dao.observeAttentionItems(machineId, nowSec)
-                FILTER_KANBAN -> dao.observeItemsByLane(machineId, InboxItemEntity.LANE_RESULTS, nowSec)
-                    .map { items -> items.filter { it.source.equals("kanban", ignoreCase = true) } }
-                FILTER_FILES -> dao.observeItemsByLane(machineId, InboxItemEntity.LANE_RESULTS, nowSec)
-                    .map { items ->
-                        items.filter {
-                            it.source.equals("file", ignoreCase = true) ||
-                                it.source.equals("files", ignoreCase = true)
-                        }
-                    }
-                FILTER_STARRED -> dao.observeStarredItems(machineId)
+                FILTER_KANBAN -> dao.observeUnifiedInboxItems(machineId, nowSec)
+                    .map { items -> items.filter { matchesContentType(it, TYPE_KANBAN) } }
+                FILTER_FILES -> dao.observeUnifiedInboxItems(machineId, nowSec)
+                    .map { items -> items.filter { matchesContentType(it, TYPE_FILES) } }
+                FILTER_STARRED -> dao.observeStarredExplicitItems(machineId, nowSec)
                 FILTER_SNOOZED -> dao.observeSnoozedItems(machineId, nowSec)
-                FILTER_ARCHIVE -> dao.observeArchivedItems(machineId)
-                else -> dao.observeItemsByLane(machineId, InboxItemEntity.LANE_RESULTS, nowSec)
+                FILTER_ARCHIVE -> dao.observeArchivedExplicitItems(machineId)
+                FILTER_DIGESTS -> dao.observeUnifiedInboxItems(machineId, nowSec)
+                    .map { items -> items.filter { matchesContentType(it, TYPE_DIGEST) } }
+                FILTER_REPORTS -> dao.observeUnifiedInboxItems(machineId, nowSec)
+                    .map { items -> items.filter { matchesContentType(it, TYPE_REPORT) } }
+                FILTER_BRIEFINGS -> dao.observeUnifiedInboxItems(machineId, nowSec)
+                    .map { items -> items.filter { matchesContentType(it, TYPE_BRIEFING) } }
+                else -> dao.observeUnifiedInboxItems(machineId, nowSec)
             }
         }
 
         return baseFlow.map { baseItems ->
-            val profileFiltered = if (normalizedProfile == null) {
+            val typeFiltered = if (normalizedType == null || normalizedLane == InboxItemEntity.LANE_ACTIVITY) {
                 baseItems
             } else {
-                baseItems.filter { it.profileName.equals(normalizedProfile, ignoreCase = true) }
+                baseItems.filter { matchesContentType(it, normalizedType) }
+            }
+            val profileFiltered = if (normalizedProfile == null) {
+                typeFiltered
+            } else {
+                typeFiltered.filter { it.profileName.trim().equals(normalizedProfile, ignoreCase = true) }
             }
             if (trimmedQuery.isEmpty()) {
                 profileFiltered
@@ -214,6 +233,7 @@ class HermesInboxRepository internal constructor(
                         item.title.lowercase(Locale.ROOT).contains(lowerQuery) ||
                         item.summary.lowercase(Locale.ROOT).contains(lowerQuery) ||
                         item.groupLabel.lowercase(Locale.ROOT).contains(lowerQuery) ||
+                        item.profileName.lowercase(Locale.ROOT).contains(lowerQuery) ||
                         item.source.lowercase(Locale.ROOT).contains(lowerQuery) ||
                         item.category.lowercase(Locale.ROOT).contains(lowerQuery) ||
                         (item.body?.lowercase(Locale.ROOT)?.contains(lowerQuery) == true)
@@ -340,6 +360,8 @@ class HermesInboxRepository internal constructor(
 
             credentialVault.deleteInboxCredentials(machineId)
             clearPendingMutations(machineId)
+            dao.deleteAllItemsForMachine(machineId)
+            dao.deleteSeenDeliveriesForMachine(machineId)
             dao.deleteJobRulesForMachine(machineId)
             dao.deleteSchedulesForMachine(machineId)
             dao.deleteNotificationEventsForMachine(machineId)
@@ -377,8 +399,10 @@ class HermesInboxRepository internal constructor(
                 flushPendingMutationsLocked(machineId, config)
 
                 // 2. Bounded delta sync loop over GET /api/sync?since_rev=...
+                val pendingItemIds = dao.getPendingItemMutationRemoteIds(machineId).toHashSet()
                 var cursorRev = server.lastSyncRev
                 var rulesVersion = server.rulesVersion
+                var rehydratedForRules = false
                 var pages = 0
                 while (pages < MAX_SYNC_PAGES) {
                     pages++
@@ -387,6 +411,17 @@ class HermesInboxRepository internal constructor(
                         limit = SYNC_PAGE_LIMIT,
                         serverConfig = config,
                     )
+                    if (
+                        !rehydratedForRules &&
+                        server.lastSyncRev > 0L &&
+                        cursorRev > 0L &&
+                        response.rulesVersion != server.rulesVersion
+                    ) {
+                        rehydratedForRules = true
+                        cursorRev = 0L
+                        rulesVersion = response.rulesVersion
+                        continue
+                    }
                     if (response.items.isNotEmpty()) {
                         val existingByRemoteId = dao.getItemsByRemoteIds(
                             machineId = machineId,
@@ -397,6 +432,7 @@ class HermesInboxRepository internal constructor(
                                 machineId = machineId,
                                 dto = dto,
                                 existing = existingByRemoteId[dto.id],
+                                preserveLocalFlags = dto.id in pendingItemIds,
                             )
                         }
                         dao.upsertItems(mapped)
@@ -597,10 +633,12 @@ class HermesInboxRepository internal constructor(
         return try {
             val detail = apiClient.getItemDetail(itemId = remoteId, serverConfig = config)
             val existing = dao.getItemByRemoteId(machineId, remoteId)
+            val hasPendingItemMutation = remoteId in dao.getPendingItemMutationRemoteIds(machineId)
             val entity = mapDetailDtoToEntity(
                 machineId = machineId,
                 dto = detail,
                 existing = existing,
+                preserveLocalFlags = hasPendingItemMutation,
             )
             dao.upsertItem(entity)
             Result.success(dao.getItemByRemoteId(machineId, remoteId) ?: entity)
@@ -665,35 +703,58 @@ class HermesInboxRepository internal constructor(
         )
     }
 
+    suspend fun markReadByRemoteIds(
+        machineId: String,
+        remoteIds: List<Long>,
+    ): Result<Int> {
+        val distinctIds = remoteIds.distinct()
+        if (distinctIds.isEmpty()) return Result.success(0)
+        return try {
+            distinctIds.chunked(BULK_MUTATION_MAX_IDS).forEach { chunk ->
+                dao.markItemsReadByRemoteIds(machineId, chunk)
+                val bulkRequest = InboxBulkMutationRequest(
+                    action = "read",
+                    ids = chunk,
+                )
+                dao.enqueueMutation(
+                    InboxPendingMutationEntity(
+                        machineId = machineId,
+                        remoteItemId = null,
+                        kind = InboxPendingMutationEntity.KIND_BULK_READ,
+                        payloadJson = HermesInboxJson.encodeToString(
+                            InboxBulkMutationRequest.serializer(),
+                            bulkRequest,
+                        ),
+                        createdAtEpochMs = nowEpochMs(),
+                    ),
+                )
+            }
+            tryFlushPendingMutations(machineId)
+            Result.success(distinctIds.size)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (throwable: Throwable) {
+            Result.failure(throwable)
+        }
+    }
+
     suspend fun markAllReadInLane(
         machineId: String,
         lane: String,
     ): Result<Unit> {
         val normalizedLane = lane.trim().lowercase(Locale.ROOT)
         return try {
-            dao.markAllReadInLane(
-                machineId = machineId,
-                lane = normalizedLane,
-                nowSec = currentEpochSec(),
-            )
-            val bulkRequest = InboxBulkMutationRequest(
-                action = "read",
-                filter = bulkFilterForLane(normalizedLane),
-            )
-            dao.enqueueMutation(
-                InboxPendingMutationEntity(
-                    machineId = machineId,
-                    remoteItemId = null,
-                    kind = InboxPendingMutationEntity.KIND_BULK_READ,
-                    payloadJson = HermesInboxJson.encodeToString(
-                        InboxBulkMutationRequest.serializer(),
-                        bulkRequest,
-                    ),
-                    createdAtEpochMs = nowEpochMs(),
-                ),
-            )
-            tryFlushPendingMutations(machineId)
-            Result.success(Unit)
+            val nowSec = currentEpochSec()
+            val targetIds = when (normalizedLane) {
+                InboxItemEntity.LANE_DELIVERY ->
+                    dao.getUnreadRemoteIdsInLane(machineId, InboxItemEntity.LANE_DELIVERY, nowSec)
+                InboxItemEntity.LANE_ACTIVITY ->
+                    dao.getUnreadRemoteIdsInLane(machineId, InboxItemEntity.LANE_ACTIVITY, nowSec)
+                else ->
+                    dao.getUnreadRemoteIdsInLane(machineId, InboxItemEntity.LANE_RESULTS, nowSec) +
+                        dao.getUnreadRemoteIdsInLane(machineId, InboxItemEntity.LANE_DELIVERY, nowSec)
+            }
+            markReadByRemoteIds(machineId, targetIds).map { }
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (throwable: Throwable) {
@@ -1214,6 +1275,7 @@ class HermesInboxRepository internal constructor(
         machineId: String,
         dto: InboxItemListDto,
         existing: InboxItemEntity?,
+        preserveLocalFlags: Boolean = false,
     ): InboxItemEntity {
         val classifiedLane = classifyLane(
             source = dto.source,
@@ -1221,6 +1283,7 @@ class HermesInboxRepository internal constructor(
             noise = dto.noise,
         )
         val category = extractCategory(dto.extra, dto.source)
+        val local = if (preserveLocalFlags) existing else null
         return InboxItemEntity(
             localId = existing?.localId ?: 0L,
             machineId = machineId,
@@ -1238,12 +1301,12 @@ class HermesInboxRepository internal constructor(
             noise = dto.noise != 0,
             groupKey = dto.groupKey,
             groupLabel = dto.groupLabel,
-            profileName = dto.profile.ifBlank { MachineEntity.DEFAULT_PROFILE_NAME },
+            profileName = dto.profile.trim().ifBlank { MachineEntity.DEFAULT_PROFILE_NAME },
             tsEpochSec = dto.ts,
-            read = dto.read != 0,
-            starred = dto.starred != 0,
-            archived = dto.archived != 0,
-            snoozedUntilEpochSec = dto.snoozedUntil?.takeIf { it > 0.0 },
+            read = local?.read ?: (dto.read != 0),
+            starred = local?.starred ?: (dto.starred != 0),
+            archived = local?.archived ?: (dto.archived != 0),
+            snoozedUntilEpochSec = if (local != null) local.snoozedUntilEpochSec else dto.snoozedUntil?.takeIf { it > 0.0 },
             model = dto.model ?: existing?.model,
             costUsd = dto.costUsd ?: existing?.costUsd,
             tokensIn = existing?.tokensIn,
@@ -1260,6 +1323,7 @@ class HermesInboxRepository internal constructor(
         machineId: String,
         dto: InboxItemDetailDto,
         existing: InboxItemEntity?,
+        preserveLocalFlags: Boolean = false,
     ): InboxItemEntity {
         val classifiedLane = existing?.lane ?: classifyLane(
             source = dto.source,
@@ -1271,6 +1335,7 @@ class HermesInboxRepository internal constructor(
         val diffJson = dto.diff?.let { diff ->
             HermesInboxJson.encodeToString(InboxDiffDto.serializer(), diff)
         }
+        val local = if (preserveLocalFlags) existing else null
         return InboxItemEntity(
             localId = existing?.localId ?: 0L,
             machineId = machineId,
@@ -1288,12 +1353,12 @@ class HermesInboxRepository internal constructor(
             noise = dto.noise != 0,
             groupKey = dto.groupKey,
             groupLabel = dto.groupLabel,
-            profileName = dto.profile.ifBlank { MachineEntity.DEFAULT_PROFILE_NAME },
+            profileName = dto.profile.trim().ifBlank { MachineEntity.DEFAULT_PROFILE_NAME },
             tsEpochSec = dto.ts,
-            read = dto.read != 0,
-            starred = dto.starred != 0,
-            archived = dto.archived != 0,
-            snoozedUntilEpochSec = dto.snoozedUntil?.takeIf { it > 0.0 },
+            read = local?.read ?: (dto.read != 0),
+            starred = local?.starred ?: (dto.starred != 0),
+            archived = local?.archived ?: (dto.archived != 0),
+            snoozedUntilEpochSec = if (local != null) local.snoozedUntilEpochSec else dto.snoozedUntil?.takeIf { it > 0.0 },
             model = dto.model ?: existing?.model,
             costUsd = dto.costUsd ?: existing?.costUsd,
             tokensIn = dto.tokensIn,
@@ -1438,14 +1503,9 @@ class HermesInboxRepository internal constructor(
         )
     }
 
-    private fun bulkFilterForLane(lane: String): Map<String, String> = when (lane) {
-        InboxItemEntity.LANE_DELIVERY -> mapOf("source" to "delivery")
-        InboxItemEntity.LANE_ACTIVITY -> mapOf("view" to "activity")
-        else -> mapOf("view" to "results")
-    }
-
     companion object {
         const val FILTER_ALL: String = "all"
+        const val FILTER_UNREAD: String = "unread"
         const val FILTER_ATTENTION: String = "attention"
         const val FILTER_KANBAN: String = "kanban"
         const val FILTER_FILES: String = "files"
@@ -1456,6 +1516,14 @@ class HermesInboxRepository internal constructor(
         const val FILTER_REPORTS: String = "reports"
         const val FILTER_BRIEFINGS: String = "briefings"
 
+        const val TYPE_DIGEST: String = "digest"
+        const val TYPE_REPORT: String = "report"
+        const val TYPE_BRIEFING: String = "briefing"
+        const val TYPE_KANBAN: String = "kanban"
+        const val TYPE_FILES: String = "files"
+        const val TYPE_ROUTINE: String = "routine"
+
+        private const val BULK_MUTATION_MAX_IDS: Int = 5_000
         private const val SYNC_PAGE_LIMIT: Int = 200
         private const val MAX_SYNC_PAGES: Int = 25
         private const val OUTBOX_BATCH_LIMIT: Int = 100
@@ -1480,11 +1548,16 @@ class HermesInboxRepository internal constructor(
             source: String,
             dtoLane: String?,
             noise: Int,
-        ): String = when {
-            source.equals("delivery", ignoreCase = true) -> InboxItemEntity.LANE_DELIVERY
-            !dtoLane.isNullOrBlank() -> dtoLane.trim().lowercase(Locale.ROOT)
-            noise == 1 -> InboxItemEntity.LANE_ACTIVITY
-            else -> InboxItemEntity.LANE_RESULTS
+        ): String {
+            val normalizedSource = source.trim().lowercase(Locale.ROOT)
+            val normalizedDtoLane = dtoLane?.trim()?.lowercase(Locale.ROOT)
+            return when {
+                normalizedDtoLane == InboxItemEntity.LANE_ACTIVITY -> InboxItemEntity.LANE_ACTIVITY
+                normalizedSource == "delivery" -> InboxItemEntity.LANE_DELIVERY
+                normalizedDtoLane == InboxItemEntity.LANE_RESULTS -> InboxItemEntity.LANE_RESULTS
+                noise != 0 -> InboxItemEntity.LANE_ACTIVITY
+                else -> InboxItemEntity.LANE_RESULTS
+            }
         }
 
         internal fun extractCategory(
@@ -1527,17 +1600,29 @@ class HermesInboxRepository internal constructor(
             }
         }
 
-        internal fun isDigestItem(item: InboxItemEntity): Boolean {
-            if (item.lane == InboxItemEntity.LANE_DELIVERY) return true
-            if (item.source.equals("delivery", ignoreCase = true)) return true
-            val cat = item.category.lowercase(Locale.ROOT)
-            return cat == "digest" || cat == "report" || cat == "briefing"
+        internal fun isDigestItem(item: InboxItemEntity): Boolean =
+            item.lane == InboxItemEntity.LANE_DELIVERY
+
+        internal fun matchesContentType(item: InboxItemEntity, type: String): Boolean {
+            val cat = item.category.trim().lowercase(Locale.ROOT)
+            val src = item.source.trim().lowercase(Locale.ROOT)
+            return when (type.trim().lowercase(Locale.ROOT)) {
+                TYPE_DIGEST, "digests" -> cat == "digest" || cat == "digests" || (src == "delivery" && (cat.isEmpty() || cat == "delivery"))
+                TYPE_REPORT, "reports" -> cat == "report" || cat == "reports"
+                TYPE_BRIEFING, "briefings" -> cat == "briefing" || cat == "briefings"
+                TYPE_KANBAN -> src == "kanban" || cat == "kanban"
+                TYPE_FILES, "file", "artifact", "artifacts" ->
+                    src == "artifact" || src == "artifacts" || src == "file" || src == "files" ||
+                        cat == "artifact" || cat == "file" || cat == "files"
+                TYPE_ROUTINE, "cron", "scheduler" ->
+                    src == "cron" || src == "scheduler" || cat == "cron" || cat == "routine" || cat == "scheduler"
+                else -> true
+            }
         }
 
         private fun isDigestCategoryOnly(item: InboxItemEntity): Boolean {
-            val cat = item.category.lowercase(Locale.ROOT)
-            if (cat == "digest" || cat == "digests") return true
-            return cat != "report" && cat != "reports" && cat != "briefing" && cat != "briefings"
+            val cat = item.category.trim().lowercase(Locale.ROOT)
+            return cat == "digest" || cat == "digests"
         }
 
         private fun isCategoryMatch(

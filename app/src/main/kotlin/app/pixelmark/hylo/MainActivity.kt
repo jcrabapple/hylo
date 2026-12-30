@@ -80,6 +80,7 @@ import app.pixelmark.hylo.ui.host.ConfigSubMode
 import app.pixelmark.hylo.ui.host.HostControlTab
 import app.pixelmark.hylo.ui.host.HostControlViewModel
 import app.pixelmark.hylo.ui.inbox.HermesInboxViewModel
+import app.pixelmark.hylo.ui.inbox.InboxFilterChip
 import app.pixelmark.hylo.ui.inbox.InboxWorkspaceLane
 import app.pixelmark.hylo.ui.inbox.rememberInboxHubBindings
 import app.pixelmark.hylo.ui.navigation.TopLevelDestination
@@ -449,10 +450,22 @@ fun HyloAppRoot(
                         is HyloSystemAction.OpenHermesInbox -> {
                             studioDeckViewModel.selectDestination(TopLevelDestination.ROUTINES)
                             routinesViewModel.selectTab(RoutinesHubTab.INBOX)
+                            hermesInboxViewModel.updateSearchQuery("")
+                            hermesInboxViewModel.selectProfile(null)
+                            hermesInboxViewModel.selectInboxFilter(InboxFilterChip.ALL)
                             val targetLane = when (action.lane?.lowercase()) {
-                                "delivery", "digests" -> InboxWorkspaceLane.DIGESTS
-                                "activity" -> InboxWorkspaceLane.ACTIVITY
-                                else -> InboxWorkspaceLane.INBOX
+                                "delivery", "digests" -> {
+                                    hermesInboxViewModel.selectTypeFilter("digest")
+                                    InboxWorkspaceLane.INBOX
+                                }
+                                "activity" -> {
+                                    hermesInboxViewModel.selectTypeFilter(null)
+                                    InboxWorkspaceLane.ACTIVITY
+                                }
+                                else -> {
+                                    hermesInboxViewModel.selectTypeFilter(null)
+                                    InboxWorkspaceLane.INBOX
+                                }
                             }
                             hermesInboxViewModel.selectLane(targetLane)
                             action.remoteItemId?.let { id -> hermesInboxViewModel.openItem(id) }

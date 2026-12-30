@@ -318,4 +318,60 @@ class ChatsHubLegacySessionListTest {
         waitUntil { hubVm.uiState.value.machineId == "m-second" && hubVm.uiState.value.notice == null }
         assertNull(hubVm.uiState.value.notice)
     }
+
+    @Test
+    fun chatsHub_sessionsChangedRefreshesSilentlyWithoutPullToRefreshSpinner() {
+        val hubVm = ChatsHubViewModel(
+            machineDao = database.machineDao(),
+            agentProfileDao = database.agentProfileDao(),
+            sessionSummaryDao = database.sessionSummaryDao(),
+            gatewaySessionEngine = sessionEngine,
+            genUiLivingBoardRegistry = GenUiLivingBoardRegistry(),
+            restClient = restClient,
+        ).also(viewModelsToClear::add)
+
+        composeTestRule.setContent {
+            HyloExpressiveTheme {
+                hubVm.uiState.collectAsStateWithLifecycle().value
+            }
+        }
+
+        sessionEngine.connect("m-legacy")
+        waitUntil {
+            sessionEngine.connectionState.value is ConnectionStatus.Connected &&
+                hubVm.uiState.value.sessions.size == 2 &&
+                !hubVm.uiState.value.isLoading &&
+                !hubVm.uiState.value.isManualRefreshing
+        }
+
+        val countBeforeEvents = recordedSessionListParams.size
+        val socket = trackedSockets.last()
+        // Burst of 3 background sessions.changed events should never trigger pull-to-refresh spinner
+        repeat(3) {
+            socket.send(
+                """{"jsonrpc":"2.0","method":"event","params":{"type":"sessions.changed","payload":{"changes":[{"profile":"default"}]}}}""",
+            )
+        }
+        // Assert right after events arrive and through debounce completion
+        assertFalse(hubVm.uiState.value.isManualRefreshing)
+        waitUntil(timeoutMs = 5_000L) {
+            assertFalse(
+                "Background sessions.changed must never set isManualRefreshing",
+                hubVm.uiState.value.isManualRefreshing,
+            )
+            recordedSessionListParams.size > countBeforeEvents
+        }
+        assertFalse(hubVm.uiState.value.isManualRefreshing)
+        assertFalse(hubVm.uiState.value.isLoading)
+
+        // Manual pull-to-refresh must still clear cleanly
+        val countBeforeManual = recordedSessionListParams.size
+        hubVm.refreshRoster()
+        waitUntil {
+            recordedSessionListParams.size > countBeforeManual &&
+                !hubVm.uiState.value.isManualRefreshing &&
+                !hubVm.uiState.value.isLoading
+        }
+        assertFalse(hubVm.uiState.value.isManualRefreshing)
+    }
 }

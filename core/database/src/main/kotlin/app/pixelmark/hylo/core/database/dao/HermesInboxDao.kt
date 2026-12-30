@@ -45,6 +45,11 @@ fun buildSafeFtsQuery(raw: String): String {
     return tokens.joinToString(separator = " ") { token -> "\"$token*\"" }
 }
 
+data class InboxUnreadCounts(
+    val inboxUnread: Int = 0,
+    val attentionUnread: Int = 0,
+)
+
 @Dao
 interface HermesInboxDao {
 
@@ -105,6 +110,17 @@ interface HermesInboxDao {
 
     @Query(
         "SELECT * FROM inbox_items " +
+            "WHERE machineId = :machineId AND lane IN ('results', 'delivery') AND archived = 0 " +
+            "AND (snoozedUntilEpochSec IS NULL OR snoozedUntilEpochSec <= :nowSec) " +
+            "ORDER BY tsEpochSec DESC, remoteId DESC",
+    )
+    fun observeUnifiedInboxItems(
+        machineId: String,
+        nowSec: Double,
+    ): Flow<List<InboxItemEntity>>
+
+    @Query(
+        "SELECT * FROM inbox_items " +
             "WHERE machineId = :machineId AND lane = :lane AND archived = 0 " +
             "AND (snoozedUntilEpochSec IS NULL OR snoozedUntilEpochSec <= :nowSec) " +
             "ORDER BY tsEpochSec DESC, remoteId DESC",
@@ -117,8 +133,7 @@ interface HermesInboxDao {
 
     @Query(
         "SELECT * FROM inbox_items " +
-            "WHERE machineId = :machineId AND archived = 0 " +
-            "AND (lane = 'delivery' OR source = 'delivery' OR category IN ('digest', 'report', 'briefing')) " +
+            "WHERE machineId = :machineId AND lane = 'delivery' AND archived = 0 " +
             "AND (snoozedUntilEpochSec IS NULL OR snoozedUntilEpochSec <= :nowSec) " +
             "ORDER BY tsEpochSec DESC, remoteId DESC",
     )
@@ -129,7 +144,7 @@ interface HermesInboxDao {
 
     @Query(
         "SELECT * FROM inbox_items " +
-            "WHERE machineId = :machineId AND archived = 0 AND attention = 1 " +
+            "WHERE machineId = :machineId AND lane IN ('results', 'delivery') AND archived = 0 AND attention = 1 " +
             "AND (snoozedUntilEpochSec IS NULL OR snoozedUntilEpochSec <= :nowSec) " +
             "ORDER BY tsEpochSec DESC, remoteId DESC",
     )
@@ -140,10 +155,49 @@ interface HermesInboxDao {
 
     @Query(
         "SELECT * FROM inbox_items " +
-            "WHERE machineId = :machineId AND starred = 1 " +
+            "WHERE machineId = :machineId AND lane = :lane AND archived = 0 AND attention = 1 " +
+            "AND (snoozedUntilEpochSec IS NULL OR snoozedUntilEpochSec <= :nowSec) " +
             "ORDER BY tsEpochSec DESC, remoteId DESC",
     )
-    fun observeStarredItems(machineId: String): Flow<List<InboxItemEntity>>
+    fun observeAttentionItemsByLane(
+        machineId: String,
+        lane: String,
+        nowSec: Double,
+    ): Flow<List<InboxItemEntity>>
+
+    @Query(
+        "SELECT * FROM inbox_items " +
+            "WHERE machineId = :machineId AND starred = 1 " +
+            "AND (snoozedUntilEpochSec IS NULL OR snoozedUntilEpochSec <= :nowSec) " +
+            "ORDER BY tsEpochSec DESC, remoteId DESC",
+    )
+    fun observeStarredItems(
+        machineId: String,
+        nowSec: Double = Double.MAX_VALUE,
+    ): Flow<List<InboxItemEntity>>
+
+    @Query(
+        "SELECT * FROM inbox_items " +
+            "WHERE machineId = :machineId AND lane IN ('results', 'delivery') AND starred = 1 " +
+            "AND (snoozedUntilEpochSec IS NULL OR snoozedUntilEpochSec <= :nowSec) " +
+            "ORDER BY tsEpochSec DESC, remoteId DESC",
+    )
+    fun observeStarredExplicitItems(
+        machineId: String,
+        nowSec: Double,
+    ): Flow<List<InboxItemEntity>>
+
+    @Query(
+        "SELECT * FROM inbox_items " +
+            "WHERE machineId = :machineId AND lane = :lane AND starred = 1 " +
+            "AND (snoozedUntilEpochSec IS NULL OR snoozedUntilEpochSec <= :nowSec) " +
+            "ORDER BY tsEpochSec DESC, remoteId DESC",
+    )
+    fun observeStarredItemsByLane(
+        machineId: String,
+        lane: String,
+        nowSec: Double,
+    ): Flow<List<InboxItemEntity>>
 
     @Query(
         "SELECT * FROM inbox_items " +
@@ -157,6 +211,23 @@ interface HermesInboxDao {
     ): Flow<List<InboxItemEntity>>
 
     @Query(
+        "SELECT MIN(snoozedUntilEpochSec) FROM inbox_items " +
+            "WHERE machineId = :machineId AND archived = 0 " +
+            "AND snoozedUntilEpochSec IS NOT NULL AND snoozedUntilEpochSec > :nowSec",
+    )
+    fun observeNextSnoozeExpiry(
+        machineId: String,
+        nowSec: Double,
+    ): Flow<Double?>
+
+    @Query(
+        "SELECT DISTINCT TRIM(profileName) FROM inbox_items " +
+            "WHERE machineId = :machineId AND TRIM(profileName) != '' " +
+            "ORDER BY TRIM(profileName) COLLATE NOCASE ASC",
+    )
+    fun observeDistinctProfiles(machineId: String): Flow<List<String>>
+
+    @Query(
         "SELECT * FROM inbox_items " +
             "WHERE machineId = :machineId AND archived = 1 " +
             "ORDER BY tsEpochSec DESC, remoteId DESC",
@@ -165,8 +236,25 @@ interface HermesInboxDao {
 
     @Query(
         "SELECT * FROM inbox_items " +
+            "WHERE machineId = :machineId AND lane IN ('results', 'delivery') AND archived = 1 " +
+            "ORDER BY tsEpochSec DESC, remoteId DESC",
+    )
+    fun observeArchivedExplicitItems(machineId: String): Flow<List<InboxItemEntity>>
+
+    @Query(
+        "SELECT * FROM inbox_items " +
+            "WHERE machineId = :machineId AND lane = :lane AND archived = 1 " +
+            "ORDER BY tsEpochSec DESC, remoteId DESC",
+    )
+    fun observeArchivedItemsByLane(
+        machineId: String,
+        lane: String,
+    ): Flow<List<InboxItemEntity>>
+
+    @Query(
+        "SELECT * FROM inbox_items " +
             "WHERE machineId = :machineId AND lane IN ('results', 'delivery') " +
-            "AND archived = 0 AND read = 0 AND noise = 0 " +
+            "AND archived = 0 AND read = 0 " +
             "AND (snoozedUntilEpochSec IS NULL OR snoozedUntilEpochSec <= :nowSec) " +
             "ORDER BY attention DESC, tsEpochSec DESC, remoteId DESC " +
             "LIMIT :limit",
@@ -178,9 +266,23 @@ interface HermesInboxDao {
     ): Flow<List<InboxItemEntity>>
 
     @Query(
+        "SELECT " +
+            "COALESCE(COUNT(*), 0) AS inboxUnread, " +
+            "COALESCE(SUM(CASE WHEN attention = 1 THEN 1 ELSE 0 END), 0) AS attentionUnread " +
+            "FROM inbox_items " +
+            "WHERE machineId = :machineId AND lane IN ('results', 'delivery') " +
+            "AND archived = 0 AND read = 0 " +
+            "AND (snoozedUntilEpochSec IS NULL OR snoozedUntilEpochSec <= :nowSec)",
+    )
+    fun observeUnreadCounts(
+        machineId: String,
+        nowSec: Double,
+    ): Flow<InboxUnreadCounts>
+
+    @Query(
         "SELECT COUNT(*) FROM inbox_items " +
             "WHERE machineId = :machineId AND lane IN ('results', 'delivery') " +
-            "AND archived = 0 AND read = 0 AND noise = 0 " +
+            "AND archived = 0 AND read = 0 " +
             "AND (snoozedUntilEpochSec IS NULL OR snoozedUntilEpochSec <= :nowSec)",
     )
     fun observeUnreadInboxCount(
@@ -190,8 +292,8 @@ interface HermesInboxDao {
 
     @Query(
         "SELECT COUNT(*) FROM inbox_items " +
-            "WHERE machineId = :machineId AND archived = 0 AND read = 0 " +
-            "AND (lane = 'delivery' OR source = 'delivery' OR category IN ('digest', 'report', 'briefing')) " +
+            "WHERE machineId = :machineId AND lane = 'delivery' " +
+            "AND archived = 0 AND read = 0 " +
             "AND (snoozedUntilEpochSec IS NULL OR snoozedUntilEpochSec <= :nowSec)",
     )
     fun observeUnreadDigestsCount(
@@ -381,6 +483,39 @@ interface HermesInboxDao {
         archived: Boolean,
         snoozedUntilEpochSec: Double?,
     )
+
+    @Query(
+        "UPDATE inbox_items " +
+            "SET read = 1 " +
+            "WHERE machineId = :machineId AND remoteId IN (:remoteIds) AND read = 0",
+    )
+    suspend fun markItemsReadByRemoteIds(
+        machineId: String,
+        remoteIds: List<Long>,
+    )
+
+    @Query(
+        "SELECT remoteId FROM inbox_items " +
+            "WHERE machineId = :machineId AND lane = :lane AND archived = 0 AND read = 0 " +
+            "AND (snoozedUntilEpochSec IS NULL OR snoozedUntilEpochSec <= :nowSec)",
+    )
+    suspend fun getUnreadRemoteIdsInLane(
+        machineId: String,
+        lane: String,
+        nowSec: Double,
+    ): List<Long>
+
+    @Query("DELETE FROM inbox_items WHERE machineId = :machineId")
+    suspend fun deleteAllItemsForMachine(machineId: String)
+
+    @Query("DELETE FROM inbox_seen_deliveries WHERE machineId = :machineId")
+    suspend fun deleteSeenDeliveriesForMachine(machineId: String)
+
+    @Query(
+        "SELECT remoteItemId FROM inbox_pending_mutations " +
+            "WHERE machineId = :machineId AND remoteItemId IS NOT NULL",
+    )
+    suspend fun getPendingItemMutationRemoteIds(machineId: String): List<Long>
 
     @Query(
         "UPDATE inbox_items " +

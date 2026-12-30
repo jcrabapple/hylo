@@ -1177,24 +1177,28 @@ internal fun formatInboxSourceCategoryPill(
     category: String,
     groupLabel: String,
 ): String {
-    val cleanCategory = category.trim()
-    val cleanSource = source.trim()
+    val cleanCategory = category.trim().lowercase(Locale.US)
+    val cleanSource = source.trim().lowercase(Locale.US)
     val cleanGroup = groupLabel.trim()
-    val formattedSource = when (cleanSource.lowercase(Locale.US)) {
-        "cron" -> "Cron"
+
+    fun pretty(raw: String): String = when (raw) {
+        "digest", "digests", "delivery" -> "Digest"
+        "report", "reports" -> "Report"
+        "briefing", "briefings" -> "Briefing"
         "kanban" -> "Kanban"
-        "files", "file" -> "Files"
-        "delivery", "digest" -> "Digest"
-        else -> cleanSource.replace('_', ' ').replaceFirstChar { it.uppercase() }
+        "artifact", "artifacts", "file", "files" -> "Files"
+        "cron", "routine", "routines", "scheduler" -> "Routine"
+        "alert", "alerts" -> "Alert"
+        "note", "notes" -> "Note"
+        "delegation" -> "Delegation"
+        "process" -> "Process"
+        else -> raw.replace('_', ' ').replaceFirstChar { it.uppercase() }
     }
+
     return when {
-        cleanCategory.isNotEmpty() && formattedSource.isNotEmpty() &&
-            !cleanCategory.equals(cleanSource, ignoreCase = true) ->
-            "$formattedSource · ${cleanCategory.replace('_', ' ').replaceFirstChar { it.uppercase() }}"
-        cleanCategory.isNotEmpty() ->
-            cleanCategory.replace('_', ' ').replaceFirstChar { it.uppercase() }
+        cleanCategory.isNotEmpty() && cleanCategory != "delivery" -> pretty(cleanCategory)
+        cleanSource.isNotEmpty() -> pretty(cleanSource)
         cleanGroup.isNotEmpty() -> cleanGroup
-        formattedSource.isNotEmpty() -> formattedSource
         else -> "Inbox"
     }
 }
