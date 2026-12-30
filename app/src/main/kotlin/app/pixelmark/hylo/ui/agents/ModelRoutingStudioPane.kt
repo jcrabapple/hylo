@@ -2,7 +2,10 @@
 
 package app.pixelmark.hylo.ui.agents
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -10,12 +13,14 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -57,6 +62,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -67,7 +73,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
 import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator
-import app.pixelmark.hylo.core.designsystem.component.HyloQuotaRing
 import app.pixelmark.hylo.core.designsystem.component.LocalHyloFloatingBarInset
 import app.pixelmark.hylo.core.designsystem.motion.HyloHapticEvent
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
@@ -171,84 +176,14 @@ fun ModelRoutingStudioPane(
             }
         }
 
-        // Fitbit-inspired Live Quota Rings Card
+        // Minimalist Grouped Account Quotas Card
         item(key = "quota_rings_hero") {
-            Surface(
+            AccountQuotasCard(
+                metrics = uiState.quotaRings,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag(AgentsStudioTestTags.QUOTA_RINGS_CARD),
-                shape = HyloShapeTokens.ExtraLargeIncreased,
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Live Account Quotas",
-                                style = MaterialTheme.typography.titleSmallEmphasized,
-                            )
-                            val planSummary = listOfNotNull(
-                                uiState.usageBars?.planName?.trim()?.takeIf { it.isNotEmpty() },
-                                uiState.usageBars?.renewsDisplay?.trim()?.takeIf { it.isNotEmpty() },
-                            ).joinToString(" · ")
-                            if (planSummary.isNotEmpty()) {
-                                Text(
-                                    text = planSummary,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                        val spendable = uiState.usageBars?.totalSpendableDisplay
-                        val showTopRightTotal = !spendable.isNullOrBlank() &&
-                            !(uiState.quotaRings.size == 1 && uiState.quotaRings.first().valueLabel.trim() == spendable.trim())
-                        if (showTopRightTotal) {
-                            Text(
-                                text = "Total $spendable",
-                                style = MaterialTheme.typography.labelMedium.copy(fontFamily = HyloMonoFontFamily),
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                    }
-
-                    if (uiState.quotaRings.isEmpty()) {
-                        Text(
-                            text = "No metered quota windows reported for the active providers.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    } else {
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            uiState.quotaRings.forEach { ring ->
-                                HyloQuotaRing(
-                                    progress = ring.progress,
-                                    valueLabel = ring.valueLabel,
-                                    caption = ring.label,
-                                    activeColor = if (ring.isWarning) {
-                                        MaterialTheme.colorScheme.error
-                                    } else {
-                                        MaterialTheme.colorScheme.primary
-                                    },
-                                    modifier = Modifier.testTag("${AgentsStudioTestTags.QUOTA_RING_PREFIX}${ring.id}"),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+            )
         }
 
         if (uiState.nousGatewayAccount.supported) {
@@ -1222,6 +1157,223 @@ private fun AddFallbackDialog(
             TextButton(onClick = onDismiss) { Text("Cancel") }
         },
     )
+}
+
+@Composable
+private fun AccountQuotasCard(
+    metrics: List<QuotaRingMetric>,
+    modifier: Modifier = Modifier,
+) {
+    val groups = remember(metrics) {
+        val map = LinkedHashMap<String, MutableList<QuotaRingMetric>>()
+        for (metric in metrics) {
+            val key = metric.groupLabel.ifBlank { metric.subtitle.ifBlank { "Account" } }
+            map.getOrPut(key) { mutableListOf() }.add(metric)
+        }
+        map.entries.toList()
+    }
+    val hasUsedPercent = remember(metrics) { metrics.any { it.isUsedPercent } }
+
+    Surface(
+        modifier = modifier,
+        shape = HyloShapeTokens.LargeIncreased,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Account Quotas",
+                    style = MaterialTheme.typography.titleSmallEmphasized,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                if (hasUsedPercent) {
+                    Text(
+                        text = "% used",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            if (groups.isEmpty()) {
+                Text(
+                    text = "No metered quotas reported.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                groups.forEachIndexed { groupIndex, (groupName, groupMetrics) ->
+                    if (groupIndex > 0) {
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                        )
+                    }
+                    val singleInline = groupMetrics.size == 1 && !groupMetrics[0].showProgressBar
+                    if (singleInline) {
+                        val metric = groupMetrics[0]
+                        val title = buildString {
+                            append(groupName)
+                            if (metric.resetLabel.isNotBlank()) {
+                                append(" · ")
+                                append(metric.resetLabel)
+                            }
+                        }
+                        val cd = "$groupName ${metric.label}: ${metric.valueLabel}" +
+                            if (metric.resetLabel.isNotBlank()) ", ${metric.resetLabel}" else ""
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("${AgentsStudioTestTags.QUOTA_RING_PREFIX}${metric.id}")
+                                .semantics(mergeDescendants = true) { contentDescription = cd },
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                text = metric.valueLabel,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontFeatureSettings = "tnum",
+                                ),
+                                color = if (metric.isUnavailable) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                maxLines = 1,
+                            )
+                        }
+                    } else {
+                        val distinctResets = groupMetrics.mapNotNull { it.resetLabel.takeIf(String::isNotBlank) }.distinct()
+                        val sharedReset = distinctResets.singleOrNull()
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = groupName,
+                                    style = MaterialTheme.typography.labelMediumEmphasized,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (!sharedReset.isNullOrBlank()) {
+                                    Text(
+                                        text = "Resets $sharedReset",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                            groupMetrics.forEach { metric ->
+                                QuotaMeterRow(
+                                    groupName = groupName,
+                                    metric = metric,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuotaMeterRow(
+    groupName: String,
+    metric: QuotaRingMetric,
+) {
+    val clamped = if (metric.progress.isFinite()) metric.progress.coerceIn(0f, 1f) else 0f
+    val animatedProgress by animateFloatAsState(
+        targetValue = clamped,
+        animationSpec = HyloMotion.spatialDefault(),
+        label = "hylo_quota_bar_${metric.id}",
+    )
+    val fillColor = if (metric.isWarning) {
+        MaterialTheme.colorScheme.error
+    } else {
+        MaterialTheme.colorScheme.primary
+    }
+    val valueText = if (metric.isUsedPercent) "${metric.valueLabel} used" else metric.valueLabel
+    val cd = "$groupName ${metric.label}: $valueText" +
+        if (metric.resetLabel.isNotBlank()) ", resets ${metric.resetLabel}" else ""
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("${AgentsStudioTestTags.QUOTA_RING_PREFIX}${metric.id}")
+            .semantics(mergeDescendants = true) { contentDescription = cd },
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = metric.label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.width(72.dp),
+        )
+        if (metric.showProgressBar) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(5.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+            ) {
+                if (animatedProgress > 0.005f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(animatedProgress)
+                            .clip(CircleShape)
+                            .background(fillColor),
+                    )
+                }
+            }
+        } else {
+            Spacer(Modifier.weight(1f))
+        }
+        Text(
+            text = metric.valueLabel,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontFeatureSettings = "tnum",
+            ),
+            color = when {
+                metric.isUnavailable -> MaterialTheme.colorScheme.onSurfaceVariant
+                metric.isWarning -> MaterialTheme.colorScheme.error
+                else -> MaterialTheme.colorScheme.onSurface
+            },
+            textAlign = TextAlign.End,
+            maxLines = 1,
+            modifier = Modifier.widthIn(min = 48.dp),
+        )
+    }
 }
 
 @Composable

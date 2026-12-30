@@ -784,6 +784,7 @@ data class ModelOptionsParams(
     @SerialName("explicit_only") val explicitOnly: Boolean? = null,
     @SerialName("include_unconfigured") val includeUnconfigured: Boolean? = null,
     val refresh: Boolean? = null,
+    @SerialName("picker_usage") val pickerUsage: Boolean? = null,
 )
 
 @Serializable
@@ -804,9 +805,24 @@ data class ProviderUsageAccount(
 )
 
 @Serializable
+data class ProviderUsageShare(
+    @SerialName("model_id") val modelId: String = "",
+    val percent: Double = 0.0,
+)
+
+@Serializable
 data class ProviderUsageSummary(
     val windows: List<ProviderUsageWindow> = emptyList(),
     val accounts: List<ProviderUsageAccount>? = null,
+    @SerialName("on_demand") val onDemand: Boolean? = null,
+    val unavailable: Boolean? = null,
+    @SerialName("model_shares") val modelShares: List<ProviderUsageShare>? = null,
+    @SerialName("display_mode") val displayMode: String? = null,
+    val precision: Int? = null,
+    @SerialName("warn_used_percent") val warnUsedPercent: Double? = null,
+    @SerialName("danger_used_percent") val dangerUsedPercent: Double? = null,
+    @SerialName("show_unavailable") val showUnavailable: Boolean? = null,
+    @SerialName("summary_label") val summaryLabel: String? = null,
 )
 
 @Serializable

@@ -168,10 +168,16 @@ import app.pixelmark.hylo.ui.common.GatewayErrorMapper
 import app.pixelmark.hylo.ui.common.HubNotice
 import app.pixelmark.hylo.ui.common.HubRecoveryAction
 import app.pixelmark.hylo.core.genui.state.toGenUiGatewayTarget
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private suspend inline fun <T> runCatchingNonCancellation(
@@ -326,6 +332,7 @@ class AgentsStudioViewModel private constructor(
     private var roomOpenJob: Job? = null
     private var roomIncrementalJob: Job? = null
     private var modelsRefreshJob: Job? = null
+    private var pickerUsageJob: Job? = null
     private var skillsRefreshJob: Job? = null
     private var skillSearchJob: Job? = null
     private var toolsetsRefreshJob: Job? = null
@@ -360,6 +367,7 @@ class AgentsStudioViewModel private constructor(
         roomOpenJob?.cancel()
         roomIncrementalJob?.cancel()
         modelsRefreshJob?.cancel()
+        pickerUsageJob?.cancel()
         skillsRefreshJob?.cancel()
         skillSearchJob?.cancel()
         toolsetsRefreshJob?.cancel()
@@ -2251,6 +2259,7 @@ class AgentsStudioViewModel private constructor(
 
     fun refreshModelRouting(forceModelRefresh: Boolean = false) {
         modelsRefreshJob?.cancel()
+        pickerUsageJob?.cancel()
         modelsRefreshJob = viewModelScope.launch {
             val epoch = coordinateEpoch.get()
             val machine = resolveMachine() ?: return@launch
@@ -2391,6 +2400,47 @@ class AgentsStudioViewModel private constructor(
                                 state.notice
                             },
                         )
+                    }
+                    val needsOnDemandUsage = (sortedProviders ?: working.value.modelProviders)
+                        .any { provider ->
+                            val usage = provider.usage
+                            usage != null && usage.onDemand == true && usage.windows.isEmpty()
+                        }
+                    if (needsOnDemandUsage && matchesActiveCoordinates(machine.machineId, profile)) {
+                        pickerUsageJob?.cancel()
+                        pickerUsageJob = viewModelScope.launch {
+                            val usageAttempt = if (gatewaySessionEngine.connectionState.value is ConnectionStatus.Connected) {
+                                runCatchingNonCancellation {
+                                    gatewaySessionEngine.sendRpc<ModelOptionsParams, ModelOptionsResult>(
+                                        machineId = machine.machineId,
+                                        method = GatewayMethods.MODEL_OPTIONS,
+                                        params = ModelOptionsParams(
+                                            profile = profile,
+                                            pickerUsage = true,
+                                        ),
+                                    )
+                                }
+                            } else {
+                                null
+                            }
+                            val usageRes = if (usageAttempt != null && usageAttempt.isSuccess) {
+                                usageAttempt
+                            } else {
+                                runCatchingNonCancellation {
+                                    restClient.getModelOptions(machine, profile, pickerUsage = true)
+                                }
+                            }
+                            val usageProviders = usageRes.getOrNull()?.providers.orEmpty()
+                            if (usageProviders.isEmpty()) return@launch
+                            working.update(epoch) { state ->
+                                if (!matchesActiveCoordinates(machine.machineId, profile)) return@update state
+                                val mergedProviders = mergeOnDemandUsage(state.modelProviders, usageProviders)
+                                state.copy(
+                                    modelProviders = mergedProviders,
+                                    quotaRings = buildQuotaRings(state.usageBars, mergedProviders),
+                                )
+                            }
+                        }
                     }
                 }
             } catch (cancelled: CancellationException) {
@@ -4055,22 +4105,145 @@ class AgentsStudioViewModel private constructor(
             }
         }
 
+        fun mergeOnDemandUsage(
+            existingProviders: List<ModelOptionProvider>,
+            usageProviders: List<ModelOptionProvider>,
+        ): List<ModelOptionProvider> {
+            val usageBySlug = usageProviders
+                .mapNotNull { row ->
+                    val slug = row.slug.trim().lowercase(Locale.ROOT)
+                    val usage = row.usage ?: return@mapNotNull null
+                    if (slug.isEmpty()) null else slug to usage
+                }
+                .toMap()
+            if (usageBySlug.isEmpty()) return existingProviders
+            return existingProviders.map { provider ->
+                val fresh = usageBySlug[provider.slug.trim().lowercase(Locale.ROOT)] ?: return@map provider
+                provider.copy(usage = fresh)
+            }
+        }
+
+        fun cleanProviderQuotaName(name: String, slug: String): String {
+            val base = name.trim().ifBlank { slug.trim() }
+            return base
+                .replace(Regex("""\s+plan$""", RegexOption.IGNORE_CASE), "")
+                .trim()
+                .ifBlank { slug }
+        }
+
+        fun formatQuotaWindowLabel(label: String): String {
+            val trimmed = label.trim()
+            if (trimmed.isEmpty()) return "Usage"
+            return trimmed
+                .replace(Regex("""\s+(window|allowance)$""", RegexOption.IGNORE_CASE), "")
+                .trim()
+                .ifBlank { trimmed }
+        }
+
+        fun formatUsedPercentLabel(usedPercent: Double, precision: Int?): String {
+            val clamped = if (usedPercent.isFinite()) usedPercent.coerceIn(0.0, 100.0) else 0.0
+            val p = (precision ?: 0).coerceIn(0, 1)
+            val rounded = if (p == 0) {
+                clamped.roundToInt().toDouble()
+            } else {
+                (clamped * 10.0).roundToInt() / 10.0
+            }
+            return if (p >= 1 && abs(rounded - rounded.roundToInt()) >= 0.05) {
+                String.format(Locale.US, "%.1f%%", rounded)
+            } else {
+                "${rounded.roundToInt()}%"
+            }
+        }
+
+        fun formatQuotaResetLabel(iso: String?, zoneId: ZoneId = ZoneId.systemDefault()): String {
+            val clean = iso?.trim().orEmpty()
+            if (clean.isEmpty()) return ""
+            val instant = runCatching { OffsetDateTime.parse(clean).toInstant() }.getOrNull()
+                ?: runCatching { Instant.parse(clean) }.getOrNull()
+                ?: return ""
+            return DateTimeFormatter.ofPattern("MMM d", Locale.US).format(instant.atZone(zoneId))
+        }
+
+        private fun formatQuotaResetMillis(epochMs: Long?, zoneId: ZoneId = ZoneId.systemDefault()): String {
+            if (epochMs == null || epochMs <= 0L) return ""
+            return DateTimeFormatter.ofPattern("MMM d", Locale.US)
+                .format(Instant.ofEpochMilli(epochMs).atZone(zoneId))
+        }
+
         fun buildQuotaRings(
             usageBars: UsageBarsResult?,
             providers: List<ModelOptionProvider>,
         ): List<QuotaRingMetric> {
             val rings = mutableListOf<QuotaRingMetric>()
+            for (provider in providers) {
+                val groupName = cleanProviderQuotaName(provider.name, provider.slug)
+                provider.planUsage?.gauges.orEmpty().forEachIndexed { idx, gauge ->
+                    val usedFraction = (1.0 - gauge.leftFraction).toFloat().coerceIn(0f, 1f)
+                    val leftPct = (gauge.leftFraction * 100.0).roundToInt().coerceIn(0, 100)
+                    rings += QuotaRingMetric(
+                        id = "plan_${provider.slug}_$idx",
+                        label = formatQuotaWindowLabel(gauge.label.ifBlank { "Allowance" }),
+                        valueLabel = "$leftPct% left",
+                        progress = usedFraction,
+                        subtitle = provider.name,
+                        isWarning = usedFraction >= 0.85f,
+                        groupLabel = groupName,
+                        resetLabel = formatQuotaResetMillis(gauge.resetsAtMs),
+                        showProgressBar = true,
+                        isUsedPercent = false,
+                    )
+                }
+                val usage = provider.usage
+                val warnThreshold = ((usage?.warnUsedPercent ?: 85.0) / 100.0).toFloat().coerceIn(0f, 1f)
+                val windows = usage?.windows.orEmpty()
+                windows.forEachIndexed { idx, win ->
+                    val usedFrac = (win.usedPercent / 100.0).toFloat().coerceIn(0f, 1f)
+                    rings += QuotaRingMetric(
+                        id = "win_${provider.slug}_$idx",
+                        label = formatQuotaWindowLabel(win.label),
+                        valueLabel = formatUsedPercentLabel(win.usedPercent, usage?.precision),
+                        progress = usedFrac,
+                        subtitle = win.scope,
+                        isWarning = usedFrac >= warnThreshold,
+                        groupLabel = groupName,
+                        resetLabel = formatQuotaResetLabel(win.resetsAt),
+                        showProgressBar = true,
+                        isUsedPercent = true,
+                    )
+                }
+                if (
+                    windows.isEmpty() &&
+                    usage?.onDemand == true &&
+                    usage.unavailable == true &&
+                    usage.showUnavailable == true
+                ) {
+                    rings += QuotaRingMetric(
+                        id = "unavailable_${provider.slug}",
+                        label = "Usage",
+                        valueLabel = "Unavailable",
+                        progress = 0f,
+                        subtitle = provider.name,
+                        groupLabel = groupName,
+                        showProgressBar = false,
+                        isUnavailable = true,
+                    )
+                }
+            }
             if (usageBars != null && usageBars.available) {
+                val nousReset = usageBars.renewsDisplay?.trim().orEmpty()
                 usageBars.planBar?.let { bar ->
                     val fraction = bar.fillFraction.toFloat().coerceIn(0f, 1f)
                     val pct = bar.pctUsed ?: (fraction * 100f).roundToInt()
                     rings += QuotaRingMetric(
                         id = "nous_plan",
                         label = usageBars.planName?.ifBlank { "Plan" } ?: "Plan",
-                        valueLabel = bar.remainingDisplay.ifBlank { "${100 - pct}%" },
+                        valueLabel = bar.remainingDisplay.ifBlank { "${100 - pct}% left" },
                         progress = fraction,
-                        subtitle = usageBars.renewsDisplay.orEmpty(),
+                        subtitle = nousReset,
                         isWarning = fraction >= 0.85f,
+                        groupLabel = "Nous",
+                        resetLabel = nousReset,
+                        showProgressBar = true,
                     )
                 }
                 usageBars.topupBar?.let { bar ->
@@ -4081,35 +4254,13 @@ class AgentsStudioViewModel private constructor(
                         valueLabel = bar.remainingDisplay.ifBlank { "${(fraction * 100f).roundToInt()}%" },
                         progress = fraction,
                         subtitle = bar.totalDisplay,
+                        groupLabel = "Nous",
+                        resetLabel = nousReset,
+                        showProgressBar = false,
                     )
                 }
             }
-            for (provider in providers) {
-                provider.planUsage?.gauges.orEmpty().forEachIndexed { idx, gauge ->
-                    val usedFraction = (1.0 - gauge.leftFraction).toFloat().coerceIn(0f, 1f)
-                    val leftPct = (gauge.leftFraction * 100.0).roundToInt().coerceIn(0, 100)
-                    rings += QuotaRingMetric(
-                        id = "plan_${provider.slug}_$idx",
-                        label = gauge.label.ifBlank { provider.name },
-                        valueLabel = "$leftPct% left",
-                        progress = usedFraction,
-                        subtitle = provider.name,
-                        isWarning = usedFraction >= 0.85f,
-                    )
-                }
-                provider.usage?.windows.orEmpty().forEachIndexed { idx, win ->
-                    val usedFrac = (win.usedPercent / 100.0).toFloat().coerceIn(0f, 1f)
-                    rings += QuotaRingMetric(
-                        id = "win_${provider.slug}_$idx",
-                        label = "${provider.name} · ${win.label}",
-                        valueLabel = "${win.usedPercent.roundToInt()}%",
-                        progress = usedFrac,
-                        subtitle = win.scope,
-                        isWarning = usedFrac >= 0.85f,
-                    )
-                }
-            }
-            return rings.distinctBy { it.id }.take(6)
+            return rings.distinctBy { it.id }.take(12)
         }
 
         private fun mergeGatewayOAuthProviders(

@@ -181,6 +181,11 @@ data class QuotaRingMetric(
     val progress: Float,
     val subtitle: String = "",
     val isWarning: Boolean = false,
+    val groupLabel: String = "",
+    val resetLabel: String = "",
+    val showProgressBar: Boolean = true,
+    val isUnavailable: Boolean = false,
+    val isUsedPercent: Boolean = false,
 )
 
 @Immutable

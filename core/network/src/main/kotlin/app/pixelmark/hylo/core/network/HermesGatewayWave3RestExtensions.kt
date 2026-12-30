@@ -236,6 +236,7 @@ suspend fun HermesGatewayRestClient.getModelOptions(
     machine: MachineEntity,
     profile: String?,
     refresh: Boolean = false,
+    pickerUsage: Boolean = false,
 ): ModelOptionsResult = executeAuthenticatedJson(
     machineId = machine.machineId,
     baseUrl = machine.baseUrl,
@@ -245,6 +246,7 @@ suspend fun HermesGatewayRestClient.getModelOptions(
         listOf(
             "profile" to profile,
             "refresh" to if (refresh) "true" else null,
+            "picker_usage" to if (pickerUsage) "true" else null,
         ),
     ),
     method = "GET",

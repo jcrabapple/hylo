@@ -826,4 +826,187 @@ class Wave3AgentsAndCapabilitiesTest {
         assertTrue(rawMembersStr.contains("\"handle\":\"sage_peer\""))
         assertTrue(rawMembersStr.contains("\"peer_id\":\"peer-9\""))
     }
+
+    @Test
+    fun modelRoutingStudio_fetchesOnDemandGoogleAiUltraUsageAndBuildsMinimalMetrics() {
+        val wsListener = object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                trackedSockets.add(webSocket)
+                webSocket.send(
+                    """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"resumed_handshake":true,"session_authority":true,"replay_epoch":"ep-ultra"}}}""",
+                )
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                val frame = HyloJson.parseToJsonElement(text).jsonObject
+                val id = frame["id"]?.jsonPrimitive?.content ?: return
+                val method = frame["method"]?.jsonPrimitive?.content ?: return
+                val params = frame["params"] as? JsonObject
+                receivedRpcFrames.add(frame)
+
+                when (method) {
+                    GatewayMethods.CLIENT_HELLO -> {
+                        webSocket.send(
+                            """{"jsonrpc":"2.0","id":"$id","result":{"capabilities_result":{"server_requests":["approval","clarify"]},"skin_etag":"","per_session_replay":[],"open_requests":[]}}""",
+                        )
+                    }
+                    GatewayMethods.RUNTIME_DESCRIBE -> {
+                        webSocket.send(
+                            """{"jsonrpc":"2.0","id":"$id","result":{"instance_id":"inst-ultra","profile_id":"default","authority_epoch":5,"capabilities":["sessions-v1"]}}""",
+                        )
+                    }
+                    GatewayMethods.PROFILES_LIST -> {
+                        webSocket.send(
+                            """{"jsonrpc":"2.0","id":"$id","result":{"profiles":[{"name":"default","display_name":"Default","is_default":true,"model":"gemini-helium","provider":"google-ai-ultra"}],"bot_mode_protocol":true,"install_id":"inst-ultra"}}""",
+                        )
+                    }
+                    GatewayMethods.MODEL_OPTIONS -> {
+                        val isPickerUsage = params?.get("picker_usage")?.jsonPrimitive?.content == "true"
+                        if (isPickerUsage) {
+                            webSocket.send(
+                                """{"jsonrpc":"2.0","id":"$id","result":{"providers":[{"slug":"google-ai-ultra","name":"Google AI Ultra plan","models":[],"usage":{"on_demand":true,"display_mode":"persistent","precision":1,"warn_used_percent":80.0,"danger_used_percent":95.0,"show_unavailable":true,"unavailable":false,"windows":[{"label":"Monthly allowance","used_percent":58.9,"resets_at":"2027-01-01T08:00:00+00:00","scope":"account"}],"model_shares":[{"model_id":"gemini-helium","percent":100.0}]}}]}}""",
+                            )
+                        } else {
+                            webSocket.send(
+                                """{"jsonrpc":"2.0","id":"$id","result":{"model":"gemini-helium","provider":"google-ai-ultra","providers":[{"slug":"google-ai-ultra","name":"Google AI Ultra plan","is_current":true,"authenticated":true,"models":["gemini-helium"],"usage":{"on_demand":true,"display_mode":"persistent","precision":1,"warn_used_percent":80.0,"danger_used_percent":95.0,"show_unavailable":true}},{"slug":"opencode-go","name":"OpenCode Go","authenticated":true,"models":["glm-5"],"usage":{"windows":[{"label":"Rolling window","used_percent":14.0,"scope":"account"},{"label":"Weekly","used_percent":77.0,"scope":"account"},{"label":"Monthly","used_percent":57.0,"scope":"account"}]}}]}}""",
+                            )
+                        }
+                    }
+                    GatewayMethods.USAGE_BARS -> {
+                        webSocket.send(
+                            """{"jsonrpc":"2.0","id":"$id","result":{"ok":true,"available":true,"plan_name":"Free","renews_display":"Jan 5, 2027","total_spendable_display":"$13.11","topup_bar":{"kind":"topup","remaining_display":"$13.11","total_display":"$13.11","fill_fraction":1.0}}}""",
+                        )
+                    }
+                }
+            }
+        }
+
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path?.substringBefore('?').orEmpty()
+                return when {
+                    path == "/api/auth/ws-ticket" -> MockResponse()
+                        .setResponseCode(200)
+                        .setBody("""{"ticket":"tk-ultra","expires_in":30}""")
+                    path == "/api/ws" -> MockResponse().withWebSocketUpgrade(wsListener)
+                    path == "/api/profiles" -> MockResponse()
+                        .setResponseCode(200)
+                        .setBody("""{"profiles":[{"name":"default","display_name":"Default","is_default":true,"model":"gemini-helium","provider":"google-ai-ultra"}]}""")
+                    path == "/api/model/info" -> MockResponse()
+                        .setResponseCode(200)
+                        .setBody("""{"model":"gemini-helium","provider":"google-ai-ultra","effective_context_length":1000000}""")
+                    path == "/api/model/auxiliary" -> MockResponse().setResponseCode(200).setBody("""{"tasks":[]}""")
+                    path == "/api/model/moa" -> MockResponse().setResponseCode(200).setBody("""{"enabled":false}""")
+                    path == "/api/credentials/pool" -> MockResponse().setResponseCode(200).setBody("""{"providers":[]}""")
+                    path == "/api/config" -> MockResponse().setResponseCode(200).setBody("""{}""")
+                    else -> MockResponse().setResponseCode(200).setBody("""{"ok":true}""")
+                }
+            }
+        }
+
+        runBlocking { seedMachineAndProfiles() }
+        val vm = mountStudio()
+        awaitCondition("connected") { sessionEngine.connectionState.value is ConnectionStatus.Connected }
+
+        composeTestRule.onNodeWithTag("${AgentsStudioTestTags.TAB_PREFIX}${AgentsStudioTab.MODELS.name}").performClick()
+        awaitCondition("picker_usage fetched and Google AI Ultra ring populated") {
+            receivedRpcFrames.any {
+                it["method"]?.jsonPrimitive?.content == GatewayMethods.MODEL_OPTIONS &&
+                    (it["params"] as? JsonObject)?.get("picker_usage")?.jsonPrimitive?.content == "true"
+            } && vm.uiState.value.quotaRings.any { it.id == "win_google-ai-ultra_0" }
+        }
+
+        val state = vm.uiState.value
+        val ultraProvider = state.modelProviders.first { it.slug == "google-ai-ultra" }
+        assertEquals(listOf("gemini-helium"), ultraProvider.models)
+
+        val ultraMetric = state.quotaRings.first { it.id == "win_google-ai-ultra_0" }
+        assertEquals("Google AI Ultra", ultraMetric.groupLabel)
+        assertEquals("Monthly", ultraMetric.label)
+        assertEquals("58.9%", ultraMetric.valueLabel)
+        assertTrue(ultraMetric.isUsedPercent)
+        assertTrue(ultraMetric.showProgressBar)
+        assertFalse(ultraMetric.isWarning)
+
+        val opencodeRolling = state.quotaRings.first { it.id == "win_opencode-go_0" }
+        assertEquals("OpenCode Go", opencodeRolling.groupLabel)
+        assertEquals("Rolling", opencodeRolling.label)
+        assertEquals("14%", opencodeRolling.valueLabel)
+
+        val nousTopup = state.quotaRings.first { it.id == "nous_topup" }
+        assertEquals("Nous", nousTopup.groupLabel)
+        assertEquals("$13.11", nousTopup.valueLabel)
+        assertFalse(nousTopup.showProgressBar)
+
+        composeTestRule.onNodeWithTag(AgentsStudioTestTags.QUOTA_RINGS_CARD).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("${AgentsStudioTestTags.QUOTA_RING_PREFIX}win_google-ai-ultra_0").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("${AgentsStudioTestTags.QUOTA_RING_PREFIX}nous_topup").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Google AI Ultra").assertIsDisplayed()
+        composeTestRule.onNodeWithText("58.9%").assertIsDisplayed()
+    }
+
+    @Test
+    fun buildQuotaRings_respectsWarnThresholdAndShowsUnavailableOnDemandProvider() {
+        val unavailable = AgentsStudioViewModel.mergeOnDemandUsage(
+            existingProviders = listOf(
+                app.pixelmark.hylo.core.protocol.ModelOptionProvider(
+                    slug = "google-ai-ultra",
+                    name = "Google AI Ultra plan",
+                    models = listOf("gemini-helium"),
+                    usage = app.pixelmark.hylo.core.protocol.ProviderUsageSummary(
+                        onDemand = true,
+                        showUnavailable = true,
+                        warnUsedPercent = 80.0,
+                        precision = 1,
+                    ),
+                ),
+            ),
+            usageProviders = listOf(
+                app.pixelmark.hylo.core.protocol.ModelOptionProvider(
+                    slug = "google-ai-ultra",
+                    name = "Google AI Ultra plan",
+                    usage = app.pixelmark.hylo.core.protocol.ProviderUsageSummary(
+                        onDemand = true,
+                        unavailable = true,
+                        showUnavailable = true,
+                        warnUsedPercent = 80.0,
+                        precision = 1,
+                    ),
+                ),
+            ),
+        )
+        val unavailableRings = AgentsStudioViewModel.buildQuotaRings(null, unavailable)
+        assertEquals(1, unavailableRings.size)
+        assertEquals("unavailable_google-ai-ultra", unavailableRings[0].id)
+        assertEquals("Google AI Ultra", unavailableRings[0].groupLabel)
+        assertEquals("Unavailable", unavailableRings[0].valueLabel)
+        assertTrue(unavailableRings[0].isUnavailable)
+        assertFalse(unavailableRings[0].showProgressBar)
+
+        val warningRings = AgentsStudioViewModel.buildQuotaRings(
+            usageBars = null,
+            providers = listOf(
+                app.pixelmark.hylo.core.protocol.ModelOptionProvider(
+                    slug = "google-ai-ultra",
+                    name = "Google AI Ultra plan",
+                    usage = app.pixelmark.hylo.core.protocol.ProviderUsageSummary(
+                        onDemand = true,
+                        precision = 1,
+                        warnUsedPercent = 80.0,
+                        windows = listOf(
+                            app.pixelmark.hylo.core.protocol.ProviderUsageWindow(
+                                label = "Monthly allowance",
+                                usedPercent = 82.4,
+                                resetsAt = "2027-01-01T08:00:00+00:00",
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        assertEquals(1, warningRings.size)
+        assertTrue(warningRings[0].isWarning)
+        assertEquals("82.4%", warningRings[0].valueLabel)
+        assertEquals("Jan 1", AgentsStudioViewModel.formatQuotaResetLabel("2027-01-01T08:00:00+00:00", java.time.ZoneOffset.UTC))
+    }
 }
