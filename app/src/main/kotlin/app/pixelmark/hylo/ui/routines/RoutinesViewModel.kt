@@ -1029,7 +1029,10 @@ class RoutinesViewModel private constructor(
                 _state.update(epoch) {
                     it.copy(
                         isBusy = false,
-                        notice = HubNotice.info("Triggered '${updated.displayTitle}'."),
+                        notice = HubNotice.info(
+                            updated.message?.takeIf { msg -> msg.isNotBlank() }
+                                ?: "Triggered '${updated.displayTitle}'.",
+                        ),
                     )
                 }
                 if (isEpochCurrent(epoch)) {

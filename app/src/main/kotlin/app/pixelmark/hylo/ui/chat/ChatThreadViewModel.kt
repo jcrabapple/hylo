@@ -76,6 +76,7 @@ import app.pixelmark.hylo.core.network.BrowserStreamClientFactory
 import app.pixelmark.hylo.core.network.ConnectionStatus
 import app.pixelmark.hylo.core.network.GatewaySessionEngine
 import app.pixelmark.hylo.core.network.HermesGatewayRestClient
+import app.pixelmark.hylo.core.network.demo.DemoModeConstants
 import app.pixelmark.hylo.core.network.di.GatewayEngineScope
 import app.pixelmark.hylo.core.network.getGatewayConfig
 import app.pixelmark.hylo.core.network.sendRpc
@@ -2195,7 +2196,7 @@ class ChatThreadViewModel internal constructor(
                     holdQueue = true,
                     profile = cur.profileName,
                 )
-                try {
+                val interruptRes = try {
                     gatewaySessionEngine.sendRpc<SessionInterruptParams, JsonElement>(
                         machineId = machineId,
                         method = GatewayMethods.SESSION_INTERRUPT,
@@ -2212,10 +2213,21 @@ class ChatThreadViewModel internal constructor(
                         throw rpcEx
                     }
                 }
+                val demoNoticeMessage = if (DemoModeConstants.isDemoMachineId(machineId)) {
+                    (interruptRes as? JsonObject)
+                        ?.get("message")
+                        ?.let { (it as? JsonPrimitive)?.contentOrNull }
+                        ?.takeIf { it.isNotBlank() }
+                } else {
+                    null
+                }
                 workingState.update { state ->
                     if (state.machineId != machineId || state.activeSessionId != sid) return@update state
+                    val nextNotice = demoNoticeMessage?.let { HubNotice.info(it) } ?: state.notice
                     if (state.pendingAdmissions.isNotEmpty()) {
-                        state.copy(queueHeld = true)
+                        state.copy(queueHeld = true, notice = nextNotice)
+                    } else if (demoNoticeMessage != null) {
+                        state.copy(notice = nextNotice)
                     } else {
                         state
                     }

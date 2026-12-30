@@ -111,7 +111,7 @@ class DemoInboxBackend @Inject constructor() {
         val seededItems = listOf(
             DemoInboxRecord(
                 id = 1001L,
-                source = "delivery",
+                source = "cron",
                 sourceRef = "demo-cron-release-digest",
                 lane = InboxItemEntity.LANE_DELIVERY,
                 category = "digest",
@@ -141,7 +141,7 @@ class DemoInboxBackend @Inject constructor() {
             ),
             DemoInboxRecord(
                 id = 1002L,
-                source = "delivery",
+                source = "routine",
                 sourceRef = "demo-sess-brief",
                 lane = InboxItemEntity.LANE_DELIVERY,
                 category = "briefing",
@@ -466,7 +466,7 @@ class DemoInboxBackend @Inject constructor() {
                 itemId = 1001L,
                 profile = "ops",
                 jobId = "demo-cron-release-digest",
-                source = "delivery",
+                source = "cron",
                 kind = "digest",
                 severity = "info",
                 channel = "digests",

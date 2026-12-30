@@ -37,16 +37,33 @@ import app.pixelmark.hylo.core.network.pushGitBranch
 import app.pixelmark.hylo.core.network.readFsTextFile
 import app.pixelmark.hylo.core.network.runHostDoctor
 import app.pixelmark.hylo.core.network.sendRpc
+import app.pixelmark.hylo.core.network.triggerCronJob
 import app.pixelmark.hylo.core.network.updateProfileSoul
+import app.pixelmark.hylo.core.network.uploadChatFile
+import app.pixelmark.hylo.core.protocol.AttachedImageResult
 import app.pixelmark.hylo.core.protocol.CanonicalListParams
 import app.pixelmark.hylo.core.protocol.CanonicalListResult
 import app.pixelmark.hylo.core.protocol.CanonicalSubmitParams
+import app.pixelmark.hylo.core.protocol.FileAttachParams
+import app.pixelmark.hylo.core.protocol.FileAttachResult
 import app.pixelmark.hylo.core.protocol.GatewayEvent
 import app.pixelmark.hylo.core.protocol.GatewayMethods
+import app.pixelmark.hylo.core.protocol.GroupsCreateResult
+import app.pixelmark.hylo.core.protocol.GroupsDisbandParams
+import app.pixelmark.hylo.core.protocol.GroupsMembersUpdateParams
+import app.pixelmark.hylo.core.protocol.ImageAttachBytesParams
+import app.pixelmark.hylo.core.protocol.ImageDetachParams
+import app.pixelmark.hylo.core.protocol.ImageDetachResult
+import app.pixelmark.hylo.core.protocol.JsonRpcErrorCodes
 import app.pixelmark.hylo.core.protocol.KanbanCreateTaskRequest
 import app.pixelmark.hylo.core.protocol.ProfileDescriptor
 import app.pixelmark.hylo.core.protocol.ProfilesListResult
+import app.pixelmark.hylo.core.protocol.PromptSideAgentParams
+import app.pixelmark.hylo.core.protocol.PromptSideAgentResult
 import app.pixelmark.hylo.core.protocol.PromptSubmitResult
+import app.pixelmark.hylo.core.protocol.ReloadMcpParams
+import app.pixelmark.hylo.core.protocol.ReloadMcpResult
+import app.pixelmark.hylo.core.protocol.RoomMemberInput
 import app.pixelmark.hylo.core.protocol.SessionInterruptParams
 import app.pixelmark.hylo.core.protocol.StoredTranscriptParams
 import app.pixelmark.hylo.core.protocol.StoredTranscriptResult
@@ -63,7 +80,9 @@ import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import okhttp3.Dns
 import okhttp3.Interceptor
@@ -282,6 +301,49 @@ class DemoNetworkIsolationTest {
         assertEquals("MockWebServer must receive 0 requests", 0, mockWebServer.requestCount)
         assertEquals("Delegate DNS must receive 0 lookups", 0, dnsCallCount.get())
         assertEquals("Terminal network interceptor must observe 0 sockets", 0, terminalNetworkHitCount.get())
+
+        // 8. Layer-2 DNS inheritance in HermesInboxApiClient & HermesInboxSseClient (without Layer-1 interceptor)
+        val dnsOnlyClient = OkHttpClient.Builder()
+            .dns(
+                DemoBlockingDns(
+                    demoModeState = demoModeState,
+                    delegate = object : Dns {
+                        override fun lookup(hostname: String): List<InetAddress> {
+                            dnsCallCount.incrementAndGet()
+                            throw UnknownHostException("Delegate DNS must never be called ($hostname)")
+                        }
+                    },
+                ),
+            )
+            .build()
+        val inheritedApiClient = HermesInboxApiClient(
+            config = InboxServerConfig(
+                baseUrl = "https://real-gateway.example.com",
+                bearerToken = "hi_test_token",
+            ),
+            baseOkHttpClient = dnsOnlyClient,
+        )
+        try {
+            inheritedApiClient.getSummary()
+            fail("Expected DemoBlockingDns to block real host via inherited baseOkHttpClient.dns")
+        } catch (expected: HermesInboxApiException.NetworkError) {
+            assertTrue(expected.message.orEmpty().contains("offline demo mode"))
+        }
+        val inheritedSseClient = HermesInboxSseClient(
+            config = InboxServerConfig(
+                baseUrl = "https://real-gateway.example.com",
+                bearerToken = "hi_test_token",
+            ),
+            baseOkHttpClient = dnsOnlyClient,
+        )
+        val inheritedSseEvents = mutableListOf<HermesInboxSseEvent>()
+        inheritedSseClient.observeEvents().take(2).collect { inheritedSseEvents += it }
+        assertTrue(
+            inheritedSseEvents.any {
+                it is HermesInboxSseEvent.Error && it.message.contains("offline demo mode")
+            },
+        )
+        assertEquals("Inherited DemoBlockingDns must prevent delegate DNS lookup", 0, dnsCallCount.get())
     }
 
     @Test
@@ -315,7 +377,19 @@ class DemoNetworkIsolationTest {
 
         val crons = restClient.listCronJobs(machine, profile = "all")
         assertEquals(3, crons.size)
+        val triggered = restClient.triggerCronJob(machine, crons.first().id, crons.first().effectiveProfile)
+        assertEquals(DemoActionCopy.ROUTINE_COMPLETED, triggered.message)
         assertEquals(3, restClient.listCronBlueprints(machine, profile = null).blueprints.size)
+
+        val uploadRes = restClient.uploadChatFile(
+            machine = machine,
+            fileName = "release-notes.md",
+            bytes = "# Release notes".toByteArray(),
+            mimeType = "text/markdown",
+            profile = "default",
+        )
+        assertTrue(uploadRes.ok)
+        assertTrue(uploadRes.path.endsWith("/release-notes.md"))
 
         val boards = restClient.listKanbanBoards(machine, profile = null)
         assertEquals(DemoModeConstants.DEMO_KANBAN_BOARD_SLUG, boards.current)
@@ -460,8 +534,10 @@ class DemoNetworkIsolationTest {
 
             assertTrue(collectedEvents.any { it is GatewayEvent.MessageStart })
             assertTrue(collectedEvents.any { it is GatewayEvent.ThinkingDelta })
-            assertTrue(collectedEvents.any { it is GatewayEvent.ToolStart })
-            assertTrue(collectedEvents.any { it is GatewayEvent.ToolComplete })
+            val toolStart = collectedEvents.filterIsInstance<GatewayEvent.ToolStart>().single()
+            assertEquals(DemoGatewaySeedData.STREAM_TOOL_LABEL, toolStart.payload.labels?.firstOrNull()?.name)
+            val toolComplete = collectedEvents.filterIsInstance<GatewayEvent.ToolComplete>().single()
+            assertEquals(DemoGatewaySeedData.STREAM_TOOL_LABEL, toolComplete.payload.labels?.firstOrNull()?.name)
             assertTrue(collectedEvents.count { it is GatewayEvent.MessageDelta } >= 3)
             val completeEvent = collectedEvents.filterIsInstance<GatewayEvent.MessageComplete>().last()
             assertTrue(completeEvent.payload.text.contains("Offline demo reply."))
@@ -473,10 +549,118 @@ class DemoNetworkIsolationTest {
                 params = StoredTranscriptParams(sessionId = DemoModeConstants.SESSION_BRIEF_ID),
             )
             assertTrue(updatedTranscript.rows.any { it.role == "user" && it.text == "Show the launch board" })
+            assertTrue(
+                updatedTranscript.rows.any {
+                    it.rowKind == "tool" &&
+                        it.name == DemoGatewaySeedData.STREAM_TOOL_NAME &&
+                        it.labels?.firstOrNull()?.name == DemoGatewaySeedData.STREAM_TOOL_LABEL
+                },
+            )
             assertTrue(updatedTranscript.rows.any { it.role == "assistant" && it.text.orEmpty().contains("Offline demo reply.") })
 
-            // Verify session.interrupt cancels an in-flight stream cleanly
-            demoGatewayBackend.streamChunkDelayMs = 200L
+            // Secondary WS RPC methods return calm simulated responses instead of METHOD_NOT_FOUND
+            val mcpReloadRes = engine.sendRpc<ReloadMcpParams, ReloadMcpResult>(
+                machineId = DemoModeConstants.DEMO_MACHINE_ID,
+                method = GatewayMethods.RELOAD_MCP,
+                params = ReloadMcpParams(confirm = true),
+            )
+            assertEquals(DemoActionCopy.GENERIC_FALLBACK, mcpReloadRes.message)
+
+            val fileAttachRes = engine.sendRpc<FileAttachParams, FileAttachResult>(
+                machineId = DemoModeConstants.DEMO_MACHINE_ID,
+                method = GatewayMethods.FILE_ATTACH,
+                params = FileAttachParams(
+                    sessionId = DemoModeConstants.SESSION_BRIEF_ID,
+                    profile = "default",
+                    path = "${DemoModeConstants.DEMO_WORKSPACE_ROOT}/uploads/notes.md",
+                    name = "notes.md",
+                ),
+            )
+            assertTrue(fileAttachRes.attached)
+            assertEquals(DemoActionCopy.GENERIC_FALLBACK, fileAttachRes.message)
+
+            val imageAttachRes = engine.sendRpc<ImageAttachBytesParams, AttachedImageResult>(
+                machineId = DemoModeConstants.DEMO_MACHINE_ID,
+                method = GatewayMethods.IMAGE_ATTACH_BYTES,
+                params = ImageAttachBytesParams(
+                    sessionId = DemoModeConstants.SESSION_BRIEF_ID,
+                    profile = "default",
+                    contentBase64 = "AA==",
+                    filename = "screen.png",
+                    ext = "png",
+                ),
+            )
+            assertTrue(imageAttachRes.attached)
+            assertNotNull(imageAttachRes.path)
+
+            val imageDetachRes = engine.sendRpc<ImageDetachParams, ImageDetachResult>(
+                machineId = DemoModeConstants.DEMO_MACHINE_ID,
+                method = GatewayMethods.IMAGE_DETACH,
+                params = ImageDetachParams(
+                    sessionId = DemoModeConstants.SESSION_BRIEF_ID,
+                    path = imageAttachRes.path!!,
+                    profile = "default",
+                ),
+            )
+            assertTrue(imageDetachRes.detached)
+
+            val sideBtwRes = engine.sendRpc<PromptSideAgentParams, PromptSideAgentResult>(
+                machineId = DemoModeConstants.DEMO_MACHINE_ID,
+                method = GatewayMethods.PROMPT_BTW,
+                params = PromptSideAgentParams(
+                    sessionId = DemoModeConstants.SESSION_BRIEF_ID,
+                    text = "Check canary status",
+                    profile = "default",
+                ),
+            )
+            assertTrue(sideBtwRes.taskId.isNotBlank())
+
+            val sideBgRes = engine.sendRpc<PromptSideAgentParams, PromptSideAgentResult>(
+                machineId = DemoModeConstants.DEMO_MACHINE_ID,
+                method = GatewayMethods.PROMPT_BACKGROUND,
+                params = PromptSideAgentParams(
+                    sessionId = DemoModeConstants.SESSION_BRIEF_ID,
+                    text = "Check logs",
+                    profile = "default",
+                ),
+            )
+            assertTrue(sideBgRes.taskId.isNotBlank())
+
+            val roomMembersRes = engine.sendRpc<GroupsMembersUpdateParams, GroupsCreateResult>(
+                machineId = DemoModeConstants.DEMO_MACHINE_ID,
+                method = GatewayMethods.GROUPS_MEMBERS_UPDATE,
+                params = GroupsMembersUpdateParams(
+                    roomId = DemoModeConstants.DEMO_ROOM_ID,
+                    eventId = "evt-members-1",
+                    expectedRevision = 4L,
+                    members = listOf(
+                        RoomMemberInput(memberId = "m-default", profile = "default", handle = "mara", displayName = "Mara"),
+                    ),
+                ),
+            )
+            assertEquals(1, roomMembersRes.room.members.size)
+
+            val disbandRes = engine.sendRpc<GroupsDisbandParams, JsonObject>(
+                machineId = DemoModeConstants.DEMO_MACHINE_ID,
+                method = GatewayMethods.GROUPS_DISBAND,
+                params = GroupsDisbandParams(roomId = DemoModeConstants.DEMO_ROOM_ID),
+            )
+            assertEquals(DemoActionCopy.GENERIC_FALLBACK, disbandRes["message"]?.jsonPrimitive?.content)
+
+            // Unknown method outside GatewayMethods still fails closed with METHOD_NOT_FOUND
+            try {
+                engine.sendRpc<Unit, JsonObject>(
+                    machineId = DemoModeConstants.DEMO_MACHINE_ID,
+                    method = "unknown.bogus.method",
+                    params = Unit,
+                )
+                fail("Expected METHOD_NOT_FOUND for unrecognized method")
+            } catch (expected: GatewaySessionEngine.GatewayRpcException) {
+                assertEquals(JsonRpcErrorCodes.METHOD_NOT_FOUND, expected.rpcError.code)
+            }
+
+            // Verify session.interrupt cancels an in-flight stream cleanly and persists streamed partial reply
+            demoGatewayBackend.streamChunkDelayMs = 60L
             val interruptEvents = mutableListOf<GatewayEvent>()
             val interruptCollector = launch {
                 engine.events.collect { env ->
@@ -496,18 +680,34 @@ class DemoNetworkIsolationTest {
                     submissionId = "demo-test-sub-2",
                 ),
             )
-            kotlinx.coroutines.delay(50L)
-            engine.sendRpc<SessionInterruptParams, Unit>(
+            withTimeout(3_000L) {
+                while (!interruptEvents.any { it is GatewayEvent.MessageDelta }) {
+                    kotlinx.coroutines.delay(15L)
+                }
+            }
+            val interruptRes = engine.sendRpc<SessionInterruptParams, JsonObject>(
                 machineId = DemoModeConstants.DEMO_MACHINE_ID,
                 method = GatewayMethods.SESSION_INTERRUPT,
                 params = SessionInterruptParams(sessionId = DemoModeConstants.SESSION_OPS_ID),
             )
+            assertEquals(DemoActionCopy.REPLY_STOPPED, interruptRes["message"]?.jsonPrimitive?.content)
             withTimeout(3_000L) {
                 while (!interruptEvents.any { it is GatewayEvent.MessageComplete && it.payload.status == "interrupted" }) {
                     kotlinx.coroutines.delay(20L)
                 }
             }
             interruptCollector.cancel()
+
+            val interruptedTranscript = engine.sendRpc<StoredTranscriptParams, StoredTranscriptResult>(
+                machineId = DemoModeConstants.DEMO_MACHINE_ID,
+                method = GatewayMethods.SESSION_TRANSCRIPT,
+                params = StoredTranscriptParams(sessionId = DemoModeConstants.SESSION_OPS_ID),
+            )
+            assertTrue(
+                interruptedTranscript.rows.any {
+                    it.role == "assistant" && it.text.orEmpty().contains("Offline demo reply.")
+                },
+            )
 
             assertEquals(0, dnsCallCount.get())
             assertEquals(0, terminalNetworkHitCount.get())
@@ -533,6 +733,12 @@ class DemoNetworkIsolationTest {
 
         val sync = inboxClient.sync(sinceRev = 0L)
         assertEquals(6, sync.items.size)
+        val item1001 = sync.items.first { it.id == 1001L }
+        val item1002 = sync.items.first { it.id == 1002L }
+        assertEquals("cron", item1001.source)
+        assertEquals("delivery", item1001.lane)
+        assertEquals("routine", item1002.source)
+        assertEquals("delivery", item1002.lane)
 
         val rules = inboxClient.getRules()
         assertEquals(3, rules.jobs.size)

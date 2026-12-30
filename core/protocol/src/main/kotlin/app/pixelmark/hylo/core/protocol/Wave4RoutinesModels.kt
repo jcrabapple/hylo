@@ -56,6 +56,7 @@ data class CronJobItem(
     @SerialName("profile_name") val profileName: String? = null,
     @SerialName("is_default_profile") val isDefaultProfile: Boolean = false,
     @SerialName("scheduler_heartbeat_age_s") val schedulerHeartbeatAgeSeconds: Double? = null,
+    val message: String? = null,
 ) {
     val displayTitle: String
         get() = name.trim().ifBlank { id.ifBlank { "Untitled routine" } }

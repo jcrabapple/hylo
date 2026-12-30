@@ -77,7 +77,7 @@ sealed interface HermesInboxSseEvent {
 class HermesInboxSseClient(
     private val config: InboxServerConfig? = null,
     private val baseOkHttpClient: OkHttpClient = OkHttpClient(),
-    private val dns: Dns = Dns.SYSTEM,
+    private val dns: Dns = baseOkHttpClient.dns,
     private val readTimeoutMs: Long = DEFAULT_SSE_READ_TIMEOUT_MS,
 ) {
     fun withConfig(serverConfig: InboxServerConfig): HermesInboxSseClient =

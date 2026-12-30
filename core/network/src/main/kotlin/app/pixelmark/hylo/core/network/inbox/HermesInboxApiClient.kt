@@ -77,7 +77,7 @@ sealed class HermesInboxApiException(
 class HermesInboxApiClient(
     private val config: InboxServerConfig? = null,
     private val baseOkHttpClient: OkHttpClient = OkHttpClient(),
-    private val dns: Dns = Dns.SYSTEM,
+    private val dns: Dns = baseOkHttpClient.dns,
 ) {
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 

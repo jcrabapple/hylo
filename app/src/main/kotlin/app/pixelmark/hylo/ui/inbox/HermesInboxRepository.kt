@@ -1576,6 +1576,7 @@ class HermesInboxRepository internal constructor(
             val normalizedDtoLane = dtoLane?.trim()?.lowercase(Locale.ROOT)
             return when {
                 normalizedDtoLane == InboxItemEntity.LANE_ACTIVITY -> InboxItemEntity.LANE_ACTIVITY
+                normalizedDtoLane == InboxItemEntity.LANE_DELIVERY -> InboxItemEntity.LANE_DELIVERY
                 normalizedSource == "delivery" -> InboxItemEntity.LANE_DELIVERY
                 normalizedDtoLane == InboxItemEntity.LANE_RESULTS -> InboxItemEntity.LANE_RESULTS
                 noise != 0 -> InboxItemEntity.LANE_ACTIVITY

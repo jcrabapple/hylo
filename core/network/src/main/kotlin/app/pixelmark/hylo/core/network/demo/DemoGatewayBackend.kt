@@ -8,6 +8,7 @@ import app.pixelmark.hylo.core.protocol.ApprovalRuleSimulateResponse
 import app.pixelmark.hylo.core.protocol.ApprovalRulesListResponse
 import app.pixelmark.hylo.core.protocol.ApprovalRuleCompileResponse
 import app.pixelmark.hylo.core.protocol.ApprovalRuleUpsertRequest
+import app.pixelmark.hylo.core.protocol.AttachedImageResult
 import app.pixelmark.hylo.core.protocol.AuthMeResponse
 import app.pixelmark.hylo.core.protocol.AuthProvidersResponse
 import app.pixelmark.hylo.core.protocol.AuxiliaryModelsResponse
@@ -15,12 +16,14 @@ import app.pixelmark.hylo.core.protocol.BackgroundActionStartResponse
 import app.pixelmark.hylo.core.protocol.BackgroundActionStatusResponse
 import app.pixelmark.hylo.core.protocol.BrowserSessionsResponse
 import app.pixelmark.hylo.core.protocol.BulkDeleteSessionsResponse
+import app.pixelmark.hylo.core.protocol.CanonicalEventsResult
 import app.pixelmark.hylo.core.protocol.CanonicalListResult
 import app.pixelmark.hylo.core.protocol.CanonicalSessionHandle
 import app.pixelmark.hylo.core.protocol.CanonicalSessionListRow
 import app.pixelmark.hylo.core.protocol.CanonicalSessionRef
 import app.pixelmark.hylo.core.protocol.CanonicalSnapshot
 import app.pixelmark.hylo.core.protocol.CanonicalSnapshotInfo
+import app.pixelmark.hylo.core.protocol.ChatFileUploadResponse
 import app.pixelmark.hylo.core.protocol.ClientCapabilitiesResult
 import app.pixelmark.hylo.core.protocol.CompleteSlashResult
 import app.pixelmark.hylo.core.protocol.ConfigIssuesResponse
@@ -51,6 +54,7 @@ import app.pixelmark.hylo.core.protocol.EventTriggerItem
 import app.pixelmark.hylo.core.protocol.EventTriggerRotateSecretResponse
 import app.pixelmark.hylo.core.protocol.EventTriggerTestResponse
 import app.pixelmark.hylo.core.protocol.EventTriggersListResponse
+import app.pixelmark.hylo.core.protocol.FileAttachResult
 import app.pixelmark.hylo.core.protocol.FsDefaultCwdResponse
 import app.pixelmark.hylo.core.protocol.FsGitRootResponse
 import app.pixelmark.hylo.core.protocol.FsListEntry
@@ -83,6 +87,7 @@ import app.pixelmark.hylo.core.protocol.GitWorktreeAddResponse
 import app.pixelmark.hylo.core.protocol.GitWorktreeEntry
 import app.pixelmark.hylo.core.protocol.GitWorktreeRemoveResponse
 import app.pixelmark.hylo.core.protocol.GitWorktreesResponse
+import app.pixelmark.hylo.core.protocol.GroupsApproveResult
 import app.pixelmark.hylo.core.protocol.GroupsContextResult
 import app.pixelmark.hylo.core.protocol.GroupsCreateResult
 import app.pixelmark.hylo.core.protocol.GroupsListResult
@@ -95,6 +100,7 @@ import app.pixelmark.hylo.core.protocol.HermesUpdateCheckResponse
 import app.pixelmark.hylo.core.protocol.HermesUpdateStartResponse
 import app.pixelmark.hylo.core.protocol.HostLogsResponse
 import app.pixelmark.hylo.core.protocol.HyloJson
+import app.pixelmark.hylo.core.protocol.ImageDetachResult
 import app.pixelmark.hylo.core.protocol.InboxItem
 import app.pixelmark.hylo.core.protocol.InboxListResult
 import app.pixelmark.hylo.core.protocol.InboxReadResult
@@ -148,14 +154,19 @@ import app.pixelmark.hylo.core.protocol.ProfileModelUpdateResponse
 import app.pixelmark.hylo.core.protocol.ProfileRenameResponse
 import app.pixelmark.hylo.core.protocol.ProfileSoulResponse
 import app.pixelmark.hylo.core.protocol.ProfilesListResult
+import app.pixelmark.hylo.core.protocol.PromptSideAgentResult
 import app.pixelmark.hylo.core.protocol.PromptSubmitResult
 import app.pixelmark.hylo.core.protocol.RawConfigResponse
+import app.pixelmark.hylo.core.protocol.ReloadMcpResult
 import app.pixelmark.hylo.core.protocol.RollbackListResult
+import app.pixelmark.hylo.core.protocol.RollbackRestoreResult
 import app.pixelmark.hylo.core.protocol.RoomActor
 import app.pixelmark.hylo.core.protocol.RoomContext
 import app.pixelmark.hylo.core.protocol.RoomDescriptor
 import app.pixelmark.hylo.core.protocol.RoomDriverStatus
 import app.pixelmark.hylo.core.protocol.RoomEvent
+import app.pixelmark.hylo.core.protocol.RoomMember
+import app.pixelmark.hylo.core.protocol.RoomMemberTarget
 import app.pixelmark.hylo.core.protocol.RuntimeDescribeResult
 import app.pixelmark.hylo.core.protocol.SessionAccountUsageResult
 import app.pixelmark.hylo.core.protocol.SessionArchiveResult
@@ -191,6 +202,7 @@ import app.pixelmark.hylo.core.protocol.SubagentRosterTask
 import app.pixelmark.hylo.core.protocol.SubagentSteerResult
 import app.pixelmark.hylo.core.protocol.SubagentTailResult
 import app.pixelmark.hylo.core.protocol.ToolCompletePayload
+import app.pixelmark.hylo.core.protocol.ToolLabel
 import app.pixelmark.hylo.core.protocol.ToolStartPayload
 import app.pixelmark.hylo.core.protocol.ToolsetSummaryItem
 import app.pixelmark.hylo.core.protocol.ToolsetToggleResponse
@@ -262,6 +274,18 @@ class DemoGatewayBackend(
         var logText: String,
     )
 
+    private class ActiveDemoStream(
+        val session: MutableSession,
+        val promptText: String,
+        val toolId: String,
+        val argSummary: String,
+        val streamedReasoning: StringBuilder = StringBuilder(),
+        val streamedText: StringBuilder = StringBuilder(),
+        @Volatile var toolCompleted: Boolean = false,
+        @Volatile var persisted: Boolean = false,
+        @Volatile var job: Job? = null,
+    )
+
     private val lock = Any()
     private var initialized = false
     private var seedEpochMs: Long = 0L
@@ -293,7 +317,7 @@ class DemoGatewayBackend(
     private var activeProfileName: String = "default"
     private var gitBranch: String = "main"
     private var curatorPaused: Boolean = false
-    private val activeStreams = ConcurrentHashMap<String, Job>()
+    private val activeStreams = ConcurrentHashMap<String, ActiveDemoStream>()
 
     private fun ensureSeededLocked(nowMs: Long = System.currentTimeMillis()) {
         if (initialized) return
@@ -389,7 +413,7 @@ class DemoGatewayBackend(
     }
 
     fun reset() {
-        activeStreams.values.forEach { it.cancel() }
+        activeStreams.values.forEach { it.job?.cancel() }
         activeStreams.clear()
         synchronized(lock) {
             initialized = false
@@ -921,7 +945,10 @@ class DemoGatewayBackend(
                         m == "POST" && action == "trigger" -> {
                             val updated = existing.copy(lastStatus = "ok")
                             cronJobs[jobId] = updated
-                            200 to HyloJson.encodeToString(CronJobItem.serializer(), updated)
+                            200 to HyloJson.encodeToString(
+                                CronJobItem.serializer(),
+                                updated.copy(message = DemoActionCopy.ROUTINE_COMPLETED),
+                            )
                         }
                         m == "POST" && action == "cancel" ->
                             200 to HyloJson.encodeToString(CronCancelResponse.serializer(), CronCancelResponse(success = true, cancelled = true, jobId = jobId))
@@ -1532,6 +1559,21 @@ class DemoGatewayBackend(
             }
         }
 
+        if (m == "POST" && segments == listOf("api", "chat", "file-upload")) {
+            val fileName = requestBodyUtf8
+                ?.let { Regex("""filename="([^"]+)"""").find(it)?.groupValues?.getOrNull(1) }
+                ?.takeIf { it.isNotBlank() }
+                ?: "demo-attachment"
+            return@synchronized 200 to HyloJson.encodeToString(
+                ChatFileUploadResponse.serializer(),
+                ChatFileUploadResponse(
+                    ok = true,
+                    path = "${DemoModeConstants.DEMO_WORKSPACE_ROOT}/uploads/$fileName",
+                    size = 0L,
+                ),
+            )
+        }
+
         // Sessions REST utilities (Wave 6)
         if (m == "GET" && segments == listOf("api", "sessions", "search")) {
             val q = url.queryParameter("q").orEmpty().trim()
@@ -1854,7 +1896,7 @@ class DemoGatewayBackend(
 
                 GatewayMethods.SESSION_CLOSE -> {
                     val sid = params["session_id"]?.primitiveContentOrNull().orEmpty()
-                    activeStreams.remove(sid)?.cancel()
+                    activeStreams.remove(sid)?.job?.cancel()
                     buildJsonRpcSuccessResponse(
                         id = idElem,
                         result = HyloJson.encodeToJsonElement(SessionCloseResult.serializer(), SessionCloseResult(closed = true)),
@@ -1980,21 +2022,39 @@ class DemoGatewayBackend(
 
                 GatewayMethods.SESSION_INTERRUPT -> {
                     val sid = params["session_id"]?.primitiveContentOrNull().orEmpty()
-                    activeStreams.remove(sid)?.cancel()
+                    val active = activeStreams.remove(sid)
+                    active?.job?.cancel()
+                    val partialText = if (active != null) {
+                        persistPartialStreamLocked(active)
+                        synchronized(active) { active.streamedText.toString() }
+                    } else {
+                        ""
+                    }
                     emitEvent(
                         buildEventFrame(
                             type = GatewayEvent.EVENT_MESSAGE_COMPLETE,
                             sessionId = sid,
                             payload = HyloJson.encodeToJsonElement(
                                 MessageCompletePayload.serializer(),
-                                MessageCompletePayload(rawText = JsonPrimitive(""), status = "interrupted", paused = true),
+                                MessageCompletePayload(
+                                    rawText = JsonPrimitive(partialText),
+                                    status = "interrupted",
+                                    partial = partialText.isNotEmpty(),
+                                    paused = true,
+                                ),
                             ),
                             seq = seqCounter.incrementAndGet(),
                         ),
                     )
                     buildJsonRpcSuccessResponse(
                         id = idElem,
-                        result = HyloJson.encodeToJsonElement(JsonObject.serializer(), buildJsonObject { put("interrupted", true) }),
+                        result = HyloJson.encodeToJsonElement(
+                            JsonObject.serializer(),
+                            buildJsonObject {
+                                put("interrupted", true)
+                                put("message", DemoActionCopy.REPLY_STOPPED)
+                            },
+                        ),
                     )
                 }
 
@@ -2384,6 +2444,181 @@ class DemoGatewayBackend(
                     ),
                 )
 
+                GatewayMethods.RELOAD_MCP -> buildJsonRpcSuccessResponse(
+                    id = idElem,
+                    result = HyloJson.encodeToJsonElement(
+                        ReloadMcpResult.serializer(),
+                        ReloadMcpResult(status = "reloaded", message = DemoActionCopy.GENERIC_FALLBACK),
+                    ),
+                )
+
+                GatewayMethods.FILE_ATTACH -> {
+                    val fileName = params["name"]?.primitiveContentOrNull()?.takeIf { it.isNotBlank() } ?: "demo-file"
+                    val path = params["path"]?.primitiveContentOrNull()?.takeIf { it.isNotBlank() }
+                        ?: "${DemoModeConstants.DEMO_WORKSPACE_ROOT}/uploads/$fileName"
+                    buildJsonRpcSuccessResponse(
+                        id = idElem,
+                        result = HyloJson.encodeToJsonElement(
+                            FileAttachResult.serializer(),
+                            FileAttachResult(
+                                attached = true,
+                                name = fileName,
+                                path = path,
+                                refPath = path,
+                                refText = "@file:$path",
+                                uploaded = true,
+                                message = DemoActionCopy.GENERIC_FALLBACK,
+                            ),
+                        ),
+                    )
+                }
+
+                GatewayMethods.IMAGE_ATTACH_BYTES -> {
+                    val fileName = params["filename"]?.primitiveContentOrNull()?.takeIf { it.isNotBlank() } ?: "demo-image.png"
+                    val ext = params["ext"]?.primitiveContentOrNull()?.trim('.')?.lowercase().orEmpty()
+                    val mime = when (ext) {
+                        "jpg", "jpeg" -> "image/jpeg"
+                        "webp" -> "image/webp"
+                        "gif" -> "image/gif"
+                        else -> "image/png"
+                    }
+                    val path = "${DemoModeConstants.DEMO_WORKSPACE_ROOT}/uploads/$fileName"
+                    buildJsonRpcSuccessResponse(
+                        id = idElem,
+                        result = HyloJson.encodeToJsonElement(
+                            AttachedImageResult.serializer(),
+                            AttachedImageResult(
+                                attached = true,
+                                path = path,
+                                mime = mime,
+                                name = fileName,
+                                count = 1,
+                                message = DemoActionCopy.GENERIC_FALLBACK,
+                            ),
+                        ),
+                    )
+                }
+
+                GatewayMethods.IMAGE_DETACH -> buildJsonRpcSuccessResponse(
+                    id = idElem,
+                    result = HyloJson.encodeToJsonElement(
+                        ImageDetachResult.serializer(),
+                        ImageDetachResult(detached = true, count = 0),
+                    ),
+                )
+
+                GatewayMethods.GROUPS_MEMBERS_UPDATE -> {
+                    val roomId = params["room_id"]?.primitiveContentOrNull().orEmpty()
+                    val existing = rooms[roomId] ?: rooms.values.first()
+                    val nextMembers = (params["members"] as? JsonArray)?.mapNotNull { elem ->
+                        val obj = elem as? JsonObject ?: return@mapNotNull null
+                        val memberId = obj["member_id"]?.primitiveContentOrNull().orEmpty()
+                        val profile = obj["profile"]?.primitiveContentOrNull().orEmpty()
+                        val handle = obj["handle"]?.primitiveContentOrNull().orEmpty()
+                        val displayName = obj["display_name"]?.primitiveContentOrNull()
+                        val targetObj = obj["target"] as? JsonObject
+                        val target = targetObj?.let {
+                            RoomMemberTarget(
+                                profile = it["profile"]?.primitiveContentOrNull().orEmpty(),
+                            )
+                        }
+                        RoomMember(
+                            memberId = memberId,
+                            profile = profile,
+                            handle = handle,
+                            displayName = displayName,
+                            target = target,
+                        )
+                    } ?: existing.members
+                    val updated = existing.copy(
+                        members = nextMembers,
+                        revision = existing.revision + 1L,
+                        updatedAt = System.currentTimeMillis() / 1_000.0,
+                    )
+                    rooms[updated.roomId] = updated
+                    buildJsonRpcSuccessResponse(
+                        id = idElem,
+                        result = HyloJson.encodeToJsonElement(GroupsCreateResult.serializer(), GroupsCreateResult(room = updated)),
+                    )
+                }
+
+                GatewayMethods.GROUPS_DISBAND -> {
+                    val roomId = params["room_id"]?.primitiveContentOrNull().orEmpty()
+                    rooms.remove(roomId)
+                    roomContexts.remove(roomId)
+                    roomEvents.remove(roomId)
+                    buildJsonRpcSuccessResponse(
+                        id = idElem,
+                        result = HyloJson.encodeToJsonElement(
+                            GatewayOkResponse.serializer(),
+                            GatewayOkResponse(ok = true, message = DemoActionCopy.GENERIC_FALLBACK),
+                        ),
+                    )
+                }
+
+                GatewayMethods.GROUPS_APPROVE -> buildJsonRpcSuccessResponse(
+                    id = idElem,
+                    result = HyloJson.encodeToJsonElement(
+                        GroupsApproveResult.serializer(),
+                        GroupsApproveResult(approved = params["choice"]?.primitiveContentOrNull() != "deny"),
+                    ),
+                )
+
+                GatewayMethods.GROUPS_DISCARD,
+                GatewayMethods.GROUPS_RETRY,
+                GatewayMethods.GROUPS_CONTINUE,
+                -> buildJsonRpcSuccessResponse(
+                    id = idElem,
+                    result = HyloJson.encodeToJsonElement(
+                        GatewayOkResponse.serializer(),
+                        GatewayOkResponse(ok = true, message = DemoActionCopy.GENERIC_FALLBACK),
+                    ),
+                )
+
+                GatewayMethods.PROMPT_BTW,
+                GatewayMethods.PROMPT_BACKGROUND,
+                -> buildJsonRpcSuccessResponse(
+                    id = idElem,
+                    result = HyloJson.encodeToJsonElement(
+                        PromptSideAgentResult.serializer(),
+                        PromptSideAgentResult(taskId = "demo-side-${seqCounter.incrementAndGet()}"),
+                    ),
+                )
+
+                GatewayMethods.SESSION_EVENTS_SINCE -> buildJsonRpcSuccessResponse(
+                    id = idElem,
+                    result = HyloJson.encodeToJsonElement(
+                        CanonicalEventsResult.serializer(),
+                        CanonicalEventsResult(
+                            events = emptyList(),
+                            latestSeq = seqCounter.get(),
+                            lastSequence = seqCounter.get(),
+                            epoch = REPLAY_EPOCH,
+                            replayEpoch = REPLAY_EPOCH,
+                        ),
+                    ),
+                )
+
+                GatewayMethods.ROLLBACK_RESTORE -> buildJsonRpcSuccessResponse(
+                    id = idElem,
+                    result = HyloJson.encodeToJsonElement(
+                        RollbackRestoreResult.serializer(),
+                        RollbackRestoreResult(
+                            success = false,
+                            reason = DemoActionCopy.GENERIC_FALLBACK,
+                            error = DemoActionCopy.GENERIC_FALLBACK,
+                        ),
+                    ),
+                )
+
+                in FALLBACK_GATEWAY_METHODS -> buildJsonRpcSuccessResponse(
+                    id = idElem,
+                    result = HyloJson.encodeToJsonElement(
+                        GatewayOkResponse.serializer(),
+                        GatewayOkResponse(ok = true, message = DemoActionCopy.GENERIC_FALLBACK),
+                    ),
+                )
+
                 else -> buildJsonRpcErrorResponse(
                     id = idElem,
                     code = JsonRpcErrorCodes.METHOD_NOT_FOUND,
@@ -2391,6 +2626,52 @@ class DemoGatewayBackend(
                 )
             }
         }
+    }
+
+    private fun persistPartialStreamLocked(active: ActiveDemoStream) {
+        if (active.persisted) return
+        active.persisted = true
+        val (partialReasoning, partialText) = synchronized(active) {
+            active.streamedReasoning.toString() to active.streamedText.toString()
+        }
+        val toolDone = active.toolCompleted
+        if (!toolDone && partialText.isEmpty() && partialReasoning.isEmpty()) return
+        val nowSec = System.currentTimeMillis() / 1_000.0
+        val streamLabels = listOf(
+            ToolLabel(
+                kind = "search",
+                name = DemoGatewaySeedData.STREAM_TOOL_LABEL,
+                text = DemoGatewaySeedData.STREAM_TOOL_LABEL,
+            ),
+        )
+        if (toolDone) {
+            active.session.rows += StoredTranscriptRow(
+                rowKind = "tool",
+                role = "tool",
+                toolCallId = active.toolId,
+                name = DemoGatewaySeedData.STREAM_TOOL_NAME,
+                context = active.argSummary,
+                labels = streamLabels,
+                text = DemoGatewaySeedData.STREAM_TOOL_RESULT,
+                timestamp = nowSec,
+                rowId = rowIdCounter.incrementAndGet(),
+            )
+        }
+        if (partialText.isNotEmpty() || partialReasoning.isNotEmpty()) {
+            active.session.rows += StoredTranscriptRow(
+                rowKind = "message",
+                role = "assistant",
+                text = partialText,
+                reasoning = partialReasoning.ifBlank { null },
+                timestamp = nowSec,
+                rowId = rowIdCounter.incrementAndGet(),
+            )
+            if (partialText.isNotEmpty()) {
+                active.session.lastReply = partialText.lineSequence().firstOrNull().orEmpty()
+            }
+        }
+        active.session.preview = active.promptText.take(120)
+        active.session.lastActiveAtSec = nowSec
     }
 
     private fun launchSimulatedReplyStream(
@@ -2402,7 +2683,26 @@ class DemoGatewayBackend(
         streamScope: CoroutineScope,
     ) {
         val sid = session.sessionId
-        activeStreams.remove(sid)?.cancel()
+        activeStreams.remove(sid)?.let { prev ->
+            prev.job?.cancel()
+            persistPartialStreamLocked(prev)
+        }
+        val toolId = "demo-lookup-${seqCounter.incrementAndGet()}"
+        val argSummary = promptText.trim().take(48)
+        val streamLabels = listOf(
+            ToolLabel(
+                kind = "search",
+                name = DemoGatewaySeedData.STREAM_TOOL_LABEL,
+                text = DemoGatewaySeedData.STREAM_TOOL_LABEL,
+            ),
+        )
+        val active = ActiveDemoStream(
+            session = session,
+            promptText = promptText,
+            toolId = toolId,
+            argSummary = argSummary,
+        )
+        activeStreams[sid] = active
         val job = streamScope.launch {
             try {
                 val turnId = "demo-turn-${seqCounter.incrementAndGet()}"
@@ -2426,6 +2726,9 @@ class DemoGatewayBackend(
                 // 2. thinking.delta (2 chunks)
                 for (chunk in listOf(DemoGatewaySeedData.STREAM_REASONING_CHUNK_1, DemoGatewaySeedData.STREAM_REASONING_CHUNK_2)) {
                     if (!isActive) return@launch
+                    synchronized(active) {
+                        active.streamedReasoning.append(chunk)
+                    }
                     emitEvent(
                         buildEventFrame(
                             type = GatewayEvent.EVENT_THINKING_DELTA,
@@ -2442,8 +2745,6 @@ class DemoGatewayBackend(
                 }
 
                 // 3. tool.start -> tool.complete
-                val toolId = "demo-lookup-${seqCounter.incrementAndGet()}"
-                val argSummary = promptText.trim().take(48)
                 emitEvent(
                     buildEventFrame(
                         type = GatewayEvent.EVENT_TOOL_START,
@@ -2455,6 +2756,7 @@ class DemoGatewayBackend(
                                 name = DemoGatewaySeedData.STREAM_TOOL_NAME,
                                 preview = argSummary,
                                 argsText = argSummary,
+                                labels = streamLabels,
                             ),
                         ),
                         seq = seqCounter.incrementAndGet(),
@@ -2462,6 +2764,7 @@ class DemoGatewayBackend(
                     ),
                 )
                 if (chunkDelay > 0L) delay(minOf(chunkDelay * 4L, 120L))
+                active.toolCompleted = true
                 emitEvent(
                     buildEventFrame(
                         type = GatewayEvent.EVENT_TOOL_COMPLETE,
@@ -2474,6 +2777,7 @@ class DemoGatewayBackend(
                                 durationSeconds = 0.1,
                                 summary = DemoGatewaySeedData.STREAM_TOOL_RESULT,
                                 resultText = DemoGatewaySeedData.STREAM_TOOL_RESULT,
+                                labels = streamLabels,
                             ),
                         ),
                         seq = seqCounter.incrementAndGet(),
@@ -2487,6 +2791,9 @@ class DemoGatewayBackend(
                 var runningOffset = 0
                 for (chunk in chunks) {
                     if (!isActive) return@launch
+                    synchronized(active) {
+                        active.streamedText.append(chunk)
+                    }
                     emitEvent(
                         buildEventFrame(
                             type = GatewayEvent.EVENT_MESSAGE_DELTA,
@@ -2513,27 +2820,31 @@ class DemoGatewayBackend(
                 val reasoningFull = DemoGatewaySeedData.STREAM_REASONING_CHUNK_1 + DemoGatewaySeedData.STREAM_REASONING_CHUNK_2
                 val nowSec = System.currentTimeMillis() / 1_000.0
                 synchronized(lock) {
-                    session.rows += StoredTranscriptRow(
-                        rowKind = "tool",
-                        role = "tool",
-                        toolCallId = toolId,
-                        name = DemoGatewaySeedData.STREAM_TOOL_NAME,
-                        context = argSummary,
-                        text = DemoGatewaySeedData.STREAM_TOOL_RESULT,
-                        timestamp = nowSec,
-                        rowId = rowIdCounter.incrementAndGet(),
-                    )
-                    session.rows += StoredTranscriptRow(
-                        rowKind = "message",
-                        role = "assistant",
-                        text = replyText,
-                        reasoning = reasoningFull,
-                        timestamp = nowSec,
-                        rowId = assistantRowId,
-                    )
-                    session.lastReply = replyText.lineSequence().firstOrNull().orEmpty()
-                    session.preview = promptText.take(120)
-                    session.lastActiveAtSec = nowSec
+                    if (!active.persisted) {
+                        active.persisted = true
+                        session.rows += StoredTranscriptRow(
+                            rowKind = "tool",
+                            role = "tool",
+                            toolCallId = toolId,
+                            name = DemoGatewaySeedData.STREAM_TOOL_NAME,
+                            context = argSummary,
+                            labels = streamLabels,
+                            text = DemoGatewaySeedData.STREAM_TOOL_RESULT,
+                            timestamp = nowSec,
+                            rowId = rowIdCounter.incrementAndGet(),
+                        )
+                        session.rows += StoredTranscriptRow(
+                            rowKind = "message",
+                            role = "assistant",
+                            text = replyText,
+                            reasoning = reasoningFull,
+                            timestamp = nowSec,
+                            rowId = assistantRowId,
+                        )
+                        session.lastReply = replyText.lineSequence().firstOrNull().orEmpty()
+                        session.preview = promptText.take(120)
+                        session.lastActiveAtSec = nowSec
+                    }
                 }
 
                 // 6. message.complete + session.usage + sessions.changed
@@ -2581,11 +2892,14 @@ class DemoGatewayBackend(
                     ),
                 )
             } catch (cancelled: CancellationException) {
+                synchronized(lock) {
+                    persistPartialStreamLocked(active)
+                }
                 throw cancelled
             }
         }
-        activeStreams[sid] = job
-        job.invokeOnCompletion { activeStreams.remove(sid, job) }
+        active.job = job
+        job.invokeOnCompletion { activeStreams.remove(sid, active) }
     }
 
     private fun listWorkspaceChildren(dirPath: String): List<DemoWorkspaceFile> {
@@ -2669,5 +2983,37 @@ class DemoGatewayBackend(
     companion object {
         const val DEFAULT_STREAM_CHUNK_DELAY_MS: Long = 30L
         private const val REPLAY_EPOCH: String = "demo-replay-1"
+
+        private val FALLBACK_GATEWAY_METHODS: Set<String> = setOf(
+            GatewayMethods.PROMPT_STEER_QUEUED,
+            GatewayMethods.PROMPT_REPLACE_QUEUED,
+            GatewayMethods.PROMPT_RESUME_QUEUE,
+            GatewayMethods.PROMPT_CANCEL,
+            GatewayMethods.CLARIFY_LOCK,
+            GatewayMethods.REQUEST_ANSWER,
+            GatewayMethods.CONNECTORS_OPERATION_STATUS,
+            GatewayMethods.CONNECTORS_OPERATION_WAKE,
+            GatewayMethods.PROFILES_CREATE,
+            GatewayMethods.PROFILES_DESCRIBE,
+            GatewayMethods.PROFILES_CONFIGURE,
+            GatewayMethods.GROUPS_CAPABILITIES,
+            GatewayMethods.GROUPS_RENAME,
+            GatewayMethods.GROUPS_ATTACHMENT_UPLOAD,
+            GatewayMethods.GROUPS_ATTACHMENT_DOWNLOAD,
+            GatewayMethods.TOOLS_LIST,
+            GatewayMethods.TOOLSETS_LIST,
+            GatewayMethods.TOOLS_CONFIGURE,
+            GatewayMethods.SKILLS_MANAGE,
+            GatewayMethods.SKILLS_RELOAD,
+            GatewayMethods.MCP_SERVERS_LIST,
+            GatewayMethods.MCP_SERVERS_ADD,
+            GatewayMethods.MCP_SERVERS_TEST,
+            GatewayMethods.MCP_SERVERS_REMOVE,
+            GatewayMethods.MCP_SERVERS_OAUTH_START,
+            GatewayMethods.MCP_SERVERS_OAUTH_POLL,
+            GatewayMethods.MCP_SERVERS_OAUTH_CANCEL,
+            GatewayMethods.CRON_MANAGE,
+            GatewayMethods.ROLLBACK_DIFF,
+        )
     }
 }
