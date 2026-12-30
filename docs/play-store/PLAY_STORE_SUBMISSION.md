@@ -1,4 +1,4 @@
-# Hylo Play Store Submission Guide (`v1.20.1` / `versionCode 40`)
+# Hylo Play Store Submission Guide (`v1.20.2` / `versionCode 41`)
 
 *Package ID:* `app.pixelmark.hylo`  
 *Target SDK:* Android 16 (API 36), Min SDK: Android 10 (API 29), Compile SDK: Android 17 (API 37)<br>
@@ -51,10 +51,11 @@
   Privacy & Security First
   Hylo includes zero third-party analytics, ads, or trackers. Tokens are encrypted at rest in the Android Keystore, cloud backups of local data are disabled, and HTTPS/WSS is enforced by default (with explicit opt-in required for private LAN or Tailscale hosts).
   ```
-- **What's New (`v1.20.1` Release Notes):**
+- **What's New (`v1.20.2` Release Notes):**
   ```text
-  • Added Google AI Ultra live monthly quota tracking via on-demand model.options usage reads.
-  • Replaced the quota ring grid with a compact, grouped Account Quotas card with slim aligned progress bars, clear "% used" labeling, reset dates, and inline balances.
+  • Unified "One Door" Inbox combining results and digests with accurate single-source unread counts, composable Type/More filters, single category labels, and a separate read-neutral Activity view.
+  • Fixed the Chats Hub session list showing the pull-to-refresh spinner during background updates.
+  • Bundled Inbox fixes for artifact Files filtering, scoped explicit-ID mark-all-read, live snooze expiry, pending-mutation sync guards, global profile filtering, and clean unpair purging.
   ```
 
 ---

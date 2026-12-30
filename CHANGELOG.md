@@ -2,6 +2,25 @@
 
 All notable changes to Hylo are documented in this file.
 
+## [1.20.2] - 2026-12-30
+
+Patch release consolidating Hermes Inbox into a unified One Door feed with atomic unread counting, fixing persistent background pull-to-refresh spinners in the Chats Hub, and bundling Inbox sync, filter, and bulk-action correctness fixes.
+
+### Changed
+- **One Door Unified Inbox (`HermesInboxWorkspace`, `HermesInboxViewModel`, `InboxBindings`, `InboxItemReaderScreen`, `MainActivity`)**:
+  - Replaced the nested `Inbox (N)` / `Digests (N)` / `Activity` lane rail with a unified `Inbox` feed (`All`, `Unread`, `Type: All ▾`, `Starred`, `More ▾` for `Attention` / `Snoozed` / `Archive`, removable active scope chips, and `Profiles ▾`) with zero unread counts on filter chips.
+  - Moved `Activity` to a read-neutral header view with a back arrow, event count subtitle, no unread dots, and no mark-all-read action.
+  - Consolidated `formatInboxSourceCategoryPill` to a single category-first label (`Digest`, `Report`, `Briefing`, `Kanban`, `Files`, `Routine`), removing duplicate `Digest · Digest` and `Digest · Report` labels.
+  - Updated deep links (`OpenHermesInbox`) to clear stale search/profile/filter state and route `delivery`/`digests` into the unified Inbox filtered by `typeFilter = "digest"`.
+
+### Fixed
+- **Persistent Session List Refresh Spinner (`ChatModels`, `ChatsHubViewModel`, `ChatsHubScreen`, `BotModeChatsContent`, `ChatsHubLegacySessionListTest`)**:
+  - Split `isManualRefreshing` (user pull-to-refresh only) from empty-state initial loading so background `SessionsChanged` refreshes run silently with a 1,200 ms debounce and cancel cleanly on manual refresh, disconnect, and machine switch.
+- **Inbox Unread Counting, Lane Partitioning & Sync Correctness (`HermesInboxDao`, `HermesInboxRepository`, `RoutinesViewModel`, `HermesInboxDatabaseTest`, `HermesInboxRepositoryAndViewModelTest`)**:
+  - Enforced a closed 3-way lane partition (`results | delivery | activity`) with no Room schema migration (stays v8) and replaced split unread flows with one atomic SQL `observeUnreadCounts` query over active `results + delivery` rows so the top badge always matches distinct unread items.
+  - Scoped `markAllRead` to visible unread IDs using explicit `ids` payloads (chunked `<= 5000`), preventing server `filter={view:'results'}` from clobbering unread Digests.
+  - Fixed `FILTER_FILES` to match `source='artifact'`, fixed expired snooze resurfacing with a live clock + `observeNextSnoozeExpiry` wakeup timer, added snooze guards to `observeStarredItems`, kept `availableProfiles` global via `observeDistinctProfiles`, normalized `collapseActivityLatestPerJob` keys, guarded optimistic local flags against pending mutations during delta sync and detail fetches, added incremental `rulesVersion` re-hydration (`lastSyncRev > 0`), purged `inbox_items` and `inbox_seen_deliveries` on unpair, and fixed unpaired `RoutinesViewModel.markInboxItemRead` count deltas.
+
 ## [1.20.1] - 2026-12-30
 
 Patch release adding Google AI Ultra on-demand quota fetching and replacing the Routing Studio quota ring grid with a compact, grouped Account Quotas card.
