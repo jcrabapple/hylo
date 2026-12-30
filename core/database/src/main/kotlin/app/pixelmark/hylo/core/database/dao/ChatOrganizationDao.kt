@@ -182,4 +182,20 @@ interface ChatOrganizationDao {
         sessionIds: List<String>,
         tagId: String,
     )
+
+    @Query("DELETE FROM session_tag_cross_ref WHERE machineId = :machineId")
+    suspend fun deleteAllTagLinksForMachine(machineId: String)
+
+    @Query("DELETE FROM chat_tags WHERE machineId = :machineId")
+    suspend fun deleteAllTagsForMachine(machineId: String)
+
+    @Query("DELETE FROM chat_folders WHERE machineId = :machineId")
+    suspend fun deleteAllFoldersForMachine(machineId: String)
+
+    @Transaction
+    suspend fun deleteAllForMachine(machineId: String) {
+        deleteAllTagLinksForMachine(machineId)
+        deleteAllTagsForMachine(machineId)
+        deleteAllFoldersForMachine(machineId)
+    }
 }

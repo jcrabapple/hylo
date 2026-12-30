@@ -67,12 +67,18 @@ class EndpointSecurityValidator(
         InetAddress.getAllByName(host.removeSurrounding("[", "]")).toList()
     },
 ) {
-    @Inject
+    @Volatile
+    private var isNetworkBlocked: () -> Boolean = { false }
+
     constructor() : this(
         dnsResolver = DnsResolver { host ->
             InetAddress.getAllByName(host.removeSurrounding("[", "]")).toList()
         },
     )
+
+    internal fun attachNetworkBlockGuard(guard: () -> Boolean): EndpointSecurityValidator = apply {
+        this.isNetworkBlocked = guard
+    }
 
     fun validate(
         rawUrl: String,
@@ -195,6 +201,12 @@ class EndpointSecurityValidator(
                     message = "HTTPS is required unless 'Allow private LAN or Tailscale HTTP' is enabled.",
                 )
             }
+            if (isNetworkBlocked()) {
+                return EndpointValidationResult.Invalid(
+                    reason = EndpointRejectionReason.DNS_RESOLUTION_FAILED,
+                    message = "DNS resolution blocked in offline demo mode.",
+                )
+            }
 
             val resolvedAddresses = try {
                 dnsResolver.lookup(unbracketedHost)
@@ -271,6 +283,9 @@ class EndpointSecurityValidator(
                 message = "HTTPS is required unless 'Allow private LAN or Tailscale HTTP' is enabled.",
             )
         }
+        if (isNetworkBlocked()) {
+            throw UnknownHostException("DNS blocked in offline demo mode.")
+        }
         val resolvedAddresses = try {
             dnsResolver.lookup(unbracketedHost)
         } catch (unknownHost: UnknownHostException) {
@@ -293,6 +308,14 @@ class EndpointSecurityValidator(
     }
 
     companion object {
+        fun withNetworkBlockGuard(
+            isNetworkBlocked: () -> Boolean,
+            dnsResolver: DnsResolver = DnsResolver { host ->
+                InetAddress.getAllByName(host.removeSurrounding("[", "]")).toList()
+            },
+        ): EndpointSecurityValidator =
+            EndpointSecurityValidator(dnsResolver = dnsResolver).attachNetworkBlockGuard(isNetworkBlocked)
+
         private fun isDefaultPort(scheme: String, port: Int): Boolean =
             (scheme == "https" && port == 443) || (scheme == "http" && port == 80)
 

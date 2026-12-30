@@ -43,6 +43,7 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import app.pixelmark.hylo.core.network.demo.DemoModeConstants
 import app.pixelmark.hylo.core.database.dao.AgentProfileDao
 import app.pixelmark.hylo.core.database.dao.MachineDao
 import app.pixelmark.hylo.core.database.entity.MachineEntity
@@ -222,6 +223,7 @@ class GatewaySessionEngine(
     private val clientIdentity: CanonicalClientIdentity = CanonicalClientIdentity.hylo(),
     private val deltaDeduplicator: StreamDeltaDeduplicator = StreamDeltaDeduplicator(),
     private val eventBufferCapacity: Int = DEFAULT_EVENT_BUFFER_CAPACITY,
+    private val webSocketFactory: WebSocket.Factory? = null,
 ) {
     private val wsHttpClient: OkHttpClient = okHttpClient.newBuilder()
         .enforceCleartextEndpointSecurity(endpointSecurityValidator)
@@ -961,19 +963,23 @@ class GatewaySessionEngine(
         val reconnectJob = launch {
             runReconnectLoop(machineId, epoch)
         }
-        val expiryWatcher = launch {
-            tokenRefreshCoordinator.sessionExpiredEvents.collect { expired ->
-                if (expired.machineId == machineId) {
-                    val becameReauth = updateStateIfEpochCurrent(epoch) {
-                        connectedSessionRef.set(null)
-                        closeActiveSocketQuietly(NORMAL_CLOSE_CODE, "session expired")
-                        _connectionState.value = ConnectionStatus.ReauthRequired(
-                            machineId = machineId,
-                            reason = expired.detail,
-                        )
-                    }
-                    if (becameReauth) {
-                        reconnectJob.cancel()
+        val expiryWatcher = if (DemoModeConstants.isDemoMachineId(machineId)) {
+            null
+        } else {
+            launch {
+                tokenRefreshCoordinator.sessionExpiredEvents.collect { expired ->
+                    if (expired.machineId == machineId) {
+                        val becameReauth = updateStateIfEpochCurrent(epoch) {
+                            connectedSessionRef.set(null)
+                            closeActiveSocketQuietly(NORMAL_CLOSE_CODE, "session expired")
+                            _connectionState.value = ConnectionStatus.ReauthRequired(
+                                machineId = machineId,
+                                reason = expired.detail,
+                            )
+                        }
+                        if (becameReauth) {
+                            reconnectJob.cancel()
+                        }
                     }
                 }
             }
@@ -982,7 +988,7 @@ class GatewaySessionEngine(
         try {
             reconnectJob.join()
         } finally {
-            expiryWatcher.cancel()
+            expiryWatcher?.cancel()
         }
     }
 
@@ -1080,11 +1086,16 @@ class GatewaySessionEngine(
                 continue
             }
 
-            val creds = withContext(ioDispatcher) {
-                credentialVault.getCredentials(machineId)
+            val isDemo = DemoModeConstants.isDemoMachineId(machineId)
+            val creds = if (isDemo) {
+                null
+            } else {
+                withContext(ioDispatcher) {
+                    credentialVault.getCredentials(machineId)
+                }
             }
             val customHeaders = creds?.customHeaders.orEmpty()
-            val accessTokenForSocket = creds?.accessToken
+            val accessTokenForSocket = if (isDemo) DemoModeConstants.DEMO_SENTINEL_TOKEN else creds?.accessToken
 
             val stillValidBeforeSocket = synchronized(stateLock) {
                 activeEpoch == epoch && _connectionState.value !is ConnectionStatus.ReauthRequired
@@ -1100,7 +1111,7 @@ class GatewaySessionEngine(
                 .build()
 
             val socketContext = ActiveSocketContext(machineId = machineId, epoch = epoch)
-            val webSocket = wsHttpClient.newWebSocket(upgradeRequest, socketContext.listener)
+            val webSocket = (webSocketFactory ?: wsHttpClient).newWebSocket(upgradeRequest, socketContext.listener)
             val socketHandle = ActiveSocketHandle(webSocket = webSocket, socketContext = socketContext)
             val registeredSocket = synchronized(stateLock) {
                 if (activeEpoch != epoch || _connectionState.value is ConnectionStatus.ReauthRequired) {

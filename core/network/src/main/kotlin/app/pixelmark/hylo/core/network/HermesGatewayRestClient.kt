@@ -21,6 +21,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.ResponseBody
 import okio.BufferedSink
 import app.pixelmark.hylo.core.database.entity.MachineEntity
+import app.pixelmark.hylo.core.network.demo.DemoModeConstants
 import app.pixelmark.hylo.core.protocol.AuthMeResponse
 import app.pixelmark.hylo.core.protocol.AuthProviderDescriptor
 import app.pixelmark.hylo.core.protocol.AuthProvidersResponse
@@ -767,9 +768,10 @@ class HermesGatewayRestClient(
         maxResponseBytes: Long = DEFAULT_JSON_RESPONSE_BYTES,
     ): T = withContext(ioDispatcher) {
         val valid = validatePreFlight(baseUrl, allowPrivateCleartext)
-        val initialCredentials = credentialVault.getCredentials(machineId)
-        val initialBearer = initialCredentials?.bearerToken
-        val initialAccessToken = initialCredentials?.accessToken
+        val isDemo = DemoModeConstants.isDemoMachineId(machineId)
+        val initialCredentials = if (isDemo) null else credentialVault.getCredentials(machineId)
+        val initialBearer = if (isDemo) DemoModeConstants.DEMO_SENTINEL_TOKEN else initialCredentials?.bearerToken
+        val initialAccessToken = if (isDemo) null else initialCredentials?.accessToken
         val initialHeaders = initialCredentials?.customHeaders.orEmpty()
 
         try {

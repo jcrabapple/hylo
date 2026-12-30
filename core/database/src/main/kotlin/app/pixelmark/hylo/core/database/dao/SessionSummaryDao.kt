@@ -320,6 +320,9 @@ interface SessionSummaryDao {
         profileName: String,
     )
 
+    @Query("DELETE FROM session_summaries WHERE machineId = :machineId")
+    suspend fun deleteAllForMachine(machineId: String)
+
     @Query(
         "DELETE FROM session_summaries " +
             "WHERE machineId = :machineId AND profileName = :profileName AND sessionId IN (:sessionIds)",

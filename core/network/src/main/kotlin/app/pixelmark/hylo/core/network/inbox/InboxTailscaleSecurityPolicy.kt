@@ -306,10 +306,11 @@ class InboxTailscaleNetworkInterceptor(
 fun buildHardenedInboxOkHttpClient(
     baseClient: OkHttpClient? = null,
     allowInsecureLanHttp: Boolean = false,
-    dns: Dns = Dns.SYSTEM,
+    dns: Dns? = null,
 ): OkHttpClient {
+    val effectiveDelegateDns = dns ?: baseClient?.dns ?: Dns.SYSTEM
     val builder = (baseClient?.newBuilder() ?: OkHttpClient.Builder())
-        .dns(InboxTailscaleDns(delegate = dns, allowInsecureLanHttp = allowInsecureLanHttp))
+        .dns(InboxTailscaleDns(delegate = effectiveDelegateDns, allowInsecureLanHttp = allowInsecureLanHttp))
         .followRedirects(false)
         .followSslRedirects(false)
 

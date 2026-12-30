@@ -21,6 +21,8 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
 import app.pixelmark.hylo.core.database.entity.MachineEntity
+import app.pixelmark.hylo.core.network.demo.DemoActionCopy
+import app.pixelmark.hylo.core.network.demo.DemoModeConstants
 import app.pixelmark.hylo.core.protocol.BrowserRecordRedactor
 import app.pixelmark.hylo.core.protocol.BrowserRecordedStep
 import app.pixelmark.hylo.core.protocol.BrowserStreamAck
@@ -161,6 +163,15 @@ class BrowserStreamClient(
                 it.copy(
                     connectionState = BrowserStreamConnectionState.Error("Invalid browser session ID."),
                     errorMessage = "Invalid browser session ID.",
+                )
+            }
+            return
+        }
+        if (DemoModeConstants.isDemoMachineId(machine.machineId)) {
+            _state.update {
+                it.copy(
+                    connectionState = BrowserStreamConnectionState.Error(DemoActionCopy.BROWSER_UNAVAILABLE),
+                    errorMessage = DemoActionCopy.BROWSER_UNAVAILABLE,
                 )
             }
             return

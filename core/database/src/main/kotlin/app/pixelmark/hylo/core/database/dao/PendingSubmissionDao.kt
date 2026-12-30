@@ -151,4 +151,7 @@ interface PendingSubmissionDao {
         profileName: String,
         sessionId: String,
     )
+
+    @Query("DELETE FROM pending_submissions WHERE machineId = :machineId")
+    suspend fun deleteAllForMachine(machineId: String)
 }

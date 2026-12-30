@@ -3,11 +3,14 @@ package app.pixelmark.hylo.core.network.inbox
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.isActive
+import app.pixelmark.hylo.core.network.demo.DemoModeConstants
+import app.pixelmark.hylo.core.network.demo.DemoOfflineBlockedException
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
@@ -105,6 +108,18 @@ class HermesInboxSseClient(
             .addPathSegment("api")
             .addPathSegment("events")
             .build()
+
+        if (DemoModeConstants.isDemoHost(url.host)) {
+            emit(
+                HermesInboxSseEvent.Connected(
+                    rulesVersion = 1,
+                    cursor = 5003L,
+                    rev = 10L,
+                    now = System.currentTimeMillis() / 1_000.0,
+                ),
+            )
+            awaitCancellation()
+        }
 
         try {
             InboxTailscaleSecurityPolicy.validateUrl(

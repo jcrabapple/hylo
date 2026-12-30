@@ -418,6 +418,25 @@ class GenUiBoardRepository(
         return tryFetchMarkdown(target, normalizedId, version)
     }
 
+    fun clearMachine(machineId: String) {
+        if (machineId.isBlank()) return
+        for ((key, job) in pendingPutJobs) {
+            if (key.machineId == machineId) {
+                pendingPutJobs.remove(key, job)
+                job.cancel()
+            }
+        }
+        loadGenerations.keys.removeIf { it.machineId == machineId }
+        synchronized(holderLock) {
+            val iter = holders.entries.iterator()
+            while (iter.hasNext()) {
+                if (iter.next().key.machineId == machineId) {
+                    iter.remove()
+                }
+            }
+        }
+    }
+
     fun clearCache() {
         for (job in pendingPutJobs.values) {
             job.cancel()

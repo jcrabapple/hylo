@@ -9,14 +9,23 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import okhttp3.Dns
 import okhttp3.OkHttpClient
+import okhttp3.WebSocket
 import app.pixelmark.hylo.core.database.dao.AgentProfileDao
 import app.pixelmark.hylo.core.database.dao.MachineDao
 import app.pixelmark.hylo.core.network.BrowserStreamClientFactory
+import app.pixelmark.hylo.core.network.CleartextEnforcingDns
 import app.pixelmark.hylo.core.network.GatewaySessionEngine
 import app.pixelmark.hylo.core.network.HermesGatewayRestClient
 import app.pixelmark.hylo.core.network.NousPortalClient
 import app.pixelmark.hylo.core.network.TokenRefreshCoordinator
+import app.pixelmark.hylo.core.network.demo.DemoAwareWebSocketFactory
+import app.pixelmark.hylo.core.network.demo.DemoBlockingDns
+import app.pixelmark.hylo.core.network.demo.DemoGatewayBackend
+import app.pixelmark.hylo.core.network.demo.DemoInboxBackend
+import app.pixelmark.hylo.core.network.demo.DemoModeOkHttpInterceptor
+import app.pixelmark.hylo.core.network.demo.DemoModeState
 import app.pixelmark.hylo.core.network.enforceCleartextEndpointSecurity
 import app.pixelmark.hylo.core.protocol.CanonicalClientIdentity
 import app.pixelmark.hylo.core.security.CredentialVault
@@ -35,16 +44,52 @@ object NetworkModule {
 
     @Provides
     @Singleton
+    fun provideEndpointSecurityValidator(
+        demoModeState: DemoModeState,
+    ): EndpointSecurityValidator = EndpointSecurityValidator.withNetworkBlockGuard(
+        isNetworkBlocked = { demoModeState.isActive },
+    )
+
+    @Provides
+    @Singleton
     fun provideOkHttpClient(
         endpointSecurityValidator: EndpointSecurityValidator,
-    ): OkHttpClient = OkHttpClient.Builder()
-        .enforceCleartextEndpointSecurity(endpointSecurityValidator)
-        .followRedirects(false)
-        .followSslRedirects(false)
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
-        .build()
+        demoModeState: DemoModeState,
+        demoGatewayBackend: DemoGatewayBackend,
+        demoInboxBackend: DemoInboxBackend,
+    ): OkHttpClient {
+        val builder = OkHttpClient.Builder()
+            .enforceCleartextEndpointSecurity(endpointSecurityValidator)
+            .dns(
+                DemoBlockingDns(
+                    demoModeState = demoModeState,
+                    delegate = CleartextEnforcingDns(endpointSecurityValidator),
+                ),
+            )
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+        builder.interceptors().add(
+            0,
+            DemoModeOkHttpInterceptor(
+                demoModeState = demoModeState,
+                demoGatewayBackend = demoGatewayBackend,
+                demoInboxBackend = demoInboxBackend,
+            ),
+        )
+        return builder.build()
+    }
+
+    fun provideOkHttpClient(
+        endpointSecurityValidator: EndpointSecurityValidator,
+    ): OkHttpClient = provideOkHttpClient(
+        endpointSecurityValidator = endpointSecurityValidator,
+        demoModeState = DemoModeState(initialActive = false),
+        demoGatewayBackend = DemoGatewayBackend(),
+        demoInboxBackend = DemoInboxBackend(),
+    )
 
     @Provides
     @Singleton
@@ -112,18 +157,29 @@ object NetworkModule {
         agentProfileDao: AgentProfileDao,
         @GatewayEngineScope scope: CoroutineScope,
         @HyloAppVersion appVersion: String,
-    ): GatewaySessionEngine = GatewaySessionEngine(
-        okHttpClient = okHttpClient,
-        restClient = restClient,
-        tokenRefreshCoordinator = tokenRefreshCoordinator,
-        endpointSecurityValidator = endpointSecurityValidator,
-        credentialVault = credentialVault,
-        machineDao = machineDao,
-        agentProfileDao = agentProfileDao,
-        scope = scope,
-        // The handshake announces the same client identity (name, kind, version) as `session.create`.
-        clientIdentity = CanonicalClientIdentity.hylo(version = appVersion),
-    )
+        demoModeState: DemoModeState,
+        demoGatewayBackend: DemoGatewayBackend,
+    ): GatewaySessionEngine {
+        val demoWsFactory: WebSocket.Factory = DemoAwareWebSocketFactory(
+            realFactory = okHttpClient,
+            demoState = demoModeState,
+            demoGatewayBackend = demoGatewayBackend,
+            scope = scope,
+        )
+        return GatewaySessionEngine(
+            okHttpClient = okHttpClient,
+            restClient = restClient,
+            tokenRefreshCoordinator = tokenRefreshCoordinator,
+            endpointSecurityValidator = endpointSecurityValidator,
+            credentialVault = credentialVault,
+            machineDao = machineDao,
+            agentProfileDao = agentProfileDao,
+            scope = scope,
+            // The handshake announces the same client identity (name, kind, version) as `session.create`.
+            clientIdentity = CanonicalClientIdentity.hylo(version = appVersion),
+            webSocketFactory = demoWsFactory,
+        )
+    }
 
     @Provides
     @Singleton

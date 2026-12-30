@@ -669,6 +669,9 @@ interface HermesInboxDao {
     @Query("DELETE FROM inbox_pending_mutations WHERE mutationId = :mutationId")
     suspend fun deleteMutation(mutationId: Long)
 
+    @Query("DELETE FROM inbox_pending_mutations WHERE machineId = :machineId")
+    suspend fun deletePendingMutationsForMachine(machineId: String)
+
     @Query(
         "UPDATE inbox_pending_mutations " +
             "SET attemptCount = attemptCount + 1, lastError = :lastError " +

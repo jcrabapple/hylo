@@ -236,6 +236,7 @@ data class UserPreferences(
     val postConnectionPermissionPromptPending: Boolean = false,
     val postConnectionPermissionPromptDismissed: Boolean = false,
     val userProfile: UserProfile = UserProfile.DEFAULT,
+    val isDemoModeActive: Boolean = false,
 ) {
     fun resolveChatDisplay(sessionKey: String?): EffectiveChatDisplaySettings {
         val ov = sessionKey?.let { chatDisplayOverrides[it] }
@@ -398,6 +399,7 @@ class HyloPreferencesRepository @Inject constructor(
                 displayName = UserProfile.normalizeDisplayName(prefs[KEY_USER_DISPLAY_NAME]),
                 avatarFilePath = prefs[KEY_USER_AVATAR_FILE_PATH]?.trim()?.takeIf { it.isNotEmpty() },
             )
+            val isDemoModeActive = prefs[KEY_DEMO_MODE_ACTIVE] ?: false
 
             UserPreferences(
                 themeMode = themeMode,
@@ -439,6 +441,7 @@ class HyloPreferencesRepository @Inject constructor(
                 postConnectionPermissionPromptPending = postConnectionPermissionPromptPending,
                 postConnectionPermissionPromptDismissed = postConnectionPermissionPromptDismissed,
                 userProfile = userProfile,
+                isDemoModeActive = isDemoModeActive,
             )
         }
 
@@ -901,6 +904,16 @@ class HyloPreferencesRepository @Inject constructor(
         }
     }
 
+    suspend fun setDemoModeActive(active: Boolean) {
+        dataStore.edit { prefs ->
+            if (active) {
+                prefs[KEY_DEMO_MODE_ACTIVE] = true
+            } else {
+                prefs.remove(KEY_DEMO_MODE_ACTIVE)
+            }
+        }
+    }
+
     companion object {
         const val MIN_TTS_SPEECH_RATE: Float = 0.75f
         const val MAX_TTS_SPEECH_RATE: Float = 1.75f
@@ -969,6 +982,7 @@ class HyloPreferencesRepository @Inject constructor(
             booleanPreferencesKey("post_connection_permission_prompt_dismissed")
         private val KEY_USER_DISPLAY_NAME = stringPreferencesKey("user_display_name")
         private val KEY_USER_AVATAR_FILE_PATH = stringPreferencesKey("user_avatar_file_path")
+        private val KEY_DEMO_MODE_ACTIVE = booleanPreferencesKey("demo_mode_active")
 
         private fun decodeOverrides(raw: String?): Map<String, ChatDisplayOverrides> {
             if (raw.isNullOrBlank()) return emptyMap()

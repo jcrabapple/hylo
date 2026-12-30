@@ -19,6 +19,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import app.pixelmark.hylo.core.network.demo.DemoModeConstants
 import app.pixelmark.hylo.core.protocol.AuthErrorResponse
 import app.pixelmark.hylo.core.protocol.HyloJson
 import app.pixelmark.hylo.core.protocol.NativeRefreshRequest
@@ -107,6 +108,14 @@ class TokenRefreshCoordinator(
         allowPrivateCleartext: Boolean,
         failedAccessToken: String? = null,
     ): AuthRefreshOutcome = withContext(ioDispatcher) {
+        if (DemoModeConstants.isDemoMachineId(machineId)) {
+            return@withContext AuthRefreshOutcome.TransientFailure(
+                GatewayNetworkError.EndpointRejected(
+                    reason = app.pixelmark.hylo.core.security.EndpointRejectionReason.UNSUPPORTED_SCHEME,
+                    message = "Token refresh is disabled in offline demo mode.",
+                ),
+            )
+        }
         val validEndpoint = try {
             endpointSecurityValidator.requireValid(baseUrl, allowPrivateCleartext)
         } catch (securityEx: EndpointSecurityException) {
