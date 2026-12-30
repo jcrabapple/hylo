@@ -8,6 +8,7 @@ import app.pixelmark.hylo.core.database.entity.InboxPendingMutationEntity
 import app.pixelmark.hylo.core.database.entity.InboxScheduleEntity
 import app.pixelmark.hylo.core.database.entity.InboxServerEntity
 import app.pixelmark.hylo.core.database.entity.MachineEntity
+import app.pixelmark.hylo.core.network.demo.DemoModeConstants
 import app.pixelmark.hylo.core.network.inbox.HermesInboxApiClient
 import app.pixelmark.hylo.core.network.inbox.HermesInboxApiException
 import app.pixelmark.hylo.core.network.inbox.HermesInboxJson
@@ -91,12 +92,22 @@ class HermesInboxRepository internal constructor(
     constructor(
         dao: HermesInboxDao,
         credentialVault: CredentialVault,
+        okHttpClient: OkHttpClient,
     ) : this(
         dao = dao,
         credentialVault = credentialVault,
-        apiClient = HermesInboxApiClient(baseOkHttpClient = defaultInboxOkHttpClient()),
-        sseClient = HermesInboxSseClient(baseOkHttpClient = defaultInboxOkHttpClient()),
+        apiClient = HermesInboxApiClient(baseOkHttpClient = okHttpClient),
+        sseClient = HermesInboxSseClient(baseOkHttpClient = okHttpClient),
         nowEpochMs = { System.currentTimeMillis() },
+    )
+
+    internal constructor(
+        dao: HermesInboxDao,
+        credentialVault: CredentialVault,
+    ) : this(
+        dao = dao,
+        credentialVault = credentialVault,
+        okHttpClient = defaultInboxOkHttpClient(),
     )
 
     private val syncMutexes = ConcurrentHashMap<String, Mutex>()
@@ -300,18 +311,20 @@ class HermesInboxRepository internal constructor(
                 tz = TimeZone.getDefault().id,
             )
 
-            credentialVault.saveInboxDeviceToken(
-                machineId = cleanMachineId,
-                deviceToken = pairResponse.deviceToken,
-            )
-            if (cleanCfId != null && cleanCfSecret != null) {
-                credentialVault.saveInboxCfAccess(
+            if (!DemoModeConstants.isDemoMachineId(cleanMachineId)) {
+                credentialVault.saveInboxDeviceToken(
                     machineId = cleanMachineId,
-                    clientId = cleanCfId,
-                    clientSecret = cleanCfSecret,
+                    deviceToken = pairResponse.deviceToken,
                 )
-            } else {
-                credentialVault.clearInboxCfAccess(cleanMachineId)
+                if (cleanCfId != null && cleanCfSecret != null) {
+                    credentialVault.saveInboxCfAccess(
+                        machineId = cleanMachineId,
+                        clientId = cleanCfId,
+                        clientSecret = cleanCfSecret,
+                    )
+                } else {
+                    credentialVault.clearInboxCfAccess(cleanMachineId)
+                }
             }
 
             val serverEntity = InboxServerEntity(
@@ -343,9 +356,10 @@ class HermesInboxRepository internal constructor(
 
     suspend fun unpairServer(machineId: String): Result<Unit> {
         return try {
+            val isDemo = DemoModeConstants.isDemoMachineId(machineId)
             val server = dao.getServer(machineId)
             val config = server?.let { buildServerConfig(machineId, it) }
-            if (server != null && config != null && server.deviceId.isNotBlank() && !config.bearerToken.isNullOrBlank()) {
+            if (!isDemo && server != null && config != null && server.deviceId.isNotBlank() && !config.bearerToken.isNullOrBlank()) {
                 try {
                     apiClient.revokeDevice(
                         deviceId = server.deviceId,
@@ -358,7 +372,9 @@ class HermesInboxRepository internal constructor(
                 }
             }
 
-            credentialVault.deleteInboxCredentials(machineId)
+            if (!isDemo) {
+                credentialVault.deleteInboxCredentials(machineId)
+            }
             clearPendingMutations(machineId)
             dao.deleteAllItemsForMachine(machineId)
             dao.deleteSeenDeliveriesForMachine(machineId)
@@ -1236,6 +1252,13 @@ class HermesInboxRepository internal constructor(
         machineId: String,
         server: InboxServerEntity,
     ): InboxServerConfig {
+        if (DemoModeConstants.isDemoMachineId(machineId)) {
+            return InboxServerConfig(
+                baseUrl = server.serverUrl,
+                bearerToken = DemoModeConstants.DEMO_SENTINEL_TOKEN,
+                allowInsecureLanHttp = false,
+            )
+        }
         val credentials = credentialVault.getInboxCredentials(machineId)
         return InboxServerConfig(
             baseUrl = server.serverUrl,

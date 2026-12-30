@@ -57,6 +57,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SnackbarHost
@@ -64,6 +65,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -157,6 +159,8 @@ fun AppSettingsScreen(
     activeSubScreen: AppSettingsSubScreen? = null,
     onSelectSubScreen: ((AppSettingsSubScreen?) -> Unit)? = null,
     inboxBindings: InboxHubBindings? = null,
+    isDemoModeActive: Boolean = false,
+    onExitDemoClick: () -> Unit = {},
 ) {
     val haptics = rememberHyloHaptics()
     val context = LocalContext.current
@@ -392,6 +396,13 @@ fun AppSettingsScreen(
                             ),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
+                            if (isDemoModeActive) {
+                                item(key = "offline_demo_section") {
+                                    OfflineDemoSettingsCard(
+                                        onExitDemoClick = onExitDemoClick,
+                                    )
+                                }
+                            }
                             item(key = "user_profile_card") {
                                 UserProfileSettingsCard(
                                     userProfile = userPreferences.userProfile,
@@ -1248,6 +1259,54 @@ private fun AppModePreviewCard(
                 style = MaterialTheme.typography.labelSmall,
                 color = colorScheme.onSurfaceVariant,
             )
+        }
+    }
+}
+
+@Composable
+private fun OfflineDemoSettingsCard(
+    onExitDemoClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = HyloShapeTokens.Large,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "Offline demo",
+                style = MaterialTheme.typography.titleMediumEmphasized,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = "All content is simulated and stored only on this device.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                TextButton(
+                    onClick = onExitDemoClick,
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                        .testTag("settings_exit_demo_button"),
+                ) {
+                    Text(
+                        text = "Exit demo",
+                        style = MaterialTheme.typography.labelLargeEmphasized,
+                    )
+                }
+            }
         }
     }
 }

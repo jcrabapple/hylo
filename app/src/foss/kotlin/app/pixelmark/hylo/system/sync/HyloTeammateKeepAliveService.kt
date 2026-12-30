@@ -21,6 +21,7 @@ import app.pixelmark.hylo.R
 import app.pixelmark.hylo.core.database.dao.MachineDao
 import app.pixelmark.hylo.core.network.ConnectionStatus
 import app.pixelmark.hylo.core.network.GatewaySessionEngine
+import app.pixelmark.hylo.core.network.demo.DemoModeConstants
 import app.pixelmark.hylo.core.network.di.GatewayEngineScope
 import app.pixelmark.hylo.system.intent.HyloSystemIntents
 import java.util.concurrent.atomic.AtomicLong
@@ -100,6 +101,10 @@ class HyloTeammateKeepAliveService : Service() {
         connectionJob = engineScope.launch {
             runCatching {
                 val primary = machineDao.getPrimaryMachine() ?: return@runCatching
+                if (DemoModeConstants.isDemoMachineId(primary.machineId)) {
+                    stopSelf()
+                    return@launch
+                }
                 val state = gatewaySessionEngine.connectionState.value
                 if (state is ConnectionStatus.Disconnected) {
                     gatewaySessionEngine.connect(primary.machineId, force = false)
@@ -109,6 +114,10 @@ class HyloTeammateKeepAliveService : Service() {
                 if (state is ConnectionStatus.Disconnected) {
                     val primary = runCatching { machineDao.getPrimaryMachine() }.getOrNull()
                         ?: return@collect
+                    if (DemoModeConstants.isDemoMachineId(primary.machineId)) {
+                        stopSelf()
+                        return@collect
+                    }
                     delay(RECONNECT_DELAY_MS)
                     runCatching { gatewaySessionEngine.connect(primary.machineId, force = false) }
                 }

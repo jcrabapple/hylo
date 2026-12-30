@@ -21,6 +21,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -61,6 +62,7 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatteryAlert
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Settings
@@ -107,6 +109,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
@@ -161,10 +165,12 @@ import app.pixelmark.hylo.core.designsystem.motion.HyloHapticEvent
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.motion.LocalHyloCalmerMotion
 import app.pixelmark.hylo.core.designsystem.motion.rememberHyloHaptics
+import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
 import app.pixelmark.hylo.core.designsystem.shape.full
 import app.pixelmark.hylo.core.designsystem.type.HyloMonoFontFamily
 import app.pixelmark.hylo.core.genui.safety.GenUiSafetyFilter
 import app.pixelmark.hylo.core.network.ConnectionStatus
+import app.pixelmark.hylo.core.network.demo.DemoModeConstants
 import app.pixelmark.hylo.core.protocol.AuthKind
 import app.pixelmark.hylo.system.notifications.HyloLiveUpdateManager
 import app.pixelmark.hylo.ui.agents.AgentsStudioScreen
@@ -237,6 +243,9 @@ fun StudioDeckShell(
     onRequestReauth: (MachineEntity?) -> Unit,
     onRequestAddMachine: () -> Unit,
     modifier: Modifier = Modifier,
+    onRequestExitDemo: () -> Unit = {},
+    onConfirmExitDemo: () -> Unit = {},
+    onDismissExitDemoDialog: () -> Unit = {},
     onLinkPreviewsChange: (Boolean) -> Unit = {},
     onCronNotificationsChange: (Boolean) -> Unit = {},
     onAppModeChange: (AppExperienceMode) -> Unit = {},
@@ -606,14 +615,22 @@ fun StudioDeckShell(
                     } else {
                         null
                     }
-                    Box(
+                    Column(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
                             .windowInsetsPadding(WindowInsets.statusBars)
                             .navigationBarsPadding(),
-                        contentAlignment = Alignment.TopCenter,
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
+                        if (uiState.isDemoModeActive) {
+                            DemoModeIndicator(
+                                onExitClick = onRequestExitDemo,
+                                modifier = Modifier
+                                    .widthIn(max = 800.dp)
+                                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                            )
+                        }
                         AppSettingsScreen(
                             userPreferences = uiState.preferences,
                             onBack = onDismissSettings,
@@ -635,9 +652,12 @@ fun StudioDeckShell(
                             activeSubScreen = uiState.settingsSubScreen,
                             onSelectSubScreen = onSelectSettingsSubScreen,
                             inboxBindings = inboxBindings,
+                            isDemoModeActive = uiState.isDemoModeActive,
+                            onExitDemoClick = onRequestExitDemo,
                             modifier = Modifier
                                 .widthIn(max = 800.dp)
-                                .fillMaxSize(),
+                                .weight(1f)
+                                .fillMaxWidth(),
                         )
                     }
                 } else {
@@ -667,6 +687,7 @@ fun StudioDeckShell(
                     onReconnect = onReconnect,
                     onRequestReauth = onRequestReauth,
                     onRequestAddMachine = onRequestAddMachine,
+                    onRequestExitDemo = onRequestExitDemo,
                     onLinkPreviewsChange = onLinkPreviewsChange,
                     onCronNotificationsChange = onCronNotificationsChange,
                     onSelectDestination = onSelectDestination,
@@ -706,32 +727,46 @@ fun StudioDeckShell(
             color = MaterialTheme.colorScheme.surface,
             contentColor = MaterialTheme.colorScheme.onSurface,
         ) {
-            AppSettingsScreen(
-                userPreferences = uiState.preferences,
-                onBack = onDismissSettings,
-                onOpenAppearanceSheet = onOpenAppearanceSheet,
-                onAppModeChange = onAppModeChange,
-                onChatSettingsAction = onChatSettingsAction,
-                onNotificationSettingsAction = onNotificationSettingsAction,
-                onSystemReliabilityAction = onSystemReliabilityAction,
-                onLinkPreviewsChange = onLinkPreviewsChange,
-                onCronNotificationsChange = onCronNotificationsChange,
-                notificationCronJobs = hostSettingsState?.notificationCronJobs.orEmpty(),
-                notificationEventTriggers = hostSettingsState?.notificationEventTriggers.orEmpty(),
-                isLoadingNotificationRoutines = hostSettingsState?.isLoadingNotificationRoutines ?: false,
-                onRefreshNotificationRoutines = {
-                    hostControlViewModel?.refreshNotificationRoutines()
-                },
-                errorMessage = uiState.settingsErrorMessage,
-                onDismissError = onClearSettingsError,
-                activeSubScreen = uiState.settingsSubScreen,
-                onSelectSubScreen = onSelectSettingsSubScreen,
-                inboxBindings = inboxBindings,
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .windowInsetsPadding(WindowInsets.statusBars)
                     .navigationBarsPadding(),
-            )
+            ) {
+                if (uiState.isDemoModeActive) {
+                    DemoModeIndicator(
+                        onExitClick = onRequestExitDemo,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    )
+                }
+                AppSettingsScreen(
+                    userPreferences = uiState.preferences,
+                    onBack = onDismissSettings,
+                    onOpenAppearanceSheet = onOpenAppearanceSheet,
+                    onAppModeChange = onAppModeChange,
+                    onChatSettingsAction = onChatSettingsAction,
+                    onNotificationSettingsAction = onNotificationSettingsAction,
+                    onSystemReliabilityAction = onSystemReliabilityAction,
+                    onLinkPreviewsChange = onLinkPreviewsChange,
+                    onCronNotificationsChange = onCronNotificationsChange,
+                    notificationCronJobs = hostSettingsState?.notificationCronJobs.orEmpty(),
+                    notificationEventTriggers = hostSettingsState?.notificationEventTriggers.orEmpty(),
+                    isLoadingNotificationRoutines = hostSettingsState?.isLoadingNotificationRoutines ?: false,
+                    onRefreshNotificationRoutines = {
+                        hostControlViewModel?.refreshNotificationRoutines()
+                    },
+                    errorMessage = uiState.settingsErrorMessage,
+                    onDismissError = onClearSettingsError,
+                    activeSubScreen = uiState.settingsSubScreen,
+                    onSelectSubScreen = onSelectSettingsSubScreen,
+                    inboxBindings = inboxBindings,
+                    isDemoModeActive = uiState.isDemoModeActive,
+                    onExitDemoClick = onRequestExitDemo,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                )
+            }
         }
     } else if (
         !useWideRail &&
@@ -927,19 +962,26 @@ fun StudioDeckShell(
                     .fillMaxSize()
                     .windowInsetsPadding(WindowInsets.statusBars),
                 connectionBannerContent = {
-                    AnimatedVisibility(
-                        visible = uiState.connectionStatus !is ConnectionStatus.Connected,
-                        enter = expandVertically(animationSpec = HyloMotion.spatialDefault()) +
-                            fadeIn(animationSpec = HyloMotion.effectsFast()),
-                        exit = shrinkVertically(animationSpec = HyloMotion.spatialDefault()) +
-                            fadeOut(animationSpec = HyloMotion.effectsFast()),
-                    ) {
-                        InlineConnectionStatusBanner(
-                            status = lastBannerStatus,
-                            onReconnect = onReconnect,
-                            onSignInAgain = { onRequestReauth(uiState.primaryMachine) },
+                    if (uiState.isDemoModeActive) {
+                        DemoModeIndicator(
+                            onExitClick = onRequestExitDemo,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                         )
+                    } else {
+                        AnimatedVisibility(
+                            visible = uiState.connectionStatus !is ConnectionStatus.Connected,
+                            enter = expandVertically(animationSpec = HyloMotion.spatialDefault()) +
+                                fadeIn(animationSpec = HyloMotion.effectsFast()),
+                            exit = shrinkVertically(animationSpec = HyloMotion.spatialDefault()) +
+                                fadeOut(animationSpec = HyloMotion.effectsFast()),
+                        ) {
+                            InlineConnectionStatusBanner(
+                                status = lastBannerStatus,
+                                onReconnect = onReconnect,
+                                onSignInAgain = { onRequestReauth(uiState.primaryMachine) },
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                            )
+                        }
                     }
                 },
             )
@@ -992,6 +1034,7 @@ fun StudioDeckShell(
                     onReconnect = onReconnect,
                     onRequestReauth = onRequestReauth,
                     onRequestAddMachine = onRequestAddMachine,
+                    onRequestExitDemo = onRequestExitDemo,
                     onLinkPreviewsChange = onLinkPreviewsChange,
                     onCronNotificationsChange = onCronNotificationsChange,
                     onSelectDestination = onSelectDestination,
@@ -1117,12 +1160,23 @@ fun StudioDeckShell(
             machines = uiState.machines,
             primaryMachine = uiState.primaryMachine,
             connectionStatus = uiState.connectionStatus,
+            isDemoModeActive = uiState.isDemoModeActive,
             onSelectPrimaryMachine = onSelectPrimaryMachine,
             onReconnect = onReconnect,
             onRequestReauth = onRequestReauth,
             onRequestAddMachine = onRequestAddMachine,
+            onRequestExitDemo = onRequestExitDemo,
             onRemoveMachine = onRemoveMachine,
             onDismiss = onDismissMachineSheet,
+        )
+    }
+
+    if (uiState.isExitDemoDialogOpen) {
+        ExitDemoConfirmDialog(
+            isExiting = uiState.isExitingDemo,
+            errorMessage = uiState.exitDemoErrorMessage,
+            onConfirm = onConfirmExitDemo,
+            onDismiss = onDismissExitDemoDialog,
         )
     }
 
@@ -1165,6 +1219,7 @@ private fun StudioMainWorkspace(
     onRequestReauth: (MachineEntity?) -> Unit,
     onRequestAddMachine: () -> Unit,
     modifier: Modifier = Modifier,
+    onRequestExitDemo: () -> Unit = {},
     hideCompactChromeForRoom: Boolean = false,
     onLinkPreviewsChange: (Boolean) -> Unit = {},
     onCronNotificationsChange: (Boolean) -> Unit = {},
@@ -1235,24 +1290,31 @@ private fun StudioMainWorkspace(
             lastBannerStatus = uiState.connectionStatus
         }
 
-        AnimatedVisibility(
-            visible = uiState.connectionStatus !is ConnectionStatus.Connected,
-            enter = expandVertically(animationSpec = HyloMotion.spatialDefault()) +
-                fadeIn(animationSpec = HyloMotion.effectsFast()),
-            exit = shrinkVertically(animationSpec = HyloMotion.spatialDefault()) +
-                fadeOut(animationSpec = HyloMotion.effectsFast()),
-        ) {
-            InlineConnectionStatusBanner(
-                status = lastBannerStatus,
-                onReconnect = onReconnect,
-                onSignInAgain = { onRequestReauth(uiState.primaryMachine) },
+        if (uiState.isDemoModeActive) {
+            DemoModeIndicator(
+                onExitClick = onRequestExitDemo,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
             )
+        } else {
+            AnimatedVisibility(
+                visible = uiState.connectionStatus !is ConnectionStatus.Connected,
+                enter = expandVertically(animationSpec = HyloMotion.spatialDefault()) +
+                    fadeIn(animationSpec = HyloMotion.effectsFast()),
+                exit = shrinkVertically(animationSpec = HyloMotion.spatialDefault()) +
+                    fadeOut(animationSpec = HyloMotion.effectsFast()),
+            ) {
+                InlineConnectionStatusBanner(
+                    status = lastBannerStatus,
+                    onReconnect = onReconnect,
+                    onSignInAgain = { onRequestReauth(uiState.primaryMachine) },
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                )
+            }
         }
 
         val calmerMotion = LocalHyloCalmerMotion.current
         AnimatedVisibility(
-            visible = !hideCompactChromeForRoom && showPostConnectionPermissionPrompt,
+            visible = !uiState.isDemoModeActive && !hideCompactChromeForRoom && showPostConnectionPermissionPrompt,
             enter = if (calmerMotion) {
                 EnterTransition.None
             } else {
@@ -2393,6 +2455,150 @@ private fun MachineConnectionPill(
 }
 
 @Composable
+private fun DemoModeIndicator(
+    onExitClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+            .semantics {
+                contentDescription = "Demo mode. Offline simulated workspace."
+            }
+            .testTag(StudioDeckTestTags.DEMO_MODE_INDICATOR),
+        shape = HyloShapeTokens.Large,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        FlowRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.Center,
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                modifier = Modifier
+                    .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.CloudOff,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = "Demo mode · Offline",
+                    style = MaterialTheme.typography.labelLargeEmphasized,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            TextButton(
+                onClick = onExitClick,
+                modifier = Modifier
+                    .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                    .semantics {
+                        contentDescription = "Exit demo and clear demo data"
+                    }
+                    .testTag(StudioDeckTestTags.EXIT_DEMO_BUTTON),
+            ) {
+                Text(
+                    text = "Exit demo",
+                    style = MaterialTheme.typography.labelLargeEmphasized,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExitDemoConfirmDialog(
+    isExiting: Boolean,
+    errorMessage: String?,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val keepFocusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        runCatching { keepFocusRequester.requestFocus() }
+    }
+    AlertDialog(
+        onDismissRequest = { if (!isExiting) onDismiss() },
+        modifier = Modifier.testTag(StudioDeckTestTags.EXIT_DEMO_DIALOG),
+        title = {
+            Text(
+                text = "Exit demo mode?",
+                style = MaterialTheme.typography.titleLargeEmphasized,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "This clears all demo chats, boards, routines, inbox items, edits, and settings from this device. Your real gateway data is not affected. Hylo returns to gateway setup.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                if (isExiting) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        HyloLoadingIndicator(
+                            modifier = Modifier.size(20.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            contentDescription = "Clearing demo data",
+                        )
+                        Text(
+                            text = "Clearing demo data...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (!errorMessage.isNullOrBlank()) {
+                    Text(
+                        text = errorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                enabled = !isExiting,
+                modifier = Modifier
+                    .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                    .testTag(StudioDeckTestTags.EXIT_DEMO_CONFIRM_BUTTON),
+            ) {
+                Text("Exit demo")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !isExiting,
+                modifier = Modifier
+                    .focusRequester(keepFocusRequester)
+                    .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                    .testTag(StudioDeckTestTags.EXIT_DEMO_CANCEL_BUTTON),
+            ) {
+                Text("Keep demo")
+            }
+        },
+    )
+}
+
+@Composable
 private fun InlineConnectionStatusBanner(
     status: ConnectionStatus,
     onReconnect: () -> Unit,
@@ -2906,10 +3112,12 @@ private fun MachineDiagnosticsSheet(
     machines: List<MachineEntity>,
     primaryMachine: MachineEntity?,
     connectionStatus: ConnectionStatus,
+    isDemoModeActive: Boolean = false,
     onSelectPrimaryMachine: (String) -> Unit,
     onReconnect: () -> Unit,
     onRequestReauth: (MachineEntity?) -> Unit,
     onRequestAddMachine: () -> Unit,
+    onRequestExitDemo: () -> Unit = {},
     onRemoveMachine: ((String) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
@@ -2964,21 +3172,29 @@ private fun MachineDiagnosticsSheet(
                             selectedTrailingContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         ),
                         supportingContent = {
+                            val isDemoMachine = DemoModeConstants.isDemoMachineId(machine.machineId)
                             val isCloudPass = machine.authKind == AuthKind.NOUS_CLOUD_PASS
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                if (isCloudPass) {
+                                if (isDemoMachine) {
                                     Text(
-                                        text = "Hermes Cloud · Nous Portal",
-                                        style = MaterialTheme.typography.labelSmallEmphasized,
-                                        color = MaterialTheme.colorScheme.primary,
+                                        text = "Offline simulated workspace",
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                } else {
+                                    if (isCloudPass) {
+                                        Text(
+                                            text = "Hermes Cloud · Nous Portal",
+                                            style = MaterialTheme.typography.labelSmallEmphasized,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                    Text(
+                                        text = machine.baseUrl,
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontFamily = HyloMonoFontFamily,
+                                        ),
                                     )
                                 }
-                                Text(
-                                    text = machine.baseUrl,
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontFamily = HyloMonoFontFamily,
-                                    ),
-                                )
                             }
                         },
                         trailingContent = {
@@ -3003,37 +3219,70 @@ private fun MachineDiagnosticsSheet(
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                if (connectionStatus is ConnectionStatus.ReauthRequired) {
-                    Button(
-                        onClick = {
-                            onDismiss()
-                            onRequestReauth(primaryMachine)
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
-                    ) {
-                        Text(
-                            text = "Sign in again",
-                            style = MaterialTheme.typography.labelLargeEmphasized,
-                        )
+            if (isDemoModeActive || DemoModeConstants.isDemoMachineId(primaryMachine?.machineId)) {
+                OutlinedButton(
+                    onClick = {
+                        onDismiss()
+                        onRequestExitDemo()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                        .testTag("machine_sheet_exit_demo_button"),
+                ) {
+                    Text(
+                        text = "Exit demo",
+                        style = MaterialTheme.typography.labelLargeEmphasized,
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (connectionStatus is ConnectionStatus.ReauthRequired) {
+                        Button(
+                            onClick = {
+                                onDismiss()
+                                onRequestReauth(primaryMachine)
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+                        ) {
+                            Text(
+                                text = "Sign in again",
+                                style = MaterialTheme.typography.labelLargeEmphasized,
+                            )
+                        }
+                    } else {
+                        FilledTonalButton(
+                            onClick = {
+                                onDismiss()
+                                onReconnect()
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+                        ) {
+                            Text(
+                                text = "Reconnect",
+                                style = MaterialTheme.typography.labelLargeEmphasized,
+                            )
+                        }
                     }
-                } else {
+
                     FilledTonalButton(
                         onClick = {
                             onDismiss()
-                            onReconnect()
+                            onRequestAddMachine()
                         },
                         modifier = Modifier
                             .weight(1f)
                             .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                     ) {
                         Text(
-                            text = "Reconnect",
+                            text = "Add machine",
                             style = MaterialTheme.typography.labelLargeEmphasized,
                         )
                     }
@@ -3045,52 +3294,37 @@ private fun MachineDiagnosticsSheet(
                         onRequestAddMachine()
                     },
                     modifier = Modifier
-                        .weight(1f)
-                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                        .testTag(StudioDeckTestTags.MACHINE_SHEET_NOUS_PORTAL_BUTTON),
                 ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Add machine",
+                        text = "Nous Portal & Cloud Agents",
                         style = MaterialTheme.typography.labelLargeEmphasized,
                     )
                 }
-            }
 
-            FilledTonalButton(
-                onClick = {
-                    onDismiss()
-                    onRequestAddMachine()
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
-                    .testTag(StudioDeckTestTags.MACHINE_SHEET_NOUS_PORTAL_BUTTON),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "Nous Portal & Cloud Agents",
-                    style = MaterialTheme.typography.labelLargeEmphasized,
-                )
-            }
-
-            if (primaryMachine != null && onRemoveMachine != null) {
-                OutlinedButton(
-                    onClick = { showRemoveConfirm = true },
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = MaterialTheme.colorScheme.error,
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
-                ) {
-                    Text(
-                        text = "Remove host (${primaryMachine.displayName})",
-                        style = MaterialTheme.typography.labelLargeEmphasized,
-                    )
+                if (primaryMachine != null && onRemoveMachine != null) {
+                    OutlinedButton(
+                        onClick = { showRemoveConfirm = true },
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+                    ) {
+                        Text(
+                            text = "Remove host (${primaryMachine.displayName})",
+                            style = MaterialTheme.typography.labelLargeEmphasized,
+                        )
+                    }
                 }
             }
 

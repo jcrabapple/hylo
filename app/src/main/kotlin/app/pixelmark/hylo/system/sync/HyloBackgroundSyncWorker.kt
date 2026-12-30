@@ -22,6 +22,7 @@ import app.pixelmark.hylo.core.genui.state.LivingBriefWidgetSnapshot
 import app.pixelmark.hylo.core.genui.state.toGenUiGatewayTarget
 import app.pixelmark.hylo.core.network.ConnectionStatus
 import app.pixelmark.hylo.core.network.GatewaySessionEngine
+import app.pixelmark.hylo.core.network.demo.DemoModeConstants
 import app.pixelmark.hylo.core.network.sendRpc
 import app.pixelmark.hylo.core.protocol.GatewayMethods
 import app.pixelmark.hylo.core.protocol.InboxListParams
@@ -101,6 +102,7 @@ class HyloBackgroundSyncWorker(
     private suspend fun performSync(entryPoint: HyloBackgroundSyncEntryPoint): Result {
         val machine = runCatching { entryPoint.machineDao().getPrimaryMachine() }.getOrNull()
             ?: return Result.success()
+        if (DemoModeConstants.isDemoMachineId(machine.machineId)) return Result.success()
         if (machine.baseUrl.isBlank()) return Result.success()
 
         val isExplicitInboxFlush = tags.contains(InboxSyncTrigger.TAG_MUTATION_FLUSH) ||
@@ -108,6 +110,7 @@ class HyloBackgroundSyncWorker(
 
         val prefs = runCatching { entryPoint.preferencesRepository().preferences.first() }.getOrNull()
             ?: return Result.success()
+        if (prefs.isDemoModeActive) return Result.success()
 
         // Best-effort Hermes Inbox reconciliation & offline outbox flush (always runs for explicit
         // shade-action flushes / push tickles, and during periodic background sync when paired).

@@ -39,7 +39,10 @@ import app.pixelmark.hylo.core.database.prefs.StarredMessageRecord
 import app.pixelmark.hylo.core.database.prefs.ThemeMode
 import app.pixelmark.hylo.core.network.ConnectionStatus
 import app.pixelmark.hylo.core.network.GatewaySessionEngine
+import app.pixelmark.hylo.core.network.demo.DemoActionCopy
+import app.pixelmark.hylo.core.network.demo.DemoModeConstants
 import app.pixelmark.hylo.core.security.CredentialVault
+import app.pixelmark.hylo.demo.DemoModeController
 import app.pixelmark.hylo.system.intent.HyloSystemAction
 import app.pixelmark.hylo.system.notifications.HyloLiveUpdateManager
 import app.pixelmark.hylo.system.sync.HyloBackgroundSyncScheduler
@@ -69,6 +72,9 @@ private data class LocalShellOverlayState(
     val isMachineSheetOpen: Boolean = false,
     val isQuickPhrasesSheetOpen: Boolean = false,
     val onboardingOverlay: OnboardingOverlayRequest? = null,
+    val isExitDemoDialogOpen: Boolean = false,
+    val isExitingDemo: Boolean = false,
+    val exitDemoErrorMessage: String? = null,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -89,6 +95,7 @@ class StudioDeckViewModel internal constructor(
     private val quickPhrasesRepository: QuickPhrasesRepository? = null,
     private val messageFavoritesRepository: MessageFavoritesRepository? = null,
     private val startKeepAliveService: (Context) -> Boolean = HyloTeammateKeepAliveService::start,
+    private val demoModeController: DemoModeController? = null,
 ) : ViewModel() {
 
     @Inject
@@ -103,6 +110,7 @@ class StudioDeckViewModel internal constructor(
         gatewaySessionEngine: GatewaySessionEngine,
         credentialVault: CredentialVault,
         liveUpdateManager: HyloLiveUpdateManager,
+        demoModeController: DemoModeController,
         savedStateHandle: SavedStateHandle,
     ) : this(
         machineDao = machineDao,
@@ -122,6 +130,7 @@ class StudioDeckViewModel internal constructor(
         chatDraftsRepository = chatDraftsRepository,
         quickPhrasesRepository = quickPhrasesRepository,
         messageFavoritesRepository = messageFavoritesRepository,
+        demoModeController = demoModeController,
     )
 
     internal constructor(
@@ -191,6 +200,9 @@ class StudioDeckViewModel internal constructor(
             isMachineSheetOpen = overlay.isMachineSheetOpen,
             isQuickPhrasesSheetOpen = overlay.isQuickPhrasesSheetOpen,
             onboardingOverlay = overlay.onboardingOverlay,
+            isExitDemoDialogOpen = overlay.isExitDemoDialogOpen,
+            isExitingDemo = overlay.isExitingDemo,
+            exitDemoErrorMessage = overlay.exitDemoErrorMessage,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -354,6 +366,16 @@ class StudioDeckViewModel internal constructor(
     }
 
     fun requestAddMachine() {
+        if (uiState.value.isDemoModeActive) {
+            overlayState.update {
+                it.copy(
+                    isMachineSheetOpen = false,
+                    isExitDemoDialogOpen = true,
+                    exitDemoErrorMessage = null,
+                )
+            }
+            return
+        }
         val nextId = overlayRequestCounter.incrementAndGet()
         overlayState.update {
             it.copy(
@@ -361,6 +383,75 @@ class StudioDeckViewModel internal constructor(
                 onboardingOverlay = OnboardingOverlayRequest.AddNewMachine(requestId = nextId),
             )
         }
+    }
+
+    fun requestExitDemo() {
+        if (!uiState.value.isDemoModeActive) return
+        overlayState.update {
+            it.copy(
+                isMachineSheetOpen = false,
+                isExitDemoDialogOpen = true,
+                exitDemoErrorMessage = null,
+            )
+        }
+    }
+
+    fun dismissExitDemoDialog() {
+        if (overlayState.value.isExitingDemo) return
+        overlayState.update {
+            it.copy(
+                isExitDemoDialogOpen = false,
+                exitDemoErrorMessage = null,
+            )
+        }
+    }
+
+    fun confirmExitDemo() {
+        if (overlayState.value.isExitingDemo) return
+        viewModelScope.launch {
+            overlayState.update {
+                it.copy(
+                    isExitingDemo = true,
+                    exitDemoErrorMessage = null,
+                )
+            }
+            try {
+                val controller = demoModeController
+                if (controller != null) {
+                    controller.exitDemoMode()
+                } else {
+                    removeDemoRowsFallback()
+                }
+                savedStateHandle[KEY_DESTINATION] = TopLevelDestination.CHATS.name
+                overlayState.value = LocalShellOverlayState(destination = TopLevelDestination.CHATS)
+            } catch (cancelled: CancellationException) {
+                overlayState.update { it.copy(isExitingDemo = false) }
+                throw cancelled
+            } catch (_: Throwable) {
+                overlayState.update {
+                    it.copy(
+                        isExitingDemo = false,
+                        exitDemoErrorMessage = DemoActionCopy.EXIT_FAILED,
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun removeDemoRowsFallback() {
+        val machineId = DemoModeConstants.DEMO_MACHINE_ID
+        disconnectAction()
+        onClearMachineCredentials(machineId)
+        machineDao.deleteAndPromoteNextPrimary(machineId)
+        preferencesRepository.clearPinnedTodayBoard()
+        preferencesRepository.clearCachedLivingBriefJson()
+        preferencesRepository.clearAllChatDisplayOverrides()
+        preferencesRepository.clearAllRoutineAlertOverrides()
+        preferencesRepository.clearLastActiveSession(machineId)
+        chatDraftsRepository?.clearDraftsForMachine(machineId)
+        messageFavoritesRepository?.clearForMachine(machineId)
+        onPurgeMachineRuntimeState(machineId)
+        preferencesRepository.setDemoModeActive(false)
     }
 
     fun requestReauth(machine: MachineEntity?) {
@@ -382,6 +473,7 @@ class StudioDeckViewModel internal constructor(
 
     fun onOnboardingComplete() {
         dismissOnboardingOverlay()
+        if (uiState.value.isDemoModeActive) return
         viewModelScope.launch {
             preferencesRepository.markPostConnectionPermissionPromptPending()
         }
@@ -408,6 +500,10 @@ class StudioDeckViewModel internal constructor(
 
     fun removeMachine(machineId: String) {
         if (machineId.isBlank()) return
+        if (DemoModeConstants.isDemoMachineId(machineId)) {
+            confirmExitDemo()
+            return
+        }
         overlayState.update { it.copy(isMachineSheetOpen = false) }
         viewModelScope.launch {
             val activeConnectedId = when (val status = connectionStateFlow.value) {
@@ -583,6 +679,34 @@ class StudioDeckViewModel internal constructor(
     fun applySystemReliabilityAction(action: SystemReliabilityAction) {
         viewModelScope.launch {
             systemReliabilityMutex.withLock {
+                if (uiState.value.isDemoModeActive) {
+                    when (action) {
+                        is SystemReliabilityAction.SetKeepTeammateAlertsLive -> {
+                            overlayState.update {
+                                it.copy(
+                                    settingsErrorMessage = if (action.enabled) {
+                                        DemoActionCopy.KEEP_ALIVE_DISABLED
+                                    } else {
+                                        null
+                                    },
+                                )
+                            }
+                        }
+                        is SystemReliabilityAction.SetBackgroundPeriodicSyncEnabled -> {
+                            appContext?.let { HyloBackgroundSyncScheduler.cancel(it) }
+                            overlayState.update {
+                                it.copy(
+                                    settingsErrorMessage = if (action.enabled) {
+                                        DemoActionCopy.GENERIC_FALLBACK
+                                    } else {
+                                        null
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    return@withLock
+                }
                 when (action) {
                     is SystemReliabilityAction.SetKeepTeammateAlertsLive -> {
                         if (!BuildConfig.ENABLE_KEEP_ALIVE_FGS) {

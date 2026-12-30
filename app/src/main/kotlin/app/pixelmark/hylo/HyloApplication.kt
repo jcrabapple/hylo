@@ -25,6 +25,7 @@ import app.pixelmark.hylo.core.database.dao.MachineDao
 import app.pixelmark.hylo.core.database.dao.SessionSummaryDao
 import app.pixelmark.hylo.core.database.entity.MachineEntity
 import app.pixelmark.hylo.core.database.prefs.HyloPreferencesRepository
+import app.pixelmark.hylo.core.network.demo.DemoModeState
 import app.pixelmark.hylo.core.network.di.GatewayEngineScope
 import app.pixelmark.hylo.system.intent.HyloSystemIntents
 import app.pixelmark.hylo.system.notifications.HyloLiveUpdateManager
@@ -58,6 +59,9 @@ class HyloApplication : Application(), SingletonImageLoader.Factory {
     lateinit var preferencesRepositoryProvider: Provider<HyloPreferencesRepository>
 
     @Inject
+    lateinit var demoModeStateProvider: Provider<DemoModeState>
+
+    @Inject
     @GatewayEngineScope
     lateinit var engineScope: CoroutineScope
 
@@ -88,11 +92,16 @@ class HyloApplication : Application(), SingletonImageLoader.Factory {
         if (::engineScope.isInitialized && ::preferencesRepositoryProvider.isInitialized) {
             engineScope.launch {
                 try {
+                    val isDemo = ::demoModeStateProvider.isInitialized && demoModeStateProvider.get().isActive
                     val prefs = preferencesRepositoryProvider.get().preferences.first()
-                    HyloBackgroundSyncScheduler.reconcile(
-                        this@HyloApplication,
-                        prefs.backgroundPeriodicSyncEnabled,
-                    )
+                    if (isDemo || prefs.isDemoModeActive) {
+                        HyloBackgroundSyncScheduler.cancel(this@HyloApplication)
+                    } else {
+                        HyloBackgroundSyncScheduler.reconcile(
+                            this@HyloApplication,
+                            prefs.backgroundPeriodicSyncEnabled,
+                        )
+                    }
                 } catch (_: SecurityException) {
                     // WorkManager permission blocked; app boot must never crash.
                 } catch (cancelled: CancellationException) {
@@ -140,10 +149,11 @@ class HyloApplication : Application(), SingletonImageLoader.Factory {
         keepAliveReconcileJob?.cancel()
         val job = engineScope.launch {
             try {
+                val isDemo = ::demoModeStateProvider.isInitialized && demoModeStateProvider.get().isActive
                 val prefs = preferencesRepositoryProvider.get().preferences.first()
                 HyloTeammateKeepAliveService.reconcileIfUnchanged(
                     context = this@HyloApplication,
-                    enabled = prefs.keepTeammateAlertsLiveEnabled,
+                    enabled = prefs.keepTeammateAlertsLiveEnabled && !isDemo && !prefs.isDemoModeActive,
                     expectedGeneration = genAtStart,
                 )
             } catch (_: SecurityException) {

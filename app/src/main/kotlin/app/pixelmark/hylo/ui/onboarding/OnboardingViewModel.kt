@@ -27,6 +27,9 @@ import app.pixelmark.hylo.core.network.NousCloudDiscoveryResult
 import app.pixelmark.hylo.core.network.NousCloudPassResult
 import app.pixelmark.hylo.core.network.NousPortalAccountSession
 import app.pixelmark.hylo.core.network.NousPortalClient
+import app.pixelmark.hylo.core.network.demo.DemoActionCopy
+import app.pixelmark.hylo.core.network.demo.DemoModeConstants
+import app.pixelmark.hylo.core.network.demo.DemoModeState
 import app.pixelmark.hylo.core.protocol.AuthKind
 import app.pixelmark.hylo.core.protocol.AuthProviderDescriptor
 import app.pixelmark.hylo.core.protocol.NousCloudAgent
@@ -41,6 +44,7 @@ import app.pixelmark.hylo.core.security.LoopbackPkceClosedException
 import app.pixelmark.hylo.core.security.LoopbackPkceServer
 import app.pixelmark.hylo.core.security.LoopbackPkceSession
 import app.pixelmark.hylo.core.security.LoopbackPkceTimeoutException
+import app.pixelmark.hylo.demo.DemoModeController
 import java.net.URI
 import java.util.UUID
 import javax.inject.Inject
@@ -62,6 +66,8 @@ class OnboardingViewModel private constructor(
     private val gatewaySessionEngine: GatewaySessionEngine,
     portalClientHolder: PortalClientHolder,
     private val preferencesRepository: HyloPreferencesRepository? = null,
+    private val demoModeController: DemoModeController? = null,
+    private val demoModeState: DemoModeState? = null,
 ) : ViewModel() {
 
     private val nousPortalClient: NousPortalClient? = portalClientHolder.client
@@ -76,6 +82,8 @@ class OnboardingViewModel private constructor(
         gatewaySessionEngine: GatewaySessionEngine,
         nousPortalClient: NousPortalClient,
         preferencesRepository: HyloPreferencesRepository,
+        demoModeController: DemoModeController,
+        demoModeState: DemoModeState,
     ) : this(
         restClient = restClient,
         endpointSecurityValidator = endpointSecurityValidator,
@@ -85,6 +93,8 @@ class OnboardingViewModel private constructor(
         gatewaySessionEngine = gatewaySessionEngine,
         portalClientHolder = PortalClientHolder(nousPortalClient),
         preferencesRepository = preferencesRepository,
+        demoModeController = demoModeController,
+        demoModeState = demoModeState,
     )
 
     internal constructor(
@@ -138,6 +148,51 @@ class OnboardingViewModel private constructor(
     private var activeCloudConnectJob: Job? = null
     private var activeProbeJob: Job? = null
     private var activeSessionTokenJob: Job? = null
+    private var activeDemoEntryJob: Job? = null
+
+    fun enterDemoMode() {
+        val controller = demoModeController ?: return
+        if (_uiState.value.isEnteringDemo || _uiState.value.isProbing || _uiState.value.isAuthenticating) {
+            return
+        }
+        activeProbeJob?.cancel()
+        activeSessionTokenJob?.cancel()
+        cancelActivePkceInternal(showNotice = false)
+        cancelNousPortalJobsInternal()
+
+        activeDemoEntryJob = viewModelScope.launch {
+            _uiState.update { current ->
+                current.copy(
+                    isEnteringDemo = true,
+                    probeError = null,
+                    statusNotice = null,
+                )
+            }
+            try {
+                controller.enterDemoMode()
+                _uiState.update { current ->
+                    current.copy(
+                        isEnteringDemo = false,
+                        completedMachineId = DemoModeConstants.DEMO_MACHINE_ID,
+                    )
+                }
+                _effects.send(OnboardingEffect.Completed(DemoModeConstants.DEMO_MACHINE_ID))
+            } catch (cancelled: CancellationException) {
+                _uiState.update { it.copy(isEnteringDemo = false) }
+                throw cancelled
+            } catch (_: Throwable) {
+                _uiState.update { current ->
+                    current.copy(
+                        isEnteringDemo = false,
+                        statusNotice = OnboardingStatusNotice(
+                            message = DemoActionCopy.ENTRY_FAILED,
+                            isRetryable = false,
+                        ),
+                    )
+                }
+            }
+        }
+    }
     private var reauthExistingMachine: MachineEntity? = null
     private var appliedOverlayRequestId: Long? = null
 
@@ -925,6 +980,9 @@ class OnboardingViewModel private constructor(
         authKind: AuthKind,
         authProviderName: String,
     ) {
+        if (demoModeState?.isActive == true || machineDao.getMachineById(DemoModeConstants.DEMO_MACHINE_ID) != null) {
+            demoModeController?.exitDemoMode()
+        }
         val nowMs = System.currentTimeMillis()
         val existing = reauthExistingMachine ?: machineDao.getMachineById(machineId)
         val resolvedDisplayName = _uiState.value.displayNameInput.trim().ifBlank {

@@ -73,6 +73,7 @@ import org.commonmark.parser.Parser
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
 import app.pixelmark.hylo.core.genui.safety.GenUiSafetyFilter
+import app.pixelmark.hylo.core.network.demo.DemoModeState
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.InetAddress
@@ -551,18 +552,21 @@ class ChatLinkPreviewRepository internal constructor(
     okHttpClient: OkHttpClient,
     private val allowLoopbackForTests: Boolean = false,
     private val appContext: Context? = null,
-    baseDns: Dns = Dns.SYSTEM,
+    baseDns: Dns = okHttpClient.dns,
+    private val demoModeState: DemoModeState? = null,
 ) : ChatLinkPreviewFetcher {
 
     @Inject
     constructor(
         @ApplicationContext context: Context,
         okHttpClient: OkHttpClient,
+        demoModeState: DemoModeState,
     ) : this(
         okHttpClient = okHttpClient,
         allowLoopbackForTests = false,
         appContext = context,
-        baseDns = Dns.SYSTEM,
+        baseDns = okHttpClient.dns,
+        demoModeState = demoModeState,
     )
 
     // Derived directly from Hylo's hardened shared OkHttpClient (`D11`) — never instantiated bare.
@@ -600,6 +604,7 @@ class ChatLinkPreviewRepository internal constructor(
     private val inFlight = ConcurrentHashMap<String, CompletableDeferred<LinkPreviewMetadata?>>()
 
     override suspend fun fetchPreview(url: String): LinkPreviewMetadata? {
+        if (demoModeState?.isActive == true) return null
         val httpUrl = url.toHttpUrlOrNull() ?: return null
         if (!allowLoopbackForTests && !httpUrl.isHttps) return null
         if (!isPublicPreviewHost(httpUrl.host, allowLoopbackForTests = allowLoopbackForTests)) return null

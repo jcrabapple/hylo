@@ -9,6 +9,7 @@ import app.pixelmark.hylo.core.database.prefs.UserPreferences
 import app.pixelmark.hylo.core.designsystem.color.PaletteSource
 import app.pixelmark.hylo.core.designsystem.component.AgentShapeId
 import app.pixelmark.hylo.core.network.ConnectionStatus
+import app.pixelmark.hylo.core.network.demo.DemoModeConstants
 import app.pixelmark.hylo.ui.navigation.TopLevelDestination
 import app.pixelmark.hylo.ui.settings.AppSettingsSubScreen
 
@@ -47,6 +48,11 @@ object StudioDeckTestTags {
     const val PERMISSION_PROMPT_BATTERY_BUTTON = "permission_prompt_battery_button"
     const val PERMISSION_PROMPT_NOTIFICATIONS_BUTTON = "permission_prompt_notifications_button"
     const val PERMISSION_PROMPT_DISMISS_BUTTON = "permission_prompt_dismiss_button"
+    const val DEMO_MODE_INDICATOR = "studio_demo_mode_indicator"
+    const val EXIT_DEMO_BUTTON = "studio_exit_demo_button"
+    const val EXIT_DEMO_DIALOG = "studio_exit_demo_dialog"
+    const val EXIT_DEMO_CONFIRM_BUTTON = "studio_exit_demo_confirm_button"
+    const val EXIT_DEMO_CANCEL_BUTTON = "studio_exit_demo_cancel_button"
 }
 
 sealed interface OnboardingOverlayRequest {
@@ -76,9 +82,15 @@ data class StudioDeckUiState(
     val isMachineSheetOpen: Boolean = false,
     val isQuickPhrasesSheetOpen: Boolean = false,
     val onboardingOverlay: OnboardingOverlayRequest? = null,
+    val isExitDemoDialogOpen: Boolean = false,
+    val isExitingDemo: Boolean = false,
+    val exitDemoErrorMessage: String? = null,
 ) {
     val hasPairedMachine: Boolean
         get() = machines.isNotEmpty()
+
+    val isDemoModeActive: Boolean
+        get() = DemoModeConstants.isDemoMachineId(primaryMachine?.machineId) || preferences.isDemoModeActive
 
     val activeProfileName: String
         get() = primaryMachine?.activeProfileName?.ifBlank { MachineEntity.DEFAULT_PROFILE_NAME }

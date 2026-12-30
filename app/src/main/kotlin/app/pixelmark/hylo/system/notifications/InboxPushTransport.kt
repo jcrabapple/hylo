@@ -26,6 +26,7 @@ import app.pixelmark.hylo.R
 import app.pixelmark.hylo.core.database.dao.HermesInboxDao
 import app.pixelmark.hylo.core.database.entity.InboxItemEntity
 import app.pixelmark.hylo.core.database.entity.InboxSeenDeliveryEntity
+import app.pixelmark.hylo.core.network.demo.DemoModeConstants
 import app.pixelmark.hylo.core.network.inbox.InboxPushPayloadDto
 import app.pixelmark.hylo.system.intent.HyloSystemIntents
 import app.pixelmark.hylo.system.sync.HyloBackgroundSyncWorker
@@ -138,6 +139,7 @@ object InboxSyncTrigger {
     var onEnqueueDeltaSync: ((Context, String) -> Unit)? = null
 
     fun enqueueMutationFlush(context: Context, machineId: String) {
+        if (DemoModeConstants.isDemoMachineId(machineId)) return
         val hook = onEnqueueMutationFlush
         if (hook != null) {
             runCatching { hook.invoke(context.applicationContext, machineId) }
@@ -152,6 +154,7 @@ object InboxSyncTrigger {
     }
 
     fun enqueueDeltaSync(context: Context, machineId: String) {
+        if (DemoModeConstants.isDemoMachineId(machineId)) return
         val hook = onEnqueueDeltaSync
         if (hook != null) {
             runCatching { hook.invoke(context.applicationContext, machineId) }

@@ -26,6 +26,8 @@ object OnboardingTestTags {
     const val VERIFY_SESSION_TOKEN_BUTTON = "verify_session_token_button"
     const val DISMISS_SESSION_TOKEN_SHEET_BUTTON = "dismiss_session_token_sheet_button"
     const val PRIVACY_POLICY_LINK = "onboarding_privacy_policy_link"
+    const val TRY_DEMO_BUTTON = "onboarding_try_demo_button"
+    const val TRY_DEMO_SUPPORTING_TEXT = "onboarding_try_demo_supporting_text"
 
     // Nous Portal & Hermes Cloud Agents
     const val NOUS_PORTAL_CARD = "onboarding_nous_portal_card"
@@ -114,6 +116,7 @@ data class OnboardingUiState(
     val statusNotice: OnboardingStatusNotice? = null,
     val lastAttemptedProvider: AuthProviderDescriptor? = null,
     val completedMachineId: String? = null,
+    val isEnteringDemo: Boolean = false,
     val nousPortal: NousPortalOnboardingState = NousPortalOnboardingState(),
 ) {
     override fun toString(): String =

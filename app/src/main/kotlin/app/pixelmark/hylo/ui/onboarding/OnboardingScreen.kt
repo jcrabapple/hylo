@@ -89,8 +89,12 @@ import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.error
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -105,6 +109,7 @@ import app.pixelmark.hylo.core.designsystem.component.HyloContainedLoadingIndica
 import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.motion.LocalHyloCalmerMotion
+import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
 import app.pixelmark.hylo.core.designsystem.shape.full
 import app.pixelmark.hylo.core.designsystem.type.HyloMonoFontFamily
 import app.pixelmark.hylo.core.network.GatewayHostProbe
@@ -221,6 +226,7 @@ fun OnboardingScreen(
         onSelectNousPortalOrg = viewModel::selectNousPortalOrg,
         onRefreshNousCloudAgents = { viewModel.refreshNousCloudAgents() },
         onConnectNousCloudAgent = viewModel::connectNousCloudAgent,
+        onTryDemo = viewModel::enterDemoMode,
     )
 }
 
@@ -251,6 +257,7 @@ internal fun OnboardingContent(
     onRefreshNousCloudAgents: () -> Unit = {},
     onConnectNousCloudAgent: (NousCloudAgent) -> Unit = {},
     onCopyNousDeviceCode: (String) -> Unit = {},
+    onTryDemo: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scrollState = rememberScrollState()
@@ -329,6 +336,19 @@ internal fun OnboardingContent(
         snackbarHost = {
             SnackbarHost(hostState = snackbarHostState)
         },
+        bottomBar = {
+            if (onNavigateBack == null) {
+                val isRealAuthBusy = uiState.isProbing ||
+                    uiState.isAuthenticating ||
+                    uiState.nousPortal.isStartingLogin ||
+                    uiState.nousPortal.connectingAgentId != null
+                OnboardingDemoDock(
+                    isEnteringDemo = uiState.isEnteringDemo,
+                    isRealAuthBusy = isRealAuthBusy,
+                    onTryDemo = onTryDemo,
+                )
+            }
+        },
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -343,13 +363,14 @@ internal fun OnboardingContent(
             OnboardingHeroCard(
                 isLoading = uiState.isProbing ||
                     uiState.isAuthenticating ||
+                    uiState.isEnteringDemo ||
                     (nousPortalState.isStartingLogin && nousPortalState.activeDeviceCode == null) ||
                     nousPortalState.connectingAgentId != null,
             )
 
             NousPortalCard(
                 state = nousPortalState,
-                isBusy = uiState.isProbing || uiState.isAuthenticating,
+                isBusy = uiState.isProbing || uiState.isAuthenticating || uiState.isEnteringDemo,
                 onStartSignIn = onStartNousPortalSignIn,
                 onOpenBrowser = onOpenNousPortalBrowser,
                 onCancelSignIn = onCancelNousPortalSignIn,
@@ -441,6 +462,84 @@ internal fun OnboardingContent(
             onVerify = onVerifySessionToken,
             onDismiss = onDismissSessionTokenSheet,
         )
+    }
+}
+
+@Composable
+private fun OnboardingDemoDock(
+    isEnteringDemo: Boolean,
+    isRealAuthBusy: Boolean,
+    onTryDemo: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding(),
+        ) {
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant,
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = "Explore a sample workspace offline. No account or gateway required.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag(OnboardingTestTags.TRY_DEMO_SUPPORTING_TEXT),
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onTryDemo,
+                    enabled = !isEnteringDemo && !isRealAuthBusy,
+                    shape = HyloShapeTokens.Full,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                        .semantics {
+                            if (isEnteringDemo) {
+                                liveRegion = LiveRegionMode.Polite
+                                contentDescription = "Opening offline demo"
+                            }
+                        }
+                        .testTag(OnboardingTestTags.TRY_DEMO_BUTTON),
+                ) {
+                    if (isEnteringDemo) {
+                        HyloLoadingIndicator(
+                            modifier = Modifier.size(18.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            contentDescription = "Opening offline demo",
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Opening demo...",
+                            style = MaterialTheme.typography.labelLargeEmphasized,
+                            maxLines = 1,
+                        )
+                    } else {
+                        Text(
+                            text = "Try demo",
+                            style = MaterialTheme.typography.labelLargeEmphasized,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

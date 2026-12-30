@@ -1,4 +1,4 @@
-# Hylo Play Store Submission Guide (`v1.20.2` / `versionCode 41`)
+# Hylo Play Store Submission Guide (`v1.21.0` / `versionCode 42`)
 
 *Package ID:* `app.pixelmark.hylo`  
 *Target SDK:* Android 16 (API 36), Min SDK: Android 10 (API 29), Compile SDK: Android 17 (API 37)<br>
@@ -51,8 +51,9 @@
   Privacy & Security First
   Hylo includes zero third-party analytics, ads, or trackers. Tokens are encrypted at rest in the Android Keystore, cloud backups of local data are disabled, and HTTPS/WSS is enforced by default (with explicit opt-in required for private LAN or Tailscale hosts).
   ```
-- **What's New (`v1.20.2` Release Notes):**
+- **What's New (`v1.21.0` Release Notes):**
   ```text
+  • Added Offline Demo Mode ("Try demo" on first-run onboarding) with seeded Chats, GenUI Living Board, Agents, Routines/Kanban, Unified Inbox, and Host controls, simulated streaming replies, zero network egress, and one-tap clean exit.
   • Unified "One Door" Inbox combining results and digests with accurate single-source unread counts, composable Type/More filters, single category labels, and a separate read-neutral Activity view.
   • Fixed the Chats Hub session list showing the pull-to-refresh spinner during background updates.
   • Bundled Inbox fixes for artifact Files filtering, scoped explicit-ID mark-all-read, live snooze expiry, pending-mutation sync guards, global profile filtering, and clean unpair purging.
@@ -91,14 +92,18 @@ Because Hylo has **no backend operated by the developer**, collects zero telemet
 
 ## 5. App Access (Play Reviewer Test Instructions)
 
-Play reviewers **must** be able to get past the onboarding / host-connection screen to approve the app:
+Hylo includes a built-in, zero-network Offline Demo Mode accessible directly from the first-run onboarding screen:
 
-- In Play Console -> **App content -> App access**, select **"All or some functionality in my app is restricted"** and provide working test access:
-  - **Option A (Recommended):** Provide dedicated Play-review credentials for either:
-    1. A test **Nous Portal** account with one active **Hermes Cloud Agent**, OR
-    2. A sandboxed **Hermes Gateway** demo URL + Deployment Session Token (`HTTPS`) with safe read-only / simulated tools enabled.
-  - Include exact step-by-step login instructions (e.g. tap *"Sign in with Nous Portal"* or enter Gateway URL -> tap *Check host* -> enter Deployment Session Token).
-  - Ensure any demo gateway account stays online throughout the Play review window (typically 2–7 days).
+- In Play Console -> **App content -> App access**, select **"All functionality is available without special access"** if Hylo's offline demo fulfills review directly, OR if Play Console prompts for instructions because of the gateway setup screen, select **"All or some functionality in my app is restricted"**, choose **"No sign-in required / Demo mode"**, and paste this exact **421 / 500** character **Sign-in details** block (no trailing newline):
+
+```text
+No account, server, or network connection is required to review Hylo.
+
+1. Launch Hylo. On the "Link your gateway" screen, tap "Try demo".
+2. Explore all hubs offline: Chats (Markdown, code, LaTeX, interactive GenUI board), Agents, Routines/Kanban, Unified Inbox, and Host tabs.
+3. Send any chat message to test simulated streaming replies.
+4. Tap "Exit demo" in the demo banner to clear all demo data and return to setup.
+```
 
 ---
 

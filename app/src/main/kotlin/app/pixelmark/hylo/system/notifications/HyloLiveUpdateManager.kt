@@ -50,6 +50,7 @@ import app.pixelmark.hylo.core.network.HermesGatewayRestClient
 import app.pixelmark.hylo.core.network.PendingConnectionOperation
 import app.pixelmark.hylo.core.network.PendingServerRequest
 import app.pixelmark.hylo.core.network.ServerRequestTransport
+import app.pixelmark.hylo.core.network.demo.DemoModeConstants
 import app.pixelmark.hylo.core.network.di.GatewayEngineScope
 import app.pixelmark.hylo.core.network.getCronJobRuns
 import app.pixelmark.hylo.core.network.listCronJobs
@@ -477,6 +478,7 @@ class HyloLiveUpdateManager private constructor(
         if (isReplay) return
         val machine = primaryMachine
         val machineId = machine?.machineId.orEmpty()
+        if (DemoModeConstants.isDemoMachineId(machineId)) return
         val fallbackProfile = machine?.activeProfileName?.ifBlank { MachineEntity.DEFAULT_PROFILE_NAME }
             ?: MachineEntity.DEFAULT_PROFILE_NAME
         val profile = sessionId.takeIf { it.isNotBlank() && machineId.isNotBlank() }
@@ -1185,6 +1187,7 @@ class HyloLiveUpdateManager private constructor(
     }
 
     private fun launchBaselineSeed(machine: MachineEntity) {
+        if (DemoModeConstants.isDemoMachineId(machine.machineId)) return
         if (restClient == null) return
         baselineSeedJob?.cancel()
         baselineSeedJob = scope.launch {
@@ -1255,6 +1258,7 @@ class HyloLiveUpdateManager private constructor(
         machine: MachineEntity,
         profilesFilter: Set<String> = emptySet(),
     ) {
+        if (DemoModeConstants.isDemoMachineId(machine.machineId)) return
         val client = restClient ?: return
         val jobs = try {
             client.listCronJobs(machine, profile = "all")
@@ -2623,6 +2627,7 @@ class HyloLiveUpdateManager private constructor(
     }
 
     private fun postNotificationSafely(notificationId: Int, notification: Notification) {
+        if (DemoModeConstants.isDemoMachineId(primaryMachine?.machineId)) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 context,

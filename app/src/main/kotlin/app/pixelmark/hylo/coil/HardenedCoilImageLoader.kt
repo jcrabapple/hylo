@@ -44,7 +44,7 @@ object HardenedCoilImageLoader {
             .callTimeout(15, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(false)
-            .dns(PublicOnlyDns())
+            .dns(PublicOnlyDns(baseDns = sharedOkHttpClient.dns))
             .addInterceptor { chain ->
                 val req = chain.request()
                 if (!req.isHttps) {
