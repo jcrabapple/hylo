@@ -86,8 +86,10 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import okhttp3.Dns
 import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -480,14 +482,16 @@ class DemoNetworkIsolationTest {
                 method = GatewayMethods.SESSION_LIST,
                 params = CanonicalListParams(scope = "stored"),
             )
-            assertEquals(4, sessionsRes.sessions.size)
+            assertEquals(5, sessionsRes.sessions.size)
 
-            val archivedRes = engine.sendRpc<CanonicalListParams, CanonicalListResult>(
+            val archivedInfo = engine.sendRpc<app.pixelmark.hylo.core.protocol.SessionInfoParams, app.pixelmark.hylo.core.protocol.SessionInfoResult>(
                 machineId = DemoModeConstants.DEMO_MACHINE_ID,
-                method = GatewayMethods.SESSION_LIST,
-                params = CanonicalListParams(scope = "archived"),
+                method = GatewayMethods.SESSION_INFO,
+                params = app.pixelmark.hylo.core.protocol.SessionInfoParams(
+                    sessionId = DemoModeConstants.SESSION_ARCHIVE_ID,
+                ),
             )
-            assertEquals(1, archivedRes.sessions.size)
+            assertEquals(true, archivedInfo.archived)
 
             val transcript = engine.sendRpc<StoredTranscriptParams, StoredTranscriptResult>(
                 machineId = DemoModeConstants.DEMO_MACHINE_ID,
@@ -729,16 +733,72 @@ class DemoNetworkIsolationTest {
         )
 
         val summary = inboxClient.getSummary()
-        assertEquals(6, summary.views.inbox + summary.views.activity)
+        assertEquals(9, summary.views.inbox + summary.views.activity)
+        assertEquals(1, summary.views.archive)
+        assertEquals(14, summary.autoArchive?.days)
+        assertEquals(false, summary.autoArchive?.locked)
 
         val sync = inboxClient.sync(sinceRev = 0L)
-        assertEquals(6, sync.items.size)
+        assertEquals(10, sync.items.size)
         val item1001 = sync.items.first { it.id == 1001L }
         val item1002 = sync.items.first { it.id == 1002L }
         assertEquals("cron", item1001.source)
         assertEquals("delivery", item1001.lane)
         assertEquals("routine", item1002.source)
         assertEquals("delivery", item1002.lane)
+        assertTrue(sync.items.any { it.id == 1008L && it.wokeAt != null })
+        assertTrue(sync.items.any { it.id == 1009L && it.snoozedUntil != null })
+        assertTrue(sync.items.any { it.id == 1010L && it.archived == 1 })
+
+        // GET /api/settings/auto-archive returns 200; POST returns 403 to paired device tokens
+        val autoArchive = inboxClient.getAutoArchiveSettings()
+        assertEquals(14, autoArchive.days)
+        assertFalse(autoArchive.locked)
+        val postAutoArchive = okHttpClient.newCall(
+            Request.Builder()
+                .url("${DemoModeConstants.DEMO_INBOX_BASE_URL}/api/settings/auto-archive")
+                .post("""{"days":7}""".toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build(),
+        ).execute()
+        assertEquals(403, postAutoArchive.code)
+
+        // Bulk snooze rejects past timestamp with HTTP 400 and accepts future timestamp
+        try {
+            inboxClient.bulkMutate(
+                app.pixelmark.hylo.core.network.inbox.InboxBulkMutationRequest(
+                    action = "snooze",
+                    ids = listOf(1001L),
+                    snoozedUntil = 1.0,
+                ),
+            )
+            fail("Expected HTTP 400 for past bulk snooze")
+        } catch (err: HermesInboxApiException.HttpError) {
+            assertEquals(400, err.statusCode)
+        }
+        val futureSnooze = (System.currentTimeMillis() / 1_000.0) + 3_600.0
+        assertTrue(
+            inboxClient.bulkMutate(
+                app.pixelmark.hylo.core.network.inbox.InboxBulkMutationRequest(
+                    action = "snooze",
+                    ids = listOf(1001L),
+                    snoozedUntil = futureSnooze,
+                ),
+            ).ok,
+        )
+        assertTrue(
+            inboxClient.bulkMutate(
+                app.pixelmark.hylo.core.network.inbox.InboxBulkMutationRequest(
+                    action = "unsnooze",
+                    ids = listOf(1001L),
+                ),
+            ).ok,
+        )
+
+        // Verify DemoInboxBackend never emits an invented capabilities array
+        val rawSummary = okHttpClient.newCall(
+            Request.Builder().url("${DemoModeConstants.DEMO_INBOX_BASE_URL}/api/summary").build(),
+        ).execute().body?.string().orEmpty()
+        assertFalse("Summary must never include capabilities array: $rawSummary", rawSummary.contains("capabilities"))
 
         val rules = inboxClient.getRules()
         assertEquals(3, rules.jobs.size)
@@ -767,5 +827,44 @@ class DemoNetworkIsolationTest {
 
         assertEquals(0, dnsCallCount.get())
         assertEquals(0, terminalNetworkHitCount.get())
+    }
+
+    @Test
+    fun t5_demoGatewayInboxStatefulReadCanonicalSessionInfoAndNoArchivedScope() = runBlocking {
+        val rawList = demoGatewayBackend.handleRpcFrame(
+            rawJson = """{"jsonrpc":"2.0","id":"r1","method":"${GatewayMethods.INBOX_LIST}","params":{"limit":200}}""",
+            emitEvent = {},
+            streamScope = scope,
+        ).orEmpty()
+        val listJson = app.pixelmark.hylo.core.protocol.HyloJson.parseToJsonElement(rawList)
+            .let { it as JsonObject }["result"] as JsonObject
+        val items = listJson["items"] as kotlinx.serialization.json.JsonArray
+        assertTrue("Expected >=2 demo cron runs for grouping", items.size >= 2)
+
+        val rawRead = demoGatewayBackend.handleRpcFrame(
+            rawJson = """{"jsonrpc":"2.0","id":"r2","method":"${GatewayMethods.INBOX_READ}","params":{"session_id":"${DemoModeConstants.SESSION_CRON_ID}","read":false}}""",
+            emitEvent = {},
+            streamScope = scope,
+        ).orEmpty()
+        assertTrue(rawRead.contains("\"unread\":true"))
+
+        val rawInfo = demoGatewayBackend.handleRpcFrame(
+            rawJson = """{"jsonrpc":"2.0","id":"r3","method":"${GatewayMethods.SESSION_INFO}","params":{"session_id":"${DemoModeConstants.SESSION_ARCHIVE_ID}"}}""",
+            emitEvent = {},
+            streamScope = scope,
+        ).orEmpty()
+        assertTrue(rawInfo.contains("\"archived\":true"))
+        assertFalse("Canonical session.info must not emit revision", rawInfo.contains("\"revision\""))
+        assertFalse("Canonical session.info must not emit running", rawInfo.contains("\"running\""))
+
+        val rawArchivedScope = demoGatewayBackend.handleRpcFrame(
+            rawJson = """{"jsonrpc":"2.0","id":"r4","method":"${GatewayMethods.SESSION_LIST}","params":{"scope":"archived"}}""",
+            emitEvent = {},
+            streamScope = scope,
+        ).orEmpty()
+        assertFalse(
+            "Non-canonical scope=archived must not return archived sessions",
+            rawArchivedScope.contains(DemoModeConstants.SESSION_ARCHIVE_ID),
+        )
     }
 }

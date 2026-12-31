@@ -320,7 +320,20 @@ class OfflineDemoModeIntegrationTest {
             InboxItemEntity.LANE_ACTIVITY,
             Double.MAX_VALUE / 2.0,
         ).first()
-        assertEquals(6, resultsItems.size + deliveryItems.size + activityItems.size)
+        assertEquals(9, resultsItems.size + deliveryItems.size + activityItems.size)
+        val allDemoItems = resultsItems + deliveryItems + activityItems
+        assertEquals(
+            "Grouped cron pair must share demo-cron-docs-drift",
+            2,
+            allDemoItems.count { it.lane == InboxItemEntity.LANE_RESULTS && it.groupKey == "demo-cron-docs-drift" },
+        )
+        assertTrue(
+            "Expected a woken demo item",
+            allDemoItems.any { it.wokeAtEpochSec != null && !it.read },
+        )
+        val archivedItems = db.hermesInboxDao().observeArchivedItems(DemoModeConstants.DEMO_MACHINE_ID).first()
+        assertEquals(1, archivedItems.size)
+        assertEquals(14, inboxServer?.autoArchiveDays)
         assertEquals(3, db.hermesInboxDao().observeJobRules(DemoModeConstants.DEMO_MACHINE_ID).first().size)
         assertEquals(2, db.hermesInboxDao().observeSchedules(DemoModeConstants.DEMO_MACHINE_ID).first().size)
         assertEquals(3, db.hermesInboxDao().observeNotificationEvents(DemoModeConstants.DEMO_MACHINE_ID).first().size)

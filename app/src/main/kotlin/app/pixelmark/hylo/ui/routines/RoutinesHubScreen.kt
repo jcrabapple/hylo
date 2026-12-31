@@ -188,6 +188,15 @@ fun RoutinesHubScreen(
                                 inboxBindings.uiState,
                                 uiState.profiles,
                                 uiState.inboxItems,
+                                uiState.gatewayInboxEntries,
+                                uiState.gatewayInboxFilter,
+                                uiState.gatewayInboxSearchQuery,
+                                uiState.gatewayInboxSortOrder,
+                                uiState.gatewayInboxGroupByJob,
+                                uiState.gatewayInboxExpandedGroupIds,
+                                uiState.failedInboxProfiles,
+                                uiState.gatewayInboxStatusMessage,
+                                uiState.canUndoGatewayInboxAction,
                                 uiState.activeProfileName,
                                 uiState.cronJobs,
                                 uiState.activeBoardSlug,
@@ -199,6 +208,16 @@ fun RoutinesHubScreen(
                                     activeProfileName = uiState.activeProfileName,
                                     knownCronJobs = uiState.cronJobs,
                                     activeKanbanBoardSlug = uiState.activeBoardSlug,
+                                ).copy(
+                                    gatewayInboxEntries = uiState.gatewayInboxEntries,
+                                    gatewayInboxFilter = uiState.gatewayInboxFilter,
+                                    gatewayInboxSearchQuery = uiState.gatewayInboxSearchQuery,
+                                    gatewayInboxSortOrder = uiState.gatewayInboxSortOrder,
+                                    gatewayInboxGroupByJob = uiState.gatewayInboxGroupByJob,
+                                    gatewayInboxExpandedGroupIds = uiState.gatewayInboxExpandedGroupIds,
+                                    failedInboxProfiles = uiState.failedInboxProfiles,
+                                    gatewayInboxStatusMessage = uiState.gatewayInboxStatusMessage,
+                                    canUndoGatewayInboxAction = uiState.canUndoGatewayInboxAction,
                                 )
                             }
                             HermesInboxWorkspace(
@@ -222,6 +241,16 @@ fun RoutinesHubScreen(
                                 onDismissStatus = inboxBindings.onDismissStatus,
                                 onDismissError = inboxBindings.onDismissError,
                                 onMarkAllRead = inboxBindings.onMarkAllRead,
+                                onSetGroupByJob = inboxBindings.onSetGroupByJob,
+                                onSetSortOrder = inboxBindings.onSetSortOrder,
+                                onToggleGroupExpanded = inboxBindings.onToggleGroupExpanded,
+                                onEnterSelectionMode = inboxBindings.onEnterSelectionMode,
+                                onToggleItemSelection = inboxBindings.onToggleItemSelection,
+                                onSelectAllVisible = inboxBindings.onSelectAllVisible,
+                                onClearSelection = inboxBindings.onClearSelection,
+                                onBulkSetRead = inboxBindings.onBulkSetRead,
+                                onBulkSetArchived = inboxBindings.onBulkSetArchived,
+                                onBulkSnooze = inboxBindings.onBulkSnooze,
                                 onDiscussInChat = { item ->
                                     val prompt = HermesInboxRepository.buildDiscussInChatPrompt(item)
                                     val targetProfile = item.profileName.ifBlank { uiState.activeProfileName }
@@ -294,7 +323,8 @@ fun RoutinesHubScreen(
                                     showPairingSheet = true
                                 },
                                 onOpenFallbackGatewayItem = { item ->
-                                    if (item.unread) viewModel.markInboxItemRead(item.sessionId, read = true)
+                                    val entry = GatewayInboxEntry(profileName = uiState.activeProfileName, item = item)
+                                    viewModel.openGatewayInboxEntry(entry)
                                     onOpenSession(
                                         uiState.machine?.machineId.orEmpty(),
                                         uiState.activeProfileName,
@@ -304,8 +334,31 @@ fun RoutinesHubScreen(
                                     )
                                 },
                                 onToggleFallbackGatewayItemRead = { item ->
-                                    viewModel.markInboxItemRead(item.sessionId, read = item.unread)
+                                    viewModel.markInboxItemRead(item.sessionId, read = item.unread, profileOverride = uiState.activeProfileName)
                                 },
+                                onSelectGatewayFilter = viewModel::selectGatewayInboxFilter,
+                                onGatewaySearchQueryChange = viewModel::updateGatewayInboxSearchQuery,
+                                onToggleGatewaySortOrder = viewModel::toggleGatewayInboxSortOrder,
+                                onToggleGatewayGroupByJob = viewModel::toggleGatewayInboxGroupByJob,
+                                onToggleGatewayGroupExpanded = viewModel::toggleGatewayInboxGroupExpanded,
+                                onOpenGatewayEntry = { entry ->
+                                    viewModel.openGatewayInboxEntry(entry)
+                                    onOpenSession(
+                                        uiState.machine?.machineId.orEmpty(),
+                                        entry.profileName.ifBlank { uiState.activeProfileName },
+                                        entry.item.sessionId,
+                                        entry.item.jobName.ifBlank { "Routine Run" },
+                                        "",
+                                    )
+                                },
+                                onToggleGatewayEntryRead = { entry ->
+                                    viewModel.markInboxItemRead(entry.item.sessionId, read = entry.item.unread, profileOverride = entry.profileName)
+                                },
+                                onArchiveGatewayEntry = { entry, archived ->
+                                    viewModel.archiveGatewayInboxEntries(listOf(entry), archived = archived)
+                                },
+                                onUndoGatewayAction = viewModel::undoLastGatewayInboxAction,
+                                onDismissGatewayStatus = viewModel::dismissGatewayInboxStatus,
                                 onOpenExternalUrl = { url -> openSafeHyloUrl(context, url) },
                             )
                         } else {

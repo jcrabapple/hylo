@@ -3,10 +3,12 @@ package app.pixelmark.hylo.core.network.inbox
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.ByteArrayOutputStream
@@ -22,11 +24,25 @@ val HermesInboxJson: Json = Json {
 }
 
 @Serializable
+data class InboxAutoArchiveSummary(
+    val days: Int = 0,
+    val locked: Boolean = false,
+)
+
+@Serializable
+data class InboxAutoArchiveSettingsResponse(
+    val days: Int = 0,
+    val locked: Boolean = false,
+    val source: String = "default",
+)
+
+@Serializable
 data class InboxSummaryResponse(
     val views: InboxSummaryViews,
     val sources: Map<String, InboxSourceCount> = emptyMap(),
     val groups: List<InboxGroupSummary> = emptyList(),
     val notify: InboxNotifySummary? = null,
+    @SerialName("auto_archive") val autoArchive: InboxAutoArchiveSummary? = null,
     @SerialName("last_index") val lastIndex: InboxLastIndexInfo? = null,
     val now: Double = 0.0,
     @SerialName("next_snooze") val nextSnooze: Double? = null,
@@ -42,6 +58,8 @@ data class InboxSummaryViews(
     val starred: Int = 0,
     val snoozed: Int = 0,
     val archive: Int = 0,
+    @SerialName("inbox_groups") val inboxGroups: Int? = null,
+    @SerialName("unread_cron_jobs") val unreadCronJobs: Int? = null,
 )
 
 @Serializable
@@ -106,6 +124,9 @@ data class InboxItemListDto(
     val model: String? = null,
     @SerialName("cost_usd") val costUsd: Double? = null,
     @SerialName("snoozed_until") val snoozedUntil: Double? = null,
+    @SerialName("woke_at") val wokeAt: Double? = null,
+    @SerialName("read_at") val readAt: Double? = null,
+    @SerialName("auto_archive_exempt") val autoArchiveExempt: Int? = null,
     val rev: Long? = null,
     val lane: String? = null,
     @SerialName("touch_at") val touchAt: Double? = null,
@@ -135,6 +156,9 @@ data class InboxItemDetailDto(
     @SerialName("tokens_in") val tokensIn: Long? = null,
     @SerialName("tokens_out") val tokensOut: Long? = null,
     @SerialName("snoozed_until") val snoozedUntil: Double? = null,
+    @SerialName("woke_at") val wokeAt: Double? = null,
+    @SerialName("read_at") val readAt: Double? = null,
+    @SerialName("auto_archive_exempt") val autoArchiveExempt: Int? = null,
     val extra: JsonObject = JsonObject(emptyMap()),
     val diff: InboxDiffDto? = null,
     @SerialName("chat_count") val chatCount: Int = 0,
@@ -455,7 +479,31 @@ data class InboxBulkMutationRequest(
     val action: String,
     val ids: List<Long>? = null,
     val filter: Map<String, String>? = null,
-)
+    @SerialName("snoozed_until") val snoozedUntil: Double? = null,
+    @SerialName("return_undo") val returnUndo: Boolean? = null,
+) {
+    fun toJsonObject(): JsonObject = buildJsonObject {
+        put("action", JsonPrimitive(action))
+        ids?.let { idList ->
+            put(
+                "ids",
+                buildJsonArray {
+                    idList.forEach { add(JsonPrimitive(it)) }
+                },
+            )
+        }
+        filter?.let { filterMap ->
+            put(
+                "filter",
+                buildJsonObject {
+                    filterMap.forEach { (k, v) -> put(k, JsonPrimitive(v)) }
+                },
+            )
+        }
+        snoozedUntil?.let { put("snoozed_until", JsonPrimitive(it)) }
+        returnUndo?.let { put("return_undo", JsonPrimitive(it)) }
+    }
+}
 
 @Serializable
 data class InboxJobRuleUpdateRequest(

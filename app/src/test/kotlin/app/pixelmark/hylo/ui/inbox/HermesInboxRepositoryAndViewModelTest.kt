@@ -9,6 +9,7 @@ import app.pixelmark.hylo.core.database.dao.HermesInboxDao
 import app.pixelmark.hylo.core.database.dao.MachineDao
 import app.pixelmark.hylo.core.database.entity.InboxItemEntity
 import app.pixelmark.hylo.core.database.entity.InboxJobRuleEntity
+import app.pixelmark.hylo.core.database.entity.InboxPendingMutationEntity
 import app.pixelmark.hylo.core.database.entity.InboxServerEntity
 import app.pixelmark.hylo.core.database.entity.MachineEntity
 import app.pixelmark.hylo.core.network.inbox.HermesInboxApiClient
@@ -506,14 +507,15 @@ class HermesInboxRepositoryAndViewModelTest {
         assertTrue(repository.setItemRead("m-offline", 501L, read = true).isSuccess)
         assertTrue(repository.setItemStarred("m-offline", 501L, starred = true).isSuccess)
         assertTrue(repository.snoozeItem("m-offline", 501L, snoozedUntilEpochSec = snoozeTarget).isSuccess)
+        assertEquals(snoozeTarget, inboxDao.getItemByRemoteId("m-offline", 501L)?.snoozedUntilEpochSec)
         assertTrue(repository.setItemArchived("m-offline", 501L, archived = true).isSuccess)
 
-        // Room reflects all four mutations immediately while offline
+        // Room reflects all four mutations immediately while offline (archiving clears snooze per WIRE-CONTRACT §4).
         val localItem = inboxDao.getItemByRemoteId("m-offline", 501L)
         assertNotNull(localItem)
         assertTrue(localItem?.read == true)
         assertTrue(localItem?.starred == true)
-        assertEquals(snoozeTarget, localItem?.snoozedUntilEpochSec)
+        assertNull(localItem?.snoozedUntilEpochSec)
         assertTrue(localItem?.archived == true)
 
         // All four mutations remain durably queued in Room outbox
@@ -1627,6 +1629,216 @@ class HermesInboxRepositoryAndViewModelTest {
         assertEquals("Files", formatInboxSourceCategoryPill("artifact", "artifact", ""))
         assertEquals("Routine", formatInboxSourceCategoryPill("cron", "cron", ""))
         assertEquals("Kanban", formatInboxSourceCategoryPill("kanban", "kanban", ""))
+
+        collector.cancel()
+    }
+
+    @Test
+    fun outboxBulkSnooze_http400FallsBackPerItemAndSetsSupportsBulkSnoozeFalse_expiredSnoozeDrops() = runTest {
+        seedPrimaryMachine("m-v27")
+        vault.saveInboxDeviceToken("m-v27", "hi_dev_v27")
+        inboxDao.upsertServer(
+            InboxServerEntity(
+                machineId = "m-v27",
+                serverUrl = serverBaseUrl(),
+                deviceId = "dev-v27",
+                deviceName = "Pixel",
+                allowInsecureLanHttp = true,
+                supportsBulkSnooze = null,
+            ),
+        )
+        inboxDao.upsertItems(
+            listOf(
+                InboxItemEntity(machineId = "m-v27", remoteId = 10L, source = "cron", title = "A", tsEpochSec = 100.0),
+                InboxItemEntity(machineId = "m-v27", remoteId = 11L, source = "cron", title = "B", tsEpochSec = 200.0),
+            ),
+        )
+        val bulkCalls = mutableListOf<String>()
+        val itemPostCalls = mutableListOf<String>()
+        mockServer.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val p = request.path.orEmpty()
+                return when {
+                    p.startsWith("/api/bulk") -> {
+                        bulkCalls.add(request.body.readUtf8())
+                        MockResponse().setResponseCode(400).setBody("""{"error":"bad action"}""")
+                    }
+                    p.startsWith("/api/items/") && request.method == "POST" -> {
+                        itemPostCalls.add("$p:${request.body.readUtf8()}")
+                        MockResponse().setResponseCode(200).setBody("""{"ok":true}""")
+                    }
+                    else -> MockResponse().setResponseCode(200).setBody("""{"ok":true}""")
+                }
+            }
+        }
+
+        val futureSec = (System.currentTimeMillis() / 1_000.0) + 3_600.0
+        val res = repository.bulkMutateItems("m-v27", listOf(10L, 11L), "snooze", snoozedUntilEpochSec = futureSec)
+        assertTrue(res.isSuccess)
+        assertEquals(1, bulkCalls.size)
+        assertEquals(2, itemPostCalls.size)
+        assertEquals(false, inboxDao.getServer("m-v27")?.supportsBulkSnooze)
+        assertTrue(inboxDao.getPendingMutations("m-v27").isEmpty())
+
+        // Second bulk unsnooze skips /api/bulk directly because supportsBulkSnooze == false
+        val unsnoozeRes = repository.bulkMutateItems("m-v27", listOf(10L), "unsnooze")
+        assertTrue(unsnoozeRes.isSuccess)
+        assertEquals(1, bulkCalls.size)
+        assertEquals(3, itemPostCalls.size)
+        assertTrue(itemPostCalls.last().contains("\"snoozed_until\":0"))
+
+        // Expired snooze mutation queued while offline drops cleanly during syncNow without hitting server
+        inboxDao.enqueueMutation(
+            InboxPendingMutationEntity(
+                machineId = "m-v27",
+                remoteItemId = null,
+                kind = InboxPendingMutationEntity.KIND_BULK_ACTION,
+                payloadJson = """{"action":"snooze","ids":[10],"snoozed_until":1.0}""",
+                createdAtEpochMs = System.currentTimeMillis(),
+            ),
+        )
+        val syncBeforeCount = itemPostCalls.size
+        repository.syncNow("m-v27", includeRulesAndEvents = false)
+        assertEquals(syncBeforeCount, itemPostCalls.size)
+        assertTrue(inboxDao.getPendingMutations("m-v27").isEmpty())
+    }
+
+    @Test
+    fun syncNow_preservesLocalReadFlagFromConcurrentBulkActionOutbox() = runTest {
+        seedPrimaryMachine("m-race")
+        vault.saveInboxDeviceToken("m-race", "hi_dev_race")
+        inboxDao.upsertServer(
+            InboxServerEntity(
+                machineId = "m-race",
+                serverUrl = serverBaseUrl(),
+                deviceId = "dev-race",
+                deviceName = "Pixel",
+                allowInsecureLanHttp = true,
+            ),
+        )
+        inboxDao.upsertItems(
+            listOf(
+                InboxItemEntity(
+                    machineId = "m-race",
+                    remoteId = 50L,
+                    source = "cron",
+                    lane = InboxItemEntity.LANE_RESULTS,
+                    title = "Concurrent Item",
+                    read = false,
+                    tsEpochSec = 1_000.0,
+                ),
+            ),
+        )
+        mockServer.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val p = request.path.orEmpty()
+                return when {
+                    p.startsWith("/api/bulk") ->
+                        MockResponse().setResponseCode(500).setBody("""{"error":"transient"}""")
+                    p.startsWith("/api/sync") -> {
+                        // Simulate a concurrent offline bulk read enqueued while GET /api/sync is in flight!
+                        kotlinx.coroutines.runBlocking {
+                            inboxDao.applyBulkActionAndEnqueueMutation(
+                                machineId = "m-race",
+                                action = "read",
+                                remoteIds = listOf(50L),
+                                snoozedUntilEpochSec = null,
+                                mutation = InboxPendingMutationEntity(
+                                    machineId = "m-race",
+                                    remoteItemId = null,
+                                    kind = InboxPendingMutationEntity.KIND_BULK_ACTION,
+                                    payloadJson = """{"action":"read","ids":[50]}""",
+                                    createdAtEpochMs = System.currentTimeMillis(),
+                                ),
+                            )
+                        }
+                        MockResponse().setResponseCode(200).setBody(
+                            """{"items":[{"id":50,"source":"cron","title":"Concurrent Item","read":0,"ts":1000.0,"rev":2}],"gone":[],"next_rev":2,"more":false,"rules_version":1,"now":1001.0}""",
+                        )
+                    }
+                    else -> MockResponse().setResponseCode(200).setBody("""{"ok":true}""")
+                }
+            }
+        }
+
+        repository.syncNow("m-race", includeRulesAndEvents = false)
+        assertEquals(
+            "Per-page @Transaction re-read of collectAllPendingItemIds must protect bulk-read local flag",
+            true,
+            inboxDao.getItemByRemoteId("m-race", 50L)?.read,
+        )
+    }
+
+    @Test
+    fun groupCronItems_groupsOnlyCronAndSettleOlderGuardsSnoozedAndNewerRuns() = runTest {
+        val nowSec = System.currentTimeMillis() / 1_000.0
+        val cronNew = InboxItemEntity(machineId = "m", remoteId = 20L, source = "cron", groupKey = "g1", profileName = "ops", title = "Run 2", tsEpochSec = nowSec - 100.0)
+        val cronOld = InboxItemEntity(machineId = "m", remoteId = 19L, source = "cron", groupKey = "g1", profileName = "ops", title = "Run 1", tsEpochSec = nowSec - 200.0)
+        val deliveryA = InboxItemEntity(machineId = "m", remoteId = 30L, source = "delivery", groupKey = "reports", profileName = "ops", title = "Report A", tsEpochSec = nowSec - 50.0)
+        val deliveryB = InboxItemEntity(machineId = "m", remoteId = 29L, source = "delivery", groupKey = "reports", profileName = "ops", title = "Report B", tsEpochSec = nowSec - 60.0)
+        val kanbanA = InboxItemEntity(machineId = "m", remoteId = 40L, source = "kanban", groupKey = "sprint", profileName = "ops", title = "K1", tsEpochSec = nowSec - 40.0)
+        val kanbanB = InboxItemEntity(machineId = "m", remoteId = 39L, source = "kanban", groupKey = "sprint", profileName = "ops", title = "K2", tsEpochSec = nowSec - 45.0)
+
+        val grouped = groupCronItems(
+            items = listOf(cronNew, cronOld, deliveryA, deliveryB, kanbanA, kanbanB),
+            groupByJob = true,
+            sortOrder = app.pixelmark.hylo.core.database.prefs.InboxSortOrder.NEWEST,
+            expandedGroupIds = emptySet(),
+        )
+        assertEquals(1, grouped.count { it is InboxFeedRow.JobGroup })
+        assertEquals(4, grouped.count { it is InboxFeedRow.Single })
+        val oldestFirst = groupCronItems(
+            items = listOf(cronNew, cronOld, deliveryA),
+            groupByJob = false,
+            sortOrder = app.pixelmark.hylo.core.database.prefs.InboxSortOrder.OLDEST,
+            expandedGroupIds = emptySet(),
+        )
+        assertEquals(listOf(19L, 20L, 30L), oldestFirst.map { it.representativeItem.remoteId })
+
+        // Verify settle-older-on-open marks ONLY strictly older un-snoozed cron runs and supports lossless Undo.
+        seedPrimaryMachine("m-settle")
+        inboxDao.upsertServer(InboxServerEntity(machineId = "m-settle", serverUrl = serverBaseUrl(), deviceId = "d-s"))
+        inboxDao.upsertItems(
+            listOf(
+                InboxItemEntity(machineId = "m-settle", remoteId = 100L, source = "cron", groupKey = "job", profileName = "ops", title = "Newest", read = false, tsEpochSec = nowSec - 10.0),
+                InboxItemEntity(machineId = "m-settle", remoteId = 99L, source = "cron", groupKey = "job", profileName = "ops", title = "Middle", read = false, tsEpochSec = nowSec - 20.0, hasFullBody = true),
+                InboxItemEntity(machineId = "m-settle", remoteId = 98L, source = "cron", groupKey = "job", profileName = "ops", title = "Older", read = false, tsEpochSec = nowSec - 30.0),
+                InboxItemEntity(machineId = "m-settle", remoteId = 97L, source = "cron", groupKey = "job", profileName = "ops", title = "Older Snoozed", read = false, tsEpochSec = nowSec - 40.0, snoozedUntilEpochSec = nowSec + 3_600.0),
+            ),
+        )
+        mockServer.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                MockResponse().setResponseCode(200).setBody("""{"ok":true}""")
+        }
+        val viewModel = HermesInboxViewModel(machineDao = machineDao, repository = repository)
+        val collector = backgroundScope.launch { viewModel.uiState.collect {} }
+        viewModel.uiState.first { it.isPaired && it.items.size == 3 }
+
+        // Open middle item (99L): must mark 99L + 98L read, MUST NOT mark newer 100L or snoozed 97L!
+        viewModel.openItem(99L)
+        viewModel.uiState.first { it.statusMessage == "Settled 1 older run" && it.canUndoLastAction }
+        assertEquals(false, inboxDao.getItemByRemoteId("m-settle", 100L)?.read)
+        assertEquals(true, inboxDao.getItemByRemoteId("m-settle", 99L)?.read)
+        assertEquals(true, inboxDao.getItemByRemoteId("m-settle", 98L)?.read)
+        assertEquals(false, inboxDao.getItemByRemoteId("m-settle", 97L)?.read)
+
+        // Undo restores 98L to unread
+        viewModel.undoLastItemAction()
+        viewModel.uiState.first { it.statusMessage == "Undone" }
+        assertEquals(false, inboxDao.getItemByRemoteId("m-settle", 98L)?.read)
+
+        // Multi-select bulk archive + Undo
+        viewModel.enterSelectionMode(100L)
+        viewModel.toggleItemSelection(98L)
+        assertEquals(setOf(100L, 98L), viewModel.uiState.first { it.isSelectionMode }.selectedRemoteIds)
+        viewModel.bulkSetArchived(true)
+        viewModel.uiState.first { !it.isSelectionMode && it.statusMessage == "Archived 2" }
+        assertEquals(true, inboxDao.getItemByRemoteId("m-settle", 100L)?.archived)
+        assertEquals(true, inboxDao.getItemByRemoteId("m-settle", 98L)?.archived)
+        viewModel.undoLastItemAction()
+        viewModel.uiState.first { it.statusMessage == "Undone" }
+        assertEquals(false, inboxDao.getItemByRemoteId("m-settle", 100L)?.archived)
+        assertEquals(false, inboxDao.getItemByRemoteId("m-settle", 98L)?.archived)
 
         collector.cancel()
     }

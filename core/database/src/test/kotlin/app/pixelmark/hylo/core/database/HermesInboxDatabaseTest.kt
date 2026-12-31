@@ -716,6 +716,9 @@ class HermesInboxDatabaseTest {
                 HyloDatabase.MIGRATION_3_4,
                 HyloDatabase.MIGRATION_4_5,
                 HyloDatabase.MIGRATION_5_6,
+                HyloDatabase.MIGRATION_6_7,
+                HyloDatabase.MIGRATION_7_8,
+                HyloDatabase.MIGRATION_8_9,
             )
             .setQueryCallback(
                 RoomDatabase.QueryCallback { sqlQuery, _ ->
@@ -865,6 +868,218 @@ class HermesInboxDatabaseTest {
 
         inboxDao.deleteMutation(id)
         assertFalse(inboxDao.hasPendingMutationOfKind("machine-a", InboxPendingMutationEntity.KIND_MUTE_ALL))
+    }
+
+    @Test
+    fun migration8To9_addsWokeReadExemptAndServerColumnsPreservingRowsAndFts4() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbFile = File(tempFolder.newFolder("room-migration-v8-v9"), "hylo-v8-upgrade.db")
+        val driver = HyloDatabase.defaultDriver()
+
+        driver.open(dbFile.absolutePath).use { conn ->
+            conn.execSQL("PRAGMA foreign_keys = ON")
+            conn.execSQL(
+                "CREATE TABLE IF NOT EXISTS `machines` (`machineId` TEXT NOT NULL, `displayName` TEXT NOT NULL, `baseUrl` TEXT NOT NULL, `authKind` TEXT NOT NULL, `authProviderName` TEXT NOT NULL, `allowPrivateCleartext` INTEGER NOT NULL, `activeProfileName` TEXT NOT NULL, `isPrimary` INTEGER NOT NULL, `lastConnectedAtEpochMs` INTEGER, `createdAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`machineId`))",
+            )
+            conn.execSQL(
+                "CREATE TABLE IF NOT EXISTS `agent_profiles` (`machineId` TEXT NOT NULL, `profileName` TEXT NOT NULL, `displayName` TEXT NOT NULL, `description` TEXT NOT NULL, `modelName` TEXT NOT NULL, `providerName` TEXT NOT NULL, `seedColorArgb` INTEGER NOT NULL, `shapeId` TEXT NOT NULL, `isActiveOnHost` INTEGER NOT NULL, `updatedAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`machineId`, `profileName`), FOREIGN KEY(`machineId`) REFERENCES `machines`(`machineId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+            )
+            conn.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_agent_profiles_machineId` ON `agent_profiles` (`machineId`)",
+            )
+            HyloDatabase.MIGRATION_1_2.migrate(conn)
+            HyloDatabase.MIGRATION_2_3.migrate(conn)
+            HyloDatabase.MIGRATION_3_4.migrate(conn)
+            HyloDatabase.MIGRATION_4_5.migrate(conn)
+            HyloDatabase.MIGRATION_5_6.migrate(conn)
+            HyloDatabase.MIGRATION_6_7.migrate(conn)
+            HyloDatabase.MIGRATION_7_8.migrate(conn)
+            conn.execSQL("CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)")
+            conn.execSQL(
+                "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'bde2ce9c8bd8339c6ccdbd77fd6a5b00')",
+            )
+            conn.execSQL(
+                "INSERT INTO `machines` VALUES ('machine-v8', 'Aurora V8', 'https://aurora.snakepit.us', 'NATIVE_PKCE', 'nous', 0, 'default', 1, 1797500000000, 1797100000000)",
+            )
+            conn.execSQL(
+                "INSERT INTO `inbox_servers` (`machineId`, `serverUrl`, `deviceId`, `deviceName`, `allowInsecureLanHttp`, `hasCfAccess`, `lastSyncRev`, `rulesVersion`, `lastSyncedAtEpochMs`, `lastSyncError`, `pushEnabled`, `pushCryptoMode`, `pushDistributor`, `muteAllUntilEpochSec`, `dndHard`, `quietBreakthrough`, `heldQuietCount`, `heldDigestCount`, `nextDigestAtEpochSec`) " +
+                    "VALUES ('machine-v8', 'https://inbox.aurora.snakepit.us', 'dev-v8', 'S26', 0, 0, 9, 1, 1798000000000, NULL, 0, 'aes128gcm', NULL, NULL, 0, 'critical', 0, 0, NULL)",
+            )
+            conn.execSQL(
+                "INSERT INTO `inbox_items` (`machineId`, `remoteId`, `source`, `sourceRef`, `lane`, `category`, `title`, `summary`, `body`, `bodyContentType`, `status`, `attention`, `noise`, `groupKey`, `groupLabel`, `profileName`, `tsEpochSec`, `read`, `starred`, `archived`, `snoozedUntilEpochSec`, `model`, `costUsd`, `tokensIn`, `tokensOut`, `diffJson`, `extraJson`, `rev`, `touchAtEpochSec`, `hasFullBody`) " +
+                    "VALUES ('machine-v8', 88, 'cron', 'job-88', 'results', 'routine', 'Preserved V8 Item', 'UniqueMigrationToken89', 'Body text', 'markdown', 'info', 0, 0, 'job-88', 'Morning Run', 'ops', 1798000000.0, 0, 0, 0, NULL, NULL, NULL, NULL, NULL, NULL, '{}', 9, 1798000000.0, 1)",
+            )
+            conn.execSQL("PRAGMA user_version = 8")
+        }
+
+        val migratedDb = HyloDatabase.build(
+            context = context,
+            databaseName = dbFile.absolutePath,
+            driver = driver,
+        )
+        try {
+            val server = migratedDb.hermesInboxDao().getServer("machine-v8")
+            assertNotNull(server)
+            assertNull(server?.autoArchiveDays)
+            assertNull(server?.supportsBulkSnooze)
+
+            val item = migratedDb.hermesInboxDao().getItemByRemoteId("machine-v8", 88L)
+            assertNotNull(item)
+            assertEquals("Preserved V8 Item", item?.title)
+            assertNull(item?.wokeAtEpochSec)
+            assertNull(item?.readAtEpochSec)
+            assertFalse(item?.autoArchiveExempt ?: true)
+
+            assertEquals(
+                listOf(88L),
+                migratedDb.hermesInboxDao().searchItems("machine-v8", "UniqueMigrationToken89").map { it.remoteId },
+            )
+        } finally {
+            migratedDb.close()
+        }
+
+        // Also exercise the SupportSQLiteDatabase overload directly via public SupportSQLiteOpenHelper API.
+        val supportFile = File(tempFolder.newFolder("room-migration-v8-v9-support"), "hylo-v8-support.db")
+        val openHelper = androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory().create(
+            androidx.sqlite.db.SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(supportFile.absolutePath)
+                .callback(
+                    object : androidx.sqlite.db.SupportSQLiteOpenHelper.Callback(9) {
+                        override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) = Unit
+                        override fun onUpgrade(
+                            db: androidx.sqlite.db.SupportSQLiteDatabase,
+                            oldVersion: Int,
+                            newVersion: Int,
+                        ) = Unit
+                    },
+                )
+                .build(),
+        )
+        try {
+            val supportDb = openHelper.writableDatabase
+            supportDb.execSQL(
+                "CREATE TABLE IF NOT EXISTS `machines` (`machineId` TEXT NOT NULL, `displayName` TEXT NOT NULL, `baseUrl` TEXT NOT NULL, `authKind` TEXT NOT NULL, `authProviderName` TEXT NOT NULL, `allowPrivateCleartext` INTEGER NOT NULL, `activeProfileName` TEXT NOT NULL, `isPrimary` INTEGER NOT NULL, `lastConnectedAtEpochMs` INTEGER, `createdAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`machineId`))",
+            )
+            supportDb.execSQL(
+                "CREATE TABLE IF NOT EXISTS `agent_profiles` (`machineId` TEXT NOT NULL, `profileName` TEXT NOT NULL, `displayName` TEXT NOT NULL, `description` TEXT NOT NULL, `modelName` TEXT NOT NULL, `providerName` TEXT NOT NULL, `seedColorArgb` INTEGER NOT NULL, `shapeId` TEXT NOT NULL, `isActiveOnHost` INTEGER NOT NULL, `updatedAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`machineId`, `profileName`), FOREIGN KEY(`machineId`) REFERENCES `machines`(`machineId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+            )
+            HyloDatabase.MIGRATION_1_2.migrate(supportDb)
+            HyloDatabase.MIGRATION_2_3.migrate(supportDb)
+            HyloDatabase.MIGRATION_3_4.migrate(supportDb)
+            HyloDatabase.MIGRATION_4_5.migrate(supportDb)
+            HyloDatabase.MIGRATION_5_6.migrate(supportDb)
+            HyloDatabase.MIGRATION_6_7.migrate(supportDb)
+            HyloDatabase.MIGRATION_7_8.migrate(supportDb)
+            HyloDatabase.MIGRATION_8_9.migrate(supportDb)
+
+            val itemColumns = mutableSetOf<String>()
+            supportDb.query("PRAGMA table_info(`inbox_items`)").use { c ->
+                while (c.moveToNext()) itemColumns.add(c.getString(1))
+            }
+            assertTrue(itemColumns.containsAll(listOf("wokeAtEpochSec", "readAtEpochSec", "autoArchiveExempt")))
+
+            val serverColumns = mutableSetOf<String>()
+            supportDb.query("PRAGMA table_info(`inbox_servers`)").use { c ->
+                while (c.moveToNext()) serverColumns.add(c.getString(1))
+            }
+            assertTrue(serverColumns.containsAll(listOf("autoArchiveDays", "supportsBulkSnooze")))
+            assertFalse(serverColumns.contains("supportsWokeAt"))
+        } finally {
+            openHelper.close()
+        }
+    }
+
+    @Test
+    fun observeUnifiedInboxItems_ordersByMaxTsAndWokeAtEpochSec() = runTest {
+        machineDao.upsert(sampleMachine(id = "machine-rank", isPrimary = true))
+        inboxDao.upsertItems(
+            listOf(
+                InboxItemEntity(
+                    machineId = "machine-rank",
+                    remoteId = 1L,
+                    source = "cron",
+                    lane = InboxItemEntity.LANE_RESULTS,
+                    title = "Old woken item",
+                    tsEpochSec = 100.0,
+                    wokeAtEpochSec = 500.0,
+                ),
+                InboxItemEntity(
+                    machineId = "machine-rank",
+                    remoteId = 2L,
+                    source = "cron",
+                    lane = InboxItemEntity.LANE_RESULTS,
+                    title = "Newer unwoken item",
+                    tsEpochSec = 300.0,
+                ),
+                InboxItemEntity(
+                    machineId = "machine-rank",
+                    remoteId = 3L,
+                    source = "cron",
+                    lane = InboxItemEntity.LANE_RESULTS,
+                    title = "Oldest unwoken item",
+                    tsEpochSec = 200.0,
+                ),
+            ),
+        )
+
+        val ordered = inboxDao.observeUnifiedInboxItems("machine-rank", nowSec = 1_000.0).first()
+        assertEquals(listOf(1L, 2L, 3L), ordered.map { it.remoteId })
+    }
+
+    @Test
+    fun observeUnreadCountsByProfile_groupsCaseInsensitivelyAndExcludesSnoozedAndArchived() = runTest {
+        machineDao.upsert(sampleMachine(id = "machine-prof", isPrimary = true))
+        inboxDao.upsertItems(
+            listOf(
+                InboxItemEntity(machineId = "machine-prof", remoteId = 1L, source = "cron", lane = InboxItemEntity.LANE_RESULTS, title = "A", profileName = "ops", read = false),
+                InboxItemEntity(machineId = "machine-prof", remoteId = 2L, source = "delivery", lane = InboxItemEntity.LANE_DELIVERY, title = "B", profileName = " OPS ", read = false),
+                InboxItemEntity(machineId = "machine-prof", remoteId = 3L, source = "cron", lane = InboxItemEntity.LANE_RESULTS, title = "C", profileName = "ops", read = true),
+                InboxItemEntity(machineId = "machine-prof", remoteId = 4L, source = "cron", lane = InboxItemEntity.LANE_RESULTS, title = "D", profileName = "ops", read = false, snoozedUntilEpochSec = 2_000.0),
+                InboxItemEntity(machineId = "machine-prof", remoteId = 5L, source = "cron", lane = InboxItemEntity.LANE_RESULTS, title = "E", profileName = "ops", read = false, archived = true),
+                InboxItemEntity(machineId = "machine-prof", remoteId = 6L, source = "cron", lane = InboxItemEntity.LANE_ACTIVITY, title = "F", profileName = "research", read = false),
+                InboxItemEntity(machineId = "machine-prof", remoteId = 7L, source = "cron", lane = InboxItemEntity.LANE_RESULTS, title = "G", profileName = "design", read = false),
+            ),
+        )
+
+        val counts = inboxDao.observeUnreadCountsByProfile("machine-prof", nowSec = 1_000.0).first()
+        assertEquals(
+            mapOf("design" to 1, "ops" to 2),
+            counts.associate { it.profileName.lowercase() to it.unreadCount },
+        )
+    }
+
+    @Test
+    fun collectAllPendingItemIds_includesBulkReadAndBulkActionPayloads() = runTest {
+        machineDao.upsert(sampleMachine(id = "machine-pending", isPrimary = true))
+        inboxDao.enqueueMutation(
+            InboxPendingMutationEntity(
+                machineId = "machine-pending",
+                remoteItemId = 10L,
+                kind = InboxPendingMutationEntity.KIND_ITEM_STATE,
+                payloadJson = """{"read":true}""",
+                createdAtEpochMs = 1_000L,
+            ),
+        )
+        inboxDao.enqueueMutation(
+            InboxPendingMutationEntity(
+                machineId = "machine-pending",
+                remoteItemId = null,
+                kind = InboxPendingMutationEntity.KIND_BULK_READ,
+                payloadJson = """{"action":"read","ids":[20,21]}""",
+                createdAtEpochMs = 1_001L,
+            ),
+        )
+        inboxDao.enqueueMutation(
+            InboxPendingMutationEntity(
+                machineId = "machine-pending",
+                remoteItemId = null,
+                kind = InboxPendingMutationEntity.KIND_BULK_ACTION,
+                payloadJson = """{"action":"snooze","ids":[30,31],"snoozed_until":9999.0}""",
+                createdAtEpochMs = 1_002L,
+            ),
+        )
+
+        assertEquals(setOf(10L, 20L, 21L, 30L, 31L), inboxDao.collectAllPendingItemIds("machine-pending"))
     }
 
     private fun sampleMachine(

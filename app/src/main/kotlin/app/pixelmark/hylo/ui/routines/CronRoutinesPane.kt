@@ -2,6 +2,7 @@
 
 package app.pixelmark.hylo.ui.routines
 
+import app.pixelmark.hylo.ui.inbox.BuiltInGatewayInboxPane
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -2813,179 +2814,67 @@ internal fun CronInboxPane(
     onOpenSession: (String, String, String, String, String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            start = 16.dp,
-            top = 12.dp,
-            end = 16.dp,
-            bottom = 12.dp + LocalHyloFloatingBarInset.current,
-        ),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        if (uiState.inboxItems.isEmpty()) {
-            item(key = "inbox_empty") {
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        AgentPolygonAvatar(
-                            shapeId = AgentShapeId.CLOVER_4,
-                            contentDescription = null,
-                            visualSize = 56.dp,
-                            content = {
-                                Icon(
-                                    Icons.Rounded.Inbox,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(28.dp),
-                                )
-                            },
-                        )
-                        Text(
-                            text = "Routine Inbox is clear",
-                            style = MaterialTheme.typography.titleSmallEmphasized,
-                            textAlign = TextAlign.Center,
-                        )
-                        Text(
-                            text = "Scheduled runs delivered to Inbox will appear here for review.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                        )
-                    }
-                }
-            }
-        } else {
-            itemsIndexed(
-                items = uiState.inboxItems,
-                key = { idx, item -> cronInboxItemKey(item, idx) },
-            ) { idx, item ->
-                InboxEntryCard(
-                    item = item,
-                    index = idx,
-                    count = uiState.inboxItems.size,
-                    onOpen = {
-                        if (item.unread) viewModel.markInboxItemRead(item.sessionId, read = true)
-                        onOpenSession(
-                            uiState.machine?.machineId.orEmpty(),
-                            uiState.activeProfileName,
-                            item.sessionId,
-                            item.jobName.ifBlank { "Routine Run" },
-                            "",
-                        )
-                    },
-                    onToggleRead = { viewModel.markInboxItemRead(item.sessionId, read = item.unread) },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun InboxEntryCard(
-    item: InboxItem,
-    index: Int,
-    count: Int,
-    onOpen: () -> Unit,
-    onToggleRead: () -> Unit,
-) {
-    HyloGroupedRowContainer(
-        index = index,
-        count = count,
-        outerRadius = 20.dp,
-        innerRadius = 6.dp,
-        containerColor = if (item.unread) {
-            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerLow
+    BuiltInGatewayInboxPane(
+        fallbackGatewayItems = uiState.inboxItems,
+        activeProfileName = uiState.activeProfileName,
+        activeKanbanBoardSlug = uiState.activeBoardSlug,
+        isRefreshing = uiState.isLoading,
+        pairedServer = null,
+        entries = uiState.gatewayInboxEntries,
+        filter = uiState.gatewayInboxFilter,
+        searchQuery = uiState.gatewayInboxSearchQuery,
+        sortOrder = uiState.gatewayInboxSortOrder,
+        groupByJob = uiState.gatewayInboxGroupByJob,
+        expandedGroupIds = uiState.gatewayInboxExpandedGroupIds,
+        failedProfiles = uiState.failedInboxProfiles,
+        statusMessage = uiState.gatewayInboxStatusMessage,
+        canUndoAction = uiState.canUndoGatewayInboxAction,
+        showInternalSnackbar = true,
+        showHeader = false,
+        showPairingFooter = false,
+        onRefresh = viewModel::refreshCurrentTab,
+        onOpenPairing = {},
+        onSwitchToPairedServer = {},
+        onOpenFallbackGatewayItem = { item ->
+            val entry = GatewayInboxEntry(profileName = uiState.activeProfileName, item = item)
+            viewModel.openGatewayInboxEntry(entry)
+            onOpenSession(
+                uiState.machine?.machineId.orEmpty(),
+                uiState.activeProfileName,
+                item.sessionId,
+                item.jobName.ifBlank { "Routine Run" },
+                "",
+            )
         },
-        contentColor = if (item.unread) {
-            MaterialTheme.colorScheme.onSecondaryContainer
-        } else {
-            MaterialTheme.colorScheme.onSurface
+        onToggleFallbackGatewayItemRead = { item ->
+            viewModel.markInboxItemRead(item.sessionId, read = item.unread, profileOverride = uiState.activeProfileName)
         },
-        modifier = Modifier.testTag("${RoutinesTestTags.INBOX_ITEM_PREFIX}${item.sessionId}"),
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = item.jobName.ifBlank { item.jobId.ifBlank { "Cron Delivery" } },
-                    style = MaterialTheme.typography.titleMediumEmphasized,
-                    modifier = Modifier.weight(1f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (item.running) {
-                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
-                        Text(
-                            text = "running",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        )
-                    }
-                } else if (item.unread) {
-                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primary) {
-                        Text(
-                            text = "new",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        )
-                    }
-                }
-            }
-            if (item.preview.isNotBlank()) {
-                Text(
-                    text = item.preview,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 4,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(
-                    onClick = onOpen,
-                    shape = HyloShapeTokens.Full,
-                    modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Open Session")
-                }
-                FilledTonalButton(
-                    onClick = onToggleRead,
-                    shape = HyloShapeTokens.Full,
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                    ),
-                    modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
-                ) {
-                    Icon(Icons.Rounded.MarkEmailRead, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(if (item.unread) "Mark read" else "Mark unread")
-                }
-            }
-        }
-    }
+        onExecuteAction = null,
+        onSelectFilter = viewModel::selectGatewayInboxFilter,
+        onSearchQueryChange = viewModel::updateGatewayInboxSearchQuery,
+        onToggleSortOrder = viewModel::toggleGatewayInboxSortOrder,
+        onToggleGroupByJob = viewModel::toggleGatewayInboxGroupByJob,
+        onToggleGroupExpanded = viewModel::toggleGatewayInboxGroupExpanded,
+        onOpenEntry = { entry ->
+            viewModel.openGatewayInboxEntry(entry)
+            onOpenSession(
+                uiState.machine?.machineId.orEmpty(),
+                entry.profileName.ifBlank { uiState.activeProfileName },
+                entry.item.sessionId,
+                entry.item.jobName.ifBlank { "Routine Run" },
+                "",
+            )
+        },
+        onToggleEntryRead = { entry ->
+            viewModel.markInboxItemRead(entry.item.sessionId, read = entry.item.unread, profileOverride = entry.profileName)
+        },
+        onArchiveEntry = { entry, archived ->
+            viewModel.archiveGatewayInboxEntries(listOf(entry), archived = archived)
+        },
+        onUndoAction = viewModel::undoLastGatewayInboxAction,
+        onDismissStatus = viewModel::dismissGatewayInboxStatus,
+        modifier = modifier,
+    )
 }
 
 internal fun cronJobIdentity(job: CronJobItem): String =

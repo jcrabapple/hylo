@@ -552,4 +552,39 @@ class InboxBindingsRememberTest {
         assertTrue(postFixSpy.findDistributorsOnMainThread.all { !it })
         assertTrue(postFixSpy.readConfiguredOnMainThread.all { !it })
     }
+
+    @Test
+    fun rememberInboxHubBindings_keepsNewSwitchboardCallbacksReferentiallyStable() {
+        var tick by mutableIntStateOf(0)
+        val captured = CopyOnWriteArrayList<InboxHubBindings>()
+
+        composeTestRule.setContent {
+            val currentTick = tick
+            val bindings = rememberInboxHubBindings(
+                uiState = HermesInboxUiState(isPaired = true, unreadInboxCount = currentTick),
+                viewModel = viewModel,
+                pushTransport = null,
+                ioDispatcher = Dispatchers.IO,
+                detectBlockedChannels = { emptyList() },
+            )
+            captured.add(bindings)
+            Text("tick=$currentTick")
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.runOnIdle { tick = 1 }
+        composeTestRule.waitForIdle()
+        composeTestRule.runOnIdle { tick = 2 }
+        composeTestRule.waitForIdle()
+
+        assertTrue("Expected multiple recompositions", captured.size >= 2)
+        val first = captured.first()
+        val last = captured.last()
+        assertSame(first.onSetGroupByJob, last.onSetGroupByJob)
+        assertSame(first.onSetSortOrder, last.onSetSortOrder)
+        assertSame(first.onToggleGroupExpanded, last.onToggleGroupExpanded)
+        assertSame(first.onEnterSelectionMode, last.onEnterSelectionMode)
+        assertSame(first.onBulkSetArchived, last.onBulkSetArchived)
+        assertSame(first.onBulkSnooze, last.onBulkSnooze)
+    }
 }

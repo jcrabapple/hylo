@@ -4,8 +4,11 @@ package app.pixelmark.hylo.ui.inbox
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,6 +47,8 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -59,8 +64,10 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Snooze
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Unarchive
+import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -89,6 +96,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -101,16 +109,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.pixelmark.hylo.core.database.entity.AgentProfileEntity
 import app.pixelmark.hylo.core.database.entity.InboxItemEntity
 import app.pixelmark.hylo.core.database.entity.InboxServerEntity
+import app.pixelmark.hylo.core.database.prefs.InboxSortOrder
 import app.pixelmark.hylo.core.designsystem.component.AgentPolygonAvatar
 import app.pixelmark.hylo.core.designsystem.component.AgentPolygonBadge
 import app.pixelmark.hylo.core.designsystem.component.AgentShapeId
@@ -125,6 +141,9 @@ import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
 import app.pixelmark.hylo.core.designsystem.type.HyloMonoFontFamily
 import app.pixelmark.hylo.core.protocol.CronJobItem
 import app.pixelmark.hylo.core.protocol.InboxItem
+import app.pixelmark.hylo.ui.routines.GatewayInboxEntry
+import app.pixelmark.hylo.ui.routines.GatewayInboxFilter
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -141,6 +160,9 @@ object InboxWorkspaceTestTags {
     const val SYNC_ERROR_BANNER = "inbox_sync_error_banner"
     const val SYNC_ERROR_RETRY_BUTTON = "inbox_sync_error_retry_button"
     const val SYNC_ERROR_DISMISS_BUTTON = "inbox_sync_error_dismiss_button"
+    const val BULK_SELECTION_DOCK = "inbox_bulk_selection_dock"
+    const val GROUP_TOGGLE_PREFIX = "inbox_group_toggle_"
+    const val AUTO_ARCHIVE_HEADER_CARD = "inbox_auto_archive_header_card"
 }
 
 enum class InboxWorkspaceLane(
@@ -171,6 +193,7 @@ enum class InboxWorkspaceFilter(
 data class HermesInboxWorkspaceState(
     val server: InboxServerEntity? = null,
     val items: List<InboxItemEntity> = emptyList(),
+    val feedRows: List<InboxFeedRow> = emptyList(),
     val selectedItemId: Long? = null,
     val selectedItem: InboxItemEntity? = null,
     val isLoadingFullBody: Boolean = false,
@@ -178,10 +201,18 @@ data class HermesInboxWorkspaceState(
     val activeLane: InboxWorkspaceLane = InboxWorkspaceLane.INBOX,
     val activeFilter: InboxWorkspaceFilter = InboxWorkspaceFilter.ALL,
     val activityLatestPerJob: Boolean = true,
+    val groupByJob: Boolean = true,
+    val sortOrder: InboxSortOrder = InboxSortOrder.NEWEST,
+    val expandedGroupIds: Set<String> = emptySet(),
+    val isSelectionMode: Boolean = false,
+    val selectedRemoteIds: Set<Long> = emptySet(),
+    val autoArchiveDays: Int? = null,
+    val autoArchiveLocked: Boolean = false,
     val selectedDigestCategory: String? = null,
     val availableDigestCategories: List<String> = emptyList(),
     val selectedProfileFilter: String? = null,
     val availableProfiles: List<String> = emptyList(),
+    val profileUnreadCounts: Map<String, Int> = emptyMap(),
     val searchQuery: String = "",
     val inboxUnreadCount: Int = 0,
     val digestsUnreadCount: Int = 0,
@@ -193,6 +224,15 @@ data class HermesInboxWorkspaceState(
     val canUndoLastAction: Boolean = false,
     val profiles: List<AgentProfileEntity> = emptyList(),
     val fallbackGatewayItems: List<InboxItem> = emptyList(),
+    val gatewayInboxEntries: List<GatewayInboxEntry> = emptyList(),
+    val gatewayInboxFilter: GatewayInboxFilter = GatewayInboxFilter.ALL,
+    val gatewayInboxSearchQuery: String = "",
+    val gatewayInboxSortOrder: InboxSortOrder = InboxSortOrder.NEWEST,
+    val gatewayInboxGroupByJob: Boolean = true,
+    val gatewayInboxExpandedGroupIds: Set<String> = emptySet(),
+    val failedInboxProfiles: List<String> = emptyList(),
+    val gatewayInboxStatusMessage: String? = null,
+    val canUndoGatewayInboxAction: Boolean = false,
     val activeProfileName: String = "default",
     val knownCronJobs: List<CronJobItem> = emptyList(),
     val activeKanbanBoardSlug: String? = null,
@@ -201,9 +241,10 @@ data class HermesInboxWorkspaceState(
 
 /**
  * Stateless Material 3 Expressive Hermes Inbox workspace supporting:
- * - Unpaired mode: clean promo/setup card + optional fallback native Gateway [InboxItem] list.
- * - Paired mode: compact 48.dp status bar, tonal FTS search pill, unified lane/filter/profile rail,
- *   swipe-enabled grouped cards, and adaptive `< 840.dp` modal reader vs `>= 840.dp` 2-pane layout.
+ * - Unpaired mode: shared Built-in Gateway Routine Inbox with search, grouping, and 2-way archive.
+ * - Paired mode: compact 48.dp status bar, tonal FTS search pill, unified One Door filter rail,
+ *   toggleable `cron`-only job grouping, contextual multi-select bulk dock, 8s Undo Snackbar,
+ *   and adaptive `< 840.dp` modal reader vs `>= 840.dp` 2-pane layout.
  */
 @Composable
 fun HermesInboxWorkspace(
@@ -225,6 +266,16 @@ fun HermesInboxWorkspace(
     onDismissStatus: () -> Unit = {},
     onDismissError: () -> Unit = {},
     onMarkAllRead: () -> Unit = {},
+    onSetGroupByJob: (Boolean) -> Unit = {},
+    onSetSortOrder: (InboxSortOrder) -> Unit = {},
+    onToggleGroupExpanded: (String) -> Unit = {},
+    onEnterSelectionMode: (Long) -> Unit = {},
+    onToggleItemSelection: (Long) -> Unit = {},
+    onSelectAllVisible: () -> Unit = {},
+    onClearSelection: () -> Unit = {},
+    onBulkSetRead: (Boolean) -> Unit = {},
+    onBulkSetArchived: (Boolean) -> Unit = {},
+    onBulkSnooze: (Double?) -> Unit = {},
     onDiscussInChat: (InboxItemEntity) -> Unit = {},
     onExecuteAction: ((InboxItemAction) -> Unit)? = null,
     onOpenRules: () -> Unit = {},
@@ -232,6 +283,16 @@ fun HermesInboxWorkspace(
     onOpenPairing: () -> Unit = {},
     onOpenFallbackGatewayItem: (InboxItem) -> Unit = {},
     onToggleFallbackGatewayItemRead: (InboxItem) -> Unit = {},
+    onSelectGatewayFilter: ((GatewayInboxFilter) -> Unit)? = null,
+    onGatewaySearchQueryChange: ((String) -> Unit)? = null,
+    onToggleGatewaySortOrder: (() -> Unit)? = null,
+    onToggleGatewayGroupByJob: (() -> Unit)? = null,
+    onToggleGatewayGroupExpanded: ((String) -> Unit)? = null,
+    onOpenGatewayEntry: ((GatewayInboxEntry) -> Unit)? = null,
+    onToggleGatewayEntryRead: ((GatewayInboxEntry) -> Unit)? = null,
+    onArchiveGatewayEntry: ((GatewayInboxEntry, Boolean) -> Unit)? = null,
+    onUndoGatewayAction: (() -> Unit)? = null,
+    onDismissGatewayStatus: (() -> Unit)? = null,
     onOpenExternalUrl: ((String) -> Unit)? = null,
 ) {
     Box(
@@ -241,8 +302,8 @@ fun HermesInboxWorkspace(
     ) {
         val server = state.server
         val snackbarHostState = remember { SnackbarHostState() }
-        val latestOnUndoLastItemAction by rememberUpdatedState(onUndoLastItemAction)
-        val latestOnDismissStatus by rememberUpdatedState(onDismissStatus)
+        val density = LocalDensity.current
+        var measuredDockHeightPx by remember { mutableIntStateOf(0) }
         val floatingBarInset = LocalHyloFloatingBarInset.current
         var preferBuiltInGatewayInbox by rememberSaveable { mutableStateOf(false) }
         LaunchedEffect(server?.serverUrl) {
@@ -250,43 +311,111 @@ fun HermesInboxWorkspace(
                 preferBuiltInGatewayInbox = false
             }
         }
-        LaunchedEffect(state.statusMessage, state.canUndoLastAction) {
-            val message = state.statusMessage?.takeIf { it.isNotBlank() }
+        val showBuiltInGateway = server == null || preferBuiltInGatewayInbox
+        val activeStatusMessage = if (showBuiltInGateway) {
+            state.gatewayInboxStatusMessage ?: state.statusMessage
+        } else {
+            state.statusMessage
+        }
+        val activeCanUndo = if (showBuiltInGateway) {
+            if (state.gatewayInboxStatusMessage != null) state.canUndoGatewayInboxAction else state.canUndoLastAction
+        } else {
+            state.canUndoLastAction
+        }
+        val latestOnUndo by rememberUpdatedState(
+            if (showBuiltInGateway && state.gatewayInboxStatusMessage != null && onUndoGatewayAction != null) {
+                onUndoGatewayAction
+            } else {
+                onUndoLastItemAction
+            },
+        )
+        val latestOnDismissStatus by rememberUpdatedState(
+            if (showBuiltInGateway && state.gatewayInboxStatusMessage != null && onDismissGatewayStatus != null) {
+                onDismissGatewayStatus
+            } else {
+                onDismissStatus
+            },
+        )
+        LaunchedEffect(activeStatusMessage, activeCanUndo) {
+            val message = activeStatusMessage?.takeIf { it.isNotBlank() }
             if (message == null) {
                 snackbarHostState.currentSnackbarData?.dismiss()
             } else {
-                val result = snackbarHostState.showSnackbar(
-                    message = message,
-                    actionLabel = if (state.canUndoLastAction) "Undo" else null,
-                    withDismissAction = !state.canUndoLastAction,
-                    duration = SnackbarDuration.Short,
-                )
-                when (result) {
-                    SnackbarResult.ActionPerformed -> latestOnUndoLastItemAction()
-                    SnackbarResult.Dismissed -> latestOnDismissStatus()
+                val timerJob = if (activeCanUndo) {
+                    launch {
+                        delay(8_000L)
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                    }
+                } else {
+                    null
+                }
+                try {
+                    val result = snackbarHostState.showSnackbar(
+                        message = message,
+                        actionLabel = if (activeCanUndo) "Undo" else null,
+                        withDismissAction = !activeCanUndo,
+                        duration = if (activeCanUndo) SnackbarDuration.Indefinite else SnackbarDuration.Short,
+                    )
+                    when (result) {
+                        SnackbarResult.ActionPerformed -> latestOnUndo()
+                        SnackbarResult.Dismissed -> latestOnDismissStatus()
+                    }
+                } finally {
+                    timerJob?.cancel()
                 }
             }
         }
 
-        if (server == null || preferBuiltInGatewayInbox) {
+        val dockInsetDp: Dp = if (!showBuiltInGateway && state.isSelectionMode && measuredDockHeightPx > 0) {
+            with(density) { measuredDockHeightPx.toDp() } + 12.dp
+        } else {
+            0.dp
+        }
+
+        if (showBuiltInGateway) {
             BuiltInGatewayInboxPane(
                 fallbackGatewayItems = state.fallbackGatewayItems,
                 activeProfileName = state.activeProfileName,
                 activeKanbanBoardSlug = state.activeKanbanBoardSlug,
                 isRefreshing = state.isRefreshing,
                 pairedServer = server,
+                entries = state.gatewayInboxEntries,
+                filter = state.gatewayInboxFilter,
+                searchQuery = state.gatewayInboxSearchQuery,
+                sortOrder = state.gatewayInboxSortOrder,
+                groupByJob = state.gatewayInboxGroupByJob,
+                expandedGroupIds = state.gatewayInboxExpandedGroupIds,
+                failedProfiles = state.failedInboxProfiles,
+                statusMessage = state.gatewayInboxStatusMessage,
+                canUndoAction = state.canUndoGatewayInboxAction,
+                showInternalSnackbar = false,
                 onRefresh = onRefresh,
                 onOpenPairing = onOpenPairing,
                 onSwitchToPairedServer = { preferBuiltInGatewayInbox = false },
                 onOpenFallbackGatewayItem = onOpenFallbackGatewayItem,
                 onToggleFallbackGatewayItemRead = onToggleFallbackGatewayItemRead,
                 onExecuteAction = onExecuteAction,
+                onSelectFilter = onSelectGatewayFilter,
+                onSearchQueryChange = onGatewaySearchQueryChange,
+                onToggleSortOrder = onToggleGatewaySortOrder,
+                onToggleGroupByJob = onToggleGatewayGroupByJob,
+                onToggleGroupExpanded = onToggleGatewayGroupExpanded,
+                onOpenEntry = onOpenGatewayEntry,
+                onToggleEntryRead = onToggleGatewayEntryRead,
+                onArchiveEntry = onArchiveGatewayEntry,
+                onUndoAction = onUndoGatewayAction,
+                onDismissStatus = onDismissGatewayStatus,
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
             PairedHermesInboxPane(
                 server = server,
                 state = state,
+                dockBottomPadding = if (state.isSelectionMode && measuredDockHeightPx > 0) {
+                    with(density) { measuredDockHeightPx.toDp() } + 24.dp
+                } else {
+                    0.dp
+                },
                 onSelectLane = onSelectLane,
                 onSelectFilter = onSelectFilter,
                 onSelectDigestCategory = onSelectDigestCategory,
@@ -301,6 +430,17 @@ fun HermesInboxWorkspace(
                 onSnoozeUntil = onSnoozeUntil,
                 onToggleArchive = onToggleArchive,
                 onMarkAllRead = onMarkAllRead,
+                onSetGroupByJob = onSetGroupByJob,
+                onSetSortOrder = onSetSortOrder,
+                onToggleGroupExpanded = onToggleGroupExpanded,
+                onEnterSelectionMode = onEnterSelectionMode,
+                onToggleItemSelection = onToggleItemSelection,
+                onBulkSetRead = onBulkSetRead,
+                onBulkSetArchived = onBulkSetArchived,
+                onBulkSnooze = onBulkSnooze,
+                onSelectAllVisible = onSelectAllVisible,
+                onClearSelection = onClearSelection,
+                onDockHeightChanged = { measuredDockHeightPx = it },
                 onDiscussInChat = onDiscussInChat,
                 onExecuteAction = onExecuteAction,
                 onOpenRules = onOpenRules,
@@ -317,442 +457,9 @@ fun HermesInboxWorkspace(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(horizontal = 16.dp, vertical = 12.dp)
-                .padding(bottom = floatingBarInset)
+                .padding(bottom = floatingBarInset + dockInsetDp)
                 .testTag(InboxWorkspaceTestTags.SNACKBAR_HOST),
         )
-    }
-}
-
-// ── Built-in Hermes Agent Gateway Inbox (Default & Optional Switch Target) ───────────────────────
-
-@Composable
-private fun BuiltInGatewayInboxPane(
-    fallbackGatewayItems: List<InboxItem>,
-    activeProfileName: String,
-    activeKanbanBoardSlug: String?,
-    isRefreshing: Boolean,
-    pairedServer: InboxServerEntity?,
-    onRefresh: () -> Unit,
-    onOpenPairing: () -> Unit,
-    onSwitchToPairedServer: () -> Unit,
-    onOpenFallbackGatewayItem: (InboxItem) -> Unit,
-    onToggleFallbackGatewayItemRead: (InboxItem) -> Unit,
-    onExecuteAction: ((InboxItemAction) -> Unit)?,
-    modifier: Modifier = Modifier,
-) {
-    val haptics = rememberHyloHaptics()
-    val colorScheme = MaterialTheme.colorScheme
-    var unreadOnly by rememberSaveable { mutableStateOf(false) }
-
-    val unreadCount = remember(fallbackGatewayItems) {
-        fallbackGatewayItems.count { it.unread }
-    }
-    val visibleItems = remember(fallbackGatewayItems, unreadOnly) {
-        if (unreadOnly) fallbackGatewayItems.filter { it.unread } else fallbackGatewayItems
-    }
-
-    PullToRefreshBox(
-        isRefreshing = isRefreshing,
-        onRefresh = onRefresh,
-        modifier = modifier,
-    ) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                start = 16.dp,
-                top = 8.dp,
-                end = 16.dp,
-                bottom = 16.dp + LocalHyloFloatingBarInset.current,
-            ),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            item(key = "builtin_gateway_inbox_header") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text(
-                            text = "Routine Inbox",
-                            style = MaterialTheme.typography.titleMediumEmphasized,
-                            color = colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = if (unreadCount > 0) {
-                                "$unreadCount unread · Built-in Hermes Agent inbox"
-                            } else {
-                                "All caught up · Built-in Hermes Agent inbox"
-                            },
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = HyloMonoFontFamily,
-                                fontFeatureSettings = "tnum",
-                            ),
-                            color = colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-
-                    if (pairedServer != null) {
-                        FilledTonalButton(
-                            onClick = {
-                                haptics(HyloHapticEvent.TICK)
-                                onSwitchToPairedServer()
-                            },
-                            shape = HyloShapeTokens.Full,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                            modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.CloudDone,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "Hermes Inbox",
-                                style = MaterialTheme.typography.labelMediumEmphasized,
-                                maxLines = 1,
-                            )
-                        }
-                    } else {
-                        FilledTonalButton(
-                            onClick = {
-                                haptics(HyloHapticEvent.TICK)
-                                onOpenPairing()
-                            },
-                            shape = HyloShapeTokens.Full,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                            modifier = Modifier
-                                .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
-                                .testTag(InboxWorkspaceTestTags.PAIR_BANNER_BUTTON),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Link,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "Connect Server",
-                                style = MaterialTheme.typography.labelMediumEmphasized,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (fallbackGatewayItems.isNotEmpty()) {
-                item(key = "builtin_gateway_inbox_filters") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        FilterChip(
-                            selected = !unreadOnly,
-                            onClick = {
-                                haptics(HyloHapticEvent.TICK)
-                                unreadOnly = false
-                            },
-                            label = {
-                                Text(
-                                    text = "All (${fallbackGatewayItems.size})",
-                                    style = MaterialTheme.typography.labelMediumEmphasized,
-                                )
-                            },
-                            shape = HyloShapeTokens.Full,
-                            modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
-                        )
-                        FilterChip(
-                            selected = unreadOnly,
-                            onClick = {
-                                haptics(HyloHapticEvent.TICK)
-                                unreadOnly = true
-                            },
-                            label = {
-                                Text(
-                                    text = if (unreadCount > 0) "Unread ($unreadCount)" else "Unread",
-                                    style = MaterialTheme.typography.labelMediumEmphasized,
-                                )
-                            },
-                            shape = HyloShapeTokens.Full,
-                            modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
-                        )
-                    }
-                }
-            }
-
-            if (visibleItems.isEmpty()) {
-                item(key = "builtin_gateway_inbox_empty") {
-                    Surface(
-                        shape = HyloShapeTokens.ExtraLarge,
-                        color = colorScheme.surfaceContainerLow,
-                        border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.55f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            AgentPolygonAvatar(
-                                shapeId = AgentShapeId.CLOVER_4,
-                                contentDescription = null,
-                                visualSize = 52.dp,
-                                containerColor = colorScheme.secondaryContainer,
-                                contentColor = colorScheme.onSecondaryContainer,
-                                content = {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Inbox,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(26.dp),
-                                    )
-                                },
-                            )
-                            Text(
-                                text = if (unreadOnly && fallbackGatewayItems.isNotEmpty()) {
-                                    "No unread deliveries"
-                                } else {
-                                    "Routine Inbox is clear"
-                                },
-                                style = MaterialTheme.typography.titleSmallEmphasized,
-                                color = colorScheme.onSurface,
-                                textAlign = TextAlign.Center,
-                            )
-                            Text(
-                                text = if (unreadOnly && fallbackGatewayItems.isNotEmpty()) {
-                                    "All ${fallbackGatewayItems.size} routine deliveries have been read."
-                                } else {
-                                    "Scheduled runs delivered to your Hermes Agent inbox will appear here for review."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center,
-                            )
-                            if (unreadOnly && fallbackGatewayItems.isNotEmpty()) {
-                                TextButton(
-                                    onClick = {
-                                        haptics(HyloHapticEvent.TICK)
-                                        unreadOnly = false
-                                    },
-                                    modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
-                                ) {
-                                    Text("Show all deliveries")
-                                }
-                            }
-                        }
-                    }
-                }
-            } else {
-                itemsIndexed(
-                    items = visibleItems,
-                    key = { idx, item -> "gw_inbox_${item.jobId}_${item.sessionId}_${item.deliveredAt}#$idx" },
-                ) { idx, item ->
-                    val gatewayActions = remember(item, activeProfileName, activeKanbanBoardSlug, onExecuteAction) {
-                        if (onExecuteAction != null) {
-                            InboxItemActionResolver.resolveForGatewayItem(
-                                item = item,
-                                activeProfile = activeProfileName,
-                                activeBoardSlug = activeKanbanBoardSlug,
-                            )
-                        } else {
-                            emptyList()
-                        }
-                    }
-                    FallbackGatewayInboxCard(
-                        item = item,
-                        index = idx,
-                        count = visibleItems.size,
-                        actions = gatewayActions,
-                        onOpen = { onOpenFallbackGatewayItem(item) },
-                        onToggleRead = { onToggleFallbackGatewayItemRead(item) },
-                        onExecuteAction = onExecuteAction,
-                    )
-                }
-            }
-
-            if (pairedServer == null) {
-                item(key = "hermes_inbox_optional_footer") {
-                    Surface(
-                        shape = HyloShapeTokens.LargeIncreased,
-                        color = colorScheme.surfaceContainerLowest,
-                        border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 14.dp),
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = "Optional: Self-hosted Hermes Inbox Server",
-                                    style = MaterialTheme.typography.titleSmallEmphasized,
-                                    color = colorScheme.onSurface,
-                                )
-                                Text(
-                                    text = "Running a separate hermes-inbox server? Pair it for Digests, Quiet Hours, per-job rules, and UnifiedPush.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    haptics(HyloHapticEvent.TICK)
-                                    onOpenPairing()
-                                },
-                                shape = HyloShapeTokens.Full,
-                                modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Link,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "Pair Hermes Inbox Server",
-                                    style = MaterialTheme.typography.labelLargeEmphasized,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun FallbackGatewayInboxCard(
-    item: InboxItem,
-    index: Int,
-    count: Int,
-    actions: List<InboxItemAction> = emptyList(),
-    onOpen: () -> Unit,
-    onToggleRead: () -> Unit,
-    onExecuteAction: ((InboxItemAction) -> Unit)? = null,
-) {
-    val colorScheme = MaterialTheme.colorScheme
-    HyloGroupedRowContainer(
-        index = index,
-        count = count,
-        outerRadius = 22.dp,
-        innerRadius = 6.dp,
-        containerColor = if (item.unread) {
-            colorScheme.secondaryContainer.copy(alpha = 0.42f)
-        } else {
-            colorScheme.surfaceContainerLow
-        },
-        contentColor = colorScheme.onSurface,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = item.jobName.ifBlank { item.jobId.ifBlank { "Cron Delivery" } },
-                    style = MaterialTheme.typography.titleSmallEmphasized,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                if (item.running) {
-                    Surface(shape = CircleShape, color = colorScheme.primaryContainer) {
-                        Text(
-                            text = "running",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        )
-                    }
-                } else if (item.unread) {
-                    Surface(shape = CircleShape, color = colorScheme.primary) {
-                        Text(
-                            text = "new",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colorScheme.onPrimary,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        )
-                    }
-                }
-            }
-            if (item.preview.isNotBlank()) {
-                Text(
-                    text = item.preview,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colorScheme.onSurfaceVariant,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (actions.isNotEmpty() && onExecuteAction != null) {
-                InboxInlineCardActionsRow(
-                    actions = actions,
-                    onActionClick = onExecuteAction,
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(
-                    onClick = onOpen,
-                    shape = HyloShapeTokens.Full,
-                    modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Open Session", style = MaterialTheme.typography.labelMediumEmphasized)
-                }
-                FilledTonalButton(
-                    onClick = onToggleRead,
-                    shape = HyloShapeTokens.Full,
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = colorScheme.surfaceContainerHigh,
-                        contentColor = colorScheme.onSurface,
-                    ),
-                    modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.MarkEmailRead,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = if (item.unread) "Mark read" else "Mark unread",
-                        style = MaterialTheme.typography.labelMediumEmphasized,
-                    )
-                }
-            }
-        }
     }
 }
 
@@ -762,6 +469,7 @@ private fun FallbackGatewayInboxCard(
 private fun PairedHermesInboxPane(
     server: InboxServerEntity,
     state: HermesInboxWorkspaceState,
+    dockBottomPadding: Dp,
     onSelectLane: (InboxWorkspaceLane) -> Unit,
     onSelectFilter: (InboxWorkspaceFilter) -> Unit,
     onSelectDigestCategory: (String?) -> Unit,
@@ -776,6 +484,17 @@ private fun PairedHermesInboxPane(
     onSnoozeUntil: (InboxItemEntity, Double?) -> Unit,
     onToggleArchive: (InboxItemEntity) -> Unit,
     onMarkAllRead: () -> Unit,
+    onSetGroupByJob: (Boolean) -> Unit,
+    onSetSortOrder: (InboxSortOrder) -> Unit,
+    onToggleGroupExpanded: (String) -> Unit,
+    onEnterSelectionMode: (Long) -> Unit,
+    onToggleItemSelection: (Long) -> Unit,
+    onBulkSetRead: (Boolean) -> Unit,
+    onBulkSetArchived: (Boolean) -> Unit,
+    onBulkSnooze: (Double?) -> Unit,
+    onSelectAllVisible: () -> Unit,
+    onClearSelection: () -> Unit,
+    onDockHeightChanged: (Int) -> Unit,
     onDiscussInChat: (InboxItemEntity) -> Unit,
     onExecuteAction: ((InboxItemAction) -> Unit)?,
     onOpenRules: () -> Unit,
@@ -786,10 +505,15 @@ private fun PairedHermesInboxPane(
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val floatingBarInset = LocalHyloFloatingBarInset.current
     val explicitSelectedItem = remember(state.selectedItem, state.selectedItemId, state.items) {
         state.selectedItem ?: state.selectedItemId?.let { id ->
             state.items.firstOrNull { it.remoteId == id }
         }
+    }
+
+    if (state.isSelectionMode) {
+        BackHandler(onBack = onClearSelection)
     }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
@@ -801,27 +525,74 @@ private fun PairedHermesInboxPane(
         }
 
         val listPaneContent: @Composable (Modifier) -> Unit = { paneModifier ->
-            InboxListPane(
-                server = server,
-                state = state,
-                selectedRemoteId = if (isWideMode) activeReaderItem?.remoteId else explicitSelectedItem?.remoteId,
-                onSelectLane = onSelectLane,
-                onSelectFilter = onSelectFilter,
-                onSelectDigestCategory = onSelectDigestCategory,
-                onSelectProfileFilter = onSelectProfileFilter,
-                onSearchQueryChange = onSearchQueryChange,
-                onRefresh = onRefresh,
-                onDismissError = onDismissError,
-                onSelectItem = onSelectItem,
-                onToggleRead = onToggleRead,
-                onToggleArchive = onToggleArchive,
-                onMarkAllRead = onMarkAllRead,
-                onExecuteAction = onExecuteAction,
-                onOpenRules = onOpenRules,
-                onOpenPairing = onOpenPairing,
-                onSwitchToBuiltInGatewayInbox = onSwitchToBuiltInGatewayInbox,
-                modifier = paneModifier,
-            )
+            Box(modifier = paneModifier) {
+                InboxListPane(
+                    server = server,
+                    state = state,
+                    dockBottomPadding = dockBottomPadding,
+                    selectedRemoteId = if (isWideMode) activeReaderItem?.remoteId else explicitSelectedItem?.remoteId,
+                    onSelectLane = onSelectLane,
+                    onSelectFilter = onSelectFilter,
+                    onSelectDigestCategory = onSelectDigestCategory,
+                    onSelectProfileFilter = onSelectProfileFilter,
+                    onSearchQueryChange = onSearchQueryChange,
+                    onRefresh = onRefresh,
+                    onDismissError = onDismissError,
+                    onSelectItem = onSelectItem,
+                    onToggleRead = onToggleRead,
+                    onToggleArchive = onToggleArchive,
+                    onSnoozeUntil = onSnoozeUntil,
+                    onMarkAllRead = onMarkAllRead,
+                    onSetGroupByJob = onSetGroupByJob,
+                    onSetSortOrder = onSetSortOrder,
+                    onToggleGroupExpanded = onToggleGroupExpanded,
+                    onEnterSelectionMode = onEnterSelectionMode,
+                    onToggleItemSelection = onToggleItemSelection,
+                    onExecuteAction = onExecuteAction,
+                    onOpenRules = onOpenRules,
+                    onOpenPairing = onOpenPairing,
+                    onSwitchToBuiltInGatewayInbox = onSwitchToBuiltInGatewayInbox,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                if (state.isSelectionMode) {
+                    val allVisibleCount = remember(state.feedRows, state.items) {
+                        if (state.feedRows.isNotEmpty()) {
+                            state.feedRows.sumOf { row ->
+                                when (row) {
+                                    is InboxFeedRow.Single -> 1
+                                    is InboxFeedRow.JobGroup -> row.allItems.size
+                                }
+                            }
+                        } else {
+                            state.items.size
+                        }
+                    }
+                    InboxBulkSelectionDock(
+                        selectedCount = state.selectedRemoteIds.size,
+                        allSelected = allVisibleCount > 0 && state.selectedRemoteIds.size >= allVisibleCount,
+                        isArchiveView = state.activeFilter == InboxWorkspaceFilter.ARCHIVE,
+                        onSelectAllOrClear = {
+                            if (allVisibleCount > 0 && state.selectedRemoteIds.size >= allVisibleCount) {
+                                onClearSelection()
+                            } else {
+                                onSelectAllVisible()
+                            }
+                        },
+                        onMarkRead = { onBulkSetRead(true) },
+                        onMarkUnread = { onBulkSetRead(false) },
+                        onSnoozeUntil = onBulkSnooze,
+                        onArchiveOrRestore = {
+                            onBulkSetArchived(state.activeFilter != InboxWorkspaceFilter.ARCHIVE)
+                        },
+                        onClose = onClearSelection,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                            .padding(bottom = floatingBarInset)
+                            .onSizeChanged { size -> onDockHeightChanged(size.height) },
+                    )
+                }
+            }
         }
 
         if (!isWideMode) {
@@ -934,6 +705,7 @@ private fun PairedHermesInboxPane(
 private fun InboxListPane(
     server: InboxServerEntity,
     state: HermesInboxWorkspaceState,
+    dockBottomPadding: Dp,
     selectedRemoteId: Long?,
     onSelectLane: (InboxWorkspaceLane) -> Unit,
     onSelectFilter: (InboxWorkspaceFilter) -> Unit,
@@ -945,7 +717,13 @@ private fun InboxListPane(
     onSelectItem: (InboxItemEntity) -> Unit,
     onToggleRead: (InboxItemEntity) -> Unit,
     onToggleArchive: (InboxItemEntity) -> Unit,
+    onSnoozeUntil: (InboxItemEntity, Double?) -> Unit,
     onMarkAllRead: () -> Unit,
+    onSetGroupByJob: (Boolean) -> Unit,
+    onSetSortOrder: (InboxSortOrder) -> Unit,
+    onToggleGroupExpanded: (String) -> Unit,
+    onEnterSelectionMode: (Long) -> Unit,
+    onToggleItemSelection: (Long) -> Unit,
     onExecuteAction: ((InboxItemAction) -> Unit)?,
     onOpenRules: () -> Unit,
     onOpenPairing: () -> Unit,
@@ -993,7 +771,7 @@ private fun InboxListPane(
                 start = 16.dp,
                 top = 6.dp,
                 end = 16.dp,
-                bottom = 12.dp + LocalHyloFloatingBarInset.current,
+                bottom = 12.dp + LocalHyloFloatingBarInset.current + dockBottomPadding,
             ),
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
@@ -1199,6 +977,27 @@ private fun InboxListPane(
                                     )
                                 }
                                 HyloSegmentedMenuItem(
+                                    text = if (state.groupByJob) "Group by job: On" else "Group by job: Off",
+                                    icon = if (state.groupByJob) Icons.Rounded.Check else Icons.Rounded.ViewAgenda,
+                                    onClick = {
+                                        overflowExpanded = false
+                                        onSetGroupByJob(!state.groupByJob)
+                                    },
+                                )
+                                HyloSegmentedMenuItem(
+                                    text = "Sort: ${if (state.sortOrder == InboxSortOrder.NEWEST) "Oldest first" else "Newest first"}",
+                                    icon = Icons.Rounded.SwapVert,
+                                    onClick = {
+                                        overflowExpanded = false
+                                        val next = if (state.sortOrder == InboxSortOrder.NEWEST) {
+                                            InboxSortOrder.OLDEST
+                                        } else {
+                                            InboxSortOrder.NEWEST
+                                        }
+                                        onSetSortOrder(next)
+                                    },
+                                )
+                                HyloSegmentedMenuItem(
                                     text = "Sync now",
                                     icon = Icons.Rounded.Refresh,
                                     onClick = {
@@ -1342,7 +1141,55 @@ private fun InboxListPane(
                 )
             }
 
-            if (state.items.isEmpty()) {
+            // Phase 2 Archive-header-only auto-archive status card (gated on server exposing autoArchiveDays).
+            val archiveDays = state.autoArchiveDays ?: server.autoArchiveDays
+            if (state.activeFilter == InboxWorkspaceFilter.ARCHIVE && archiveDays != null) {
+                item(key = "inbox_auto_archive_header") {
+                    Surface(
+                        shape = HyloShapeTokens.Large,
+                        color = colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp)
+                            .testTag(InboxWorkspaceTestTags.AUTO_ARCHIVE_HEADER_CARD),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = if (archiveDays > 0) {
+                                    "Auto-archive: read items after $archiveDays ${if (archiveDays == 1) "day" else "days"}"
+                                } else {
+                                    "Auto-archive: Off"
+                                },
+                                style = MaterialTheme.typography.labelLargeEmphasized,
+                                color = colorScheme.onSurface,
+                            )
+                            Text(
+                                text = if (state.autoArchiveLocked) {
+                                    "Locked by server configuration."
+                                } else {
+                                    "Read-only on mobile · Change on web."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+
+            val effectiveFeedRows = if (state.feedRows.isNotEmpty()) {
+                state.feedRows
+            } else {
+                state.items.map { InboxFeedRow.Single(it) }
+            }
+
+            if (effectiveFeedRows.isEmpty()) {
                 item(key = "inbox_empty") {
                     Surface(
                         shape = HyloShapeTokens.LargeIncreased,
@@ -1404,46 +1251,195 @@ private fun InboxListPane(
                 }
             } else {
                 itemsIndexed(
-                    items = state.items,
-                    key = { _, item -> "inbox_item_${item.machineId}_${item.remoteId}" },
-                ) { idx, item ->
-                    val inlineActions = remember(
-                        item,
-                        state.knownCronJobs,
-                        state.activeKanbanBoardSlug,
-                        onExecuteAction,
-                    ) {
-                        if (onExecuteAction == null) {
-                            emptyList()
-                        } else {
-                            val resolved = InboxItemActionResolver.resolve(
+                    items = effectiveFeedRows,
+                    key = { _, row -> row.stableKey },
+                ) { idx, row ->
+                    when (row) {
+                        is InboxFeedRow.Single -> {
+                            val item = row.item
+                            val inlineActions = remember(
+                                item,
+                                state.knownCronJobs,
+                                state.activeKanbanBoardSlug,
+                                onExecuteAction,
+                            ) {
+                                if (onExecuteAction == null) {
+                                    emptyList()
+                                } else {
+                                    val resolved = InboxItemActionResolver.resolve(
+                                        item = item,
+                                        knownCronJobs = state.knownCronJobs,
+                                        activeBoardSlug = state.activeKanbanBoardSlug,
+                                    )
+                                    if (InboxItemActionResolver.shouldShowInlineCardActions(item, resolved)) {
+                                        resolved
+                                    } else {
+                                        emptyList()
+                                    }
+                                }
+                            }
+                            SwipeableInboxItemCard(
                                 item = item,
-                                knownCronJobs = state.knownCronJobs,
-                                activeBoardSlug = state.activeKanbanBoardSlug,
+                                index = idx,
+                                count = effectiveFeedRows.size,
+                                isSelected = if (state.isSelectionMode) {
+                                    item.remoteId in state.selectedRemoteIds
+                                } else {
+                                    selectedRemoteId == item.remoteId
+                                },
+                                isSelectionMode = state.isSelectionMode,
+                                disableSwipe = state.isSelectionMode,
+                                profiles = state.profiles,
+                                suppressUnreadDot = isActivityView ||
+                                    state.activeFilter == InboxWorkspaceFilter.SNOOZED ||
+                                    state.activeFilter == InboxWorkspaceFilter.ARCHIVE,
+                                nowSec = nowSec,
+                                inlineActions = inlineActions,
+                                onExecuteAction = onExecuteAction,
+                                onClick = {
+                                    if (state.isSelectionMode) {
+                                        onToggleItemSelection(item.remoteId)
+                                    } else {
+                                        onSelectItem(item)
+                                    }
+                                },
+                                onLongClick = { onEnterSelectionMode(item.remoteId) },
+                                onToggleRead = { onToggleRead(item) },
+                                onToggleArchive = { onToggleArchive(item) },
+                                onSnoozeUntil = { until -> onSnoozeUntil(item, until) },
                             )
-                            if (InboxItemActionResolver.shouldShowInlineCardActions(item, resolved)) {
-                                resolved
-                            } else {
-                                emptyList()
+                        }
+
+                        is InboxFeedRow.JobGroup -> {
+                            val latest = row.latestItem
+                            val inlineActions = remember(
+                                latest,
+                                state.knownCronJobs,
+                                state.activeKanbanBoardSlug,
+                                onExecuteAction,
+                            ) {
+                                if (onExecuteAction == null) {
+                                    emptyList()
+                                } else {
+                                    val resolved = InboxItemActionResolver.resolve(
+                                        item = latest,
+                                        knownCronJobs = state.knownCronJobs,
+                                        activeBoardSlug = state.activeKanbanBoardSlug,
+                                    )
+                                    if (InboxItemActionResolver.shouldShowInlineCardActions(latest, resolved)) {
+                                        resolved
+                                    } else {
+                                        emptyList()
+                                    }
+                                }
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                SwipeableInboxItemCard(
+                                    item = latest,
+                                    index = idx,
+                                    count = effectiveFeedRows.size,
+                                    isSelected = if (state.isSelectionMode) {
+                                        latest.remoteId in state.selectedRemoteIds
+                                    } else {
+                                        selectedRemoteId == latest.remoteId
+                                    },
+                                    isSelectionMode = state.isSelectionMode,
+                                    disableSwipe = true,
+                                    groupUnreadBadge = row.unreadCount.takeIf { it > 0 && !isActivityView },
+                                    profiles = state.profiles,
+                                    suppressUnreadDot = isActivityView ||
+                                        state.activeFilter == InboxWorkspaceFilter.SNOOZED ||
+                                        state.activeFilter == InboxWorkspaceFilter.ARCHIVE,
+                                    nowSec = nowSec,
+                                    inlineActions = inlineActions,
+                                    onExecuteAction = onExecuteAction,
+                                    onClick = {
+                                        if (state.isSelectionMode) {
+                                            onToggleItemSelection(latest.remoteId)
+                                        } else {
+                                            onSelectItem(latest)
+                                        }
+                                    },
+                                    onLongClick = { onEnterSelectionMode(latest.remoteId) },
+                                    onToggleRead = { onToggleRead(latest) },
+                                    onToggleArchive = { onToggleArchive(latest) },
+                                    onSnoozeUntil = { until -> onSnoozeUntil(latest, until) },
+                                )
+                                Surface(
+                                    shape = HyloShapeTokens.Large,
+                                    color = colorScheme.surfaceContainer,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 16.dp)
+                                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                        .clickable(role = Role.Button) {
+                                            haptics(HyloHapticEvent.TICK)
+                                            onToggleGroupExpanded(row.groupId)
+                                        }
+                                        .semantics {
+                                            stateDescription = if (row.isExpanded) "Expanded" else "Collapsed"
+                                        }
+                                        .testTag("${InboxWorkspaceTestTags.GROUP_TOGGLE_PREFIX}${row.groupId}"),
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        val otherCount = row.otherRuns.size
+                                        Text(
+                                            text = "$otherCount other ${if (otherCount == 1) "run" else "runs"}",
+                                            style = MaterialTheme.typography.labelMediumEmphasized,
+                                            color = colorScheme.onSurfaceVariant,
+                                        )
+                                        Icon(
+                                            imageVector = if (row.isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                            contentDescription = if (row.isExpanded) "Collapse other runs" else "Expand other runs",
+                                            tint = colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+                                if (row.isExpanded) {
+                                    row.otherRuns.forEachIndexed { subIdx, older ->
+                                        Box(modifier = Modifier.padding(start = 16.dp)) {
+                                            SwipeableInboxItemCard(
+                                                item = older,
+                                                index = subIdx,
+                                                count = row.otherRuns.size,
+                                                isSelected = if (state.isSelectionMode) {
+                                                    older.remoteId in state.selectedRemoteIds
+                                                } else {
+                                                    selectedRemoteId == older.remoteId
+                                                },
+                                                isSelectionMode = state.isSelectionMode,
+                                                disableSwipe = state.isSelectionMode,
+                                                profiles = state.profiles,
+                                                suppressUnreadDot = isActivityView ||
+                                                    state.activeFilter == InboxWorkspaceFilter.SNOOZED ||
+                                                    state.activeFilter == InboxWorkspaceFilter.ARCHIVE,
+                                                nowSec = nowSec,
+                                                onExecuteAction = null,
+                                                onClick = {
+                                                    if (state.isSelectionMode) {
+                                                        onToggleItemSelection(older.remoteId)
+                                                    } else {
+                                                        onSelectItem(older)
+                                                    }
+                                                },
+                                                onLongClick = { onEnterSelectionMode(older.remoteId) },
+                                                onToggleRead = { onToggleRead(older) },
+                                                onToggleArchive = { onToggleArchive(older) },
+                                                onSnoozeUntil = { until -> onSnoozeUntil(older, until) },
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
-                    SwipeableInboxItemCard(
-                        item = item,
-                        index = idx,
-                        count = state.items.size,
-                        isSelected = selectedRemoteId == item.remoteId,
-                        profiles = state.profiles,
-                        suppressUnreadDot = isActivityView ||
-                            state.activeFilter == InboxWorkspaceFilter.SNOOZED ||
-                            state.activeFilter == InboxWorkspaceFilter.ARCHIVE,
-                        nowSec = nowSec,
-                        inlineActions = inlineActions,
-                        onExecuteAction = onExecuteAction,
-                        onClick = { onSelectItem(item) },
-                        onToggleRead = { onToggleRead(item) },
-                        onToggleArchive = { onToggleArchive(item) },
-                    )
                 }
             }
         }
@@ -1957,8 +1953,10 @@ private fun InboxUnifiedFilterRail(
                     )
                     state.availableProfiles.forEach { profileName ->
                         val selected = state.selectedProfileFilter.equals(profileName, ignoreCase = true)
+                        val unreadForProfile = state.profileUnreadCounts[profileName.trim().lowercase(Locale.ROOT)] ?: 0
+                        val labelText = if (unreadForProfile > 0) "@$profileName ($unreadForProfile)" else "@$profileName"
                         HyloSegmentedMenuItem(
-                            text = "@$profileName",
+                            text = labelText,
                             icon = if (selected) Icons.Rounded.Check else null,
                             onClick = {
                                 profileMenuExpanded = false
@@ -2006,25 +2004,33 @@ private fun InboxUnifiedFilterRail(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SwipeableInboxItemCard(
     item: InboxItemEntity,
     index: Int,
     count: Int,
     isSelected: Boolean,
+    isSelectionMode: Boolean = false,
+    disableSwipe: Boolean = false,
+    groupUnreadBadge: Int? = null,
     profiles: List<AgentProfileEntity>,
     suppressUnreadDot: Boolean = false,
     nowSec: Double = System.currentTimeMillis() / 1_000.0,
     inlineActions: List<InboxItemAction> = emptyList(),
     onExecuteAction: ((InboxItemAction) -> Unit)? = null,
     onClick: () -> Unit,
+    onLongClick: () -> Unit = {},
     onToggleRead: () -> Unit,
     onToggleArchive: () -> Unit,
+    onSnoozeUntil: (Double?) -> Unit = {},
 ) {
     val haptics = rememberHyloHaptics()
     val colorScheme = MaterialTheme.colorScheme
     val coroutineScope = rememberCoroutineScope()
     var thresholdHapticFired by remember { mutableStateOf(false) }
+    var cardMenuExpanded by remember { mutableStateOf(false) }
+    var cardSnoozeExpanded by remember { mutableStateOf(false) }
 
     val dismissState = rememberSwipeToDismissBoxState(
         initialValue = SwipeToDismissBoxValue.Settled,
@@ -2053,8 +2059,8 @@ private fun SwipeableInboxItemCard(
 
     SwipeToDismissBox(
         state = dismissState,
-        enableDismissFromStartToEnd = true,
-        enableDismissFromEndToStart = true,
+        enableDismissFromStartToEnd = !disableSwipe,
+        enableDismissFromEndToStart = !disableSwipe,
         onDismiss = { direction ->
             when (direction) {
                 SwipeToDismissBoxValue.StartToEnd -> {
@@ -2189,11 +2195,19 @@ private fun SwipeableInboxItemCard(
                 innerRadius = 6.dp,
                 containerColor = containerColor,
                 contentColor = colorScheme.onSurface,
-                onClick = {
-                    haptics(HyloHapticEvent.TAP)
-                    onClick()
-                },
-                modifier = Modifier.testTag("${InboxWorkspaceTestTags.ITEM_CARD_PREFIX}${item.remoteId}"),
+                modifier = Modifier
+                    .clip(cardShape)
+                    .combinedClickable(
+                        onClick = {
+                            haptics(HyloHapticEvent.TAP)
+                            onClick()
+                        },
+                        onLongClick = {
+                            haptics(HyloHapticEvent.CONFIRM)
+                            onLongClick()
+                        },
+                    )
+                    .testTag("${InboxWorkspaceTestTags.ITEM_CARD_PREFIX}${item.remoteId}"),
             ) {
                 Column(
                     modifier = Modifier
@@ -2207,7 +2221,14 @@ private fun SwipeableInboxItemCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        if (showUnreadStyle || isAttention) {
+                        if (isSelectionMode && isSelected) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = "Selected",
+                                tint = colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        } else if (showUnreadStyle || isAttention) {
                             Box(
                                 modifier = Modifier
                                     .size(8.dp)
@@ -2241,6 +2262,20 @@ private fun SwipeableInboxItemCard(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
+                        if (groupUnreadBadge != null && groupUnreadBadge > 0) {
+                            Surface(
+                                shape = CircleShape,
+                                color = colorScheme.primary,
+                                contentColor = colorScheme.onPrimary,
+                            ) {
+                                Text(
+                                    text = "$groupUnreadBadge unread",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp),
+                                    maxLines = 1,
+                                )
+                            }
+                        }
                         if (item.starred) {
                             Icon(
                                 imageVector = Icons.Rounded.Star,
@@ -2267,6 +2302,96 @@ private fun SwipeableInboxItemCard(
                                 color = colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                             )
+                        }
+                        if (!isSelectionMode) {
+                            Box {
+                                IconButton(
+                                    onClick = { cardMenuExpanded = true },
+                                    modifier = Modifier.defaultMinSize(
+                                        minWidth = HyloMotion.MinimumTouchTarget,
+                                        minHeight = HyloMotion.MinimumTouchTarget,
+                                    ),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.MoreVert,
+                                        contentDescription = "Item actions",
+                                        tint = colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                                HyloSegmentedDropdownMenu(
+                                    expanded = cardMenuExpanded,
+                                    onDismissRequest = { cardMenuExpanded = false },
+                                ) {
+                                    HyloSegmentedMenuItem(
+                                        text = if (item.read) "Mark unread" else "Mark read",
+                                        icon = if (item.read) Icons.Rounded.MarkEmailUnread else Icons.Rounded.MarkEmailRead,
+                                        onClick = {
+                                            cardMenuExpanded = false
+                                            onToggleRead()
+                                        },
+                                    )
+                                    HyloSegmentedMenuItem(
+                                        text = "Snooze…",
+                                        icon = Icons.Rounded.Snooze,
+                                        onClick = {
+                                            cardMenuExpanded = false
+                                            cardSnoozeExpanded = true
+                                        },
+                                    )
+                                    HyloSegmentedMenuItem(
+                                        text = if (item.archived) "Restore" else "Archive",
+                                        icon = if (item.archived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
+                                        onClick = {
+                                            cardMenuExpanded = false
+                                            onToggleArchive()
+                                        },
+                                    )
+                                    HyloSegmentedMenuItem(
+                                        text = "Select",
+                                        icon = Icons.Rounded.Check,
+                                        onClick = {
+                                            cardMenuExpanded = false
+                                            onLongClick()
+                                        },
+                                    )
+                                }
+                                InboxSnoozePresetsMenu(
+                                    expanded = cardSnoozeExpanded,
+                                    isSnoozed = isSnoozed,
+                                    onDismiss = { cardSnoozeExpanded = false },
+                                    onSelectEpochSec = { until ->
+                                        cardSnoozeExpanded = false
+                                        onSnoozeUntil(until)
+                                    },
+                                )
+                            }
+                        }
+                    }
+
+                    // Calm non-color-only "Back from snooze" badge
+                    if (item.wokeAtEpochSec != null && !item.read) {
+                        Surface(
+                            shape = HyloShapeTokens.Full,
+                            color = colorScheme.secondaryContainer,
+                            contentColor = colorScheme.onSecondaryContainer,
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Snooze,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(12.dp),
+                                )
+                                Text(
+                                    text = "Back from snooze",
+                                    style = MaterialTheme.typography.labelSmallEmphasized,
+                                    maxLines = 1,
+                                )
+                            }
                         }
                     }
 
@@ -2386,6 +2511,143 @@ private fun InboxEmptyReaderPane(
                     color = colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun InboxBulkSelectionDock(
+    selectedCount: Int,
+    allSelected: Boolean,
+    isArchiveView: Boolean,
+    onSelectAllOrClear: () -> Unit,
+    onMarkRead: () -> Unit,
+    onMarkUnread: () -> Unit,
+    onSnoozeUntil: (Double?) -> Unit,
+    onArchiveOrRestore: () -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    var snoozeExpanded by remember { mutableStateOf(false) }
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag(InboxWorkspaceTestTags.BULK_SELECTION_DOCK),
+        shape = HyloShapeTokens.ExtraLarge,
+        color = colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, colorScheme.outlineVariant),
+        shadowElevation = 6.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "$selectedCount selected",
+                    style = MaterialTheme.typography.titleSmallEmphasized,
+                    color = colorScheme.onSurface,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    TextButton(
+                        onClick = onSelectAllOrClear,
+                        modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+                    ) {
+                        Text(
+                            text = if (allSelected) "Clear selection" else "Select all",
+                            style = MaterialTheme.typography.labelLargeEmphasized,
+                        )
+                    }
+                    IconButton(
+                        onClick = onClose,
+                        modifier = Modifier.defaultMinSize(
+                            minWidth = HyloMotion.MinimumTouchTarget,
+                            minHeight = HyloMotion.MinimumTouchTarget,
+                        ),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Exit selection",
+                        )
+                    }
+                }
+            }
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                FilledTonalButton(
+                    onClick = onMarkRead,
+                    enabled = selectedCount > 0,
+                    shape = HyloShapeTokens.Full,
+                    modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+                ) {
+                    Icon(Icons.Rounded.MarkEmailRead, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Read", style = MaterialTheme.typography.labelMediumEmphasized)
+                }
+                FilledTonalButton(
+                    onClick = onMarkUnread,
+                    enabled = selectedCount > 0,
+                    shape = HyloShapeTokens.Full,
+                    modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+                ) {
+                    Icon(Icons.Rounded.MarkEmailUnread, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Unread", style = MaterialTheme.typography.labelMediumEmphasized)
+                }
+                Box {
+                    FilledTonalButton(
+                        onClick = { snoozeExpanded = true },
+                        enabled = selectedCount > 0,
+                        shape = HyloShapeTokens.Full,
+                        modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+                    ) {
+                        Icon(Icons.Rounded.Snooze, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Snooze", style = MaterialTheme.typography.labelMediumEmphasized)
+                    }
+                    InboxSnoozePresetsMenu(
+                        expanded = snoozeExpanded,
+                        isSnoozed = false,
+                        onDismiss = { snoozeExpanded = false },
+                        onSelectEpochSec = { until ->
+                            snoozeExpanded = false
+                            onSnoozeUntil(until)
+                        },
+                    )
+                }
+                Button(
+                    onClick = onArchiveOrRestore,
+                    enabled = selectedCount > 0,
+                    shape = HyloShapeTokens.Full,
+                    modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+                ) {
+                    Icon(
+                        imageVector = if (isArchiveView) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (isArchiveView) "Restore" else "Archive",
+                        style = MaterialTheme.typography.labelMediumEmphasized,
+                    )
+                }
             }
         }
     }

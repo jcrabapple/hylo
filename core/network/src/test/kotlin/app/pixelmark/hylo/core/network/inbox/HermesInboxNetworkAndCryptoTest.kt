@@ -777,6 +777,63 @@ class HermesInboxNetworkAndCryptoTest {
         assertEquals("Bearer hi_dev1_secret123", recorded.getHeader("Authorization"))
     }
 
+    @Test
+    fun bulkSnoozeAndAutoArchiveSettings_roundTripWithoutCapabilities() = runTest {
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"ok":true,"changed":2}"""))
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"views":{"inbox":3,"results":2,"activity":1,"attention":1,"attention_total":1,"starred":0,"snoozed":1,"archive":2,"inbox_groups":2,"unread_cron_jobs":1},"auto_archive":{"days":14,"locked":true},"now":1798000000.0}""",
+            ),
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"days":14,"locked":true,"source":"env"}""",
+            ),
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"items":[{"id":7,"source":"cron","title":"Wake test","woke_at":1798000100.0,"read_at":null,"auto_archive_exempt":1,"ts":1797990000.0}],"gone":[],"next_rev":9,"more":false,"rules_version":1,"now":1798000200.0}""",
+            ),
+        )
+
+        val client = lanClient()
+        client.bulkMutate(
+            InboxBulkMutationRequest(
+                action = "snooze",
+                ids = listOf(10L, 11L),
+                snoozedUntil = 1798010000.0,
+                returnUndo = true,
+            ),
+        )
+        val bulkReq = server.takeRequest()
+        assertEquals("/api/bulk", bulkReq.path)
+        val bulkBody = HermesInboxJson.parseToJsonElement(bulkReq.body.readUtf8()).jsonObject
+        assertEquals("snooze", bulkBody["action"]?.jsonPrimitive?.content)
+        assertEquals(listOf(10L, 11L), bulkBody["ids"]?.jsonArray?.map { it.jsonPrimitive.content.toLong() })
+        assertEquals(1798010000.0, bulkBody["snoozed_until"]?.jsonPrimitive?.double ?: 0.0, 0.001)
+        assertEquals(true, bulkBody["return_undo"]?.jsonPrimitive?.boolean)
+        assertFalse(bulkBody.containsKey("capabilities"))
+
+        val summary = client.getSummary()
+        assertEquals("/api/summary", server.takeRequest().path)
+        assertEquals(14, summary.autoArchive?.days)
+        assertEquals(true, summary.autoArchive?.locked)
+        assertEquals(2, summary.views.inboxGroups)
+        assertEquals(1, summary.views.unreadCronJobs)
+
+        val autoArchiveSettings = client.getAutoArchiveSettings()
+        val settingsReq = server.takeRequest()
+        assertEquals("/api/settings/auto-archive", settingsReq.path)
+        assertEquals(14, autoArchiveSettings.days)
+        assertEquals(true, autoArchiveSettings.locked)
+        assertEquals("env", autoArchiveSettings.source)
+
+        val syncResp = client.sync(sinceRev = 0L)
+        assertEquals(1798000100.0, syncResp.items.first().wokeAt ?: 0.0, 0.001)
+        assertNull(syncResp.items.first().readAt)
+        assertEquals(1, syncResp.items.first().autoArchiveExempt)
+    }
+
     private inline fun assertThrowsSecurityPolicy(message: String, block: () -> Unit) {
         try {
             block()

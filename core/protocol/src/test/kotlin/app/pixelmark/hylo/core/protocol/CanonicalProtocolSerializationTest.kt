@@ -289,4 +289,32 @@ class CanonicalProtocolSerializationTest {
         assertTrue(status.authRequired)
         assertEquals(listOf("nous"), status.authProviders)
     }
+
+    @Test
+    fun sessionInfo_omitsNullProfileAndDecodesCanonicalFieldsOnly() {
+        val noProfile = HyloJson.encodeToString(
+            JsonRpcRequest(
+                id = "info-1",
+                method = GatewayMethods.SESSION_INFO,
+                params = SessionInfoParams(sessionId = "s1"),
+            ),
+        )
+        assertTrue(noProfile.contains("\"method\":\"session.info\""))
+        assertTrue(noProfile.contains("\"session_id\":\"s1\""))
+        assertFalse("Must omit null profile: $noProfile", noProfile.contains("profile"))
+
+        val withProfile = HyloJson.encodeToString(
+            SessionInfoParams(sessionId = "s1", profile = "ops"),
+        )
+        assertTrue(withProfile.contains("\"profile\":\"ops\""))
+
+        val decoded = HyloJson.decodeFromString<SessionInfoResult>(
+            """{"session_id":"s1","archived":true,"title":"Nightly","started_at":100.5,"last_active_at":250.25,"unknown_future":42}""",
+        )
+        assertEquals("s1", decoded.sessionId)
+        assertEquals(true, decoded.archived)
+        assertEquals("Nightly", decoded.title)
+        assertEquals(100.5, decoded.startedAt ?: 0.0, 0.001)
+        assertEquals(250.25, decoded.lastActiveAt ?: 0.0, 0.001)
+    }
 }

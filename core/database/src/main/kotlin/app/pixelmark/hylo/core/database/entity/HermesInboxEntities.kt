@@ -8,7 +8,7 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 
 /**
- * Room v6 per-machine Hermes Inbox server configuration, sync cursor, and notification summary.
+ * Room per-machine Hermes Inbox server configuration, sync cursor, and notification summary.
  * Contains zero device tokens or Cloudflare Access credentials (those live in Android Keystore).
  */
 @Entity(
@@ -43,10 +43,12 @@ data class InboxServerEntity(
     val heldQuietCount: Int = 0,
     val heldDigestCount: Int = 0,
     val nextDigestAtEpochSec: Double? = null,
+    val autoArchiveDays: Int? = null,
+    val supportsBulkSnooze: Boolean? = null,
 )
 
 /**
- * Room v6 per-machine cached Hermes Inbox item.
+ * Room per-machine cached Hermes Inbox item.
  *
  * Uses an auto-generated [localId] primary key so [InboxItemFtsEntity] (`@Fts4(contentEntity = ...)`)
  * maps 1:1 to SQLite `rowid`, while `(machineId, remoteId)` is enforced unique across hosts.
@@ -101,6 +103,9 @@ data class InboxItemEntity(
     val rev: Long = 0L,
     val touchAtEpochSec: Double = 0.0,
     val hasFullBody: Boolean = false,
+    val wokeAtEpochSec: Double? = null,
+    val readAtEpochSec: Double? = null,
+    val autoArchiveExempt: Boolean = false,
 ) {
     companion object {
         const val LANE_RESULTS: String = "results"
@@ -114,7 +119,7 @@ data class InboxItemEntity(
 }
 
 /**
- * Room v6 external-content FTS4 virtual table backed by [InboxItemEntity].
+ * Room external-content FTS4 virtual table backed by [InboxItemEntity].
  */
 @Fts4(contentEntity = InboxItemEntity::class)
 @Entity(tableName = "inbox_items_fts")
@@ -131,7 +136,7 @@ data class InboxItemFtsEntity(
 )
 
 /**
- * Room v6 per-machine, per-profile Hermes Inbox cron job notification rule and 24h/30d stats.
+ * Room per-machine, per-profile Hermes Inbox cron job notification rule and 24h/30d stats.
  */
 @Entity(
     tableName = "inbox_job_rules",
@@ -181,7 +186,7 @@ data class InboxJobRuleEntity(
 }
 
 /**
- * Room v6 per-machine quiet hours or digest schedule definition.
+ * Room per-machine quiet hours or digest schedule definition.
  */
 @Entity(
     tableName = "inbox_schedules",
@@ -217,7 +222,7 @@ data class InboxScheduleEntity(
 }
 
 /**
- * Room v6 per-machine notification gate decision log entry.
+ * Room per-machine notification gate decision log entry.
  */
 @Entity(
     tableName = "inbox_notification_events",
@@ -261,7 +266,7 @@ data class InboxNotificationEventEntity(
 }
 
 /**
- * Room v6 per-machine crash-durable offline mutation outbox entry.
+ * Room per-machine crash-durable offline mutation outbox entry.
  */
 @Entity(
     tableName = "inbox_pending_mutations",
@@ -291,13 +296,14 @@ data class InboxPendingMutationEntity(
     companion object {
         const val KIND_ITEM_STATE: String = "item_state"
         const val KIND_BULK_READ: String = "bulk_read"
+        const val KIND_BULK_ACTION: String = "bulk_action"
         const val KIND_JOB_RULE: String = "job_rule"
         const val KIND_MUTE_ALL: String = "mute_all"
     }
 }
 
 /**
- * Room v6 per-machine cross-transport notification delivery deduplication record.
+ * Room per-machine cross-transport notification delivery deduplication record.
  */
 @Entity(
     tableName = "inbox_seen_deliveries",

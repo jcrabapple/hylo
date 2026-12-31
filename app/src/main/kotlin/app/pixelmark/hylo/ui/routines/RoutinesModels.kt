@@ -2,6 +2,7 @@ package app.pixelmark.hylo.ui.routines
 
 import app.pixelmark.hylo.core.database.entity.AgentProfileEntity
 import app.pixelmark.hylo.core.database.entity.MachineEntity
+import app.pixelmark.hylo.core.database.prefs.InboxSortOrder
 import app.pixelmark.hylo.core.database.prefs.RoutineAlertOverride
 import app.pixelmark.hylo.core.database.prefs.RoutineNotificationMode
 import app.pixelmark.hylo.core.database.prefs.SavedRoutineTemplate
@@ -33,6 +34,113 @@ enum class RoutineListFilter(val label: String) {
     ALL("All"),
     SCHEDULED("Scheduled"),
     EVENTS("Events"),
+}
+
+enum class GatewayInboxFilter(val label: String) {
+    ALL("All"),
+    UNREAD("Unread"),
+    ARCHIVED("Archived"),
+}
+
+data class GatewayInboxEntry(
+    val profileName: String,
+    val item: InboxItem,
+    val isArchived: Boolean? = null,
+)
+
+sealed interface GatewayInboxFeedRow {
+    val stableKey: String
+    val representative: GatewayInboxEntry
+
+    data class Single(
+        val entry: GatewayInboxEntry,
+    ) : GatewayInboxFeedRow {
+        override val stableKey: String
+            get() = "gw_single_${entry.profileName}_${entry.item.sessionId}_${entry.item.deliveredAt}"
+        override val representative: GatewayInboxEntry get() = entry
+    }
+
+    data class JobGroup(
+        val groupId: String,
+        val profileName: String,
+        val jobKey: String,
+        val latest: GatewayInboxEntry,
+        val otherRuns: List<GatewayInboxEntry>,
+        val unreadCount: Int,
+        val isExpanded: Boolean,
+    ) : GatewayInboxFeedRow {
+        override val stableKey: String get() = "gw_group_$groupId"
+        override val representative: GatewayInboxEntry get() = latest
+    }
+}
+
+private val BOT_DISPLAY_PREFIX_REGEX: Regex = Regex("^\\[bot:[^\\]]+\\]\\s*", RegexOption.IGNORE_CASE)
+
+internal fun stripBotDisplayPrefix(raw: String): String =
+    BOT_DISPLAY_PREFIX_REGEX.replace(raw, "").trim()
+
+internal fun groupGatewayInboxEntries(
+    entries: List<GatewayInboxEntry>,
+    groupByJob: Boolean,
+    sortOrder: InboxSortOrder,
+    expandedGroupIds: Set<String>,
+): List<GatewayInboxFeedRow> {
+    if (entries.isEmpty()) return emptyList()
+    val newestFirst = entries.sortedWith(
+        compareByDescending<GatewayInboxEntry> { it.item.deliveredAt }
+            .thenByDescending { it.item.sessionId },
+    )
+    if (!groupByJob) {
+        val ordered = if (sortOrder == InboxSortOrder.OLDEST) newestFirst.reversed() else newestFirst
+        return ordered.map { GatewayInboxFeedRow.Single(it) }
+    }
+
+    val buckets = LinkedHashMap<String, MutableList<GatewayInboxEntry>>()
+    val singles = ArrayList<GatewayInboxEntry>()
+    for (entry in newestFirst) {
+        val jobKey = entry.item.jobId.trim().ifBlank {
+            stripBotDisplayPrefix(entry.item.jobName)
+        }.lowercase()
+        if (jobKey.isNotEmpty()) {
+            val profileKey = entry.profileName.trim().lowercase().ifBlank { "default" }
+            buckets.getOrPut("$profileKey:$jobKey") { ArrayList() }.add(entry)
+        } else {
+            singles.add(entry)
+        }
+    }
+
+    val rows = ArrayList<GatewayInboxFeedRow>(entries.size)
+    singles.forEach { rows.add(GatewayInboxFeedRow.Single(it)) }
+    buckets.forEach { (groupId, groupItems) ->
+        if (groupItems.size < 2) {
+            rows.add(GatewayInboxFeedRow.Single(groupItems.first()))
+        } else {
+            val latest = groupItems.first()
+            rows.add(
+                GatewayInboxFeedRow.JobGroup(
+                    groupId = groupId,
+                    profileName = latest.profileName,
+                    jobKey = latest.item.jobId.trim().ifBlank { stripBotDisplayPrefix(latest.item.jobName) },
+                    latest = latest,
+                    otherRuns = groupItems.drop(1),
+                    unreadCount = groupItems.count { it.item.unread && it.isArchived != true },
+                    isExpanded = groupId in expandedGroupIds,
+                ),
+            )
+        }
+    }
+
+    return if (sortOrder == InboxSortOrder.OLDEST) {
+        rows.sortedWith(
+            compareBy<GatewayInboxFeedRow> { it.representative.item.deliveredAt }
+                .thenBy { it.representative.item.sessionId },
+        )
+    } else {
+        rows.sortedWith(
+            compareByDescending<GatewayInboxFeedRow> { it.representative.item.deliveredAt }
+                .thenByDescending { it.representative.item.sessionId },
+        )
+    }
 }
 
 data class DraftSkillReviewState(
@@ -105,6 +213,15 @@ data class RoutinesUiState(
     // Execution Inbox
     val inboxItems: List<InboxItem> = emptyList(),
     val unreadInboxCount: Int = 0,
+    val gatewayInboxEntries: List<GatewayInboxEntry> = emptyList(),
+    val gatewayInboxFilter: GatewayInboxFilter = GatewayInboxFilter.ALL,
+    val gatewayInboxSearchQuery: String = "",
+    val gatewayInboxSortOrder: InboxSortOrder = InboxSortOrder.NEWEST,
+    val gatewayInboxGroupByJob: Boolean = true,
+    val gatewayInboxExpandedGroupIds: Set<String> = emptySet(),
+    val failedInboxProfiles: List<String> = emptyList(),
+    val gatewayInboxStatusMessage: String? = null,
+    val canUndoGatewayInboxAction: Boolean = false,
     // Native Kanban Board
     val kanbanBoards: List<KanbanBoardMeta> = emptyList(),
     val activeBoardSlug: String = "default",

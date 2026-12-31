@@ -55,6 +55,9 @@ import app.pixelmark.hylo.core.network.bulkDeleteSessions
 import app.pixelmark.hylo.core.network.countEmptySessions
 import java.util.Locale
 import app.pixelmark.hylo.core.network.deleteEmptySessions
+import app.pixelmark.hylo.core.network.listSessionsWithLegacyFallback as engineListSessionsWithLegacyFallback
+import app.pixelmark.hylo.core.network.mutateSessionArchiveWithRetry
+import app.pixelmark.hylo.core.network.mutateSessionWithConflictRetry
 import app.pixelmark.hylo.core.network.searchSessions
 import app.pixelmark.hylo.core.network.sendRpc
 import app.pixelmark.hylo.core.protocol.CanonicalClientIdentity
@@ -1610,32 +1613,13 @@ class ChatsHubViewModel private constructor(
                 if (archive) {
                     closedIds += session.sessionId
                 }
-                val synced = try {
-                    sendRosterMutationWithConflictRetry(
-                        machineId = session.machineId,
-                        profileName = session.profileName,
-                        sessionId = session.sessionId,
-                        operation = "archive",
-                        payload = JsonObject(mapOf("archived" to JsonPrimitive(archive))),
-                        includeGeneration = false,
-                    )
-                    true
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Throwable) {
-                    runCatching {
-                        gatewaySessionEngine.sendRpc<SessionArchiveParams, SessionArchiveResult>(
-                            machineId = session.machineId,
-                            method = GatewayMethods.SESSION_ARCHIVE,
-                            params = SessionArchiveParams(
-                                sessionId = session.sessionId,
-                                archived = archive,
-                                profile = session.profileName,
-                            ),
-                        )
-                        true
-                    }.getOrDefault(false)
-                }
+                val synced = gatewaySessionEngine.mutateSessionArchiveWithRetry(
+                    machineId = session.machineId,
+                    profileName = session.profileName,
+                    sessionId = session.sessionId,
+                    archived = archive,
+                    maxRetries = 3,
+                )
                 if (!synced) hostSyncFailures++
             }
             if (closedIds.isNotEmpty()) {
@@ -1977,63 +1961,19 @@ class ChatsHubViewModel private constructor(
             if (archived) {
                 onArchived?.invoke(sessionId)
             }
-            try {
-                sendRosterMutationWithConflictRetry(
-                    machineId = machineId,
-                    profileName = profileName,
-                    sessionId = sessionId,
-                    operation = "archive",
-                    payload = JsonObject(mapOf("archived" to JsonPrimitive(archived))),
-                    includeGeneration = false,
-                )
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (rpcEx: GatewaySessionEngine.GatewayRpcException) {
-                if (rpcEx.rpcError.code == JsonRpcErrorCodes.METHOD_NOT_FOUND) {
-                    try {
-                        gatewaySessionEngine.sendRpc<SessionArchiveParams, SessionArchiveResult>(
-                            machineId = machineId,
-                            method = GatewayMethods.SESSION_ARCHIVE,
-                            params = SessionArchiveParams(
-                                sessionId = sessionId,
-                                archived = archived,
-                                profile = profileName,
-                            ),
-                        )
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (legacyErr: Throwable) {
-                        transientState.update {
-                            it.copy(
-                                notice = GatewayErrorMapper.map(
-                                    throwable = legacyErr,
-                                    fallbackMessage = "$actionPast locally, but host sync failed.",
-                                    retryAction = {
-                                        archiveSessionById(sessionId, profileName, machineId, archived, onArchived = null)
-                                    },
-                                ),
-                            )
-                        }
-                    }
-                } else {
-                    transientState.update {
-                        it.copy(
-                            notice = GatewayErrorMapper.map(
-                                throwable = rpcEx,
-                                fallbackMessage = "$actionPast locally, but host sync failed.",
-                                retryAction = {
-                                    archiveSessionById(sessionId, profileName, machineId, archived, onArchived = null)
-                                },
-                            ),
-                        )
-                    }
-                }
-            } catch (err: Throwable) {
+            val synced = gatewaySessionEngine.mutateSessionArchiveWithRetry(
+                machineId = machineId,
+                profileName = profileName,
+                sessionId = sessionId,
+                archived = archived,
+                maxRetries = 3,
+            )
+            if (!synced) {
                 transientState.update {
                     it.copy(
-                        notice = GatewayErrorMapper.map(
-                            throwable = err,
-                            fallbackMessage = "$actionPast locally, but host sync failed.",
+                        notice = HubNotice.error(
+                            message = "$actionPast locally, but host sync failed.",
+                            recoveryAction = HubRecoveryAction.RETRY,
                             retryAction = {
                                 archiveSessionById(sessionId, profileName, machineId, archived, onArchived = null)
                             },
@@ -2312,45 +2252,15 @@ class ChatsHubViewModel private constructor(
         operation: String,
         payload: JsonObject,
         includeGeneration: Boolean = false,
-    ): SessionMutateResult {
-        suspend fun sendOnce(expectedRevision: Long, expectedGeneration: Long?): SessionMutateResult =
-            gatewaySessionEngine.sendRpc(
-                machineId = machineId,
-                method = GatewayMethods.SESSION_MUTATE,
-                params = SessionMutateParams(
-                    sessionId = sessionId,
-                    requestId = UUID.randomUUID().toString(),
-                    expectedRevision = expectedRevision,
-                    operation = operation,
-                    payload = payload,
-                    expectedGeneration = expectedGeneration,
-                    profile = profileName,
-                ),
-            )
-
-        return try {
-            sendOnce(
-                expectedRevision = 0L,
-                expectedGeneration = if (includeGeneration) 0L else null,
-            )
-        } catch (rpcEx: GatewaySessionEngine.GatewayRpcException) {
-            val reason = rpcEx.errorReason()
-            if (reason != "revision_conflict" && reason != "stale_generation") {
-                throw rpcEx
-            }
-            val errorData = rpcEx.rpcError.data as? JsonObject
-            val freshRevision = (errorData?.get("revision") as? JsonPrimitive)?.longOrNull
-            val freshGeneration = (errorData?.get("execution_generation") as? JsonPrimitive)?.longOrNull
-            if (freshRevision != null && (!includeGeneration || freshGeneration != null)) {
-                sendOnce(
-                    expectedRevision = freshRevision,
-                    expectedGeneration = if (includeGeneration) freshGeneration else null,
-                )
-            } else {
-                throw rpcEx
-            }
-        }
-    }
+    ): SessionMutateResult = gatewaySessionEngine.mutateSessionWithConflictRetry(
+        machineId = machineId,
+        profileName = profileName,
+        sessionId = sessionId,
+        operation = operation,
+        payload = payload,
+        includeGeneration = includeGeneration,
+        maxRetries = 3,
+    )
 
     private fun GatewaySessionEngine.GatewayRpcException.errorReason(): String {
         val errorData = rpcError.data as? JsonObject
@@ -2525,53 +2435,7 @@ class ChatsHubViewModel private constructor(
         machineId: String,
         params: CanonicalListParams,
     ): CanonicalListResult =
-        try {
-            gatewaySessionEngine.sendRpc<CanonicalListParams, CanonicalListResult>(
-                machineId = machineId,
-                method = GatewayMethods.SESSION_LIST,
-                params = params,
-            )
-        } catch (err: GatewaySessionEngine.GatewayRpcException) {
-            val hasModernParams = params.scope != null ||
-                params.picker != null ||
-                params.query != null ||
-                params.cursor != null
-            val isExtraInput = hasModernParams &&
-                (err.rpcError.code == 4000 || err.rpcError.code == JsonRpcErrorCodes.INVALID_PARAMS) &&
-                (err.rpcError.message.contains("Extra inputs are not permitted", ignoreCase = true) ||
-                    err.rpcError.message.contains("unexpected keyword argument", ignoreCase = true))
-            if (!isExtraInput) throw err
-
-            // Legacy `session.list` on stock Hermes only lists stored sessions and has no cursor pagination.
-            if (params.scope.equals("live", ignoreCase = true) || !params.cursor.isNullOrBlank()) {
-                return CanonicalListResult(
-                    sessions = emptyList(),
-                    scope = params.scope ?: "stored",
-                )
-            }
-
-            val fallback = gatewaySessionEngine.sendRpc<CanonicalListParams, CanonicalListResult>(
-                machineId = machineId,
-                method = GatewayMethods.SESSION_LIST,
-                params = CanonicalListParams(
-                    profile = params.profile,
-                    limit = params.limit,
-                    title = params.title,
-                    includeHidden = params.includeHidden,
-                ),
-            )
-            val rawQuery = params.query?.trim().orEmpty()
-            val filteredSessions = if (rawQuery.isNotEmpty()) {
-                fallback.sessions.filter { row ->
-                    row.title.contains(rawQuery, ignoreCase = true) ||
-                        row.effectiveSessionId.contains(rawQuery, ignoreCase = true) ||
-                        row.preview.orEmpty().contains(rawQuery, ignoreCase = true)
-                }
-            } else {
-                fallback.sessions
-            }
-            fallback.copy(sessions = filteredSessions, nextCursor = null)
-        }
+        gatewaySessionEngine.engineListSessionsWithLegacyFallback(machineId, params)
 
     private suspend fun fetchAndMergeSingleProfile(
         machineId: String,

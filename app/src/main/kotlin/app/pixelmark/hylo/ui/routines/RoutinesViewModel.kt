@@ -26,8 +26,10 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import app.pixelmark.hylo.core.database.dao.AgentProfileDao
 import app.pixelmark.hylo.core.database.dao.MachineDao
+import app.pixelmark.hylo.core.database.dao.SessionSummaryDao
 import app.pixelmark.hylo.core.database.entity.MachineEntity
 import app.pixelmark.hylo.core.database.prefs.HyloPreferencesRepository
+import app.pixelmark.hylo.core.database.prefs.InboxSortOrder
 import app.pixelmark.hylo.core.database.prefs.RoutineAlertOverride
 import app.pixelmark.hylo.core.database.prefs.RoutineNotificationMode
 import app.pixelmark.hylo.core.database.prefs.RoutineTemplatesRepository
@@ -39,6 +41,7 @@ import app.pixelmark.hylo.core.network.GatewayNetworkError
 import app.pixelmark.hylo.core.network.GatewayNetworkException
 import app.pixelmark.hylo.core.network.GatewaySessionEngine
 import app.pixelmark.hylo.core.network.HermesGatewayRestClient
+import app.pixelmark.hylo.core.network.SessionInfoProbeOutcome
 import app.pixelmark.hylo.core.network.addKanbanTaskComment
 import app.pixelmark.hylo.core.network.cancelCronJob
 import app.pixelmark.hylo.core.network.createBrowserSession
@@ -56,6 +59,7 @@ import app.pixelmark.hylo.core.network.getKanbanBoard
 import app.pixelmark.hylo.core.network.getKanbanTaskDetail
 import app.pixelmark.hylo.core.network.getKanbanTaskLog
 import app.pixelmark.hylo.core.network.getKanbanWorkflow
+import app.pixelmark.hylo.core.network.getSessionInfoWithFallback
 import app.pixelmark.hylo.core.network.instantiateCronBlueprint
 import app.pixelmark.hylo.core.network.listBrowserSessions
 import app.pixelmark.hylo.core.network.listCronBlueprints
@@ -64,6 +68,8 @@ import app.pixelmark.hylo.core.network.listCronJobs
 import app.pixelmark.hylo.core.network.listEventTriggerDeliveries
 import app.pixelmark.hylo.core.network.listEventTriggers
 import app.pixelmark.hylo.core.network.listKanbanBoards
+import app.pixelmark.hylo.core.network.listSessionsWithLegacyFallback
+import app.pixelmark.hylo.core.network.mutateSessionArchiveWithRetry
 import app.pixelmark.hylo.core.network.pauseCronJob
 import app.pixelmark.hylo.core.network.pauseEventTrigger
 import app.pixelmark.hylo.core.network.resumeCronJob
@@ -81,6 +87,7 @@ import app.pixelmark.hylo.core.protocol.BrowserRecordRedactor
 import app.pixelmark.hylo.core.protocol.BrowserRecordedStep
 import app.pixelmark.hylo.core.protocol.BrowserRecordingSynthesizeRequest
 import app.pixelmark.hylo.core.protocol.BrowserSessionDescriptor
+import app.pixelmark.hylo.core.protocol.CanonicalListParams
 import app.pixelmark.hylo.core.protocol.CronJobCreateRequest
 import app.pixelmark.hylo.core.protocol.CronJobItem
 import app.pixelmark.hylo.core.protocol.EventTriggerFilter
@@ -99,8 +106,24 @@ import app.pixelmark.hylo.core.protocol.KanbanCreateTaskRequest
 import app.pixelmark.hylo.core.protocol.KanbanUpdateTaskRequest
 import app.pixelmark.hylo.ui.common.GatewayErrorMapper
 import app.pixelmark.hylo.ui.common.HubNotice
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
+
+private sealed interface GatewayInboxUndoBatch {
+    data class Read(
+        val machineId: String,
+        val entries: List<Pair<String, String>>, // profileName to sessionId
+        val previousUnreadByKey: Map<Pair<String, String>, Boolean>,
+    ) : GatewayInboxUndoBatch
+
+    data class Archived(
+        val machineId: String,
+        val entries: List<Pair<String, String>>,
+        val previousArchived: Boolean,
+        val previousUnreadByKey: Map<Pair<String, String>, Boolean>,
+    ) : GatewayInboxUndoBatch
+}
 
 private class RoutinesBrowserFactoryHolder(
     val factory: BrowserStreamClientFactory?,
@@ -115,6 +138,7 @@ class RoutinesViewModel private constructor(
     private val gatewaySessionEngine: GatewaySessionEngine,
     private val preferencesRepository: HyloPreferencesRepository?,
     private val routineTemplatesRepository: RoutineTemplatesRepository?,
+    private val sessionSummaryDao: SessionSummaryDao?,
     browserFactoryHolder: RoutinesBrowserFactoryHolder,
 ) : ViewModel() {
 
@@ -129,6 +153,7 @@ class RoutinesViewModel private constructor(
         preferencesRepository: HyloPreferencesRepository,
         routineTemplatesRepository: RoutineTemplatesRepository,
         browserStreamClientFactory: BrowserStreamClientFactory,
+        sessionSummaryDao: SessionSummaryDao,
     ) : this(
         machineDao = machineDao,
         agentProfileDao = agentProfileDao,
@@ -136,6 +161,7 @@ class RoutinesViewModel private constructor(
         gatewaySessionEngine = gatewaySessionEngine,
         preferencesRepository = preferencesRepository,
         routineTemplatesRepository = routineTemplatesRepository,
+        sessionSummaryDao = sessionSummaryDao,
         browserFactoryHolder = RoutinesBrowserFactoryHolder(browserStreamClientFactory),
     )
 
@@ -146,6 +172,7 @@ class RoutinesViewModel private constructor(
         gatewaySessionEngine: GatewaySessionEngine,
         browserStreamClientFactory: BrowserStreamClientFactory? = null,
         routineTemplatesRepository: RoutineTemplatesRepository? = null,
+        sessionSummaryDao: SessionSummaryDao? = null,
     ) : this(
         machineDao = machineDao,
         agentProfileDao = agentProfileDao,
@@ -153,6 +180,7 @@ class RoutinesViewModel private constructor(
         gatewaySessionEngine = gatewaySessionEngine,
         preferencesRepository = null,
         routineTemplatesRepository = routineTemplatesRepository,
+        sessionSummaryDao = sessionSummaryDao,
         browserFactoryHolder = RoutinesBrowserFactoryHolder(browserStreamClientFactory),
     )
 
@@ -196,8 +224,16 @@ class RoutinesViewModel private constructor(
     private var currentMachine: MachineEntity? = null
     private var tabRefreshJob: Job? = null
     private val coordinateEpoch = AtomicLong(0L)
+    private val lastArchivedSyncByProfile = ConcurrentHashMap<Pair<String, String>, Long>()
+    private val probedSessionInfoKeysThisEpoch = ConcurrentHashMap.newKeySet<Pair<String, String>>()
+    private val sessionInfoUnsupportedMachines = ConcurrentHashMap.newKeySet<String>()
+    private val sessionInfoOmitProfileMachines = ConcurrentHashMap.newKeySet<String>()
+    private var lastGatewayInboxUndo: GatewayInboxUndoBatch? = null
 
-    private fun nextCoordinateEpoch(): Long = coordinateEpoch.incrementAndGet()
+    private fun nextCoordinateEpoch(): Long {
+        probedSessionInfoKeysThisEpoch.clear()
+        return coordinateEpoch.incrementAndGet()
+    }
 
     private fun isEpochCurrent(epoch: Long): Boolean = coordinateEpoch.get() == epoch
 
@@ -257,18 +293,22 @@ class RoutinesViewModel private constructor(
                 }
         }
 
-        // Live refresh Cron Jobs, Triggers & Inbox when server pushes `cron.changed` or `triggers.changed`.
+        // Live refresh Cron Jobs, Triggers & Inbox when server pushes `cron.changed`, `triggers.changed`, or `sessions.changed`.
         viewModelScope.launch {
             var cronRefreshJob: Job? = null
             gatewaySessionEngine.controlEvents.collect { envelope ->
                 if (envelope.event is GatewayEvent.CronChanged ||
-                    envelope.event is GatewayEvent.TriggersChanged
+                    envelope.event is GatewayEvent.TriggersChanged ||
+                    envelope.event is GatewayEvent.SessionsChanged
                 ) {
                     val machine = currentMachine ?: return@collect
+                    val isSessionsOnly = envelope.event is GatewayEvent.SessionsChanged
                     cronRefreshJob?.cancel()
                     cronRefreshJob = viewModelScope.launch {
                         delay(350L)
-                        refreshCronJobs(machine, silent = true)
+                        if (!isSessionsOnly) {
+                            refreshCronJobs(machine, silent = true)
+                        }
                         refreshInbox(silent = true)
                     }
                 }
@@ -285,7 +325,7 @@ class RoutinesViewModel private constructor(
             when (tab) {
                 RoutinesHubTab.CRON -> refreshCronJobs(machine)
                 RoutinesHubTab.BLUEPRINTS -> refreshBlueprints(machine)
-                RoutinesHubTab.INBOX -> refreshInbox()
+                RoutinesHubTab.INBOX -> refreshInbox(forceArchivedSync = true)
                 RoutinesHubTab.KANBAN -> refreshKanban(machine)
             }
         }
@@ -1266,26 +1306,151 @@ class RoutinesViewModel private constructor(
         }
     }
 
-    // ── Pillar 1C: Execution Inbox (WS `inbox.list` / `inbox.read`) ──────────────────────────────
+    // ── Pillar 1C: Execution Inbox (WS `inbox.list` / `inbox.read` + 3-tier archived inference) ───
 
-    private suspend fun refreshInbox(silent: Boolean = false) {
+    fun selectGatewayInboxFilter(filter: GatewayInboxFilter) {
+        _state.update { it.copy(gatewayInboxFilter = filter) }
+    }
+
+    fun updateGatewayInboxSearchQuery(query: String) {
+        _state.update { it.copy(gatewayInboxSearchQuery = query) }
+    }
+
+    fun toggleGatewayInboxSortOrder() {
+        _state.update { current ->
+            val next = if (current.gatewayInboxSortOrder == InboxSortOrder.NEWEST) {
+                InboxSortOrder.OLDEST
+            } else {
+                InboxSortOrder.NEWEST
+            }
+            current.copy(gatewayInboxSortOrder = next)
+        }
+    }
+
+    fun toggleGatewayInboxGroupByJob() {
+        _state.update { it.copy(gatewayInboxGroupByJob = !it.gatewayInboxGroupByJob) }
+    }
+
+    fun toggleGatewayInboxGroupExpanded(groupId: String) {
+        if (groupId.isBlank()) return
+        _state.update { current ->
+            val next = if (groupId in current.gatewayInboxExpandedGroupIds) {
+                current.gatewayInboxExpandedGroupIds - groupId
+            } else {
+                current.gatewayInboxExpandedGroupIds + groupId
+            }
+            current.copy(gatewayInboxExpandedGroupIds = next)
+        }
+    }
+
+    fun dismissGatewayInboxStatus() {
+        lastGatewayInboxUndo = null
+        _state.update { it.copy(gatewayInboxStatusMessage = null, canUndoGatewayInboxAction = false) }
+    }
+
+    private suspend fun refreshInbox(
+        silent: Boolean = false,
+        forceArchivedSync: Boolean = false,
+    ) {
         val epoch = coordinateEpoch.get()
         val machine = currentMachine ?: return
         if (!silent) {
             _state.update(epoch) { it.copy(isLoading = true, notice = it.notice?.takeUnless { n -> n.isError }) }
         }
         try {
-            val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
-            val result = gatewaySessionEngine.sendRpc<InboxListParams, InboxListResult>(
-                machineId = machine.machineId,
-                method = GatewayMethods.INBOX_LIST,
-                params = InboxListParams(profile = profile, limit = 50),
-            )
+            val activeProfile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
+            val targetProfiles = buildList {
+                uiState.value.profiles.forEach { p ->
+                    val trimmed = p.profileName.trim()
+                    if (trimmed.isNotEmpty()) add(trimmed)
+                }
+                add(activeProfile)
+            }.distinctBy { it.lowercase() }
+
+            val previousEntriesByProfile = _state.value.gatewayInboxEntries.groupBy {
+                it.profileName.trim().lowercase()
+            }
+
+            val outcomes = coroutineScope {
+                targetProfiles.map { profileName ->
+                    async {
+                        try {
+                            val result = gatewaySessionEngine.sendRpc<InboxListParams, InboxListResult>(
+                                machineId = machine.machineId,
+                                method = GatewayMethods.INBOX_LIST,
+                                params = InboxListParams(profile = profileName, limit = GATEWAY_INBOX_LIMIT),
+                            )
+                            Triple(profileName, result.items, null as Throwable?)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (err: Throwable) {
+                            Triple(profileName, null, err)
+                        }
+                    }
+                }.map { it.await() }
+            }
+
+            val mergedEntries = ArrayList<GatewayInboxEntry>()
+            val failedProfiles = ArrayList<String>()
+            var firstError: Throwable? = null
+            for ((profileName, items, err) in outcomes) {
+                val lowerProfile = profileName.lowercase()
+                val prevMap = previousEntriesByProfile[lowerProfile]
+                    ?.associateBy { it.item.sessionId }
+                    .orEmpty()
+                if (items != null) {
+                    items.forEach { item ->
+                        mergedEntries.add(
+                            GatewayInboxEntry(
+                                profileName = profileName,
+                                item = item,
+                                isArchived = prevMap[item.sessionId]?.isArchived,
+                            ),
+                        )
+                    }
+                } else {
+                    failedProfiles.add(profileName)
+                    if (firstError == null) firstError = err
+                    previousEntriesByProfile[lowerProfile]?.let(mergedEntries::addAll)
+                }
+            }
+
+            // If every profile failed on a non-silent refresh, surface the error clearly.
+            if (failedProfiles.size == targetProfiles.size && firstError != null) {
+                _state.update(epoch) {
+                    it.copy(
+                        isLoading = false,
+                        failedInboxProfiles = failedProfiles,
+                        notice = if (silent) {
+                            it.notice
+                        } else {
+                            GatewayErrorMapper.map(
+                                throwable = firstError,
+                                fallbackMessage = "Failed to load inbox.",
+                                retryAction = ::refreshCurrentTab,
+                            )
+                        },
+                    )
+                }
+                return
+            }
+
             _state.update(epoch) {
                 it.copy(
                     isLoading = false,
-                    inboxItems = result.items,
-                    unreadInboxCount = result.unreadCount,
+                    gatewayInboxEntries = mergedEntries,
+                    inboxItems = mergedEntries.filter { entry -> entry.isArchived != true }.map { entry -> entry.item },
+                    unreadInboxCount = mergedEntries.count { entry -> entry.isArchived != true && entry.item.unread },
+                    failedInboxProfiles = failedProfiles,
+                )
+            }
+
+            if (_state.value.selectedTab == RoutinesHubTab.INBOX && isEpochCurrent(epoch)) {
+                syncGatewayInboxArchivedStates(
+                    machine = machine,
+                    entries = mergedEntries,
+                    epoch = epoch,
+                    force = forceArchivedSync,
                 )
             }
         } catch (cancelled: CancellationException) {
@@ -1308,33 +1473,424 @@ class RoutinesViewModel private constructor(
         }
     }
 
-    fun markInboxItemRead(sessionId: String, read: Boolean = true) {
+    private suspend fun syncGatewayInboxArchivedStates(
+        machine: MachineEntity,
+        entries: List<GatewayInboxEntry>,
+        epoch: Long,
+        force: Boolean,
+    ) {
+        if (entries.isEmpty()) return
+        if (force) {
+            probedSessionInfoKeysThisEpoch.clear()
+        }
+        val nowMs = System.currentTimeMillis()
+        val updatedByKey = HashMap<Pair<String, String>, Boolean?>(entries.size)
+        val entriesByProfile = entries.groupBy { it.profileName.ifBlank { "default" } }
+        var remainingInfoProbes = MAX_SESSION_INFO_PROBES_PER_REFRESH
+
+        for ((profileName, profileEntries) in entriesByProfile) {
+            if (!isEpochCurrent(epoch)) return
+            val cacheKey = machine.machineId to profileName.lowercase()
+            val lastSyncMs = lastArchivedSyncByProfile[cacheKey] ?: 0L
+            if (!force && nowMs - lastSyncMs < ARCHIVED_SYNC_TTL_MS && profileEntries.all { it.isArchived != null }) {
+                profileEntries.forEach { updatedByKey[profileName.lowercase() to it.item.sessionId] = it.isArchived }
+                continue
+            }
+            lastArchivedSyncByProfile[cacheKey] = nowMs
+
+            // Tier 1: Room SessionSummaryDao warm cache
+            val cachedById = runCatching {
+                sessionSummaryDao?.listForProfile(machine.machineId, profileName, includeArchived = true)
+                    ?.associate { it.sessionId to it.isArchived }
+                    .orEmpty()
+            }.getOrDefault(emptyMap())
+
+            for (entry in profileEntries) {
+                val cached = cachedById[entry.item.sessionId]
+                updatedByKey[profileName.lowercase() to entry.item.sessionId] = cached ?: entry.isArchived
+            }
+
+            // Tier 2: canonical session.list(limit=200, scope="stored", picker=true)
+            val listResult = try {
+                gatewaySessionEngine.listSessionsWithLegacyFallback(
+                    machineId = machine.machineId,
+                    params = CanonicalListParams(
+                        profile = profileName,
+                        scope = "stored",
+                        limit = GATEWAY_INBOX_LIMIT,
+                        picker = true,
+                    ),
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                null
+            }
+
+            if (listResult != null) {
+                val storedIds = listResult.sessions.map { it.effectiveSessionId }.toHashSet()
+                val isCompleteList = listResult.sessions.isNotEmpty() &&
+                    listResult.sessions.size < GATEWAY_INBOX_LIMIT &&
+                    listResult.nextCursor.isNullOrBlank()
+                val unpinnedMinTs = listResult.sessions
+                    .filter { it.pinned != true }
+                    .mapNotNull { it.lastActiveAt ?: it.startedAt }
+                    .minOrNull()
+
+                for (entry in profileEntries) {
+                    val key = profileName.lowercase() to entry.item.sessionId
+                    when {
+                        entry.item.sessionId in storedIds -> updatedByKey[key] = false
+                        entry.item.running -> updatedByKey[key] = false
+                        isCompleteList -> updatedByKey[key] = true
+                        unpinnedMinTs != null && entry.item.deliveredAt > unpinnedMinTs -> updatedByKey[key] = true
+                    }
+                }
+            }
+
+            // Tier 3: bounded <=6 session.info probes per refresh with -32601 circuit breaker & 4000 profile strip
+            if (machine.machineId !in sessionInfoUnsupportedMachines && remainingInfoProbes > 0) {
+                for (entry in profileEntries) {
+                    if (!isEpochCurrent(epoch)) return
+                    if (remainingInfoProbes <= 0) break
+                    val key = profileName.lowercase() to entry.item.sessionId
+                    if (updatedByKey[key] != null) continue
+                    if (!probedSessionInfoKeysThisEpoch.add(key)) continue
+                    remainingInfoProbes--
+                    val outcome = gatewaySessionEngine.getSessionInfoWithFallback(
+                        machineId = machine.machineId,
+                        sessionId = entry.item.sessionId,
+                        profile = profileName,
+                        omitProfile = machine.machineId in sessionInfoOmitProfileMachines,
+                    )
+                    when (outcome) {
+                        SessionInfoProbeOutcome.MethodNotFound -> {
+                            sessionInfoUnsupportedMachines.add(machine.machineId)
+                            break
+                        }
+                        is SessionInfoProbeOutcome.Found -> {
+                            if (outcome.profileRejected) {
+                                sessionInfoOmitProfileMachines.add(machine.machineId)
+                            }
+                            updatedByKey[key] = outcome.result.archived
+                        }
+                        is SessionInfoProbeOutcome.Failed -> Unit
+                    }
+                }
+            }
+        }
+
+        _state.update(epoch) { current ->
+            val refreshed = current.gatewayInboxEntries.map { entry ->
+                val key = entry.profileName.lowercase() to entry.item.sessionId
+                val inferred = updatedByKey[key]
+                if (inferred != null && inferred != entry.isArchived) entry.copy(isArchived = inferred) else entry
+            }
+            current.copy(
+                gatewayInboxEntries = refreshed,
+                inboxItems = refreshed.filter { it.isArchived != true }.map { it.item },
+                unreadInboxCount = refreshed.count { it.isArchived != true && it.item.unread },
+            )
+        }
+    }
+
+    fun openGatewayInboxEntry(entry: GatewayInboxEntry) {
+        val machine = currentMachine ?: return
+        val epoch = coordinateEpoch.get()
+        val entryProfile = entry.profileName.ifBlank {
+            machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
+        }
+        val toMarkRead = ArrayList<GatewayInboxEntry>()
+        if (entry.item.unread) {
+            toMarkRead.add(entry)
+        }
+        if (_state.value.gatewayInboxGroupByJob) {
+            val targetJobKey = entry.item.jobId.trim().ifBlank { stripBotDisplayPrefix(entry.item.jobName) }.lowercase()
+            if (targetJobKey.isNotEmpty()) {
+                val olderUnread = _state.value.gatewayInboxEntries.filter { other ->
+                    val otherKey = other.item.jobId.trim().ifBlank { stripBotDisplayPrefix(other.item.jobName) }.lowercase()
+                    other.item.sessionId != entry.item.sessionId &&
+                        other.profileName.equals(entryProfile, ignoreCase = true) &&
+                        otherKey == targetJobKey &&
+                        !other.item.running &&
+                        other.isArchived != true &&
+                        other.item.unread &&
+                        (other.item.deliveredAt < entry.item.deliveredAt ||
+                            (other.item.deliveredAt == entry.item.deliveredAt && other.item.sessionId < entry.item.sessionId))
+                }
+                toMarkRead.addAll(olderUnread)
+            }
+        }
+        if (toMarkRead.isEmpty()) return
+
+        viewModelScope.launch {
+            val prevMap = toMarkRead.associate {
+                (it.profileName.lowercase() to it.item.sessionId) to it.item.unread
+            }
+            val settledOlderCount = toMarkRead.count { it.item.sessionId != entry.item.sessionId }
+            val updatedKeys = HashSet<Pair<String, String>>()
+            for (target in toMarkRead) {
+                val profile = target.profileName.ifBlank { entryProfile }
+                runCatching {
+                    gatewaySessionEngine.sendRpc<InboxReadParams, InboxReadResult>(
+                        machineId = machine.machineId,
+                        method = GatewayMethods.INBOX_READ,
+                        params = InboxReadParams(profile = profile, sessionId = target.item.sessionId, read = true),
+                    )
+                    updatedKeys.add(profile.lowercase() to target.item.sessionId)
+                }
+            }
+            if (updatedKeys.isEmpty()) return@launch
+            val undoBatch = if (settledOlderCount > 0) {
+                GatewayInboxUndoBatch.Read(
+                    machineId = machine.machineId,
+                    entries = toMarkRead.map { it.profileName.ifBlank { entryProfile } to it.item.sessionId }
+                        .filter { (p, s) -> (p.lowercase() to s) in updatedKeys },
+                    previousUnreadByKey = prevMap,
+                )
+            } else {
+                null
+            }
+            lastGatewayInboxUndo = undoBatch
+            _state.update(epoch) { current ->
+                val nextEntries = current.gatewayInboxEntries.map { existing ->
+                    if ((existing.profileName.lowercase() to existing.item.sessionId) in updatedKeys) {
+                        existing.copy(item = existing.item.copy(unread = false))
+                    } else {
+                        existing
+                    }
+                }
+                current.copy(
+                    gatewayInboxEntries = nextEntries,
+                    inboxItems = nextEntries.filter { it.isArchived != true }.map { it.item },
+                    unreadInboxCount = nextEntries.count { it.isArchived != true && it.item.unread },
+                    gatewayInboxStatusMessage = if (settledOlderCount > 0) {
+                        "Settled $settledOlderCount older ${if (settledOlderCount == 1) "run" else "runs"}"
+                    } else {
+                        current.gatewayInboxStatusMessage
+                    },
+                    canUndoGatewayInboxAction = undoBatch != null,
+                )
+            }
+        }
+    }
+
+    fun archiveGatewayInboxEntries(
+        entries: List<GatewayInboxEntry>,
+        archived: Boolean,
+    ) {
+        val machine = currentMachine ?: return
+        val actionable = entries.filter { !it.item.running }
+        if (actionable.isEmpty()) {
+            if (entries.isNotEmpty()) {
+                _state.update {
+                    it.copy(
+                        gatewayInboxStatusMessage = "Running routine sessions cannot be archived.",
+                        canUndoGatewayInboxAction = false,
+                    )
+                }
+            }
+            return
+        }
+        viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
+            val succeeded = ArrayList<GatewayInboxEntry>()
+            val prevUnread = LinkedHashMap<Pair<String, String>, Boolean>()
+            for (entry in actionable) {
+                val profile = entry.profileName.ifBlank {
+                    machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
+                }
+                val ok = gatewaySessionEngine.mutateSessionArchiveWithRetry(
+                    machineId = machine.machineId,
+                    profileName = profile,
+                    sessionId = entry.item.sessionId,
+                    archived = archived,
+                    maxRetries = 3,
+                )
+                if (ok) {
+                    succeeded.add(entry.copy(profileName = profile))
+                    prevUnread[profile.lowercase() to entry.item.sessionId] = entry.item.unread
+                    runCatching {
+                        sessionSummaryDao?.setArchived(
+                            machineId = machine.machineId,
+                            profileName = profile,
+                            sessionId = entry.item.sessionId,
+                            isArchived = archived,
+                        )
+                    }
+                    if (archived && entry.item.unread) {
+                        runCatching {
+                            gatewaySessionEngine.sendRpc<InboxReadParams, InboxReadResult>(
+                                machineId = machine.machineId,
+                                method = GatewayMethods.INBOX_READ,
+                                params = InboxReadParams(profile = profile, sessionId = entry.item.sessionId, read = true),
+                            )
+                        }
+                    }
+                }
+            }
+            if (succeeded.isEmpty()) {
+                _state.update(epoch) {
+                    it.copy(
+                        gatewayInboxStatusMessage = "Could not ${if (archived) "archive" else "restore"} routine session.",
+                        canUndoGatewayInboxAction = false,
+                    )
+                }
+                return@launch
+            }
+            val succeededKeys = succeeded.map { it.profileName.lowercase() to it.item.sessionId }.toHashSet()
+            val batch = GatewayInboxUndoBatch.Archived(
+                machineId = machine.machineId,
+                entries = succeeded.map { it.profileName to it.item.sessionId },
+                previousArchived = !archived,
+                previousUnreadByKey = prevUnread,
+            )
+            lastGatewayInboxUndo = batch
+            val verb = if (archived) "Archived" else "Restored"
+            _state.update(epoch) { current ->
+                val nextEntries = current.gatewayInboxEntries.map { existing ->
+                    if ((existing.profileName.lowercase() to existing.item.sessionId) in succeededKeys) {
+                        existing.copy(
+                            isArchived = archived,
+                            item = if (archived) existing.item.copy(unread = false) else existing.item,
+                        )
+                    } else {
+                        existing
+                    }
+                }
+                current.copy(
+                    gatewayInboxEntries = nextEntries,
+                    inboxItems = nextEntries.filter { it.isArchived != true }.map { it.item },
+                    unreadInboxCount = nextEntries.count { it.isArchived != true && it.item.unread },
+                    gatewayInboxStatusMessage = "$verb ${succeeded.size} ${if (succeeded.size == 1) "session" else "sessions"}",
+                    canUndoGatewayInboxAction = true,
+                )
+            }
+        }
+    }
+
+    fun undoLastGatewayInboxAction() {
+        val batch = lastGatewayInboxUndo ?: return
+        lastGatewayInboxUndo = null
+        val epoch = coordinateEpoch.get()
+        _state.update(epoch) { it.copy(gatewayInboxStatusMessage = null, canUndoGatewayInboxAction = false) }
+        viewModelScope.launch {
+            when (batch) {
+                is GatewayInboxUndoBatch.Read -> {
+                    val restoredUnread = HashMap<Pair<String, String>, Boolean>()
+                    for ((profile, sid) in batch.entries) {
+                        val key = profile.lowercase() to sid
+                        val prevUnread = batch.previousUnreadByKey[key] ?: true
+                        runCatching {
+                            gatewaySessionEngine.sendRpc<InboxReadParams, InboxReadResult>(
+                                machineId = batch.machineId,
+                                method = GatewayMethods.INBOX_READ,
+                                params = InboxReadParams(profile = profile, sessionId = sid, read = !prevUnread),
+                            )
+                            restoredUnread[key] = prevUnread
+                        }
+                    }
+                    _state.update(epoch) { current ->
+                        val nextEntries = current.gatewayInboxEntries.map { existing ->
+                            val key = existing.profileName.lowercase() to existing.item.sessionId
+                            val targetUnread = restoredUnread[key]
+                            if (targetUnread != null) existing.copy(item = existing.item.copy(unread = targetUnread)) else existing
+                        }
+                        current.copy(
+                            gatewayInboxEntries = nextEntries,
+                            inboxItems = nextEntries.filter { it.isArchived != true }.map { it.item },
+                            unreadInboxCount = nextEntries.count { it.isArchived != true && it.item.unread },
+                            gatewayInboxStatusMessage = "Undone",
+                            canUndoGatewayInboxAction = false,
+                        )
+                    }
+                }
+                is GatewayInboxUndoBatch.Archived -> {
+                    val restoredKeys = HashSet<Pair<String, String>>()
+                    for ((profile, sid) in batch.entries) {
+                        val key = profile.lowercase() to sid
+                        val ok = gatewaySessionEngine.mutateSessionArchiveWithRetry(
+                            machineId = batch.machineId,
+                            profileName = profile,
+                            sessionId = sid,
+                            archived = batch.previousArchived,
+                            maxRetries = 3,
+                        )
+                        if (ok) {
+                            restoredKeys.add(key)
+                            runCatching {
+                                sessionSummaryDao?.setArchived(batch.machineId, profile, sid, batch.previousArchived)
+                            }
+                            val prevUnread = batch.previousUnreadByKey[key]
+                            if (prevUnread != null) {
+                                runCatching {
+                                    gatewaySessionEngine.sendRpc<InboxReadParams, InboxReadResult>(
+                                        machineId = batch.machineId,
+                                        method = GatewayMethods.INBOX_READ,
+                                        params = InboxReadParams(profile = profile, sessionId = sid, read = !prevUnread),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    _state.update(epoch) { current ->
+                        val nextEntries = current.gatewayInboxEntries.map { existing ->
+                            val key = existing.profileName.lowercase() to existing.item.sessionId
+                            if (key in restoredKeys) {
+                                existing.copy(
+                                    isArchived = batch.previousArchived,
+                                    item = existing.item.copy(
+                                        unread = batch.previousUnreadByKey[key] ?: existing.item.unread,
+                                    ),
+                                )
+                            } else {
+                                existing
+                            }
+                        }
+                        current.copy(
+                            gatewayInboxEntries = nextEntries,
+                            inboxItems = nextEntries.filter { it.isArchived != true }.map { it.item },
+                            unreadInboxCount = nextEntries.count { it.isArchived != true && it.item.unread },
+                            gatewayInboxStatusMessage = "Undone",
+                            canUndoGatewayInboxAction = false,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun markInboxItemRead(
+        sessionId: String,
+        read: Boolean = true,
+        profileOverride: String? = null,
+    ) {
         val machine = currentMachine ?: return
         viewModelScope.launch {
             val epoch = coordinateEpoch.get()
             try {
-                val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
+                val profile = profileOverride?.takeIf { it.isNotBlank() }
+                    ?: machine.activeProfileName.takeIf { it.isNotBlank() }
+                    ?: "default"
                 val result = gatewaySessionEngine.sendRpc<InboxReadParams, InboxReadResult>(
                     machineId = machine.machineId,
                     method = GatewayMethods.INBOX_READ,
                     params = InboxReadParams(profile = profile, sessionId = sessionId, read = read),
                 )
                 _state.update(epoch) { current ->
-                    val updatedItems = current.inboxItems.map { item ->
-                        if (item.sessionId == result.sessionId) item.copy(unread = result.unread) else item
+                    val updatedEntries = current.gatewayInboxEntries.map { entry ->
+                        if (entry.item.sessionId == result.sessionId &&
+                            entry.profileName.equals(profile, ignoreCase = true)
+                        ) {
+                            entry.copy(item = entry.item.copy(unread = result.unread))
+                        } else {
+                            entry
+                        }
                     }
                     current.copy(
-                        inboxItems = updatedItems,
-                        unreadInboxCount = if (updatedItems.any { it.sessionId == result.sessionId }) {
-                            val wasUnread = current.inboxItems.firstOrNull { it.sessionId == result.sessionId }?.unread
-                            when {
-                                wasUnread == true && !result.unread -> (current.unreadInboxCount - 1).coerceAtLeast(0)
-                                wasUnread == false && result.unread -> current.unreadInboxCount + 1
-                                else -> current.unreadInboxCount
-                            }
-                        } else {
-                            current.unreadInboxCount
-                        },
+                        gatewayInboxEntries = updatedEntries,
+                        inboxItems = updatedEntries.filter { it.isArchived != true }.map { it.item },
+                        unreadInboxCount = updatedEntries.count { it.isArchived != true && it.item.unread },
                     )
                 }
             } catch (cancelled: CancellationException) {
@@ -1345,7 +1901,7 @@ class RoutinesViewModel private constructor(
                         notice = GatewayErrorMapper.map(
                             throwable = err,
                             fallbackMessage = "Could not update inbox state.",
-                            retryAction = { markInboxItemRead(sessionId, read) },
+                            retryAction = { markInboxItemRead(sessionId, read, profileOverride) },
                         ),
                     )
                 }
@@ -2350,5 +2906,11 @@ class RoutinesViewModel private constructor(
 
     fun consumePendingCronDraft() {
         _state.update { it.copy(pendingCronDraft = null) }
+    }
+
+    companion object {
+        const val GATEWAY_INBOX_LIMIT: Int = 200
+        const val ARCHIVED_SYNC_TTL_MS: Long = 15_000L
+        const val MAX_SESSION_INFO_PROBES_PER_REFRESH: Int = 6
     }
 }

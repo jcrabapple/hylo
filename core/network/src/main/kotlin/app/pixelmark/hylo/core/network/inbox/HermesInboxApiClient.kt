@@ -205,8 +205,16 @@ class HermesInboxApiClient(
         serverConfig: InboxServerConfig? = null,
     ): InboxOkResponse = postJson(
         pathSegments = listOf("api", "bulk"),
-        bodyJson = HermesInboxJson.encodeToString(InboxBulkMutationRequest.serializer(), request),
+        bodyJson = request.toJsonObject().toString(),
         serializer = InboxOkResponse.serializer(),
+        serverConfig = serverConfig,
+    )
+
+    suspend fun getAutoArchiveSettings(
+        serverConfig: InboxServerConfig? = null,
+    ): InboxAutoArchiveSettingsResponse = get(
+        pathSegments = listOf("api", "settings", "auto-archive"),
+        serializer = InboxAutoArchiveSettingsResponse.serializer(),
         serverConfig = serverConfig,
     )
 

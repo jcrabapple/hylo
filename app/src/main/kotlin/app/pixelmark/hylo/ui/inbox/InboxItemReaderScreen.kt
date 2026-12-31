@@ -102,10 +102,12 @@ import app.pixelmark.hylo.core.network.inbox.InboxDiffDto
 import app.pixelmark.hylo.ui.chat.LocalHyloUrlOpener
 import app.pixelmark.hylo.ui.chat.MarkdownContent
 import app.pixelmark.hylo.ui.chat.openSafeHyloUrl
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
+import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 
 object InboxReaderTestTags {
@@ -303,7 +305,7 @@ fun InboxItemReaderScreen(
                                 tint = if (isSnoozed) colorScheme.tertiary else colorScheme.onSurfaceVariant,
                             )
                         }
-                        InboxSnoozeMenu(
+                        InboxSnoozePresetsMenu(
                             expanded = snoozeMenuExpanded,
                             isSnoozed = isSnoozed,
                             onDismiss = { snoozeMenuExpanded = false },
@@ -538,6 +540,32 @@ fun InboxItemReaderScreen(
                                     maxLines = 1,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                                 )
+                            }
+                        }
+
+                        // Optional "Back from snooze" calm non-color-only badge
+                        if (item.wokeAtEpochSec != null && !item.read) {
+                            Surface(
+                                shape = HyloShapeTokens.Full,
+                                color = colorScheme.secondaryContainer,
+                                contentColor = colorScheme.onSecondaryContainer,
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Snooze,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Text(
+                                        text = "Back from snooze",
+                                        style = MaterialTheme.typography.labelSmallEmphasized,
+                                        maxLines = 1,
+                                    )
+                                }
                             }
                         }
 
@@ -848,7 +876,7 @@ fun InboxItemReaderScreen(
                                     tint = if (isSnoozed) colorScheme.tertiary else colorScheme.onSurfaceVariant,
                                 )
                             }
-                            InboxSnoozeMenu(
+                            InboxSnoozePresetsMenu(
                                 expanded = dockSnoozeMenuExpanded,
                                 isSnoozed = isSnoozed,
                                 onDismiss = { dockSnoozeMenuExpanded = false },
@@ -902,7 +930,7 @@ fun InboxItemReaderScreen(
 }
 
 @Composable
-private fun InboxSnoozeMenu(
+internal fun InboxSnoozePresetsMenu(
     expanded: Boolean,
     isSnoozed: Boolean,
     onDismiss: () -> Unit,
@@ -913,19 +941,29 @@ private fun InboxSnoozeMenu(
         onDismissRequest = onDismiss,
     ) {
         HyloSegmentedMenuItem(
-            text = "1 hour",
+            text = "In 1 hour",
             icon = Icons.Rounded.Schedule,
             onClick = { onSelectEpochSec(computeSnoozeOneHourEpochSec()) },
         )
         HyloSegmentedMenuItem(
-            text = "Tomorrow 8:00 AM",
-            icon = Icons.Rounded.Snooze,
-            onClick = { onSelectEpochSec(computeSnoozeTomorrowMorningEpochSec()) },
+            text = "In 3 hours",
+            icon = Icons.Rounded.Schedule,
+            onClick = { onSelectEpochSec(computeSnoozeThreeHoursEpochSec()) },
         )
         HyloSegmentedMenuItem(
-            text = "Next week",
+            text = "Tomorrow 9:00 AM",
             icon = Icons.Rounded.Snooze,
-            onClick = { onSelectEpochSec(computeSnoozeNextWeekEpochSec()) },
+            onClick = { onSelectEpochSec(computeSnoozeTomorrowNineAmEpochSec()) },
+        )
+        HyloSegmentedMenuItem(
+            text = "In 3 days 9:00 AM",
+            icon = Icons.Rounded.Snooze,
+            onClick = { onSelectEpochSec(computeSnoozeInThreeDaysNineAmEpochSec()) },
+        )
+        HyloSegmentedMenuItem(
+            text = "Next Monday 9:00 AM",
+            icon = Icons.Rounded.Snooze,
+            onClick = { onSelectEpochSec(computeSnoozeNextMondayNineAmEpochSec()) },
         )
         if (isSnoozed) {
             HyloSegmentedMenuItem(
@@ -1203,28 +1241,48 @@ internal fun formatInboxSourceCategoryPill(
     }
 }
 
-private fun computeSnoozeOneHourEpochSec(): Double =
-    (System.currentTimeMillis() / 1000.0) + 3600.0
+internal fun computeSnoozeOneHourEpochSec(
+    zoneId: ZoneId = ZoneId.systemDefault(),
+    now: ZonedDateTime = ZonedDateTime.now(zoneId),
+): Double = (now.toInstant().toEpochMilli() / 1000.0) + 3_600.0
 
-private fun computeSnoozeTomorrowMorningEpochSec(zoneId: ZoneId = ZoneId.systemDefault()): Double =
-    ZonedDateTime.now(zoneId)
-        .plusDays(1)
-        .withHour(8)
-        .withMinute(0)
-        .withSecond(0)
-        .withNano(0)
-        .toEpochSecond()
-        .toDouble()
+internal fun computeSnoozeThreeHoursEpochSec(
+    zoneId: ZoneId = ZoneId.systemDefault(),
+    now: ZonedDateTime = ZonedDateTime.now(zoneId),
+): Double = (now.toInstant().toEpochMilli() / 1000.0) + 10_800.0
 
-private fun computeSnoozeNextWeekEpochSec(zoneId: ZoneId = ZoneId.systemDefault()): Double =
-    ZonedDateTime.now(zoneId)
-        .plusWeeks(1)
-        .withHour(8)
-        .withMinute(0)
-        .withSecond(0)
-        .withNano(0)
-        .toEpochSecond()
-        .toDouble()
+internal fun computeSnoozeTomorrowNineAmEpochSec(
+    zoneId: ZoneId = ZoneId.systemDefault(),
+    now: ZonedDateTime = ZonedDateTime.now(zoneId),
+): Double = now
+    .toLocalDate()
+    .plusDays(1)
+    .atTime(9, 0)
+    .atZone(zoneId)
+    .toEpochSecond()
+    .toDouble()
+
+internal fun computeSnoozeInThreeDaysNineAmEpochSec(
+    zoneId: ZoneId = ZoneId.systemDefault(),
+    now: ZonedDateTime = ZonedDateTime.now(zoneId),
+): Double = now
+    .toLocalDate()
+    .plusDays(3)
+    .atTime(9, 0)
+    .atZone(zoneId)
+    .toEpochSecond()
+    .toDouble()
+
+internal fun computeSnoozeNextMondayNineAmEpochSec(
+    zoneId: ZoneId = ZoneId.systemDefault(),
+    now: ZonedDateTime = ZonedDateTime.now(zoneId),
+): Double = now
+    .toLocalDate()
+    .with(TemporalAdjusters.next(DayOfWeek.MONDAY))
+    .atTime(9, 0)
+    .atZone(zoneId)
+    .toEpochSecond()
+    .toDouble()
 
 private fun copyInboxTextToClipboard(
     context: Context,

@@ -8,6 +8,9 @@ import app.pixelmark.hylo.core.database.entity.InboxJobRuleEntity
 import app.pixelmark.hylo.core.database.entity.InboxNotificationEventEntity
 import app.pixelmark.hylo.core.database.entity.InboxScheduleEntity
 import app.pixelmark.hylo.core.database.entity.InboxServerEntity
+import app.pixelmark.hylo.core.database.prefs.HyloPreferencesRepository
+import app.pixelmark.hylo.core.database.prefs.InboxSortOrder
+import app.pixelmark.hylo.core.database.prefs.UserPreferences
 import app.pixelmark.hylo.core.network.inbox.HermesInboxApiException
 import app.pixelmark.hylo.core.network.inbox.InboxDigestFlushResponse
 import app.pixelmark.hylo.core.network.inbox.InboxJobRuleUpdateRequest
@@ -60,6 +63,104 @@ enum class ActivityFilterChip(val label: String) {
     ARCHIVE("Archive"),
 }
 
+sealed interface InboxFeedRow {
+    val stableKey: String
+    val representativeItem: InboxItemEntity
+
+    data class Single(
+        val item: InboxItemEntity,
+    ) : InboxFeedRow {
+        override val stableKey: String get() = "inbox_item_${item.machineId}_${item.remoteId}"
+        override val representativeItem: InboxItemEntity get() = item
+    }
+
+    data class JobGroup(
+        val groupId: String,
+        val profileName: String,
+        val groupKey: String,
+        val latestItem: InboxItemEntity,
+        val otherRuns: List<InboxItemEntity>,
+        val unreadCount: Int,
+        val isExpanded: Boolean,
+    ) : InboxFeedRow {
+        override val stableKey: String get() = "inbox_group_$groupId"
+        override val representativeItem: InboxItemEntity get() = latestItem
+        val allItems: List<InboxItemEntity> get() = listOf(latestItem) + otherRuns
+    }
+}
+
+internal fun inboxEffectiveRankEpochSec(item: InboxItemEntity): Double =
+    maxOf(item.tsEpochSec, item.wokeAtEpochSec ?: 0.0)
+
+/**
+ * Groups strictly `source == "cron"` runs sharing `(profileName, groupKey)` when at least 2 runs
+ * exist. Non-cron sources (`delivery`, `scheduler`, `routine`, `kanban`, `artifact`, `note`,
+ * `delegation`, `process`) are never grouped in v1.
+ */
+internal fun groupCronItems(
+    items: List<InboxItemEntity>,
+    groupByJob: Boolean,
+    sortOrder: InboxSortOrder,
+    expandedGroupIds: Set<String>,
+): List<InboxFeedRow> {
+    if (items.isEmpty()) return emptyList()
+    val newestFirst = items.sortedWith(
+        compareByDescending<InboxItemEntity> { inboxEffectiveRankEpochSec(it) }
+            .thenByDescending { it.remoteId },
+    )
+    if (!groupByJob) {
+        val ordered = if (sortOrder == InboxSortOrder.OLDEST) newestFirst.reversed() else newestFirst
+        return ordered.map { InboxFeedRow.Single(it) }
+    }
+
+    val buckets = LinkedHashMap<String, MutableList<InboxItemEntity>>()
+    val singles = ArrayList<InboxItemEntity>()
+    for (item in newestFirst) {
+        if (item.source.equals("cron", ignoreCase = true)) {
+            val normalizedProfile = item.profileName.trim().lowercase(Locale.ROOT)
+            val normalizedGroup = item.groupKey.trim().ifBlank { item.title.trim() }.lowercase(Locale.ROOT)
+            val groupId = "$normalizedProfile:$normalizedGroup"
+            buckets.getOrPut(groupId) { ArrayList() }.add(item)
+        } else {
+            singles.add(item)
+        }
+    }
+
+    val rows = ArrayList<InboxFeedRow>(items.size)
+    singles.forEach { rows.add(InboxFeedRow.Single(it)) }
+    buckets.forEach { (groupId, groupItems) ->
+        if (groupItems.size < 2) {
+            rows.add(InboxFeedRow.Single(groupItems.first()))
+        } else {
+            val latest = groupItems.first()
+            val others = groupItems.drop(1)
+            rows.add(
+                InboxFeedRow.JobGroup(
+                    groupId = groupId,
+                    profileName = latest.profileName,
+                    groupKey = latest.groupKey,
+                    latestItem = latest,
+                    otherRuns = others,
+                    unreadCount = groupItems.count { !it.read && !it.archived },
+                    isExpanded = groupId in expandedGroupIds,
+                ),
+            )
+        }
+    }
+
+    return if (sortOrder == InboxSortOrder.OLDEST) {
+        rows.sortedWith(
+            compareBy<InboxFeedRow> { inboxEffectiveRankEpochSec(it.representativeItem) }
+                .thenBy { it.representativeItem.remoteId },
+        )
+    } else {
+        rows.sortedWith(
+            compareByDescending<InboxFeedRow> { inboxEffectiveRankEpochSec(it.representativeItem) }
+                .thenByDescending { it.representativeItem.remoteId },
+        )
+    }
+}
+
 data class HermesInboxUiState(
     val machineId: String? = null,
     val server: InboxServerEntity? = null,
@@ -69,11 +170,20 @@ data class HermesInboxUiState(
     val digestFilter: DigestCategoryChip = DigestCategoryChip.ALL,
     val activityFilter: ActivityFilterChip = ActivityFilterChip.ALL,
     val activityLatestPerJob: Boolean = true,
+    val groupByJob: Boolean = true,
+    val sortOrder: InboxSortOrder = InboxSortOrder.NEWEST,
+    val expandedGroupIds: Set<String> = emptySet(),
     val selectedProfile: String? = null,
     val selectedTypeFilter: String? = null,
     val availableProfiles: List<String> = emptyList(),
+    val profileUnreadCounts: Map<String, Int> = emptyMap(),
     val searchQuery: String = "",
     val items: List<InboxItemEntity> = emptyList(),
+    val feedRows: List<InboxFeedRow> = emptyList(),
+    val isSelectionMode: Boolean = false,
+    val selectedRemoteIds: Set<Long> = emptySet(),
+    val autoArchiveDays: Int? = null,
+    val autoArchiveLocked: Boolean = false,
     val unreadInboxCount: Int = 0,
     val unreadDigestsCount: Int = 0,
     val unreadAttentionCount: Int = 0,
@@ -97,6 +207,9 @@ private data class InboxControlsState(
     val digestFilter: DigestCategoryChip = DigestCategoryChip.ALL,
     val activityFilter: ActivityFilterChip = ActivityFilterChip.ALL,
     val activityLatestPerJob: Boolean = true,
+    val expandedGroupIds: Set<String> = emptySet(),
+    val isSelectionMode: Boolean = false,
+    val selectedRemoteIds: Set<Long> = emptySet(),
     val selectedProfile: String? = null,
     val selectedTypeFilter: String? = null,
     val searchQuery: String = "",
@@ -128,41 +241,35 @@ private data class InboxRulesSnapshot(
 private data class InboxMachineDataSnapshot(
     val machineId: String? = null,
     val server: InboxServerEntity? = null,
+    val autoArchiveLocked: Boolean = false,
     val items: List<InboxItemEntity> = emptyList(),
     val counts: InboxCountsSnapshot = InboxCountsSnapshot(),
+    val profileUnreadCounts: Map<String, Int> = emptyMap(),
     val rules: InboxRulesSnapshot = InboxRulesSnapshot(),
     val distinctProfiles: List<String> = emptyList(),
     val selectedItem: InboxItemEntity? = null,
 )
 
-private sealed interface InboxUndoAction {
-    val machineId: String
-    val remoteId: Long
-
-    data class Read(
-        override val machineId: String,
-        override val remoteId: Long,
-        val previousRead: Boolean,
-    ) : InboxUndoAction
-
-    data class Starred(
-        override val machineId: String,
-        override val remoteId: Long,
-        val previousStarred: Boolean,
-    ) : InboxUndoAction
-
-    data class Archived(
-        override val machineId: String,
-        override val remoteId: Long,
-        val previousArchived: Boolean,
-    ) : InboxUndoAction
-
-    data class Snoozed(
-        override val machineId: String,
-        override val remoteId: Long,
-        val previousSnoozedUntilEpochSec: Double?,
-    ) : InboxUndoAction
+private enum class InboxUndoField {
+    READ,
+    STARRED,
+    ARCHIVED,
+    SNOOZED,
 }
+
+private data class InboxItemUndoSnapshot(
+    val remoteId: Long,
+    val previousRead: Boolean,
+    val previousStarred: Boolean,
+    val previousArchived: Boolean,
+    val previousSnoozedUntilEpochSec: Double?,
+)
+
+private data class InboxUndoBatch(
+    val machineId: String,
+    val field: InboxUndoField,
+    val snapshots: List<InboxItemUndoSnapshot>,
+)
 
 private data class SseTarget(
     val machineId: String,
@@ -172,10 +279,37 @@ private data class SseTarget(
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
-class HermesInboxViewModel @Inject constructor(
+class HermesInboxViewModel private constructor(
     private val machineDao: MachineDao,
     private val repository: HermesInboxRepository,
+    private val preferencesRepository: HyloPreferencesRepository?,
+    @Suppress("UNUSED_PARAMETER") internalMarker: Boolean,
 ) : ViewModel() {
+
+    @Inject
+    constructor(
+        machineDao: MachineDao,
+        repository: HermesInboxRepository,
+        preferencesRepository: HyloPreferencesRepository,
+    ) : this(
+        machineDao = machineDao,
+        repository = repository,
+        preferencesRepository = preferencesRepository,
+        internalMarker = true,
+    )
+
+    internal constructor(
+        machineDao: MachineDao,
+        repository: HermesInboxRepository,
+    ) : this(
+        machineDao = machineDao,
+        repository = repository,
+        preferencesRepository = null,
+        internalMarker = true,
+    )
+
+    private val fallbackPreferences = MutableStateFlow(UserPreferences())
+    private val preferencesFlow: Flow<UserPreferences> = preferencesRepository?.preferences ?: fallbackPreferences
 
     private val controlsState = MutableStateFlow(InboxControlsState())
     private val transientState = MutableStateFlow(InboxTransientState())
@@ -183,11 +317,12 @@ class HermesInboxViewModel @Inject constructor(
     private val isForegrounded = MutableStateFlow(false)
     private val latestPrimaryMachineId = MutableStateFlow<String?>(null)
     private val clockSecFlow = MutableStateFlow(System.currentTimeMillis() / 1_000.0)
+    private val latestAllLaneItems = MutableStateFlow<List<InboxItemEntity>>(emptyList())
 
     private var detailLoadJob: Job? = null
     private var sseJob: Job? = null
     private var activeSseTarget: SseTarget? = null
-    private var lastUndoAction: InboxUndoAction? = null
+    private var lastUndoBatch: InboxUndoBatch? = null
 
     private val activeMachineIdFlow: Flow<String?> = machineDao.observePrimaryMachine()
         .map { it?.machineId }
@@ -198,7 +333,10 @@ class HermesInboxViewModel @Inject constructor(
             if (machineId == null) {
                 flowOf(InboxMachineDataSnapshot())
             } else {
-                val serverFlow = repository.observeServer(machineId)
+                val serverFlow = combine(
+                    repository.observeServer(machineId),
+                    repository.observeAutoArchiveLocked(machineId),
+                ) { server, locked -> server to locked }
                 val itemsFlow = combine(controlsState, clockSecFlow) { controls, nowSec ->
                     controls to nowSec
                 }.flatMapLatest { (controls, nowSec) ->
@@ -210,27 +348,27 @@ class HermesInboxViewModel @Inject constructor(
                         searchQuery = controls.searchQuery,
                         nowSec = nowSec,
                         typeFilter = controls.selectedTypeFilter,
-                    ).map { items ->
-                        if (controls.selectedLane == InboxWorkspaceLane.ACTIVITY && controls.activityLatestPerJob) {
-                            collapseActivityLatestPerJob(items)
-                        } else {
-                            items
-                        }
-                    }
+                    )
                 }
                 val countsFlow = clockSecFlow.flatMapLatest { nowSec ->
                     combine(
                         repository.observeUnreadCounts(machineId, nowSec),
                         repository.observePendingMutationCount(machineId),
                         repository.observeUnreadExplicitItems(machineId, limit = 1, nowSec = nowSec),
-                    ) { counts, pendingMutations, latestExplicitList ->
+                        repository.observeUnreadCountsByProfile(machineId, nowSec),
+                    ) { counts, pendingMutations, latestExplicitList, profileCounts ->
+                        val countMap = LinkedHashMap<String, Int>(profileCounts.size)
+                        profileCounts.forEach { row ->
+                            val key = row.profileName.trim().lowercase(Locale.ROOT)
+                            countMap[key] = (countMap[key] ?: 0) + row.unreadCount
+                        }
                         InboxCountsSnapshot(
                             unreadInboxCount = counts.inboxUnread,
                             unreadDigestsCount = 0,
                             unreadAttentionCount = counts.attentionUnread,
                             pendingMutationCount = pendingMutations,
                             latestUnreadExplicitItem = latestExplicitList.firstOrNull(),
-                        )
+                        ) to countMap
                     }
                 }
                 val distinctProfilesFlow = repository.observeDistinctProfiles(machineId)
@@ -254,18 +392,21 @@ class HermesInboxViewModel @Inject constructor(
                 }
 
                 combine(
-                    combine(serverFlow, itemsFlow, countsFlow) { server, items, counts ->
-                        Triple(server, items, counts)
+                    combine(serverFlow, itemsFlow, countsFlow) { serverPair, items, countsPair ->
+                        Triple(serverPair, items, countsPair)
                     },
                     combine(rulesFlow, distinctProfilesFlow, selectedItemFlow) { rules, profiles, selectedItem ->
                         Triple(rules, profiles, selectedItem)
                     },
-                ) { (server, items, counts), (rules, distinctProfiles, selectedItem) ->
+                ) { (serverPair, items, countsPair), (rules, distinctProfiles, selectedItem) ->
+                    latestAllLaneItems.value = items
                     InboxMachineDataSnapshot(
                         machineId = machineId,
-                        server = server,
+                        server = serverPair.first,
+                        autoArchiveLocked = serverPair.second,
                         items = items,
-                        counts = counts,
+                        counts = countsPair.first,
+                        profileUnreadCounts = countsPair.second,
                         rules = rules,
                         distinctProfiles = distinctProfiles,
                         selectedItem = selectedItem,
@@ -278,7 +419,8 @@ class HermesInboxViewModel @Inject constructor(
         machineDataFlow,
         controlsState,
         transientState,
-    ) { data, controls, transient ->
+        preferencesFlow,
+    ) { data, controls, transient, prefs ->
         val profiles = buildSet {
             data.distinctProfiles.forEach { name ->
                 name.trim().takeIf { it.isNotEmpty() }?.let(::add)
@@ -289,6 +431,39 @@ class HermesInboxViewModel @Inject constructor(
             controls.selectedProfile?.trim()?.takeIf { it.isNotEmpty() }?.let(::add)
         }.sortedWith(String.CASE_INSENSITIVE_ORDER)
 
+        val shouldGroup = when (controls.selectedLane) {
+            InboxWorkspaceLane.INBOX -> prefs.inboxGroupByJob
+            InboxWorkspaceLane.ACTIVITY -> controls.activityLatestPerJob
+            InboxWorkspaceLane.DIGESTS -> false
+        }
+        val feedRows = groupCronItems(
+            items = data.items,
+            groupByJob = shouldGroup,
+            sortOrder = prefs.inboxSortOrder,
+            expandedGroupIds = controls.expandedGroupIds,
+        )
+        val exposedItems = if (controls.selectedLane == InboxWorkspaceLane.ACTIVITY && controls.activityLatestPerJob) {
+            feedRows.flatMap { row ->
+                when (row) {
+                    is InboxFeedRow.Single -> listOf(row.item)
+                    is InboxFeedRow.JobGroup -> if (row.isExpanded) row.allItems else listOf(row.latestItem)
+                }
+            }
+        } else {
+            val ordered = data.items.sortedWith(
+                compareByDescending<InboxItemEntity> { inboxEffectiveRankEpochSec(it) }
+                    .thenByDescending { it.remoteId },
+            )
+            if (prefs.inboxSortOrder == InboxSortOrder.OLDEST) ordered.reversed() else ordered
+        }
+
+        val validSelectedIds = if (controls.isSelectionMode) {
+            val visibleIds = data.items.map { it.remoteId }.toHashSet()
+            controls.selectedRemoteIds.intersect(visibleIds)
+        } else {
+            emptySet()
+        }
+
         HermesInboxUiState(
             machineId = data.machineId,
             server = data.server,
@@ -298,11 +473,20 @@ class HermesInboxViewModel @Inject constructor(
             digestFilter = controls.digestFilter,
             activityFilter = controls.activityFilter,
             activityLatestPerJob = controls.activityLatestPerJob,
+            groupByJob = prefs.inboxGroupByJob,
+            sortOrder = prefs.inboxSortOrder,
+            expandedGroupIds = controls.expandedGroupIds,
             selectedProfile = controls.selectedProfile,
             selectedTypeFilter = controls.selectedTypeFilter,
             availableProfiles = profiles,
+            profileUnreadCounts = data.profileUnreadCounts,
             searchQuery = controls.searchQuery,
-            items = data.items,
+            items = exposedItems,
+            feedRows = feedRows,
+            isSelectionMode = controls.isSelectionMode,
+            selectedRemoteIds = validSelectedIds,
+            autoArchiveDays = data.server?.autoArchiveDays,
+            autoArchiveLocked = data.autoArchiveLocked,
             unreadInboxCount = data.counts.unreadInboxCount,
             unreadDigestsCount = 0,
             unreadAttentionCount = data.counts.unreadAttentionCount,
@@ -332,6 +516,8 @@ class HermesInboxViewModel @Inject constructor(
                 latestPrimaryMachineId.value = machineId
                 if (previous != null && previous != machineId) {
                     closeItem()
+                    clearSelection()
+                    latestAllLaneItems.value = emptyList()
                 }
             }
         }
@@ -388,37 +574,166 @@ class HermesInboxViewModel @Inject constructor(
     // ── Navigation, Filtering & Search ────────────────────────────────────
 
     fun selectLane(lane: InboxWorkspaceLane) {
-        controlsState.update { it.copy(selectedLane = lane) }
+        controlsState.update { it.copy(selectedLane = lane, isSelectionMode = false, selectedRemoteIds = emptySet()) }
     }
 
     fun selectInboxFilter(filter: InboxFilterChip) {
-        controlsState.update { it.copy(inboxFilter = filter) }
+        controlsState.update { it.copy(inboxFilter = filter, isSelectionMode = false, selectedRemoteIds = emptySet()) }
     }
 
     fun selectDigestFilter(filter: DigestCategoryChip) {
-        controlsState.update { it.copy(digestFilter = filter) }
+        controlsState.update { it.copy(digestFilter = filter, isSelectionMode = false, selectedRemoteIds = emptySet()) }
     }
 
     fun selectActivityFilter(filter: ActivityFilterChip) {
-        controlsState.update { it.copy(activityFilter = filter) }
+        controlsState.update { it.copy(activityFilter = filter, isSelectionMode = false, selectedRemoteIds = emptySet()) }
     }
 
     fun setActivityLatestPerJob(enabled: Boolean) {
         controlsState.update { it.copy(activityLatestPerJob = enabled) }
     }
 
+    fun setGroupByJob(enabled: Boolean) {
+        if (preferencesRepository != null) {
+            viewModelScope.launch { preferencesRepository.setInboxGroupByJob(enabled) }
+        } else {
+            fallbackPreferences.update { it.copy(inboxGroupByJob = enabled) }
+        }
+    }
+
+    fun setSortOrder(order: InboxSortOrder) {
+        if (preferencesRepository != null) {
+            viewModelScope.launch { preferencesRepository.setInboxSortOrder(order) }
+        } else {
+            fallbackPreferences.update { it.copy(inboxSortOrder = order) }
+        }
+    }
+
+    fun toggleGroupExpanded(groupId: String) {
+        if (groupId.isBlank()) return
+        controlsState.update { current ->
+            val next = if (groupId in current.expandedGroupIds) {
+                current.expandedGroupIds - groupId
+            } else {
+                current.expandedGroupIds + groupId
+            }
+            current.copy(expandedGroupIds = next)
+        }
+    }
+
     fun selectProfile(profile: String?) {
         val normalized = profile?.trim()?.takeIf { it.isNotEmpty() && !it.equals("all", ignoreCase = true) }
-        controlsState.update { it.copy(selectedProfile = normalized) }
+        controlsState.update { it.copy(selectedProfile = normalized, isSelectionMode = false, selectedRemoteIds = emptySet()) }
     }
 
     fun selectTypeFilter(type: String?) {
         val normalized = type?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() && it != "all" }
-        controlsState.update { it.copy(selectedTypeFilter = normalized) }
+        controlsState.update { it.copy(selectedTypeFilter = normalized, isSelectionMode = false, selectedRemoteIds = emptySet()) }
     }
 
     fun updateSearchQuery(query: String) {
-        controlsState.update { it.copy(searchQuery = query) }
+        controlsState.update { it.copy(searchQuery = query, isSelectionMode = false, selectedRemoteIds = emptySet()) }
+    }
+
+    // ── Multi-Select & Bulk Actions ───────────────────────────────────────
+
+    fun enterSelectionMode(remoteId: Long) {
+        controlsState.update {
+            it.copy(
+                isSelectionMode = true,
+                selectedRemoteIds = setOf(remoteId),
+            )
+        }
+    }
+
+    fun toggleItemSelection(remoteId: Long) {
+        controlsState.update { current ->
+            val next = if (remoteId in current.selectedRemoteIds) {
+                current.selectedRemoteIds - remoteId
+            } else {
+                current.selectedRemoteIds + remoteId
+            }
+            current.copy(
+                isSelectionMode = next.isNotEmpty(),
+                selectedRemoteIds = next,
+            )
+        }
+    }
+
+    fun selectAllVisible() {
+        val allIds = latestAllLaneItems.value.map { it.remoteId }.toSet()
+        if (allIds.isEmpty()) return
+        controlsState.update {
+            it.copy(
+                isSelectionMode = true,
+                selectedRemoteIds = allIds,
+            )
+        }
+    }
+
+    fun clearSelection() {
+        controlsState.update {
+            it.copy(
+                isSelectionMode = false,
+                selectedRemoteIds = emptySet(),
+            )
+        }
+    }
+
+    fun bulkSetRead(read: Boolean) {
+        val targetIds = controlsState.value.selectedRemoteIds.toList()
+        if (targetIds.isEmpty()) return
+        viewModelScope.launch {
+            val machineId = resolveActiveMachineId() ?: return@launch
+            val snapshots = captureSnapshots(targetIds)
+            val batch = InboxUndoBatch(machineId = machineId, field = InboxUndoField.READ, snapshots = snapshots)
+            lastUndoBatch = batch
+            clearSelection()
+            val result = repository.bulkMutateItems(machineId, targetIds, if (read) "read" else "unread")
+            val label = if (read) "Marked ${targetIds.size} read" else "Marked ${targetIds.size} unread"
+            handleActionResult(result.map { }, label, batch)
+        }
+    }
+
+    fun bulkSetArchived(archived: Boolean) {
+        val targetIds = controlsState.value.selectedRemoteIds.toList()
+        if (targetIds.isEmpty()) return
+        viewModelScope.launch {
+            val machineId = resolveActiveMachineId() ?: return@launch
+            val snapshots = captureSnapshots(targetIds)
+            val batch = InboxUndoBatch(machineId = machineId, field = InboxUndoField.ARCHIVED, snapshots = snapshots)
+            lastUndoBatch = batch
+            if (archived && selectedItemRemoteId.value in targetIds) {
+                closeItem()
+            }
+            clearSelection()
+            val result = repository.bulkMutateItems(machineId, targetIds, if (archived) "archive" else "unarchive")
+            val label = if (archived) "Archived ${targetIds.size}" else "Restored ${targetIds.size}"
+            handleActionResult(result.map { }, label, batch)
+        }
+    }
+
+    fun bulkSnooze(snoozedUntilEpochSec: Double?) {
+        val targetIds = controlsState.value.selectedRemoteIds.toList()
+        if (targetIds.isEmpty()) return
+        val cleanUntil = snoozedUntilEpochSec?.takeIf { it.isFinite() && it > 0.0 }
+        viewModelScope.launch {
+            val machineId = resolveActiveMachineId() ?: return@launch
+            val snapshots = captureSnapshots(targetIds)
+            val batch = InboxUndoBatch(machineId = machineId, field = InboxUndoField.SNOOZED, snapshots = snapshots)
+            lastUndoBatch = batch
+            if (cleanUntil != null && selectedItemRemoteId.value in targetIds) {
+                closeItem()
+            }
+            clearSelection()
+            val result = if (cleanUntil != null) {
+                repository.bulkMutateItems(machineId, targetIds, "snooze", snoozedUntilEpochSec = cleanUntil)
+            } else {
+                repository.bulkMutateItems(machineId, targetIds, "unsnooze")
+            }
+            val label = if (cleanUntil != null) "Snoozed ${targetIds.size}" else "Cleared snooze on ${targetIds.size}"
+            handleActionResult(result.map { }, label, batch)
+        }
     }
 
     // ── Reader Lifecycle ──────────────────────────────────────────────────
@@ -428,11 +743,50 @@ class HermesInboxViewModel @Inject constructor(
         detailLoadJob?.cancel()
         detailLoadJob = viewModelScope.launch {
             val machineId = resolveActiveMachineId() ?: return@launch
-            val currentItem = uiState.value.items.firstOrNull { it.remoteId == remoteId }
-                ?: uiState.value.selectedItem?.takeIf { it.remoteId == remoteId }
+            val currentItem = findCachedItem(remoteId)
 
             if (currentItem != null && !currentItem.read) {
                 repository.setItemRead(machineId, remoteId, read = true)
+            }
+
+            // Client-side cron-only settle-older-on-open (never double-mutates with server settle_older).
+            val controls = controlsState.value
+            val isGroupedView = (controls.selectedLane == InboxWorkspaceLane.INBOX && uiState.value.groupByJob) ||
+                (controls.selectedLane == InboxWorkspaceLane.ACTIVITY && controls.activityLatestPerJob)
+            if (isGroupedView &&
+                currentItem != null &&
+                currentItem.source.equals("cron", ignoreCase = true) &&
+                currentItem.groupKey.isNotBlank() &&
+                !currentItem.archived
+            ) {
+                val nowSec = System.currentTimeMillis() / 1_000.0
+                val olderUnread = latestAllLaneItems.value.filter { other ->
+                    other.remoteId != currentItem.remoteId &&
+                        other.source.equals("cron", ignoreCase = true) &&
+                        other.profileName.equals(currentItem.profileName, ignoreCase = true) &&
+                        other.groupKey.equals(currentItem.groupKey, ignoreCase = true) &&
+                        !other.archived &&
+                        !other.read &&
+                        other.snoozedUntilEpochSec.let { it == null || it <= nowSec } &&
+                        (other.tsEpochSec < currentItem.tsEpochSec ||
+                            (other.tsEpochSec == currentItem.tsEpochSec && other.remoteId < currentItem.remoteId))
+                }
+                if (olderUnread.isNotEmpty()) {
+                    val settledIds = olderUnread.map { it.remoteId }
+                    val snapshots = olderUnread.map { it.toUndoSnapshot() }
+                    val batch = InboxUndoBatch(
+                        machineId = machineId,
+                        field = InboxUndoField.READ,
+                        snapshots = snapshots,
+                    )
+                    lastUndoBatch = batch
+                    val settleResult = repository.bulkMutateItems(machineId, settledIds, "read")
+                    handleActionResult(
+                        result = settleResult.map { },
+                        successMessage = "Settled ${settledIds.size} older ${if (settledIds.size == 1) "run" else "runs"}",
+                        undoBatch = batch,
+                    )
+                }
             }
 
             if (currentItem == null || !currentItem.hasFullBody) {
@@ -484,7 +838,7 @@ class HermesInboxViewModel @Inject constructor(
                     canUndoLastAction = false,
                 )
             }
-            lastUndoAction = null
+            lastUndoBatch = null
             val result = repository.pairServer(
                 machineId = machineId,
                 serverUrl = serverUrl,
@@ -522,8 +876,9 @@ class HermesInboxViewModel @Inject constructor(
         viewModelScope.launch {
             val machineId = resolveActiveMachineId() ?: return@launch
             closeItem()
+            clearSelection()
             stopSseConnection()
-            lastUndoAction = null
+            lastUndoBatch = null
             transientState.update {
                 it.copy(
                     isBusy = true,
@@ -586,17 +941,25 @@ class HermesInboxViewModel @Inject constructor(
         viewModelScope.launch {
             val machineId = resolveActiveMachineId() ?: return@launch
             val existing = findCachedItem(remoteId)
-            val undoAction = InboxUndoAction.Read(
+            val undoBatch = InboxUndoBatch(
                 machineId = machineId,
-                remoteId = remoteId,
-                previousRead = existing?.read ?: !read,
+                field = InboxUndoField.READ,
+                snapshots = listOf(
+                    existing?.toUndoSnapshot() ?: InboxItemUndoSnapshot(
+                        remoteId = remoteId,
+                        previousRead = !read,
+                        previousStarred = false,
+                        previousArchived = false,
+                        previousSnoozedUntilEpochSec = null,
+                    ),
+                ),
             )
-            lastUndoAction = undoAction
+            lastUndoBatch = undoBatch
             val result = repository.setItemRead(machineId, remoteId, read)
             handleActionResult(
                 result = result,
                 successMessage = if (read) "Marked read" else "Marked unread",
-                undoAction = undoAction,
+                undoBatch = undoBatch,
             )
         }
     }
@@ -605,17 +968,25 @@ class HermesInboxViewModel @Inject constructor(
         viewModelScope.launch {
             val machineId = resolveActiveMachineId() ?: return@launch
             val existing = findCachedItem(remoteId)
-            val undoAction = InboxUndoAction.Starred(
+            val undoBatch = InboxUndoBatch(
                 machineId = machineId,
-                remoteId = remoteId,
-                previousStarred = existing?.starred ?: !starred,
+                field = InboxUndoField.STARRED,
+                snapshots = listOf(
+                    existing?.toUndoSnapshot() ?: InboxItemUndoSnapshot(
+                        remoteId = remoteId,
+                        previousRead = false,
+                        previousStarred = !starred,
+                        previousArchived = false,
+                        previousSnoozedUntilEpochSec = null,
+                    ),
+                ),
             )
-            lastUndoAction = undoAction
+            lastUndoBatch = undoBatch
             val result = repository.setItemStarred(machineId, remoteId, starred)
             handleActionResult(
                 result = result,
                 successMessage = if (starred) "Starred" else "Removed star",
-                undoAction = undoAction,
+                undoBatch = undoBatch,
             )
         }
     }
@@ -624,12 +995,20 @@ class HermesInboxViewModel @Inject constructor(
         viewModelScope.launch {
             val machineId = resolveActiveMachineId() ?: return@launch
             val existing = findCachedItem(remoteId)
-            val undoAction = InboxUndoAction.Archived(
+            val undoBatch = InboxUndoBatch(
                 machineId = machineId,
-                remoteId = remoteId,
-                previousArchived = existing?.archived ?: !archived,
+                field = InboxUndoField.ARCHIVED,
+                snapshots = listOf(
+                    existing?.toUndoSnapshot() ?: InboxItemUndoSnapshot(
+                        remoteId = remoteId,
+                        previousRead = false,
+                        previousStarred = false,
+                        previousArchived = !archived,
+                        previousSnoozedUntilEpochSec = null,
+                    ),
+                ),
             )
-            lastUndoAction = undoAction
+            lastUndoBatch = undoBatch
             if (archived && selectedItemRemoteId.value == remoteId) {
                 closeItem()
             }
@@ -637,7 +1016,7 @@ class HermesInboxViewModel @Inject constructor(
             handleActionResult(
                 result = result,
                 successMessage = if (archived) "Archived" else "Restored from archive",
-                undoAction = undoAction,
+                undoBatch = undoBatch,
             )
         }
     }
@@ -646,12 +1025,20 @@ class HermesInboxViewModel @Inject constructor(
         viewModelScope.launch {
             val machineId = resolveActiveMachineId() ?: return@launch
             val existing = findCachedItem(remoteId)
-            val undoAction = InboxUndoAction.Snoozed(
+            val undoBatch = InboxUndoBatch(
                 machineId = machineId,
-                remoteId = remoteId,
-                previousSnoozedUntilEpochSec = existing?.snoozedUntilEpochSec,
+                field = InboxUndoField.SNOOZED,
+                snapshots = listOf(
+                    existing?.toUndoSnapshot() ?: InboxItemUndoSnapshot(
+                        remoteId = remoteId,
+                        previousRead = false,
+                        previousStarred = false,
+                        previousArchived = false,
+                        previousSnoozedUntilEpochSec = null,
+                    ),
+                ),
             )
-            lastUndoAction = undoAction
+            lastUndoBatch = undoBatch
             if (snoozedUntilEpochSec != null && snoozedUntilEpochSec > 0.0 && selectedItemRemoteId.value == remoteId) {
                 closeItem()
             }
@@ -663,14 +1050,14 @@ class HermesInboxViewModel @Inject constructor(
                 } else {
                     "Snooze cleared"
                 },
-                undoAction = undoAction,
+                undoBatch = undoBatch,
             )
         }
     }
 
     fun undoLastItemAction() {
-        val action = lastUndoAction ?: return
-        lastUndoAction = null
+        val batch = lastUndoBatch ?: return
+        lastUndoBatch = null
         transientState.update {
             it.copy(
                 statusMessage = null,
@@ -678,16 +1065,52 @@ class HermesInboxViewModel @Inject constructor(
             )
         }
         viewModelScope.launch {
-            val result = when (action) {
-                is InboxUndoAction.Read ->
-                    repository.setItemRead(action.machineId, action.remoteId, action.previousRead)
-                is InboxUndoAction.Starred ->
-                    repository.setItemStarred(action.machineId, action.remoteId, action.previousStarred)
-                is InboxUndoAction.Archived ->
-                    repository.setItemArchived(action.machineId, action.remoteId, action.previousArchived)
-                is InboxUndoAction.Snoozed ->
-                    repository.snoozeItem(action.machineId, action.remoteId, action.previousSnoozedUntilEpochSec)
+            var firstFailure: Throwable? = null
+            when (batch.field) {
+                InboxUndoField.READ -> {
+                    batch.snapshots.groupBy { it.previousRead }.forEach { (prevRead, snaps) ->
+                        val ids = snaps.map { it.remoteId }
+                        val res = if (ids.size == 1) {
+                            repository.setItemRead(batch.machineId, ids.first(), prevRead)
+                        } else {
+                            repository.bulkMutateItems(batch.machineId, ids, if (prevRead) "read" else "unread").map { }
+                        }
+                        if (firstFailure == null) firstFailure = res.exceptionOrNull()
+                    }
+                }
+                InboxUndoField.STARRED -> {
+                    batch.snapshots.forEach { snap ->
+                        val res = repository.setItemStarred(batch.machineId, snap.remoteId, snap.previousStarred)
+                        if (firstFailure == null) firstFailure = res.exceptionOrNull()
+                    }
+                }
+                InboxUndoField.ARCHIVED -> {
+                    batch.snapshots.groupBy { it.previousArchived }.forEach { (prevArchived, snaps) ->
+                        val ids = snaps.map { it.remoteId }
+                        val res = if (ids.size == 1) {
+                            repository.setItemArchived(batch.machineId, ids.first(), prevArchived)
+                        } else {
+                            repository.bulkMutateItems(batch.machineId, ids, if (prevArchived) "archive" else "unarchive").map { }
+                        }
+                        if (firstFailure == null) firstFailure = res.exceptionOrNull()
+                    }
+                }
+                InboxUndoField.SNOOZED -> {
+                    batch.snapshots.groupBy { it.previousSnoozedUntilEpochSec?.takeIf { s -> s.isFinite() && s > 0.0 } }
+                        .forEach { (prevUntil, snaps) ->
+                            val ids = snaps.map { it.remoteId }
+                            val res = if (ids.size == 1) {
+                                repository.snoozeItem(batch.machineId, ids.first(), prevUntil)
+                            } else if (prevUntil == null) {
+                                repository.bulkMutateItems(batch.machineId, ids, "unsnooze").map { }
+                            } else {
+                                repository.bulkMutateItems(batch.machineId, ids, "snooze", snoozedUntilEpochSec = prevUntil).map { }
+                            }
+                            if (firstFailure == null) firstFailure = res.exceptionOrNull()
+                        }
+                }
             }
+            val result = if (firstFailure != null) Result.failure(firstFailure!!) else Result.success(Unit)
             handleActionResult(result = result, successMessage = "Undone")
         }
     }
@@ -781,7 +1204,7 @@ class HermesInboxViewModel @Inject constructor(
             val result = repository.flushDigestNow(machineId)
             result.fold(
                 onSuccess = { response ->
-                    lastUndoAction = null
+                    lastUndoBatch = null
                     transientState.update {
                         it.copy(
                             isBusy = false,
@@ -829,7 +1252,7 @@ class HermesInboxViewModel @Inject constructor(
     }
 
     fun dismissStatusMessage() {
-        lastUndoAction = null
+        lastUndoBatch = null
         transientState.update {
             it.copy(
                 statusMessage = null,
@@ -865,19 +1288,39 @@ class HermesInboxViewModel @Inject constructor(
 
     private fun findCachedItem(remoteId: Long): InboxItemEntity? =
         uiState.value.selectedItem?.takeIf { it.remoteId == remoteId }
+            ?: latestAllLaneItems.value.firstOrNull { it.remoteId == remoteId }
             ?: uiState.value.items.firstOrNull { it.remoteId == remoteId }
+
+    private fun captureSnapshots(remoteIds: List<Long>): List<InboxItemUndoSnapshot> =
+        remoteIds.map { id ->
+            findCachedItem(id)?.toUndoSnapshot() ?: InboxItemUndoSnapshot(
+                remoteId = id,
+                previousRead = false,
+                previousStarred = false,
+                previousArchived = false,
+                previousSnoozedUntilEpochSec = null,
+            )
+        }
+
+    private fun InboxItemEntity.toUndoSnapshot(): InboxItemUndoSnapshot = InboxItemUndoSnapshot(
+        remoteId = remoteId,
+        previousRead = read,
+        previousStarred = starred,
+        previousArchived = archived,
+        previousSnoozedUntilEpochSec = snoozedUntilEpochSec,
+    )
 
     private fun handleActionResult(
         result: Result<Unit>,
         successMessage: String?,
-        undoAction: InboxUndoAction? = null,
+        undoBatch: InboxUndoBatch? = null,
     ) {
         result.fold(
             onSuccess = {
-                val undoStillAvailable = if (undoAction != null) {
-                    lastUndoAction == undoAction
+                val undoStillAvailable = if (undoBatch != null) {
+                    lastUndoBatch == undoBatch
                 } else {
-                    lastUndoAction = null
+                    lastUndoBatch = null
                     false
                 }
                 transientState.update {
@@ -889,9 +1332,9 @@ class HermesInboxViewModel @Inject constructor(
                 }
             },
             onFailure = { error ->
-                val clearedCurrentUndo = undoAction != null && lastUndoAction == undoAction
+                val clearedCurrentUndo = undoBatch != null && lastUndoBatch == undoBatch
                 if (clearedCurrentUndo) {
-                    lastUndoAction = null
+                    lastUndoBatch = null
                 }
                 transientState.update {
                     it.copy(
@@ -986,16 +1429,6 @@ class HermesInboxViewModel @Inject constructor(
             ActivityFilterChip.ATTENTION -> HermesInboxRepository.FILTER_ATTENTION
             ActivityFilterChip.STARRED -> HermesInboxRepository.FILTER_STARRED
             ActivityFilterChip.ARCHIVE -> HermesInboxRepository.FILTER_ARCHIVE
-        }
-    }
-
-    private fun collapseActivityLatestPerJob(items: List<InboxItemEntity>): List<InboxItemEntity> {
-        val seenKeys = HashSet<String>(items.size)
-        return items.filter { item ->
-            val normalizedProfile = item.profileName.trim().lowercase(Locale.ROOT)
-            val normalizedGroup = item.groupKey.trim().ifBlank { item.title.trim() }.lowercase(Locale.ROOT)
-            val jobKey = "$normalizedProfile:$normalizedGroup"
-            seenKeys.add(jobKey)
         }
     }
 }

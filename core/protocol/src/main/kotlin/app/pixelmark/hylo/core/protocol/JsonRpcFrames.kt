@@ -34,6 +34,7 @@ object GatewayMethods {
 
     // Wave 2 Canonical Session, Transcript, Turn Authority & Attachment Verbs
     const val SESSION_LIST: String = "session.list"
+    const val SESSION_INFO: String = "session.info"
     const val SESSION_CREATE: String = "session.create"
     const val SESSION_RESUME: String = "session.resume"
     const val SESSION_TRANSCRIPT: String = "session.transcript"

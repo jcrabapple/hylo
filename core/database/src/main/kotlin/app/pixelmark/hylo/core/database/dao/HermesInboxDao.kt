@@ -14,7 +14,12 @@ import app.pixelmark.hylo.core.database.entity.InboxPendingMutationEntity
 import app.pixelmark.hylo.core.database.entity.InboxScheduleEntity
 import app.pixelmark.hylo.core.database.entity.InboxSeenDeliveryEntity
 import app.pixelmark.hylo.core.database.entity.InboxServerEntity
+import app.pixelmark.hylo.core.protocol.HyloJson
 import kotlinx.coroutines.flow.Flow
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.longOrNull
 
 private val FTS_TOKEN_DELIMITER_REGEX: Regex = Regex("[^\\p{L}\\p{N}]+")
 private const val FTS_MAX_QUERY_TOKENS: Int = 16
@@ -48,6 +53,11 @@ fun buildSafeFtsQuery(raw: String): String {
 data class InboxUnreadCounts(
     val inboxUnread: Int = 0,
     val attentionUnread: Int = 0,
+)
+
+data class InboxProfileUnreadCount(
+    val profileName: String,
+    val unreadCount: Int,
 )
 
 @Dao
@@ -106,13 +116,33 @@ interface HermesInboxDao {
         nextDigestAtEpochSec: Double?,
     )
 
+    @Query(
+        "UPDATE inbox_servers " +
+            "SET autoArchiveDays = :autoArchiveDays " +
+            "WHERE machineId = :machineId",
+    )
+    suspend fun updateAutoArchiveDays(
+        machineId: String,
+        autoArchiveDays: Int?,
+    )
+
+    @Query(
+        "UPDATE inbox_servers " +
+            "SET supportsBulkSnooze = :supportsBulkSnooze " +
+            "WHERE machineId = :machineId",
+    )
+    suspend fun updateSupportsBulkSnooze(
+        machineId: String,
+        supportsBulkSnooze: Boolean?,
+    )
+
     // ---- Items ----
 
     @Query(
         "SELECT * FROM inbox_items " +
             "WHERE machineId = :machineId AND lane IN ('results', 'delivery') AND archived = 0 " +
             "AND (snoozedUntilEpochSec IS NULL OR snoozedUntilEpochSec <= :nowSec) " +
-            "ORDER BY tsEpochSec DESC, remoteId DESC",
+            "ORDER BY MAX(tsEpochSec, COALESCE(wokeAtEpochSec, 0.0)) DESC, remoteId DESC",
     )
     fun observeUnifiedInboxItems(
         machineId: String,
@@ -123,7 +153,7 @@ interface HermesInboxDao {
         "SELECT * FROM inbox_items " +
             "WHERE machineId = :machineId AND lane = :lane AND archived = 0 " +
             "AND (snoozedUntilEpochSec IS NULL OR snoozedUntilEpochSec <= :nowSec) " +
-            "ORDER BY tsEpochSec DESC, remoteId DESC",
+            "ORDER BY MAX(tsEpochSec, COALESCE(wokeAtEpochSec, 0.0)) DESC, remoteId DESC",
     )
     fun observeItemsByLane(
         machineId: String,
@@ -135,7 +165,7 @@ interface HermesInboxDao {
         "SELECT * FROM inbox_items " +
             "WHERE machineId = :machineId AND lane = 'delivery' AND archived = 0 " +
             "AND (snoozedUntilEpochSec IS NULL OR snoozedUntilEpochSec <= :nowSec) " +
-            "ORDER BY tsEpochSec DESC, remoteId DESC",
+            "ORDER BY MAX(tsEpochSec, COALESCE(wokeAtEpochSec, 0.0)) DESC, remoteId DESC",
     )
     fun observeDigests(
         machineId: String,
@@ -146,7 +176,7 @@ interface HermesInboxDao {
         "SELECT * FROM inbox_items " +
             "WHERE machineId = :machineId AND lane IN ('results', 'delivery') AND archived = 0 AND attention = 1 " +
             "AND (snoozedUntilEpochSec IS NULL OR snoozedUntilEpochSec <= :nowSec) " +
-            "ORDER BY tsEpochSec DESC, remoteId DESC",
+            "ORDER BY MAX(tsEpochSec, COALESCE(wokeAtEpochSec, 0.0)) DESC, remoteId DESC",
     )
     fun observeAttentionItems(
         machineId: String,
@@ -157,7 +187,7 @@ interface HermesInboxDao {
         "SELECT * FROM inbox_items " +
             "WHERE machineId = :machineId AND lane = :lane AND archived = 0 AND attention = 1 " +
             "AND (snoozedUntilEpochSec IS NULL OR snoozedUntilEpochSec <= :nowSec) " +
-            "ORDER BY tsEpochSec DESC, remoteId DESC",
+            "ORDER BY MAX(tsEpochSec, COALESCE(wokeAtEpochSec, 0.0)) DESC, remoteId DESC",
     )
     fun observeAttentionItemsByLane(
         machineId: String,
@@ -252,11 +282,25 @@ interface HermesInboxDao {
     ): Flow<List<InboxItemEntity>>
 
     @Query(
+        "SELECT TRIM(profileName) AS profileName, COUNT(*) AS unreadCount " +
+            "FROM inbox_items " +
+            "WHERE machineId = :machineId AND lane IN ('results', 'delivery') " +
+            "AND archived = 0 AND read = 0 AND TRIM(profileName) != '' " +
+            "AND (snoozedUntilEpochSec IS NULL OR snoozedUntilEpochSec <= :nowSec) " +
+            "GROUP BY TRIM(profileName) COLLATE NOCASE " +
+            "ORDER BY TRIM(profileName) COLLATE NOCASE ASC",
+    )
+    fun observeUnreadCountsByProfile(
+        machineId: String,
+        nowSec: Double,
+    ): Flow<List<InboxProfileUnreadCount>>
+
+    @Query(
         "SELECT * FROM inbox_items " +
             "WHERE machineId = :machineId AND lane IN ('results', 'delivery') " +
             "AND archived = 0 AND read = 0 " +
             "AND (snoozedUntilEpochSec IS NULL OR snoozedUntilEpochSec <= :nowSec) " +
-            "ORDER BY attention DESC, tsEpochSec DESC, remoteId DESC " +
+            "ORDER BY attention DESC, MAX(tsEpochSec, COALESCE(wokeAtEpochSec, 0.0)) DESC, remoteId DESC " +
             "LIMIT :limit",
     )
     fun observeUnreadExplicitItems(
@@ -486,13 +530,251 @@ interface HermesInboxDao {
 
     @Query(
         "UPDATE inbox_items " +
-            "SET read = 1 " +
-            "WHERE machineId = :machineId AND remoteId IN (:remoteIds) AND read = 0",
+            "SET read = :read, starred = :starred, archived = :archived, " +
+            "snoozedUntilEpochSec = :snoozedUntilEpochSec, " +
+            "wokeAtEpochSec = :wokeAtEpochSec, " +
+            "autoArchiveExempt = :autoArchiveExempt " +
+            "WHERE machineId = :machineId AND remoteId = :remoteId",
     )
-    suspend fun markItemsReadByRemoteIds(
+    suspend fun updateItemLocalStateFull(
+        machineId: String,
+        remoteId: Long,
+        read: Boolean,
+        starred: Boolean,
+        archived: Boolean,
+        snoozedUntilEpochSec: Double?,
+        wokeAtEpochSec: Double?,
+        autoArchiveExempt: Boolean,
+    )
+
+    @Query(
+        "UPDATE inbox_items " +
+            "SET read = 1, wokeAtEpochSec = NULL " +
+            "WHERE machineId = :machineId AND remoteId IN (:remoteIds)",
+    )
+    suspend fun markItemsReadByRemoteIdsChunk(
         machineId: String,
         remoteIds: List<Long>,
     )
+
+    suspend fun markItemsReadByRemoteIds(
+        machineId: String,
+        remoteIds: List<Long>,
+    ) {
+        if (remoteIds.isEmpty()) return
+        remoteIds.distinct().chunked(IN_CLAUSE_CHUNK_SIZE).forEach { chunk ->
+            markItemsReadByRemoteIdsChunk(machineId, chunk)
+        }
+    }
+
+    @Query(
+        "UPDATE inbox_items " +
+            "SET read = 0 " +
+            "WHERE machineId = :machineId AND remoteId IN (:remoteIds)",
+    )
+    suspend fun markItemsUnreadByRemoteIdsChunk(
+        machineId: String,
+        remoteIds: List<Long>,
+    )
+
+    suspend fun markItemsUnreadByRemoteIds(
+        machineId: String,
+        remoteIds: List<Long>,
+    ) {
+        if (remoteIds.isEmpty()) return
+        remoteIds.distinct().chunked(IN_CLAUSE_CHUNK_SIZE).forEach { chunk ->
+            markItemsUnreadByRemoteIdsChunk(machineId, chunk)
+        }
+    }
+
+    @Query(
+        "UPDATE inbox_items " +
+            "SET archived = 1, snoozedUntilEpochSec = NULL, wokeAtEpochSec = NULL " +
+            "WHERE machineId = :machineId AND remoteId IN (:remoteIds)",
+    )
+    suspend fun markItemsArchivedByRemoteIdsChunk(
+        machineId: String,
+        remoteIds: List<Long>,
+    )
+
+    suspend fun markItemsArchivedByRemoteIds(
+        machineId: String,
+        remoteIds: List<Long>,
+    ) {
+        if (remoteIds.isEmpty()) return
+        remoteIds.distinct().chunked(IN_CLAUSE_CHUNK_SIZE).forEach { chunk ->
+            markItemsArchivedByRemoteIdsChunk(machineId, chunk)
+        }
+    }
+
+    @Query(
+        "UPDATE inbox_items " +
+            "SET archived = 0, autoArchiveExempt = 1 " +
+            "WHERE machineId = :machineId AND remoteId IN (:remoteIds)",
+    )
+    suspend fun markItemsUnarchivedByRemoteIdsChunk(
+        machineId: String,
+        remoteIds: List<Long>,
+    )
+
+    suspend fun markItemsUnarchivedByRemoteIds(
+        machineId: String,
+        remoteIds: List<Long>,
+    ) {
+        if (remoteIds.isEmpty()) return
+        remoteIds.distinct().chunked(IN_CLAUSE_CHUNK_SIZE).forEach { chunk ->
+            markItemsUnarchivedByRemoteIdsChunk(machineId, chunk)
+        }
+    }
+
+    @Query(
+        "UPDATE inbox_items " +
+            "SET snoozedUntilEpochSec = :snoozedUntilEpochSec, wokeAtEpochSec = NULL " +
+            "WHERE machineId = :machineId AND remoteId IN (:remoteIds)",
+    )
+    suspend fun markItemsSnoozedByRemoteIdsChunk(
+        machineId: String,
+        remoteIds: List<Long>,
+        snoozedUntilEpochSec: Double,
+    )
+
+    suspend fun markItemsSnoozedByRemoteIds(
+        machineId: String,
+        remoteIds: List<Long>,
+        snoozedUntilEpochSec: Double,
+    ) {
+        if (remoteIds.isEmpty()) return
+        remoteIds.distinct().chunked(IN_CLAUSE_CHUNK_SIZE).forEach { chunk ->
+            markItemsSnoozedByRemoteIdsChunk(machineId, chunk, snoozedUntilEpochSec)
+        }
+    }
+
+    @Query(
+        "UPDATE inbox_items " +
+            "SET snoozedUntilEpochSec = NULL, autoArchiveExempt = 1 " +
+            "WHERE machineId = :machineId AND remoteId IN (:remoteIds)",
+    )
+    suspend fun markItemsUnsnoozedByRemoteIdsChunk(
+        machineId: String,
+        remoteIds: List<Long>,
+    )
+
+    suspend fun markItemsUnsnoozedByRemoteIds(
+        machineId: String,
+        remoteIds: List<Long>,
+    ) {
+        if (remoteIds.isEmpty()) return
+        remoteIds.distinct().chunked(IN_CLAUSE_CHUNK_SIZE).forEach { chunk ->
+            markItemsUnsnoozedByRemoteIdsChunk(machineId, chunk)
+        }
+    }
+
+    @Query(
+        "SELECT * FROM inbox_pending_mutations " +
+            "WHERE machineId = :machineId " +
+            "ORDER BY createdAtEpochMs ASC, mutationId ASC",
+    )
+    suspend fun getAllPendingMutationsForMachine(
+        machineId: String,
+    ): List<InboxPendingMutationEntity>
+
+    /**
+     * Collects every remote item ID referenced by pending mutations for [machineId], including
+     * explicit `ids` arrays embedded inside `KIND_BULK_READ` and `KIND_BULK_ACTION` payloads.
+     */
+    suspend fun collectAllPendingItemIds(machineId: String): Set<Long> {
+        val pending = getAllPendingMutationsForMachine(machineId)
+        if (pending.isEmpty()) return emptySet()
+        val ids = HashSet<Long>(pending.size)
+        for (mutation in pending) {
+            mutation.remoteItemId?.let(ids::add)
+            if (mutation.kind == InboxPendingMutationEntity.KIND_BULK_READ ||
+                mutation.kind == InboxPendingMutationEntity.KIND_BULK_ACTION
+            ) {
+                runCatching {
+                    val obj = HyloJson.parseToJsonElement(mutation.payloadJson) as? JsonObject
+                    val arr = obj?.get("ids") as? JsonArray
+                    arr?.forEach { elem ->
+                        (elem as? JsonPrimitive)?.longOrNull?.let(ids::add)
+                    }
+                }
+            }
+        }
+        return ids
+    }
+
+    @Transaction
+    suspend fun applyItemStateAndEnqueueMutation(
+        machineId: String,
+        remoteId: Long,
+        mutation: InboxPendingMutationEntity,
+        transformLocal: (InboxItemEntity) -> InboxItemEntity,
+    ): Long {
+        val existing = getItemByRemoteId(machineId, remoteId)
+        if (existing != null) {
+            val updated = transformLocal(existing)
+            updateItemLocalStateFull(
+                machineId = machineId,
+                remoteId = remoteId,
+                read = updated.read,
+                starred = updated.starred,
+                archived = updated.archived,
+                snoozedUntilEpochSec = updated.snoozedUntilEpochSec,
+                wokeAtEpochSec = updated.wokeAtEpochSec,
+                autoArchiveExempt = updated.autoArchiveExempt,
+            )
+        }
+        return enqueueMutation(mutation)
+    }
+
+    @Transaction
+    suspend fun applyBulkActionAndEnqueueMutation(
+        machineId: String,
+        action: String,
+        remoteIds: List<Long>,
+        snoozedUntilEpochSec: Double?,
+        mutation: InboxPendingMutationEntity,
+    ): Long {
+        when (action) {
+            "read", "mark_read" -> markItemsReadByRemoteIds(machineId, remoteIds)
+            "unread", "mark_unread" -> markItemsUnreadByRemoteIds(machineId, remoteIds)
+            "archive" -> markItemsArchivedByRemoteIds(machineId, remoteIds)
+            "unarchive" -> markItemsUnarchivedByRemoteIds(machineId, remoteIds)
+            "snooze" -> if (snoozedUntilEpochSec != null && snoozedUntilEpochSec.isFinite() && snoozedUntilEpochSec > 0.0) {
+                markItemsSnoozedByRemoteIds(machineId, remoteIds, snoozedUntilEpochSec)
+            }
+            "unsnooze" -> markItemsUnsnoozedByRemoteIds(machineId, remoteIds)
+        }
+        return enqueueMutation(mutation)
+    }
+
+    @Transaction
+    suspend fun mergeSyncedItemsPage(
+        machineId: String,
+        remoteIds: List<Long>,
+        transform: (pendingIds: Set<Long>, existingByRemoteId: Map<Long, InboxItemEntity>) -> List<InboxItemEntity>,
+    ) {
+        if (remoteIds.isEmpty()) return
+        val pendingIds = collectAllPendingItemIds(machineId)
+        val existingByRemoteId = getItemsByRemoteIds(machineId, remoteIds).associateBy { it.remoteId }
+        val mapped = transform(pendingIds, existingByRemoteId)
+        if (mapped.isNotEmpty()) {
+            upsertItems(mapped)
+        }
+    }
+
+    @Transaction
+    suspend fun mergeFetchedItemDetail(
+        machineId: String,
+        remoteId: Long,
+        transform: (hasPendingMutation: Boolean, existing: InboxItemEntity?) -> InboxItemEntity,
+    ): InboxItemEntity {
+        val pendingIds = collectAllPendingItemIds(machineId)
+        val existing = getItemByRemoteId(machineId, remoteId)
+        val entity = transform(remoteId in pendingIds, existing)
+        upsertItem(entity)
+        return getItemByRemoteId(machineId, remoteId) ?: entity
+    }
 
     @Query(
         "SELECT remoteId FROM inbox_items " +

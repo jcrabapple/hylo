@@ -20,6 +20,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
@@ -83,6 +84,8 @@ class Wave4RoutinesAndKanbanTest {
     private val createdKanbanTasks = CopyOnWriteArrayList<String>()
     private val taskMovedToReview = AtomicBoolean(false)
     private val commentsAdded = CopyOnWriteArrayList<String>()
+    @Volatile
+    private var customRpcResponder: ((WebSocket, String, String, JsonObject) -> String?)? = null
 
     @Before
     fun setUp() {
@@ -447,11 +450,18 @@ class Wave4RoutinesAndKanbanTest {
             val id = frame["id"]?.jsonPrimitive?.content ?: return
             val method = frame["method"]?.jsonPrimitive?.content ?: return
             receivedRpcMethods.add(method)
+            val params = frame["params"] as? JsonObject ?: JsonObject(emptyMap())
+            val custom = customRpcResponder?.invoke(webSocket, id, method, params)
+            if (custom != null) {
+                webSocket.send(custom)
+                return
+            }
             val resultJson = when (method) {
                 GatewayMethods.CLIENT_HELLO -> """{"protocol_version":"hermes-gateway-v1","server_version":"0.9.0","capabilities":{"session_authority":true}}"""
                 GatewayMethods.CLIENT_CAPABILITIES -> """{"applied":["session_authority"]}"""
                 GatewayMethods.RUNTIME_DESCRIBE -> """{"active_profile":"default"}"""
                 GatewayMethods.PROFILES_LIST -> """{"profiles":[{"name":"default","is_default":true,"active":true}]}"""
+                GatewayMethods.SESSION_LIST -> """{"sessions":[{"session_id":"sess-inbox-1","title":"Morning Digest","started_at":1797298900.0,"last_active_at":1797299000.0}],"scope":"stored"}"""
                 GatewayMethods.INBOX_LIST -> """{"items":[{"session_id":"sess-inbox-1","job_id":"job-1","job_name":"Morning Digest","delivered_at":1797299000.0,"preview":"Everything passed.","unread":true,"running":false}],"unread_count":1}"""
                 GatewayMethods.INBOX_READ -> """{"session_id":"sess-inbox-1","unread":false}"""
                 else -> """{"ok":true}"""
@@ -468,7 +478,10 @@ class Wave4RoutinesAndKanbanTest {
     private fun waitUntil(timeoutMs: Long = 5_000L, predicate: () -> Boolean) {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
-            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            val shadowLooper = Shadows.shadowOf(Looper.getMainLooper())
+            shadowLooper.idle()
+            if (predicate()) return
+            shadowLooper.idleFor(java.time.Duration.ofMillis(25))
             if (predicate()) return
             Thread.sleep(25)
         }
@@ -526,6 +539,327 @@ class Wave4RoutinesAndKanbanTest {
         waitUntil {
             viewModel.uiState.value.machine?.machineId == "m-routines-2" &&
                 viewModel.uiState.value.cronJobs.isEmpty()
+        }
+    }
+
+    @Test
+    fun gatewayInbox_stripPrefixGroupingAndArchiveHelpersWork() {
+        assertEquals("Morning Digest", stripBotDisplayPrefix("[bot:ops] Morning Digest"))
+        assertEquals("Plain Job", stripBotDisplayPrefix("Plain Job"))
+
+        val e1 = GatewayInboxEntry(
+            profileName = "ops",
+            item = app.pixelmark.hylo.core.protocol.InboxItem(
+                sessionId = "s-2",
+                jobId = "j-1",
+                jobName = "[bot:ops] Daily Check",
+                deliveredAt = 200.0,
+                unread = true,
+            ),
+            isArchived = false,
+        )
+        val e2 = GatewayInboxEntry(
+            profileName = "ops",
+            item = app.pixelmark.hylo.core.protocol.InboxItem(
+                sessionId = "s-1",
+                jobId = "j-1",
+                jobName = "[bot:ops] Daily Check",
+                deliveredAt = 100.0,
+                unread = true,
+            ),
+            isArchived = false,
+        )
+        val rows = groupGatewayInboxEntries(
+            entries = listOf(e1, e2),
+            groupByJob = true,
+            sortOrder = app.pixelmark.hylo.core.database.prefs.InboxSortOrder.NEWEST,
+            expandedGroupIds = emptySet(),
+        )
+        assertEquals(1, rows.size)
+        val grp = rows.single() as GatewayInboxFeedRow.JobGroup
+        assertEquals("s-2", grp.latest.item.sessionId)
+        assertEquals(listOf("s-1"), grp.otherRuns.map { it.item.sessionId })
+        assertEquals(2, grp.unreadCount)
+    }
+
+    @Test
+    fun gatewayInbox_multiProfileFanOutPartialFailureAndSessionsChangedLiveRefresh() {
+        runBlocking {
+            // Re-seed coder profile after setUp()'s initial PROFILES_LIST sync.
+            database.agentProfileDao().upsert(
+                AgentProfileEntity(
+                    machineId = "m-w4",
+                    profileName = "coder",
+                    displayName = "Coder",
+                    description = "Coder agent",
+                    modelName = "gpt-5",
+                    providerName = "openai",
+                    seedColorArgb = AgentIdentityDefaults.JADE_CANOPY_ARGB,
+                    shapeId = "CLOVER_4",
+                    isActiveOnHost = false,
+                    updatedAtEpochMs = 1_797_300_000_000L,
+                ),
+            )
+        }
+        val seenLimits = CopyOnWriteArrayList<Int>()
+        val coderShouldFail = AtomicBoolean(false)
+        val inboxListCalls = java.util.concurrent.atomic.AtomicInteger(0)
+        customRpcResponder = { _, id, method, params ->
+            when (method) {
+                GatewayMethods.INBOX_LIST -> {
+                    inboxListCalls.incrementAndGet()
+                    params["limit"]?.jsonPrimitive?.content?.toIntOrNull()?.let(seenLimits::add)
+                    val prof = params["profile"]?.jsonPrimitive?.content.orEmpty()
+                    if (prof == "coder" && coderShouldFail.get()) {
+                        """{"jsonrpc":"2.0","id":"$id","error":{"code":-32603,"message":"profile offline"}}"""
+                    } else if (prof == "coder") {
+                        """{"jsonrpc":"2.0","id":"$id","result":{"items":[{"session_id":"s-cod-1","job_id":"j-cod","job_name":"Coder Job","delivered_at":200.0,"preview":"old","unread":true}],"unread_count":1}}"""
+                    } else {
+                        """{"jsonrpc":"2.0","id":"$id","result":{"items":[{"session_id":"s-def-1","job_id":"j-def","job_name":"Default Job","delivered_at":300.0,"preview":"fresh","unread":true}],"unread_count":1}}"""
+                    }
+                }
+                GatewayMethods.SESSION_LIST ->
+                    """{"jsonrpc":"2.0","id":"$id","result":{"sessions":[{"session_id":"s-def-1","last_active_at":300.0},{"session_id":"s-cod-1","last_active_at":200.0}],"scope":"stored"}}"""
+                else -> null
+            }
+        }
+
+        val viewModel = RoutinesViewModel(
+            machineDao = database.machineDao(),
+            agentProfileDao = database.agentProfileDao(),
+            restClient = restClient,
+            gatewaySessionEngine = sessionEngine,
+            sessionSummaryDao = database.sessionSummaryDao(),
+        )
+        val collector = engineScope.launch { viewModel.uiState.collect {} }
+        try {
+            waitUntil { viewModel.uiState.value.profiles.size == 2 }
+            viewModel.selectTab(RoutinesHubTab.INBOX)
+            waitUntil {
+                viewModel.uiState.value.gatewayInboxEntries.map { it.item.sessionId }.toSet() == setOf("s-def-1", "s-cod-1")
+            }
+            assertTrue("Expected inbox.list limit=200", seenLimits.all { it == 200 })
+            assertTrue(viewModel.uiState.value.failedInboxProfiles.isEmpty())
+
+            // Fail only coder profile on subsequent refresh -> retain s-cod-1 and list coder in failedInboxProfiles
+            coderShouldFail.set(true)
+            val beforeCalls = inboxListCalls.get()
+            trackedSockets.last().send(
+                """{"jsonrpc":"2.0","method":"event","params":{"type":"sessions.changed","payload":{"profile":"default","reason":"archived"}}}""",
+            )
+            waitUntil(timeoutMs = 5_000L) {
+                inboxListCalls.get() >= beforeCalls + 2 &&
+                    viewModel.uiState.value.failedInboxProfiles == listOf("coder")
+            }
+            assertTrue(
+                "Stale coder item must be retained on partial failure",
+                viewModel.uiState.value.gatewayInboxEntries.any { it.item.sessionId == "s-cod-1" },
+            )
+            assertTrue(
+                viewModel.uiState.value.gatewayInboxEntries.any { it.item.sessionId == "s-def-1" },
+            )
+        } finally {
+            collector.cancel()
+        }
+    }
+
+    @Test
+    fun gatewayInbox_twoWayArchiveRetriesConflictsSkipsRunningAndUndoes() {
+        runBlocking {
+            database.sessionSummaryDao().upsert(
+                app.pixelmark.hylo.core.database.entity.SessionSummaryEntity(
+                    machineId = "m-w4",
+                    profileName = "default",
+                    sessionId = "s-arch-1",
+                    title = "Archivable",
+                    preview = "",
+                    lastReply = "",
+                    model = "gpt-5",
+                    isArchived = false,
+                    updatedAtEpochMs = 1_000L,
+                ),
+            )
+        }
+        val mutateAttempts = java.util.concurrent.atomic.AtomicInteger(0)
+        val inboxReadCalls = CopyOnWriteArrayList<String>()
+        customRpcResponder = { _, id, method, params ->
+            when (method) {
+                GatewayMethods.INBOX_LIST -> {
+                    val prof = params["profile"]?.jsonPrimitive?.content.orEmpty()
+                    if (prof == "default") {
+                        """{"jsonrpc":"2.0","id":"$id","result":{"items":[{"session_id":"s-arch-1","job_id":"j-1","job_name":"Nightly","delivered_at":200.0,"unread":true,"running":false},{"session_id":"s-run-1","job_id":"j-2","job_name":"Live","delivered_at":250.0,"unread":true,"running":true}],"unread_count":2}}"""
+                    } else {
+                        """{"jsonrpc":"2.0","id":"$id","result":{"items":[],"unread_count":0}}"""
+                    }
+                }
+                GatewayMethods.SESSION_LIST ->
+                    """{"jsonrpc":"2.0","id":"$id","result":{"sessions":[{"session_id":"s-arch-1","last_active_at":200.0}],"scope":"stored"}}"""
+                GatewayMethods.SESSION_MUTATE -> {
+                    val n = mutateAttempts.incrementAndGet()
+                    if (n <= 2) {
+                        """{"jsonrpc":"2.0","id":"$id","error":{"code":4009,"message":"revision_conflict","data":{"reason":"revision_conflict","revision":$n}}}"""
+                    } else {
+                        """{"jsonrpc":"2.0","id":"$id","result":{"session_id":"s-arch-1","operation":"archive","revision":$n,"archived":true}}"""
+                    }
+                }
+                GatewayMethods.INBOX_READ -> {
+                    val sid = params["session_id"]?.jsonPrimitive?.content.orEmpty()
+                    val readFlag = params["read"]?.jsonPrimitive?.content.orEmpty()
+                    inboxReadCalls.add("$sid:$readFlag")
+                    """{"jsonrpc":"2.0","id":"$id","result":{"session_id":"$sid","unread":${readFlag == "false"}}}"""
+                }
+                else -> null
+            }
+        }
+
+        val viewModel = RoutinesViewModel(
+            machineDao = database.machineDao(),
+            agentProfileDao = database.agentProfileDao(),
+            restClient = restClient,
+            gatewaySessionEngine = sessionEngine,
+            sessionSummaryDao = database.sessionSummaryDao(),
+        )
+        val collector = engineScope.launch { viewModel.uiState.collect {} }
+        try {
+            viewModel.selectTab(RoutinesHubTab.INBOX)
+            waitUntil { viewModel.uiState.value.gatewayInboxEntries.size == 2 }
+            val runningEntry = viewModel.uiState.value.gatewayInboxEntries.first { it.item.sessionId == "s-run-1" }
+            val archEntry = viewModel.uiState.value.gatewayInboxEntries.first { it.item.sessionId == "s-arch-1" }
+
+            // Running entry must be skipped
+            viewModel.archiveGatewayInboxEntries(listOf(runningEntry), archived = true)
+            waitUntil { viewModel.uiState.value.gatewayInboxStatusMessage?.contains("Running") == true }
+            assertEquals(0, mutateAttempts.get())
+
+            // Archivable entry retries 2 revision_conflicts then succeeds, updates Room, marks read
+            viewModel.archiveGatewayInboxEntries(listOf(archEntry), archived = true)
+            waitUntil {
+                viewModel.uiState.value.gatewayInboxStatusMessage == "Archived 1 session" &&
+                    viewModel.uiState.value.canUndoGatewayInboxAction
+            }
+            assertEquals(3, mutateAttempts.get())
+            assertTrue(inboxReadCalls.contains("s-arch-1:true"))
+            runBlocking {
+                assertEquals(true, database.sessionSummaryDao().getSession("m-w4", "default", "s-arch-1")?.isArchived)
+            }
+
+            // Undo restores both Room archived flag and unread state
+            viewModel.undoLastGatewayInboxAction()
+            waitUntil { viewModel.uiState.value.gatewayInboxStatusMessage == "Undone" }
+            assertTrue(inboxReadCalls.contains("s-arch-1:false"))
+            runBlocking {
+                assertEquals(false, database.sessionSummaryDao().getSession("m-w4", "default", "s-arch-1")?.isArchived)
+            }
+        } finally {
+            collector.cancel()
+        }
+    }
+
+    @Test
+    fun gatewayInbox_threeTierArchivedInference_cacheListTruncationProbesAndCircuitBreakers() {
+        runBlocking {
+            // Tier 1 warm cache hit
+            database.sessionSummaryDao().upsert(
+                app.pixelmark.hylo.core.database.entity.SessionSummaryEntity(
+                    machineId = "m-w4",
+                    profileName = "default",
+                    sessionId = "s-t1-arch",
+                    title = "Cached Archived",
+                    preview = "",
+                    lastReply = "",
+                    model = "gpt-5",
+                    isArchived = true,
+                    updatedAtEpochMs = 1_000L,
+                ),
+            )
+            // Keep only default profile for deterministic probe counts
+            database.agentProfileDao().deleteAllForMachine("m-w4")
+            database.agentProfileDao().upsertAll(
+                listOf(
+                    AgentProfileEntity(
+                        machineId = "m-w4",
+                        profileName = "default",
+                        displayName = "Default",
+                        description = "Default agent",
+                        modelName = "gpt-5",
+                        providerName = "openai",
+                        seedColorArgb = AgentIdentityDefaults.IRIS_RELAY_ARGB,
+                        shapeId = AgentIdentityDefaults.DEFAULT_SHAPE_ID,
+                        isActiveOnHost = true,
+                        updatedAtEpochMs = 1_797_300_000_000L,
+                    ),
+                ),
+            )
+        }
+
+        // Case A: truncated 200-row pinned-only session.list -> Tier 3 bounded at <=6 probes + 4000 profile strip
+        val probeIds = CopyOnWriteArrayList<String>()
+        val probeHasProfile = CopyOnWriteArrayList<Boolean>()
+        val returnMethodNotFound = AtomicBoolean(false)
+        val pinnedOnly200Json = (1..200).joinToString(",") { idx ->
+            """{"session_id":"pinned-$idx","pinned":true,"last_active_at":99999.0}"""
+        }
+        val unknownItemsJson = (1..8).joinToString(",") { idx ->
+            """{"session_id":"unk-$idx","job_id":"j-$idx","job_name":"Job $idx","delivered_at":500.0,"unread":false}"""
+        }
+        customRpcResponder = { _, id, method, params ->
+            when (method) {
+                GatewayMethods.INBOX_LIST ->
+                    """{"jsonrpc":"2.0","id":"$id","result":{"items":[{"session_id":"s-t1-arch","job_id":"j-t1","job_name":"T1","delivered_at":400.0,"unread":false},$unknownItemsJson],"unread_count":0}}"""
+                GatewayMethods.SESSION_LIST -> {
+                    assertEquals(200, params["limit"]?.jsonPrimitive?.content?.toIntOrNull())
+                    assertEquals("stored", params["scope"]?.jsonPrimitive?.content)
+                    assertEquals("true", params["picker"]?.jsonPrimitive?.content)
+                    """{"jsonrpc":"2.0","id":"$id","result":{"sessions":[$pinnedOnly200Json],"scope":"stored"}}"""
+                }
+                GatewayMethods.SESSION_INFO -> {
+                    val sid = params["session_id"]?.jsonPrimitive?.content.orEmpty()
+                    val hasProfile = params.containsKey("profile")
+                    if (returnMethodNotFound.get()) {
+                        probeIds.add(sid)
+                        """{"jsonrpc":"2.0","id":"$id","error":{"code":-32601,"message":"Method not found"}}"""
+                    } else if (hasProfile) {
+                        probeHasProfile.add(true)
+                        """{"jsonrpc":"2.0","id":"$id","error":{"code":4000,"message":"Extra inputs are not permitted"}}"""
+                    } else {
+                        probeIds.add(sid)
+                        probeHasProfile.add(false)
+                        """{"jsonrpc":"2.0","id":"$id","result":{"session_id":"$sid","archived":${sid == "unk-1"}}}"""
+                    }
+                }
+                else -> null
+            }
+        }
+
+        val viewModel = RoutinesViewModel(
+            machineDao = database.machineDao(),
+            agentProfileDao = database.agentProfileDao(),
+            restClient = restClient,
+            gatewaySessionEngine = sessionEngine,
+            sessionSummaryDao = database.sessionSummaryDao(),
+        )
+        val collector = engineScope.launch { viewModel.uiState.collect {} }
+        try {
+            waitUntil { viewModel.uiState.value.profiles.size == 1 }
+            viewModel.selectTab(RoutinesHubTab.INBOX)
+            waitUntil { probeIds.size >= 6 }
+            waitUntil {
+                viewModel.uiState.value.gatewayInboxEntries.firstOrNull { it.item.sessionId == "unk-1" }?.isArchived == true
+            }
+            assertEquals("Tier 3 must cap at 6 session.info probes per refresh", 6, probeIds.size)
+            assertEquals(true, viewModel.uiState.value.gatewayInboxEntries.first { it.item.sessionId == "s-t1-arch" }.isArchived)
+            assertEquals(false, viewModel.uiState.value.gatewayInboxEntries.first { it.item.sessionId == "unk-2" }.isArchived)
+            assertEquals("profile should only be sent once before 4000 fallback caches omitProfile", 1, probeHasProfile.count { it })
+
+            // Case B: -32601 circuit breaker stops further session.info probes for this machine
+            returnMethodNotFound.set(true)
+            probeIds.clear()
+            viewModel.refreshCurrentTab()
+            waitUntil { probeIds.size == 1 }
+            Thread.sleep(200L)
+            assertEquals("Circuit breaker must halt probes after -32601", 1, probeIds.size)
+        } finally {
+            collector.cancel()
         }
     }
 }

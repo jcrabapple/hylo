@@ -175,6 +175,7 @@ import app.pixelmark.hylo.core.protocol.SessionContextBreakdownResult
 import app.pixelmark.hylo.core.protocol.SessionCreateDescriptor
 import app.pixelmark.hylo.core.protocol.SessionDetachResult
 import app.pixelmark.hylo.core.protocol.SessionExportResult
+import app.pixelmark.hylo.core.protocol.SessionInfoResult
 import app.pixelmark.hylo.core.protocol.SessionMutateResult
 import app.pixelmark.hylo.core.protocol.SessionResumedResult
 import app.pixelmark.hylo.core.protocol.SessionSearchHit
@@ -297,6 +298,7 @@ class DemoGatewayBackend(
     private val pinnedBoards = LinkedHashMap<String, String?>()
     private val approvalRulesByProfile = LinkedHashMap<String, MutableList<ApprovalRuleItem>>()
     private val sessions = LinkedHashMap<String, MutableSession>()
+    private val demoInboxItems = LinkedHashMap<String, InboxItem>()
     private val genUiBoards = LinkedHashMap<String, GenUiBoardResponse>()
     private val genUiStates = LinkedHashMap<String, JsonObject>()
     private val skills = ArrayList<InstalledSkillItem>()
@@ -358,6 +360,40 @@ class DemoGatewayBackend(
                 rows = spec.rows.toMutableList(),
             )
         }
+
+        // Seed a previous cron run session so Built-in Gateway grouping & settle-older demos work.
+        val cronPrevId = "demo-sess-cron-prev"
+        val cronPrevActiveSec = (nowMs - 26L * 3_600_000L) / 1_000.0
+        val currentCronSec = sessions[DemoModeConstants.SESSION_CRON_ID]?.lastActiveAtSec ?: (nowMs / 1_000.0)
+        sessions[cronPrevId] = MutableSession(
+            sessionId = cronPrevId,
+            profileName = "default",
+            title = "Weekday release digest (previous run)",
+            preview = "17 checks passed. Three launch gates remained open.",
+            lastReply = "17 checks passed. Three launch gates remained open.",
+            model = "demo-reasoner-large",
+            source = "cron",
+            isPinned = false,
+            isArchived = false,
+            lastActiveAtSec = cronPrevActiveSec,
+        )
+        demoInboxItems.clear()
+        demoInboxItems[DemoModeConstants.SESSION_CRON_ID] = InboxItem(
+            sessionId = DemoModeConstants.SESSION_CRON_ID,
+            jobId = "demo-cron-release-digest",
+            jobName = "Weekday release digest",
+            deliveredAt = currentCronSec,
+            preview = "18 checks passed. Two launch gates remain open.",
+            unread = true,
+        )
+        demoInboxItems[cronPrevId] = InboxItem(
+            sessionId = cronPrevId,
+            jobId = "demo-cron-release-digest",
+            jobName = "Weekday release digest",
+            deliveredAt = cronPrevActiveSec,
+            preview = "17 checks passed. Three launch gates remained open.",
+            unread = true,
+        )
 
         genUiBoards.clear()
         genUiStates.clear()
@@ -422,6 +458,7 @@ class DemoGatewayBackend(
             pinnedBoards.clear()
             approvalRulesByProfile.clear()
             sessions.clear()
+            demoInboxItems.clear()
             genUiBoards.clear()
             genUiStates.clear()
             skills.clear()
@@ -1709,7 +1746,6 @@ class DemoGatewayBackend(
                     val rows = sessions.values.filter { s ->
                         val profileMatch = profileFilter == null || s.profileName == profileFilter
                         val archiveMatch = when (scopeFilter) {
-                            "archived" -> s.isArchived
                             "live" -> false
                             else -> !s.isArchived
                         }
@@ -1740,6 +1776,32 @@ class DemoGatewayBackend(
                             CanonicalListResult(sessions = rows, scope = scopeFilter),
                         ),
                     )
+                }
+
+                GatewayMethods.SESSION_INFO -> {
+                    val sid = params["session_id"]?.primitiveContentOrNull().orEmpty()
+                    val s = sessions[sid]
+                    if (s == null) {
+                        buildJsonRpcErrorResponse(
+                            id = idElem,
+                            code = 4007,
+                            message = "not_found",
+                        )
+                    } else {
+                        buildJsonRpcSuccessResponse(
+                            id = idElem,
+                            result = HyloJson.encodeToJsonElement(
+                                SessionInfoResult.serializer(),
+                                SessionInfoResult(
+                                    sessionId = s.sessionId,
+                                    archived = s.isArchived,
+                                    title = s.title,
+                                    startedAt = s.lastActiveAtSec - 60.0,
+                                    lastActiveAt = s.lastActiveAtSec,
+                                ),
+                            ),
+                        )
+                    }
                 }
 
                 GatewayMethods.SESSION_CREATE -> {
@@ -2228,28 +2290,29 @@ class DemoGatewayBackend(
                 )
 
                 GatewayMethods.INBOX_LIST -> {
-                    val cronSession = sessions[DemoModeConstants.SESSION_CRON_ID]
-                    val items = listOf(
-                        InboxItem(
-                            sessionId = DemoModeConstants.SESSION_CRON_ID,
-                            jobId = "demo-cron-release-digest",
-                            jobName = "Weekday release digest",
-                            deliveredAt = cronSession?.lastActiveAtSec ?: (System.currentTimeMillis() / 1_000.0),
-                            preview = "18 checks passed. Two launch gates remain open.",
-                            unread = true,
-                        ),
-                    )
+                    val list = demoInboxItems.values.sortedByDescending { it.deliveredAt }
                     buildJsonRpcSuccessResponse(
                         id = idElem,
-                        result = HyloJson.encodeToJsonElement(InboxListResult.serializer(), InboxListResult(items = items, unreadCount = 1)),
+                        result = HyloJson.encodeToJsonElement(
+                            InboxListResult.serializer(),
+                            InboxListResult(items = list, unreadCount = list.count { it.unread }),
+                        ),
                     )
                 }
 
                 GatewayMethods.INBOX_READ -> {
                     val sid = params["session_id"]?.primitiveContentOrNull().orEmpty()
+                    val markRead = (params["read"] as? JsonPrimitive)?.booleanOrNull ?: true
+                    val nextUnread = !markRead
+                    demoInboxItems[sid]?.let { existing ->
+                        demoInboxItems[sid] = existing.copy(unread = nextUnread)
+                    }
                     buildJsonRpcSuccessResponse(
                         id = idElem,
-                        result = HyloJson.encodeToJsonElement(InboxReadResult.serializer(), InboxReadResult(sessionId = sid, unread = false)),
+                        result = HyloJson.encodeToJsonElement(
+                            InboxReadResult.serializer(),
+                            InboxReadResult(sessionId = sid, unread = nextUnread),
+                        ),
                     )
                 }
 

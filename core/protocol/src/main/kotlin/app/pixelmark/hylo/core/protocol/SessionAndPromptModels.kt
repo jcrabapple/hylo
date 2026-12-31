@@ -377,6 +377,21 @@ data class CanonicalListResult(
 )
 
 @Serializable
+data class SessionInfoParams(
+    @SerialName("session_id") val sessionId: String,
+    val profile: String? = null,
+)
+
+@Serializable
+data class SessionInfoResult(
+    @SerialName("session_id") val sessionId: String = "",
+    val archived: Boolean? = null,
+    val title: String? = null,
+    @SerialName("started_at") val startedAt: Double? = null,
+    @SerialName("last_active_at") val lastActiveAt: Double? = null,
+)
+
+@Serializable
 data class CanonicalCreateParams(
     val profile: String? = null,
     @SerialName("request_id") val requestId: String? = null,

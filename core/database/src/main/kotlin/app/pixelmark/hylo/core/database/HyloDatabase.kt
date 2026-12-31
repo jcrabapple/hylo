@@ -56,7 +56,7 @@ import kotlin.coroutines.CoroutineContext
         ChatTagEntity::class,
         SessionTagCrossRefEntity::class,
     ],
-    version = 8,
+    version = 9,
     exportSchema = true,
 )
 abstract class HyloDatabase : RoomDatabase() {
@@ -486,6 +486,28 @@ abstract class HyloDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_8_9_STATEMENTS: List<String> = listOf(
+            "ALTER TABLE `inbox_items` ADD COLUMN `wokeAtEpochSec` REAL",
+            "ALTER TABLE `inbox_items` ADD COLUMN `readAtEpochSec` REAL",
+            "ALTER TABLE `inbox_items` ADD COLUMN `autoArchiveExempt` INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE `inbox_servers` ADD COLUMN `autoArchiveDays` INTEGER",
+            "ALTER TABLE `inbox_servers` ADD COLUMN `supportsBulkSnooze` INTEGER",
+        )
+
+        val MIGRATION_8_9: Migration = object : Migration(8, 9) {
+            override fun migrate(connection: SQLiteConnection) {
+                for (sql in MIGRATION_8_9_STATEMENTS) {
+                    connection.execSQL(sql)
+                }
+            }
+
+            override fun migrate(db: SupportSQLiteDatabase) {
+                for (sql in MIGRATION_8_9_STATEMENTS) {
+                    db.execSQL(sql)
+                }
+            }
+        }
+
         private val isBundledSqliteJniLoadable: Boolean by lazy {
             try {
                 System.loadLibrary("sqliteJni")
@@ -513,7 +535,7 @@ abstract class HyloDatabase : RoomDatabase() {
             HyloDatabase::class.java,
             databaseName,
         )
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
             .setDriver(driver)
             .setQueryCoroutineContext(queryCoroutineContext)
             .build()
@@ -526,7 +548,7 @@ abstract class HyloDatabase : RoomDatabase() {
             context.applicationContext,
             HyloDatabase::class.java,
         )
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
             .setDriver(driver)
             .setQueryCoroutineContext(queryCoroutineContext)
             .build()

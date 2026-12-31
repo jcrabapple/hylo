@@ -42,6 +42,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -111,9 +113,13 @@ class HermesInboxRepository internal constructor(
     )
 
     private val syncMutexes = ConcurrentHashMap<String, Mutex>()
+    private val autoArchiveLockedByMachine = ConcurrentHashMap<String, MutableStateFlow<Boolean>>()
 
     private fun syncMutexFor(machineId: String): Mutex =
         syncMutexes.computeIfAbsent(machineId) { Mutex() }
+
+    private fun autoArchiveLockedFlowFor(machineId: String): MutableStateFlow<Boolean> =
+        autoArchiveLockedByMachine.computeIfAbsent(machineId) { MutableStateFlow(false) }
 
     private fun currentEpochSec(): Double = nowEpochMs() / 1_000.0
 
@@ -122,11 +128,20 @@ class HermesInboxRepository internal constructor(
     fun observeServer(machineId: String): Flow<InboxServerEntity?> =
         dao.observeServer(machineId)
 
+    fun observeAutoArchiveLocked(machineId: String): Flow<Boolean> =
+        autoArchiveLockedFlowFor(machineId).asStateFlow()
+
     fun observeUnreadCounts(
         machineId: String,
         nowSec: Double = currentEpochSec(),
     ): Flow<app.pixelmark.hylo.core.database.dao.InboxUnreadCounts> =
         dao.observeUnreadCounts(machineId, nowSec)
+
+    fun observeUnreadCountsByProfile(
+        machineId: String,
+        nowSec: Double = currentEpochSec(),
+    ): Flow<List<app.pixelmark.hylo.core.database.dao.InboxProfileUnreadCount>> =
+        dao.observeUnreadCountsByProfile(machineId, nowSec)
 
     fun observeNextSnoozeExpiry(
         machineId: String,
@@ -415,7 +430,6 @@ class HermesInboxRepository internal constructor(
                 flushPendingMutationsLocked(machineId, config)
 
                 // 2. Bounded delta sync loop over GET /api/sync?since_rev=...
-                val pendingItemIds = dao.getPendingItemMutationRemoteIds(machineId).toHashSet()
                 var cursorRev = server.lastSyncRev
                 var rulesVersion = server.rulesVersion
                 var rehydratedForRules = false
@@ -439,19 +453,19 @@ class HermesInboxRepository internal constructor(
                         continue
                     }
                     if (response.items.isNotEmpty()) {
-                        val existingByRemoteId = dao.getItemsByRemoteIds(
+                        dao.mergeSyncedItemsPage(
                             machineId = machineId,
                             remoteIds = response.items.map { it.id },
-                        ).associateBy { it.remoteId }
-                        val mapped = response.items.map { dto ->
-                            mapListDtoToEntity(
-                                machineId = machineId,
-                                dto = dto,
-                                existing = existingByRemoteId[dto.id],
-                                preserveLocalFlags = dto.id in pendingItemIds,
-                            )
+                        ) { pendingItemIds, existingByRemoteId ->
+                            response.items.map { dto ->
+                                mapListDtoToEntity(
+                                    machineId = machineId,
+                                    dto = dto,
+                                    existing = existingByRemoteId[dto.id],
+                                    preserveLocalFlags = dto.id in pendingItemIds,
+                                )
+                            }
                         }
-                        dao.upsertItems(mapped)
                     }
                     if (response.gone.isNotEmpty()) {
                         dao.deleteItemsByRemoteIds(machineId, response.gone)
@@ -524,6 +538,14 @@ class HermesInboxRepository internal constructor(
             var currentServer = dao.getServer(machineId) ?: return Result.success(Unit)
 
             // 4. Persist fetched metadata in deterministic order: summary -> jobs -> rules/schedules -> notifications.
+            metadata.summary?.let { summary ->
+                val autoArchive = summary.autoArchive
+                dao.updateAutoArchiveDays(
+                    machineId = machineId,
+                    autoArchiveDays = autoArchive?.days,
+                )
+                autoArchiveLockedFlowFor(machineId).value = autoArchive?.locked == true
+            }
             metadata.summary?.notify?.let { notify ->
                 val hasPendingMuteAll = dao.hasPendingMutationOfKind(
                     machineId = machineId,
@@ -648,16 +670,18 @@ class HermesInboxRepository internal constructor(
 
         return try {
             val detail = apiClient.getItemDetail(itemId = remoteId, serverConfig = config)
-            val existing = dao.getItemByRemoteId(machineId, remoteId)
-            val hasPendingItemMutation = remoteId in dao.getPendingItemMutationRemoteIds(machineId)
-            val entity = mapDetailDtoToEntity(
+            val saved = dao.mergeFetchedItemDetail(
                 machineId = machineId,
-                dto = detail,
-                existing = existing,
-                preserveLocalFlags = hasPendingItemMutation,
-            )
-            dao.upsertItem(entity)
-            Result.success(dao.getItemByRemoteId(machineId, remoteId) ?: entity)
+                remoteId = remoteId,
+            ) { hasPendingItemMutation, existing ->
+                mapDetailDtoToEntity(
+                    machineId = machineId,
+                    dto = detail,
+                    existing = existing,
+                    preserveLocalFlags = hasPendingItemMutation,
+                )
+            }
+            Result.success(saved)
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (throwable: Throwable) {
@@ -675,7 +699,12 @@ class HermesInboxRepository internal constructor(
         machineId = machineId,
         remoteId = remoteId,
         request = InboxMutationRequest(read = read),
-        transformLocal = { item -> item.copy(read = read) },
+        transformLocal = { item ->
+            item.copy(
+                read = read,
+                wokeAtEpochSec = if (read) null else item.wokeAtEpochSec,
+            )
+        },
     )
 
     suspend fun setItemStarred(
@@ -697,7 +726,14 @@ class HermesInboxRepository internal constructor(
         machineId = machineId,
         remoteId = remoteId,
         request = InboxMutationRequest(archived = archived),
-        transformLocal = { item -> item.copy(archived = archived) },
+        transformLocal = { item ->
+            item.copy(
+                archived = archived,
+                snoozedUntilEpochSec = if (archived) null else item.snoozedUntilEpochSec,
+                wokeAtEpochSec = if (archived) null else item.wokeAtEpochSec,
+                autoArchiveExempt = if (!archived) true else item.autoArchiveExempt,
+            )
+        },
     )
 
     suspend fun snoozeItem(
@@ -705,7 +741,7 @@ class HermesInboxRepository internal constructor(
         remoteId: Long,
         snoozedUntilEpochSec: Double?,
     ): Result<Unit> {
-        val cleanUntil = snoozedUntilEpochSec?.takeIf { it > 0.0 }
+        val cleanUntil = snoozedUntilEpochSec?.takeIf { it.isFinite() && it > 0.0 }
         val request = if (cleanUntil == null) {
             InboxMutationRequest(clearSnooze = true)
         } else {
@@ -715,34 +751,53 @@ class HermesInboxRepository internal constructor(
             machineId = machineId,
             remoteId = remoteId,
             request = request,
-            transformLocal = { item -> item.copy(snoozedUntilEpochSec = cleanUntil) },
+            transformLocal = { item ->
+                item.copy(
+                    snoozedUntilEpochSec = cleanUntil,
+                    wokeAtEpochSec = if (cleanUntil != null) null else item.wokeAtEpochSec,
+                    autoArchiveExempt = if (cleanUntil == null) true else item.autoArchiveExempt,
+                )
+            },
         )
     }
 
-    suspend fun markReadByRemoteIds(
+    suspend fun bulkMutateItems(
         machineId: String,
         remoteIds: List<Long>,
+        action: String,
+        snoozedUntilEpochSec: Double? = null,
     ): Result<Int> {
         val distinctIds = remoteIds.distinct()
         if (distinctIds.isEmpty()) return Result.success(0)
+        val normalizedAction = action.trim().lowercase(Locale.ROOT)
+        val cleanUntil = if (normalizedAction == "snooze") {
+            snoozedUntilEpochSec?.takeIf { it.isFinite() && it > 0.0 }
+        } else {
+            null
+        }
+        if (normalizedAction == "snooze" && cleanUntil == null) {
+            return Result.failure(IllegalArgumentException("Snooze action requires a valid future timestamp"))
+        }
         return try {
             distinctIds.chunked(BULK_MUTATION_MAX_IDS).forEach { chunk ->
-                dao.markItemsReadByRemoteIds(machineId, chunk)
                 val bulkRequest = InboxBulkMutationRequest(
-                    action = "read",
+                    action = normalizedAction,
                     ids = chunk,
+                    snoozedUntil = cleanUntil,
                 )
-                dao.enqueueMutation(
-                    InboxPendingMutationEntity(
-                        machineId = machineId,
-                        remoteItemId = null,
-                        kind = InboxPendingMutationEntity.KIND_BULK_READ,
-                        payloadJson = HermesInboxJson.encodeToString(
-                            InboxBulkMutationRequest.serializer(),
-                            bulkRequest,
-                        ),
-                        createdAtEpochMs = nowEpochMs(),
-                    ),
+                val mutation = InboxPendingMutationEntity(
+                    machineId = machineId,
+                    remoteItemId = null,
+                    kind = InboxPendingMutationEntity.KIND_BULK_ACTION,
+                    payloadJson = bulkRequest.toJsonObject().toString(),
+                    createdAtEpochMs = nowEpochMs(),
+                )
+                dao.applyBulkActionAndEnqueueMutation(
+                    machineId = machineId,
+                    action = normalizedAction,
+                    remoteIds = chunk,
+                    snoozedUntilEpochSec = cleanUntil,
+                    mutation = mutation,
                 )
             }
             tryFlushPendingMutations(machineId)
@@ -753,6 +808,15 @@ class HermesInboxRepository internal constructor(
             Result.failure(throwable)
         }
     }
+
+    suspend fun markReadByRemoteIds(
+        machineId: String,
+        remoteIds: List<Long>,
+    ): Result<Int> = bulkMutateItems(
+        machineId = machineId,
+        remoteIds = remoteIds,
+        action = "read",
+    )
 
     suspend fun markAllReadInLane(
         machineId: String,
@@ -1070,29 +1134,21 @@ class HermesInboxRepository internal constructor(
         transformLocal: (InboxItemEntity) -> InboxItemEntity,
     ): Result<Unit> {
         return try {
-            val existing = dao.getItemByRemoteId(machineId, remoteId)
-            if (existing != null) {
-                val updated = transformLocal(existing)
-                dao.updateItemLocalState(
-                    machineId = machineId,
-                    remoteId = remoteId,
-                    read = updated.read,
-                    starred = updated.starred,
-                    archived = updated.archived,
-                    snoozedUntilEpochSec = updated.snoozedUntilEpochSec,
-                )
-            }
-            dao.enqueueMutation(
-                InboxPendingMutationEntity(
-                    machineId = machineId,
-                    remoteItemId = remoteId,
-                    kind = InboxPendingMutationEntity.KIND_ITEM_STATE,
-                    payloadJson = HermesInboxJson.encodeToString(
-                        InboxMutationRequest.serializer(),
-                        request,
-                    ),
-                    createdAtEpochMs = nowEpochMs(),
+            val mutation = InboxPendingMutationEntity(
+                machineId = machineId,
+                remoteItemId = remoteId,
+                kind = InboxPendingMutationEntity.KIND_ITEM_STATE,
+                payloadJson = HermesInboxJson.encodeToString(
+                    InboxMutationRequest.serializer(),
+                    request,
                 ),
+                createdAtEpochMs = nowEpochMs(),
+            )
+            dao.applyItemStateAndEnqueueMutation(
+                machineId = machineId,
+                remoteId = remoteId,
+                mutation = mutation,
+                transformLocal = transformLocal,
             )
             tryFlushPendingMutations(machineId)
             Result.success(Unit)
@@ -1191,6 +1247,51 @@ class HermesInboxRepository internal constructor(
                 )
             }
 
+            InboxPendingMutationEntity.KIND_BULK_ACTION -> {
+                val request = runCatching {
+                    HermesInboxJson.decodeFromString(
+                        InboxBulkMutationRequest.serializer(),
+                        mutation.payloadJson,
+                    )
+                }.getOrNull() ?: return
+                val action = request.action.trim().lowercase(Locale.ROOT)
+                val isSnoozeAction = action == "snooze" || action == "unsnooze"
+                if (action == "snooze") {
+                    val targetSec = request.snoozedUntil
+                    if (targetSec == null || !targetSec.isFinite() || targetSec <= currentEpochSec()) {
+                        // Drop expired snooze mutation cleanly so delta sync reconciles server state.
+                        return
+                    }
+                }
+                val serverSupportsBulkSnooze = if (isSnoozeAction) {
+                    dao.getServer(machineId)?.supportsBulkSnooze
+                } else {
+                    null
+                }
+                if (isSnoozeAction && serverSupportsBulkSnooze == false) {
+                    replayBulkSnoozePerItem(request = request, config = config)
+                    return
+                }
+                try {
+                    apiClient.bulkMutate(
+                        request = request,
+                        serverConfig = config,
+                    )
+                    if (isSnoozeAction && serverSupportsBulkSnooze != true) {
+                        dao.updateSupportsBulkSnooze(machineId, true)
+                    }
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (httpError: HermesInboxApiException.HttpError) {
+                    if (isSnoozeAction && (httpError.statusCode == 400 || httpError.statusCode == 422)) {
+                        dao.updateSupportsBulkSnooze(machineId, false)
+                        replayBulkSnoozePerItem(request = request, config = config)
+                    } else {
+                        throw httpError
+                    }
+                }
+            }
+
             InboxPendingMutationEntity.KIND_JOB_RULE -> {
                 val payload = runCatching {
                     HermesInboxJson.decodeFromString(
@@ -1234,6 +1335,39 @@ class HermesInboxRepository internal constructor(
                         nextDigestAtEpochSec = server.nextDigestAtEpochSec,
                     )
                 }
+            }
+        }
+    }
+
+    private suspend fun replayBulkSnoozePerItem(
+        request: InboxBulkMutationRequest,
+        config: InboxServerConfig,
+    ) {
+        val targetIds = request.ids.orEmpty().distinct()
+        if (targetIds.isEmpty()) return
+        val action = request.action.trim().lowercase(Locale.ROOT)
+        val perItemRequest = if (action == "unsnooze") {
+            InboxMutationRequest(clearSnooze = true)
+        } else {
+            val targetSec = request.snoozedUntil
+                ?.takeIf { it.isFinite() && it > currentEpochSec() }
+                ?: return
+            InboxMutationRequest(snoozedUntil = targetSec)
+        }
+        for (itemId in targetIds) {
+            try {
+                apiClient.mutateItem(
+                    itemId = itemId,
+                    request = perItemRequest,
+                    serverConfig = config,
+                )
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (httpError: HermesInboxApiException.HttpError) {
+                if (httpError.statusCode == 404 || httpError.statusCode == 410) {
+                    continue
+                }
+                throw httpError
             }
         }
     }
@@ -1339,6 +1473,9 @@ class HermesInboxRepository internal constructor(
             rev = dto.rev ?: existing?.rev ?: 0L,
             touchAtEpochSec = dto.touchAt ?: dto.ts,
             hasFullBody = existing?.hasFullBody ?: false,
+            wokeAtEpochSec = if (local != null) local.wokeAtEpochSec else dto.wokeAt?.takeIf { it > 0.0 },
+            readAtEpochSec = dto.readAt?.takeIf { it > 0.0 } ?: existing?.readAtEpochSec,
+            autoArchiveExempt = local?.autoArchiveExempt ?: (dto.autoArchiveExempt?.let { it != 0 } ?: false),
         )
     }
 
@@ -1391,6 +1528,9 @@ class HermesInboxRepository internal constructor(
             rev = existing?.rev ?: 0L,
             touchAtEpochSec = existing?.touchAtEpochSec ?: dto.ts,
             hasFullBody = true,
+            wokeAtEpochSec = if (local != null) local.wokeAtEpochSec else dto.wokeAt?.takeIf { it > 0.0 },
+            readAtEpochSec = dto.readAt?.takeIf { it > 0.0 } ?: existing?.readAtEpochSec,
+            autoArchiveExempt = local?.autoArchiveExempt ?: (dto.autoArchiveExempt?.let { it != 0 } ?: false),
         )
     }
 

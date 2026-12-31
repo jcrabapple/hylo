@@ -14,6 +14,7 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -567,5 +568,99 @@ class InboxReaderAndHtmlSecurityTest {
             .onNodeWithTag(InboxWorkspaceTestTags.OPEN_RULES_BUTTON)
             .assertWidthIsAtLeast(48.dp)
             .assertHeightIsAtLeast(48.dp)
+    }
+
+    @Test
+    fun snoozePresetsAt9Am_handleDstAndMonday0859StrictlyNextWeek() {
+        val zone = java.time.ZoneId.of("America/New_York")
+        // Monday 08:59 -> Next Monday 9:00 AM MUST be +7 days (next week's Monday), not same day!
+        val monMorning = java.time.ZonedDateTime.of(2026, 12, 28, 8, 59, 0, 0, zone)
+        val nextMon = java.time.Instant.ofEpochSecond(computeSnoozeNextMondayNineAmEpochSec(zone, monMorning).toLong())
+            .atZone(zone)
+        assertEquals(java.time.LocalDate.of(2027, 1, 4), nextMon.toLocalDate())
+        assertEquals(9, nextMon.hour)
+        assertEquals(0, nextMon.minute)
+
+        // DST spring-forward eve (March 7, 2026 -> March 8, 2026 9:00 AM local wall time)
+        val springEve = java.time.ZonedDateTime.of(2026, 3, 7, 15, 0, 0, 0, zone)
+        val tomorrowSpring = java.time.Instant.ofEpochSecond(computeSnoozeTomorrowNineAmEpochSec(zone, springEve).toLong())
+            .atZone(zone)
+        assertEquals(java.time.LocalDate.of(2026, 3, 8), tomorrowSpring.toLocalDate())
+        assertEquals(9, tomorrowSpring.hour)
+        assertEquals(0, tomorrowSpring.minute)
+
+        // 1h, 3h, and +3 days 9:00 AM
+        assertEquals(3_600.0, computeSnoozeOneHourEpochSec(zone, monMorning) - monMorning.toEpochSecond(), 1.0)
+        assertEquals(10_800.0, computeSnoozeThreeHoursEpochSec(zone, monMorning) - monMorning.toEpochSecond(), 1.0)
+        val plusThree = java.time.Instant.ofEpochSecond(computeSnoozeInThreeDaysNineAmEpochSec(zone, monMorning).toLong())
+            .atZone(zone)
+        assertEquals(java.time.LocalDate.of(2026, 12, 31), plusThree.toLocalDate())
+        assertEquals(9, plusThree.hour)
+    }
+
+    @Test
+    fun pairedInbox_rendersBackFromSnoozeBadgeGroupDrawerBulkDockAndArchiveHeader() {
+        val server = InboxServerEntity(
+            machineId = "m-1",
+            serverUrl = "https://inbox.example.com",
+            deviceId = "dev-1",
+            deviceName = "Pixel",
+            autoArchiveDays = 14,
+        )
+        val wokenItem = InboxItemEntity(
+            machineId = "m-1",
+            remoteId = 401L,
+            source = "cron",
+            groupKey = "g-1",
+            lane = InboxItemEntity.LANE_RESULTS,
+            title = "Cert Check Woken",
+            profileName = "ops",
+            tsEpochSec = 1_766_563_200.0,
+            wokeAtEpochSec = 1_766_570_000.0,
+            read = false,
+            hasFullBody = true,
+        )
+        val olderItem = wokenItem.copy(remoteId = 400L, title = "Cert Check Older", wokeAtEpochSec = null)
+        val group = InboxFeedRow.JobGroup(
+            groupId = "ops:g-1",
+            profileName = "ops",
+            groupKey = "g-1",
+            latestItem = wokenItem,
+            otherRuns = listOf(olderItem),
+            unreadCount = 2,
+            isExpanded = false,
+        )
+
+        var toggledGroup: String? = null
+        composeTestRule.setContent {
+            HyloExpressiveTheme {
+                HermesInboxWorkspace(
+                    state = HermesInboxWorkspaceState(
+                        server = server,
+                        items = listOf(wokenItem, olderItem),
+                        feedRows = listOf(group),
+                        activeFilter = InboxWorkspaceFilter.ARCHIVE,
+                        autoArchiveDays = 14,
+                        autoArchiveLocked = false,
+                        isSelectionMode = true,
+                        selectedRemoteIds = setOf(401L),
+                    ),
+                    onToggleGroupExpanded = { toggledGroup = it },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag(InboxWorkspaceTestTags.AUTO_ARCHIVE_HEADER_CARD).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Auto-archive: read items after 14 days").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Read-only on mobile · Change on web.").assertIsDisplayed()
+        composeTestRule.onNodeWithTag(InboxWorkspaceTestTags.BULK_SELECTION_DOCK).assertIsDisplayed()
+        composeTestRule.onNodeWithText("1 selected").assertIsDisplayed()
+        composeTestRule
+            .onNodeWithTag("${InboxWorkspaceTestTags.GROUP_TOGGLE_PREFIX}ops:g-1")
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        assertEquals("ops:g-1", toggledGroup)
+        composeTestRule.onAllNodesWithText("Back from snooze")[0].assertIsDisplayed()
     }
 }

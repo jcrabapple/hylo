@@ -6,6 +6,8 @@ import app.pixelmark.hylo.core.database.entity.InboxNotificationEventEntity
 import app.pixelmark.hylo.core.database.entity.InboxScheduleEntity
 import app.pixelmark.hylo.core.database.entity.InboxServerEntity
 import app.pixelmark.hylo.core.network.inbox.HermesInboxJson
+import app.pixelmark.hylo.core.network.inbox.InboxAutoArchiveSettingsResponse
+import app.pixelmark.hylo.core.network.inbox.InboxAutoArchiveSummary
 import app.pixelmark.hylo.core.network.inbox.InboxBulkMutationRequest
 import app.pixelmark.hylo.core.network.inbox.InboxDigestFlushResponse
 import app.pixelmark.hylo.core.network.inbox.InboxDndStateDto
@@ -79,6 +81,9 @@ class DemoInboxBackend @Inject constructor() {
         var starred: Boolean = false,
         var archived: Boolean = false,
         var snoozedUntil: Double? = null,
+        var wokeAt: Double? = null,
+        var readAt: Double? = null,
+        var autoArchiveExempt: Boolean = false,
         var rev: Long,
     )
 
@@ -322,8 +327,94 @@ class DemoInboxBackend @Inject constructor() {
                 read = true,
                 rev = 10L,
             ),
+            DemoInboxRecord(
+                id = 1007L,
+                source = "cron",
+                sourceRef = "demo-cron-docs-drift",
+                lane = InboxItemEntity.LANE_RESULTS,
+                category = "report",
+                profile = "research",
+                status = "info",
+                attention = false,
+                noise = false,
+                groupKey = "demo-cron-docs-drift",
+                groupLabel = "Documentation drift check",
+                title = "Documentation drift check: previous run clean",
+                summary = "All 3 docs matched config.yaml on yesterday's scan.",
+                body = "No drift detected in yesterday's scheduled run.",
+                ageSeconds = 27L * 3_600L,
+                extra = buildJsonObject { put("category", "report") },
+                read = false,
+                rev = 11L,
+            ),
+            DemoInboxRecord(
+                id = 1008L,
+                source = "cron",
+                sourceRef = "demo-cron-cert-check",
+                lane = InboxItemEntity.LANE_RESULTS,
+                category = "routine",
+                profile = "ops",
+                status = "info",
+                attention = false,
+                noise = false,
+                groupKey = "demo-cron-cert-check",
+                groupLabel = "TLS certificate check",
+                title = "TLS certificate renewal reminder",
+                summary = "Staging certificate expires in 14 days.",
+                body = "Renew staging.demo.hylo.invalid before the next launch window.",
+                ageSeconds = 6L * 3_600L,
+                extra = buildJsonObject { put("category", "routine") },
+                read = false,
+                wokeAt = nowSec - 600.0,
+                autoArchiveExempt = true,
+                rev = 12L,
+            ),
+            DemoInboxRecord(
+                id = 1009L,
+                source = "cron",
+                sourceRef = "demo-cron-dep-audit",
+                lane = InboxItemEntity.LANE_RESULTS,
+                category = "routine",
+                profile = "default",
+                status = "info",
+                attention = false,
+                noise = false,
+                groupKey = "demo-cron-dep-audit",
+                groupLabel = "Dependency audit",
+                title = "Weekly dependency audit ready",
+                summary = "Two minor updates are queued for next sprint.",
+                body = "No critical vulnerabilities found in the offline demo snapshot.",
+                ageSeconds = 4L * 3_600L,
+                extra = buildJsonObject { put("category", "routine") },
+                read = false,
+                snoozedUntil = nowSec + 7_200.0,
+                rev = 13L,
+            ),
+            DemoInboxRecord(
+                id = 1010L,
+                source = "cron",
+                sourceRef = "demo-cron-release-digest",
+                lane = InboxItemEntity.LANE_RESULTS,
+                category = "digest",
+                profile = "ops",
+                status = "ok",
+                attention = false,
+                noise = false,
+                groupKey = "demo-cron-release-digest",
+                groupLabel = "Weekday release digest",
+                title = "Previous launch digest (archived)",
+                summary = "All checks passed during last week's rehearsal.",
+                body = "Archived rehearsal digest.",
+                ageSeconds = 2L * 86_400L,
+                extra = buildJsonObject { put("category", "digest") },
+                read = true,
+                readAt = nowSec - 86_400.0,
+                archived = true,
+                rev = 14L,
+            ),
         )
         seededItems.forEach { items[it.id] = it }
+        currentRev = 14L
 
         val seededRules = listOf(
             InboxJobRuleDto(
@@ -534,6 +625,8 @@ class DemoInboxBackend @Inject constructor() {
             muteAllUntilEpochSec = muteAllUntil,
             heldQuietCount = 1,
             heldDigestCount = 1,
+            autoArchiveDays = 14,
+            supportsBulkSnooze = true,
         )
         val itemEntities = items.values.map { record ->
             InboxItemEntity(
@@ -563,6 +656,9 @@ class DemoInboxBackend @Inject constructor() {
                 rev = record.rev,
                 touchAtEpochSec = nowSec - record.ageSeconds.toDouble(),
                 hasFullBody = true,
+                wokeAtEpochSec = record.wokeAt,
+                readAtEpochSec = record.readAt,
+                autoArchiveExempt = record.autoArchiveExempt,
             )
         }
         val ruleEntities = jobs.values.map { job ->
@@ -689,6 +785,7 @@ class DemoInboxBackend @Inject constructor() {
                     heldQuiet = 1,
                     heldDigest = 1,
                 ),
+                autoArchive = InboxAutoArchiveSummary(days = 14, locked = false),
                 now = nowSec,
             )
             return@synchronized 200 to HermesInboxJson.encodeToString(InboxSummaryResponse.serializer(), response)
@@ -714,6 +811,9 @@ class DemoInboxBackend @Inject constructor() {
                     starred = if (record.starred) 1 else 0,
                     archived = if (record.archived) 1 else 0,
                     snoozedUntil = record.snoozedUntil,
+                    wokeAt = record.wokeAt,
+                    readAt = record.readAt,
+                    autoArchiveExempt = if (record.autoArchiveExempt) 1 else 0,
                     rev = record.rev,
                     lane = record.lane,
                     touchAt = nowSec - record.ageSeconds.toDouble(),
@@ -757,6 +857,9 @@ class DemoInboxBackend @Inject constructor() {
                     starred = if (record.starred) 1 else 0,
                     archived = if (record.archived) 1 else 0,
                     snoozedUntil = record.snoozedUntil,
+                    wokeAt = record.wokeAt,
+                    readAt = record.readAt,
+                    autoArchiveExempt = if (record.autoArchiveExempt) 1 else 0,
                     extra = record.extra,
                 )
                 return@synchronized 200 to HermesInboxJson.encodeToString(InboxItemDetailDto.serializer(), detail)
@@ -783,10 +886,31 @@ class DemoInboxBackend @Inject constructor() {
             }
         }
 
+        // /api/settings/auto-archive
+        if (segments == listOf("api", "settings", "auto-archive")) {
+            if (upperMethod == "GET") {
+                return@synchronized 200 to HermesInboxJson.encodeToString(
+                    InboxAutoArchiveSettingsResponse.serializer(),
+                    InboxAutoArchiveSettingsResponse(days = 14, locked = false, source = "db"),
+                )
+            }
+            if (upperMethod == "POST") {
+                return@synchronized 403 to """{"error":"Paired device tokens cannot modify auto-archive settings"}"""
+            }
+        }
+
         // /api/bulk
         if (upperMethod == "POST" && segments == listOf("api", "bulk")) {
             val req = requestBodyUtf8?.let {
                 runCatching { HermesInboxJson.decodeFromString(InboxBulkMutationRequest.serializer(), it) }.getOrNull()
+            }
+            val action = req?.action?.lowercase().orEmpty()
+            val runtimeNowSec = System.currentTimeMillis() / 1_000.0
+            if (action == "snooze") {
+                val targetSec = req?.snoozedUntil
+                if (targetSec == null || !targetSec.isFinite() || targetSec <= runtimeNowSec) {
+                    return@synchronized 400 to """{"error":"snoozed_until must be a finite future epoch timestamp"}"""
+                }
             }
             var changed = 0
             if (req != null) {
@@ -796,13 +920,35 @@ class DemoInboxBackend @Inject constructor() {
                     items.values.toList()
                 }
                 for (rec in targets) {
-                    when (req.action.lowercase()) {
-                        "read", "mark_read" -> rec.read = true
-                        "unread", "mark_unread" -> rec.read = false
-                        "archive" -> rec.archived = true
-                        "unarchive" -> rec.archived = false
+                    when (action) {
+                        "read", "mark_read" -> {
+                            rec.read = true
+                            rec.wokeAt = null
+                            rec.readAt = runtimeNowSec
+                        }
+                        "unread", "mark_unread" -> {
+                            rec.read = false
+                            rec.readAt = null
+                        }
+                        "archive" -> {
+                            rec.archived = true
+                            rec.snoozedUntil = null
+                            rec.wokeAt = null
+                        }
+                        "unarchive" -> {
+                            rec.archived = false
+                            rec.autoArchiveExempt = true
+                        }
                         "star" -> rec.starred = true
                         "unstar" -> rec.starred = false
+                        "snooze" -> {
+                            rec.snoozedUntil = req.snoozedUntil
+                            rec.wokeAt = null
+                        }
+                        "unsnooze" -> {
+                            rec.snoozedUntil = null
+                            rec.autoArchiveExempt = true
+                        }
                     }
                     rec.rev = ++currentRev
                     changed++

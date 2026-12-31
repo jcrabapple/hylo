@@ -21,6 +21,7 @@ import app.pixelmark.hylo.core.database.entity.InboxJobRuleEntity
 import app.pixelmark.hylo.core.database.entity.InboxNotificationEventEntity
 import app.pixelmark.hylo.core.database.entity.InboxScheduleEntity
 import app.pixelmark.hylo.core.database.entity.InboxServerEntity
+import app.pixelmark.hylo.core.database.prefs.InboxSortOrder
 import app.pixelmark.hylo.core.network.inbox.InboxJobRuleUpdateRequest
 import app.pixelmark.hylo.core.protocol.CronJobItem
 import app.pixelmark.hylo.system.notifications.InboxNotificationChannels
@@ -98,6 +99,16 @@ data class InboxHubBindings(
     val onOpenChannelSettings: (String) -> Unit = {},
     val onDismissStatus: () -> Unit = {},
     val onDismissError: () -> Unit = {},
+    val onSetGroupByJob: (Boolean) -> Unit = {},
+    val onSetSortOrder: (InboxSortOrder) -> Unit = {},
+    val onToggleGroupExpanded: (String) -> Unit = {},
+    val onEnterSelectionMode: (Long) -> Unit = {},
+    val onToggleItemSelection: (Long) -> Unit = {},
+    val onSelectAllVisible: () -> Unit = {},
+    val onClearSelection: () -> Unit = {},
+    val onBulkSetRead: (Boolean) -> Unit = {},
+    val onBulkSetArchived: (Boolean) -> Unit = {},
+    val onBulkSnooze: (Double?) -> Unit = {},
     val pendingPairUri: String? = null,
     val onConsumePendingPairUri: () -> Unit = {},
 ) {
@@ -157,6 +168,16 @@ private class InboxHubCallbacks(
     val onOpenChannelSettings: (String) -> Unit,
     val onDismissStatus: () -> Unit,
     val onDismissError: () -> Unit,
+    val onSetGroupByJob: (Boolean) -> Unit,
+    val onSetSortOrder: (InboxSortOrder) -> Unit,
+    val onToggleGroupExpanded: (String) -> Unit,
+    val onEnterSelectionMode: (Long) -> Unit,
+    val onToggleItemSelection: (Long) -> Unit,
+    val onSelectAllVisible: () -> Unit,
+    val onClearSelection: () -> Unit,
+    val onBulkSetRead: (Boolean) -> Unit,
+    val onBulkSetArchived: (Boolean) -> Unit,
+    val onBulkSnooze: (Double?) -> Unit,
     val onConsumePendingPairUri: () -> Unit,
 )
 
@@ -304,6 +325,16 @@ private fun createInboxHubCallbacks(
     },
     onDismissStatus = viewModel::dismissStatusMessage,
     onDismissError = viewModel::dismissErrorMessage,
+    onSetGroupByJob = viewModel::setGroupByJob,
+    onSetSortOrder = viewModel::setSortOrder,
+    onToggleGroupExpanded = viewModel::toggleGroupExpanded,
+    onEnterSelectionMode = viewModel::enterSelectionMode,
+    onToggleItemSelection = viewModel::toggleItemSelection,
+    onSelectAllVisible = viewModel::selectAllVisible,
+    onClearSelection = viewModel::clearSelection,
+    onBulkSetRead = viewModel::bulkSetRead,
+    onBulkSetArchived = viewModel::bulkSetArchived,
+    onBulkSnooze = viewModel::bulkSnooze,
     onConsumePendingPairUri = onConsumePendingPairUri,
 )
 
@@ -350,6 +381,16 @@ private fun assembleInboxHubBindings(
         onOpenChannelSettings = callbacks.onOpenChannelSettings,
         onDismissStatus = callbacks.onDismissStatus,
         onDismissError = callbacks.onDismissError,
+        onSetGroupByJob = callbacks.onSetGroupByJob,
+        onSetSortOrder = callbacks.onSetSortOrder,
+        onToggleGroupExpanded = callbacks.onToggleGroupExpanded,
+        onEnterSelectionMode = callbacks.onEnterSelectionMode,
+        onToggleItemSelection = callbacks.onToggleItemSelection,
+        onSelectAllVisible = callbacks.onSelectAllVisible,
+        onClearSelection = callbacks.onClearSelection,
+        onBulkSetRead = callbacks.onBulkSetRead,
+        onBulkSetArchived = callbacks.onBulkSetArchived,
+        onBulkSnooze = callbacks.onBulkSnooze,
         pendingPairUri = pendingPairUri,
         onConsumePendingPairUri = callbacks.onConsumePendingPairUri,
     )
@@ -553,6 +594,7 @@ internal fun mapToWorkspaceState(
     return HermesInboxWorkspaceState(
         server = server,
         items = uiState.items,
+        feedRows = uiState.feedRows,
         selectedItemId = uiState.selectedItem?.remoteId,
         selectedItem = uiState.selectedItem,
         isLoadingFullBody = uiState.isLoadingItemDetail,
@@ -560,10 +602,18 @@ internal fun mapToWorkspaceState(
         activeLane = uiState.selectedLane,
         activeFilter = activeFilter,
         activityLatestPerJob = uiState.activityLatestPerJob,
+        groupByJob = uiState.groupByJob,
+        sortOrder = uiState.sortOrder,
+        expandedGroupIds = uiState.expandedGroupIds,
+        isSelectionMode = uiState.isSelectionMode,
+        selectedRemoteIds = uiState.selectedRemoteIds,
+        autoArchiveDays = uiState.autoArchiveDays,
+        autoArchiveLocked = uiState.autoArchiveLocked,
         selectedDigestCategory = digestCategory,
         availableDigestCategories = listOf("digest", "report", "briefing", "kanban", "files", "routine"),
         selectedProfileFilter = uiState.selectedProfile,
         availableProfiles = uiState.availableProfiles,
+        profileUnreadCounts = uiState.profileUnreadCounts,
         searchQuery = uiState.searchQuery,
         inboxUnreadCount = uiState.unreadInboxCount,
         digestsUnreadCount = 0,
