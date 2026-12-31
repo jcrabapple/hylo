@@ -2,6 +2,37 @@
 
 All notable changes to Hylo are documented in this file.
 
+## [1.22.0] - 2026-12-31
+
+Feature release upgrading paired Hermes Inbox triage with cron run grouping, contextual bulk actions, 9:00 AM snooze presets with wake-aware ranking, and settle-older-on-open with 8s Undo, while consolidating Built-in Gateway Routine Inbox across the Inbox and Routines hubs with multi-profile fan-out, two-way archiving, and three-tier archived-state inference.
+
+### Added
+- **Paired Inbox Triage Upgrades (`HermesInboxWorkspace`, `HermesInboxViewModel`, `HermesInboxRepository`, `InboxItemReaderScreen`, `HermesInboxDao`, Room v9 `MIGRATION_8_9`)**:
+  - Added `cron`-only `"N other runs"` grouping (default on), `Group by job` / `Newest` / `Oldest` toggles, and `Profiles ▾` per-profile unread counts.
+  - Added client-side settle-older-on-open (strictly older + snooze guard) with an 8-second snapshot Undo Snackbar.
+  - Added a contextual multi-select bulk selection dock (`Mark read`/`unread`, `Archive`, `Snooze`, `Select all`) clearing `LocalHyloFloatingBarInset`, backed by `KIND_BULK_ACTION` outbox persistence and HTTP 400/422 per-item snooze downgrade/fallback.
+  - Extracted the shared 5-preset 9:00 AM `InboxSnoozePresetsMenu` (plus `Clear snooze`), added a non-color-only `"Back from snooze"` badge, and updated active feed ordering to wake-aware `MAX(tsEpochSec, wokeAtEpochSec)`.
+  - Added an Archive-header-only read-only auto-archive status card gated on `autoArchiveDays` (`GET /api/settings/auto-archive`, `"Change on web"` / env-locked notice).
+- **Built-in Gateway Routine Inbox Consolidation (`BuiltInGatewayInboxPane`, `RoutinesViewModel`, `CronRoutinesPane`, `GatewaySessionMutations`)**:
+  - Extracted a single shared `BuiltInGatewayInboxPane` used by both unpaired Inbox and **Routines > Inbox**, removing the duplicate `InboxEntryCard`.
+  - Wired `GatewayEvent.SessionsChanged` live refresh, multi-profile `inbox.list(limit=200)` fan-out with partial-failure retention and named failed-profiles banner, `[bot:...]` prefix stripping, search, `All`/`Unread`/`Archived` filters, 200-loaded cap note, `cron`-groupable `"N other runs"` drawer, and settle-older-on-open.
+  - Added two-way Archive/Restore via shared 3-retry `mutateSessionArchiveWithRetry` (`-32601` fallback to `session.archive`), `SessionSummaryDao.setArchived` sync, running-item guard, and 8s Undo.
+  - Added three-tier archived-state inference (`SessionSummaryDao` warm cache → `session.list(limit=200, scope="stored", picker=true)` → bounded `≤6` `session.info` probes with 15s TTL, `-32601` circuit breaker, and `4000` profile-omit cache).
+
+### Changed
+- **Offline Demo Mode Seed & Canonical RPCs (`DemoInboxBackend`, `DemoGatewayBackend`)**:
+  - Expanded the paired demo inbox seed to 10 items (grouped `cron` run pair, woken, snoozed, and archived items with `autoArchiveDays = 14`).
+  - Updated Demo Gateway to support canonical `session.info`, stateful `inbox.read`, and remove non-canonical `scope="archived"` handling.
+
+## [1.21.0] - 2026-12-30
+
+Feature release adding Offline Demo Mode (`"Try demo"` on first-run onboarding) with a fail-closed, zero-network demo transport and clean exit wipe.
+
+### Added
+- **Offline Demo Mode (`DemoModeController`, `DemoGatewayBackend`, `DemoInboxBackend`, `OnboardingScreen`, `StudioDeckShell`, `AppSettingsScreen`)**:
+  - Added zero-network simulated Gateway and Hermes Inbox backends with seeded Chats, GenUI Living Board, Agents, Routines/Kanban, and Unified Inbox data, simulated streaming replies, and one-tap `"Exit demo"` wipe (`7040ee9..5675f7a`).
+  - Updated Play Store submission docs (`PLAY_STORE_SUBMISSION.md`) with reviewer demo instructions.
+
 ## [1.20.2] - 2026-12-30
 
 Patch release consolidating Hermes Inbox into a unified One Door feed with atomic unread counting, fixing persistent background pull-to-refresh spinners in the Chats Hub, and bundling Inbox sync, filter, and bulk-action correctness fixes.

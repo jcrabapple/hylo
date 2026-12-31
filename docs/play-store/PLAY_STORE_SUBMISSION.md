@@ -1,4 +1,4 @@
-# Hylo Play Store Submission Guide (`v1.21.0` / `versionCode 42`)
+# Hylo Play Store Submission Guide (`v1.22.0` / `versionCode 43`)
 
 *Package ID:* `app.pixelmark.hylo`  
 *Target SDK:* Android 16 (API 36), Min SDK: Android 10 (API 29), Compile SDK: Android 17 (API 37)<br>
@@ -51,12 +51,11 @@
   Privacy & Security First
   Hylo includes zero third-party analytics, ads, or trackers. Tokens are encrypted at rest in the Android Keystore, cloud backups of local data are disabled, and HTTPS/WSS is enforced by default (with explicit opt-in required for private LAN or Tailscale hosts).
   ```
-- **What's New (`v1.21.0` Release Notes):**
+- **What's New (`v1.22.0` Release Notes):**
   ```text
-  • Added Offline Demo Mode ("Try demo" on first-run onboarding) with seeded Chats, GenUI Living Board, Agents, Routines/Kanban, Unified Inbox, and Host controls, simulated streaming replies, zero network egress, and one-tap clean exit.
-  • Unified "One Door" Inbox combining results and digests with accurate single-source unread counts, composable Type/More filters, single category labels, and a separate read-neutral Activity view.
-  • Fixed the Chats Hub session list showing the pull-to-refresh spinner during background updates.
-  • Bundled Inbox fixes for artifact Files filtering, scoped explicit-ID mark-all-read, live snooze expiry, pending-mutation sync guards, global profile filtering, and clean unpair purging.
+  • Upgraded paired Hermes Inbox triage with cron run grouping ("N other runs"), contextual multi-select bulk actions (read/unread, archive, snooze), 5-preset 9:00 AM snooze menu with "Back from snooze" badge and wake-aware ranking, per-profile unread counts, and settle-older-on-open with 8-second Undo.
+  • Consolidated Built-in Gateway Routine Inbox across unpaired Inbox and Routines > Inbox with multi-profile fan-out, search and filters, two-way Archive/Restore with Undo, and three-tier archived-state inference.
+  • Added Offline Demo Mode ("Try demo" on onboarding) with seeded Chats, GenUI Living Board, Agents, Routines/Kanban, Unified Inbox, and Host controls, zero network egress, and clean exit wipe.
   ```
 
 ---
