@@ -1587,13 +1587,15 @@ fun ChatThreadScreen(
                             }
                         }
 
+                        val minimapMarkerCache = remember { MinimapMarkerCache() }
                         val minimapMarkers = remember(
+                            minimapMarkerCache,
                             uiState.timeline,
                             headerOffset,
                             uiState.starredMessageIds,
                             uiState.messageIdsByItemKey,
                         ) {
-                            buildMinimapMarkers(
+                            minimapMarkerCache.resolve(
                                 timeline = uiState.timeline,
                                 headerOffset = headerOffset,
                                 starredMessageIds = uiState.starredMessageIds,
@@ -4504,6 +4506,16 @@ private fun PendingOutboxCapsule(
     }
 }
 
+internal fun buildAssistantCopyableText(
+    isTurnStreaming: Boolean,
+    proseSegments: List<AssistantTurnPart.ProseSegment>,
+): String {
+    if (isTurnStreaming) return ""
+    return proseSegments
+        .joinToString("\n\n") { it.rawText.trim() }
+        .trim()
+}
+
 @Composable
 internal fun AssistantTurnBlock(
     turn: TimelineItem.AssistantTurn,
@@ -4569,10 +4581,14 @@ internal fun AssistantTurnBlock(
         !turn.isTurnStreaming &&
         hasAnswerContent &&
         (hasVisibleReasoning || regularToolGroups.isNotEmpty())
-    val copyableText = remember(turn.parts) {
-        turn.parts.filterIsInstance<AssistantTurnPart.ProseSegment>()
-            .joinToString("\n\n") { it.rawText.trim() }
-            .trim()
+    val copyableText = remember(
+        turn.isTurnStreaming,
+        if (turn.isTurnStreaming) Unit else proseSegments,
+    ) {
+        buildAssistantCopyableText(
+            isTurnStreaming = turn.isTurnStreaming,
+            proseSegments = proseSegments,
+        )
     }
     var justCopiedTurn by remember(turn.itemKey) { mutableStateOf(false) }
     var revealOlderActions by remember(turn.itemKey) { mutableStateOf(false) }
