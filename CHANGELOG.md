@@ -2,6 +2,15 @@
 
 All notable changes to Hylo are documented in this file.
 
+## [1.22.2] - 2027-01-01
+
+Patch release fixing HTML digests, HTML chat previews, and offline diagrams failing with `net::ERR_HTTP_RESPONSE_CODE_FAILURE` (`data:text/html;charset=utf-8;base64,`) on modern Android System WebView builds.
+
+### Fixed
+- **Sandboxed Offline WebViews (`HardenedWebViewFactory`, `DiagramRenderer`)**:
+  - Updated `HardenedWebViewFactory.shouldInterceptRequest` to allow local main-frame `data:text/html` document loads from `loadDataWithBaseURL` (plus `about:blank` during teardown) and safe inline raster `data:image/(png|jpeg|jpg|gif|webp|avif)` subresources, while continuing to return HTTP `403 Blocked` for all external/network, `file://`, `content://`, `blob:`, subframe `data:text/html`, and disallowed subresources.
+  - Enabled `allowSvgDataSubresources = true` solely for `HeadlessWebViewDiagramRenderer` so offline sanitized SVG-to-PNG rasterization continues to work on Chromium WebView builds that route `data:` URLs through `shouldInterceptRequest`.
+
 ## [1.22.1] - 2027-01-01
 
 Patch release fixing agent file attachments in chat so non-image files (such as `.xlsx` spreadsheets, PDFs, documents, CSVs, archives, and media) render as downloadable, openable, and shareable file cards instead of broken `"Generated media"` image placeholders.
