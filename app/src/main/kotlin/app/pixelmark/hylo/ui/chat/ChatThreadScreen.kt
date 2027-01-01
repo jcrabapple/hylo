@@ -259,11 +259,14 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import app.pixelmark.hylo.core.database.entity.AgentIdentityDefaults
 import app.pixelmark.hylo.core.database.entity.AgentProfileEntity
 import app.pixelmark.hylo.core.database.entity.PendingSubmissionEntity
@@ -652,32 +655,74 @@ fun ChatThreadScreen(
             onAttachFiles(uris)
         }
     }
+    var isPreparingCameraCapture by remember { mutableStateOf(false) }
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture(),
     ) { success ->
         val path = pendingCameraCapturePath
         pendingCameraCapturePath = null
         if (path != null) {
-            val file = File(path)
-            if (success && file.isFile && file.length() > 0L) {
-                onAttachCameraPhoto(file)
-            } else {
-                CameraCaptureStorage.deleteIfInsideCameraCaptureDir(context, path)
+            val appContext = context.applicationContext
+            coroutineScope.launch {
+                val validFile = withContext(Dispatchers.IO) {
+                    val file = File(path)
+                    if (success && file.isFile && file.length() > 0L) {
+                        file
+                    } else {
+                        CameraCaptureStorage.deleteIfInsideCameraCaptureDir(appContext, path)
+                        null
+                    }
+                }
+                if (validFile != null) {
+                    onAttachCameraPhoto(validFile)
+                }
             }
         }
     }
 
     val launchCameraCapture: () -> Unit = {
-        try {
-            val (file, contentUri) = CameraCaptureStorage.createTempPhotoCapture(context)
-            pendingCameraCapturePath = file.absolutePath
-            cameraLauncher.launch(contentUri)
-        } catch (_: ActivityNotFoundException) {
-            CameraCaptureStorage.deleteIfInsideCameraCaptureDir(context, pendingCameraCapturePath)
-            pendingCameraCapturePath = null
-        } catch (_: Throwable) {
-            CameraCaptureStorage.deleteIfInsideCameraCaptureDir(context, pendingCameraCapturePath)
-            pendingCameraCapturePath = null
+        if (!isPreparingCameraCapture) {
+            isPreparingCameraCapture = true
+            val appContext = context.applicationContext
+            coroutineScope.launch {
+                var preparedPath: String? = null
+                try {
+                    val (file, contentUri) = CameraCaptureStorage.createTempPhotoCapture(
+                        context = appContext,
+                        ioDispatcher = Dispatchers.IO,
+                    )
+                    preparedPath = file.absolutePath
+                    pendingCameraCapturePath = preparedPath
+                    cameraLauncher.launch(contentUri)
+                } catch (cancelled: CancellationException) {
+                    val toDelete = preparedPath ?: pendingCameraCapturePath
+                    pendingCameraCapturePath = null
+                    if (toDelete != null) {
+                        withContext(NonCancellable + Dispatchers.IO) {
+                            CameraCaptureStorage.deleteIfInsideCameraCaptureDir(appContext, toDelete)
+                        }
+                    }
+                    throw cancelled
+                } catch (_: ActivityNotFoundException) {
+                    val toDelete = preparedPath ?: pendingCameraCapturePath
+                    pendingCameraCapturePath = null
+                    CameraCaptureStorage.deleteIfInsideCameraCaptureDir(
+                        context = appContext,
+                        pathOrUri = toDelete,
+                        ioDispatcher = Dispatchers.IO,
+                    )
+                } catch (_: Throwable) {
+                    val toDelete = preparedPath ?: pendingCameraCapturePath
+                    pendingCameraCapturePath = null
+                    CameraCaptureStorage.deleteIfInsideCameraCaptureDir(
+                        context = appContext,
+                        pathOrUri = toDelete,
+                        ioDispatcher = Dispatchers.IO,
+                    )
+                } finally {
+                    isPreparingCameraCapture = false
+                }
+            }
         }
     }
     val launchPhotoLibrary: () -> Unit = {
