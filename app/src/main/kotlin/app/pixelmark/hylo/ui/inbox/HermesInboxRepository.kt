@@ -36,9 +36,12 @@ import app.pixelmark.hylo.core.network.inbox.InboxSummaryResponse
 import app.pixelmark.hylo.core.network.inbox.InboxSyncHintKind
 import app.pixelmark.hylo.core.security.CredentialVault
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -58,6 +61,7 @@ import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -89,6 +93,7 @@ class HermesInboxRepository internal constructor(
     private val apiClient: HermesInboxApiClient,
     private val sseClient: HermesInboxSseClient,
     private val nowEpochMs: () -> Long,
+    private val backgroundDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
     @Inject
     constructor(
@@ -101,6 +106,7 @@ class HermesInboxRepository internal constructor(
         apiClient = HermesInboxApiClient(baseOkHttpClient = okHttpClient),
         sseClient = HermesInboxSseClient(baseOkHttpClient = okHttpClient),
         nowEpochMs = { System.currentTimeMillis() },
+        backgroundDispatcher = Dispatchers.Default,
     )
 
     internal constructor(
@@ -112,11 +118,16 @@ class HermesInboxRepository internal constructor(
         okHttpClient = defaultInboxOkHttpClient(),
     )
 
-    private val syncMutexes = ConcurrentHashMap<String, Mutex>()
+    private val outboxMutexes = ConcurrentHashMap<String, Mutex>()
+    private val deltaSyncMutexes = ConcurrentHashMap<String, Mutex>()
+    private val activeDeltaFlushedItemIds = ConcurrentHashMap<String, MutableSet<Long>>()
     private val autoArchiveLockedByMachine = ConcurrentHashMap<String, MutableStateFlow<Boolean>>()
 
-    private fun syncMutexFor(machineId: String): Mutex =
-        syncMutexes.computeIfAbsent(machineId) { Mutex() }
+    private fun outboxMutexFor(machineId: String): Mutex =
+        outboxMutexes.computeIfAbsent(machineId) { Mutex() }
+
+    private fun deltaSyncMutexFor(machineId: String): Mutex =
+        deltaSyncMutexes.computeIfAbsent(machineId) { Mutex() }
 
     private fun autoArchiveLockedFlowFor(machineId: String): MutableStateFlow<Boolean> =
         autoArchiveLockedByMachine.computeIfAbsent(machineId) { MutableStateFlow(false) }
@@ -411,7 +422,7 @@ class HermesInboxRepository internal constructor(
         machineId: String,
         includeRulesAndEvents: Boolean = true,
     ): Result<Unit> {
-        val (server, config) = syncMutexFor(machineId).withLock {
+        val (server, config) = deltaSyncMutexFor(machineId).withLock {
             val server = dao.getServer(machineId)
                 ?: return Result.failure(
                     IllegalStateException("Hermes Inbox is not paired for machine $machineId"),
@@ -425,9 +436,15 @@ class HermesInboxRepository internal constructor(
                 return Result.failure(err)
             }
 
+            val flushedDuringDelta = ConcurrentHashMap.newKeySet<Long>()
             try {
-                // 1. Flush crash-durable offline mutation outbox before pulling deltas.
-                flushPendingMutationsLocked(machineId, config)
+                // 1. Flush crash-durable offline mutation outbox before pulling deltas,
+                //    then release outboxMutexFor so user triage actions can flush concurrently
+                //    with multi-page delta fetches.
+                outboxMutexFor(machineId).withLock {
+                    flushPendingMutationsLocked(machineId, config)
+                    activeDeltaFlushedItemIds[machineId] = flushedDuringDelta
+                }
 
                 // 2. Bounded delta sync loop over GET /api/sync?since_rev=...
                 var cursorRev = server.lastSyncRev
@@ -456,6 +473,7 @@ class HermesInboxRepository internal constructor(
                         dao.mergeSyncedItemsPage(
                             machineId = machineId,
                             remoteIds = response.items.map { it.id },
+                            protectedIds = flushedDuringDelta,
                         ) { pendingItemIds, existingByRemoteId ->
                             response.items.map { dto ->
                                 mapListDtoToEntity(
@@ -495,13 +513,15 @@ class HermesInboxRepository internal constructor(
             } catch (throwable: Throwable) {
                 recordSyncError(server, throwable)
                 return Result.failure(throwable)
+            } finally {
+                activeDeltaFlushedItemIds.remove(machineId, flushedDuringDelta)
             }
 
             server to config
         }
 
-        // 3. Concurrent post-delta metadata fan-out outside syncMutexFor(machineId) so offline
-        // outbox flushes in tryFlushPendingMutations do not block behind optional HTTP fetches.
+        // 3. Concurrent post-delta metadata fan-out outside deltaSyncMutexFor(machineId) so
+        // subsequent syncs and offline outbox flushes do not block behind optional HTTP fetches.
         return try {
             val metadata = coroutineScope {
                 val summaryDeferred = async {
@@ -1062,66 +1082,88 @@ class HermesInboxRepository internal constructor(
     fun startForegroundSse(
         machineId: String,
         scope: CoroutineScope,
-    ): Job = scope.launch {
-        var lastEventId: Long? = null
-        var backoffMs = SSE_INITIAL_BACKOFF_MS
+    ): Job = scope.launch(backgroundDispatcher) {
+        val syncSignal = Channel<Unit>(Channel.CONFLATED)
+        val pendingIncludeRulesAndEvents = AtomicBoolean(false)
 
-        while (isActive) {
-            val server = dao.getServer(machineId) ?: break
-            val config = buildServerConfig(machineId, server)
-            if (config.bearerToken.isNullOrBlank()) {
-                break
+        fun requestCoalescedSync(includeRulesAndEvents: Boolean) {
+            if (includeRulesAndEvents) {
+                pendingIncludeRulesAndEvents.set(true)
             }
+            syncSignal.trySend(Unit)
+        }
 
-            var stopReconnects = false
-            try {
-                sseClient.observeEvents(
-                    lastEventId = lastEventId,
-                    serverConfig = config,
-                ).collect { event ->
-                    when (event) {
-                        is HermesInboxSseEvent.Connected -> {
-                            backoffMs = SSE_INITIAL_BACKOFF_MS
-                            event.cursor?.let { lastEventId = it }
-                            val latestRev = event.rev
-                            val cachedServer = dao.getServer(machineId)
-                            if (latestRev != null && cachedServer != null && latestRev > cachedServer.lastSyncRev) {
-                                syncNow(machineId, includeRulesAndEvents = false)
-                            }
-                        }
+        val syncWorker = launch {
+            for (signal in syncSignal) {
+                val includeRules = pendingIncludeRulesAndEvents.getAndSet(false)
+                syncNow(machineId, includeRulesAndEvents = includeRules)
+            }
+        }
 
-                        is HermesInboxSseEvent.SyncHint -> {
-                            backoffMs = SSE_INITIAL_BACKOFF_MS
-                            event.eventId?.let { lastEventId = it }
-                            val includeRules = event.kind == InboxSyncHintKind.RULES ||
-                                event.kind == InboxSyncHintKind.NOTIFICATION
-                            syncNow(machineId, includeRulesAndEvents = includeRules)
-                        }
+        try {
+            var lastEventId: Long? = null
+            var backoffMs = SSE_INITIAL_BACKOFF_MS
 
-                        is HermesInboxSseEvent.Ping -> Unit
-
-                        is HermesInboxSseEvent.Error -> {
-                            if (event.cause is HermesInboxApiException.Unauthorized ||
-                                event.cause is HermesInboxApiException.SecurityBlocked
-                            ) {
-                                stopReconnects = true
-                            }
-                        }
-
-                        is HermesInboxSseEvent.Disconnected -> Unit
-                    }
+            while (isActive) {
+                val server = dao.getServer(machineId) ?: break
+                val config = buildServerConfig(machineId, server)
+                if (config.bearerToken.isNullOrBlank()) {
+                    break
                 }
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (_: Throwable) {
-                // Transient stream failure; loop retries with exponential backoff.
-            }
 
-            if (stopReconnects || !isActive) {
-                break
+                var stopReconnects = false
+                try {
+                    sseClient.observeEvents(
+                        lastEventId = lastEventId,
+                        serverConfig = config,
+                    ).collect { event ->
+                        when (event) {
+                            is HermesInboxSseEvent.Connected -> {
+                                backoffMs = SSE_INITIAL_BACKOFF_MS
+                                event.cursor?.let { lastEventId = it }
+                                val latestRev = event.rev
+                                val cachedServer = dao.getServer(machineId)
+                                if (latestRev != null && cachedServer != null && latestRev > cachedServer.lastSyncRev) {
+                                    requestCoalescedSync(includeRulesAndEvents = false)
+                                }
+                            }
+
+                            is HermesInboxSseEvent.SyncHint -> {
+                                backoffMs = SSE_INITIAL_BACKOFF_MS
+                                event.eventId?.let { lastEventId = it }
+                                val includeRules = event.kind == InboxSyncHintKind.RULES ||
+                                    event.kind == InboxSyncHintKind.NOTIFICATION
+                                requestCoalescedSync(includeRulesAndEvents = includeRules)
+                            }
+
+                            is HermesInboxSseEvent.Ping -> Unit
+
+                            is HermesInboxSseEvent.Error -> {
+                                if (event.cause is HermesInboxApiException.Unauthorized ||
+                                    event.cause is HermesInboxApiException.SecurityBlocked
+                                ) {
+                                    stopReconnects = true
+                                }
+                            }
+
+                            is HermesInboxSseEvent.Disconnected -> Unit
+                        }
+                    }
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Throwable) {
+                    // Transient stream failure; loop retries with exponential backoff.
+                }
+
+                if (stopReconnects || !isActive) {
+                    break
+                }
+                delay(backoffMs)
+                backoffMs = (backoffMs * 2L).coerceAtMost(SSE_MAX_BACKOFF_MS)
             }
-            delay(backoffMs)
-            backoffMs = (backoffMs * 2L).coerceAtMost(SSE_MAX_BACKOFF_MS)
+        } finally {
+            syncSignal.close()
+            syncWorker.cancel()
         }
     }
 
@@ -1160,7 +1202,7 @@ class HermesInboxRepository internal constructor(
     }
 
     private suspend fun tryFlushPendingMutations(machineId: String) {
-        syncMutexFor(machineId).withLock {
+        outboxMutexFor(machineId).withLock {
             val server = dao.getServer(machineId) ?: return
             val config = buildServerConfig(machineId, server)
             if (config.bearerToken.isNullOrBlank()) return
@@ -1185,6 +1227,12 @@ class HermesInboxRepository internal constructor(
             for (mutation in batch) {
                 try {
                     replaySingleMutation(machineId, mutation, config)
+                    activeDeltaFlushedItemIds[machineId]?.let { flushedIds ->
+                        val affectedIds = extractAffectedItemIds(mutation)
+                        if (affectedIds.isNotEmpty()) {
+                            flushedIds.addAll(affectedIds)
+                        }
+                    }
                     dao.deleteMutation(mutation.mutationId)
                 } catch (cancel: CancellationException) {
                     throw cancel
@@ -1211,6 +1259,21 @@ class HermesInboxRepository internal constructor(
                 break
             }
         }
+    }
+
+    private fun extractAffectedItemIds(mutation: InboxPendingMutationEntity): List<Long> {
+        mutation.remoteItemId?.let { return listOf(it) }
+        if (mutation.kind == InboxPendingMutationEntity.KIND_BULK_READ ||
+            mutation.kind == InboxPendingMutationEntity.KIND_BULK_ACTION
+        ) {
+            return runCatching {
+                HermesInboxJson.decodeFromString(
+                    InboxBulkMutationRequest.serializer(),
+                    mutation.payloadJson,
+                ).ids.orEmpty()
+            }.getOrDefault(emptyList())
+        }
+        return emptyList()
     }
 
     private suspend fun replaySingleMutation(
