@@ -125,6 +125,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.pixelmark.hylo.core.database.entity.AgentProfileEntity
 import app.pixelmark.hylo.core.database.entity.InboxItemEntity
+import app.pixelmark.hylo.core.database.entity.InboxItemListRow
+import app.pixelmark.hylo.core.database.entity.InboxListItem
 import app.pixelmark.hylo.core.database.entity.InboxServerEntity
 import app.pixelmark.hylo.core.database.prefs.InboxSortOrder
 import app.pixelmark.hylo.core.designsystem.component.AgentPolygonAvatar
@@ -192,8 +194,9 @@ enum class InboxWorkspaceFilter(
 @Immutable
 data class HermesInboxWorkspaceState(
     val server: InboxServerEntity? = null,
-    val items: List<InboxItemEntity> = emptyList(),
+    val items: List<InboxListItem> = emptyList(),
     val feedRows: List<InboxFeedRow> = emptyList(),
+    val hasMoreItems: Boolean = false,
     val selectedItemId: Long? = null,
     val selectedItem: InboxItemEntity? = null,
     val isLoadingFullBody: Boolean = false,
@@ -256,12 +259,12 @@ fun HermesInboxWorkspace(
     onSelectProfileFilter: (String?) -> Unit = {},
     onSearchQueryChange: (String) -> Unit = {},
     onRefresh: () -> Unit = {},
-    onSelectItem: (InboxItemEntity) -> Unit = {},
+    onSelectItem: (InboxListItem) -> Unit = {},
     onDismissSelectedItem: () -> Unit = {},
-    onToggleRead: (InboxItemEntity) -> Unit = {},
-    onToggleStar: (InboxItemEntity) -> Unit = {},
-    onSnoozeUntil: (InboxItemEntity, Double?) -> Unit = { _, _ -> },
-    onToggleArchive: (InboxItemEntity) -> Unit = {},
+    onToggleRead: (InboxListItem) -> Unit = {},
+    onToggleStar: (InboxListItem) -> Unit = {},
+    onSnoozeUntil: (InboxListItem, Double?) -> Unit = { _, _ -> },
+    onToggleArchive: (InboxListItem) -> Unit = {},
     onUndoLastItemAction: () -> Unit = {},
     onDismissStatus: () -> Unit = {},
     onDismissError: () -> Unit = {},
@@ -276,6 +279,7 @@ fun HermesInboxWorkspace(
     onBulkSetRead: (Boolean) -> Unit = {},
     onBulkSetArchived: (Boolean) -> Unit = {},
     onBulkSnooze: (Double?) -> Unit = {},
+    onLoadMore: () -> Unit = {},
     onDiscussInChat: (InboxItemEntity) -> Unit = {},
     onExecuteAction: ((InboxItemAction) -> Unit)? = null,
     onOpenRules: () -> Unit = {},
@@ -438,6 +442,7 @@ fun HermesInboxWorkspace(
                 onBulkSetRead = onBulkSetRead,
                 onBulkSetArchived = onBulkSetArchived,
                 onBulkSnooze = onBulkSnooze,
+                onLoadMore = onLoadMore,
                 onSelectAllVisible = onSelectAllVisible,
                 onClearSelection = onClearSelection,
                 onDockHeightChanged = { measuredDockHeightPx = it },
@@ -477,12 +482,12 @@ private fun PairedHermesInboxPane(
     onSearchQueryChange: (String) -> Unit,
     onRefresh: () -> Unit,
     onDismissError: () -> Unit,
-    onSelectItem: (InboxItemEntity) -> Unit,
+    onSelectItem: (InboxListItem) -> Unit,
     onDismissSelectedItem: () -> Unit,
-    onToggleRead: (InboxItemEntity) -> Unit,
-    onToggleStar: (InboxItemEntity) -> Unit,
-    onSnoozeUntil: (InboxItemEntity, Double?) -> Unit,
-    onToggleArchive: (InboxItemEntity) -> Unit,
+    onToggleRead: (InboxListItem) -> Unit,
+    onToggleStar: (InboxListItem) -> Unit,
+    onSnoozeUntil: (InboxListItem, Double?) -> Unit,
+    onToggleArchive: (InboxListItem) -> Unit,
     onMarkAllRead: () -> Unit,
     onSetGroupByJob: (Boolean) -> Unit,
     onSetSortOrder: (InboxSortOrder) -> Unit,
@@ -492,6 +497,7 @@ private fun PairedHermesInboxPane(
     onBulkSetRead: (Boolean) -> Unit,
     onBulkSetArchived: (Boolean) -> Unit,
     onBulkSnooze: (Double?) -> Unit,
+    onLoadMore: () -> Unit,
     onSelectAllVisible: () -> Unit,
     onClearSelection: () -> Unit,
     onDockHeightChanged: (Int) -> Unit,
@@ -506,9 +512,9 @@ private fun PairedHermesInboxPane(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val floatingBarInset = LocalHyloFloatingBarInset.current
-    val explicitSelectedItem = remember(state.selectedItem, state.selectedItemId, state.items) {
+    val explicitSelectedItem: InboxItemEntity? = remember(state.selectedItem, state.selectedItemId, state.items) {
         state.selectedItem ?: state.selectedItemId?.let { id ->
-            state.items.firstOrNull { it.remoteId == id }
+            state.items.firstOrNull { it.remoteId == id }?.toReaderPlaceholderEntity()
         }
     }
 
@@ -518,8 +524,8 @@ private fun PairedHermesInboxPane(
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val isWideMode = maxWidth >= 840.dp
-        val activeReaderItem = if (isWideMode) {
-            explicitSelectedItem ?: state.items.firstOrNull()
+        val activeReaderItem: InboxItemEntity? = if (isWideMode) {
+            explicitSelectedItem ?: state.items.firstOrNull()?.toReaderPlaceholderEntity()
         } else {
             explicitSelectedItem
         }
@@ -548,6 +554,7 @@ private fun PairedHermesInboxPane(
                     onToggleGroupExpanded = onToggleGroupExpanded,
                     onEnterSelectionMode = onEnterSelectionMode,
                     onToggleItemSelection = onToggleItemSelection,
+                    onLoadMore = onLoadMore,
                     onExecuteAction = onExecuteAction,
                     onOpenRules = onOpenRules,
                     onOpenPairing = onOpenPairing,
@@ -714,16 +721,17 @@ private fun InboxListPane(
     onSearchQueryChange: (String) -> Unit,
     onRefresh: () -> Unit,
     onDismissError: () -> Unit,
-    onSelectItem: (InboxItemEntity) -> Unit,
-    onToggleRead: (InboxItemEntity) -> Unit,
-    onToggleArchive: (InboxItemEntity) -> Unit,
-    onSnoozeUntil: (InboxItemEntity, Double?) -> Unit,
+    onSelectItem: (InboxListItem) -> Unit,
+    onToggleRead: (InboxListItem) -> Unit,
+    onToggleArchive: (InboxListItem) -> Unit,
+    onSnoozeUntil: (InboxListItem, Double?) -> Unit,
     onMarkAllRead: () -> Unit,
     onSetGroupByJob: (Boolean) -> Unit,
     onSetSortOrder: (InboxSortOrder) -> Unit,
     onToggleGroupExpanded: (String) -> Unit,
     onEnterSelectionMode: (Long) -> Unit,
     onToggleItemSelection: (Long) -> Unit,
+    onLoadMore: () -> Unit,
     onExecuteAction: ((InboxItemAction) -> Unit)?,
     onOpenRules: () -> Unit,
     onOpenPairing: () -> Unit,
@@ -1441,6 +1449,14 @@ private fun InboxListPane(
                         }
                     }
                 }
+                if (state.hasMoreItems) {
+                    item(key = "inbox_load_more_sentinel") {
+                        LaunchedEffect(state.items.size) {
+                            onLoadMore()
+                        }
+                        Spacer(modifier = Modifier.height(1.dp))
+                    }
+                }
             }
         }
     }
@@ -2007,7 +2023,7 @@ private fun InboxUnifiedFilterRail(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SwipeableInboxItemCard(
-    item: InboxItemEntity,
+    item: InboxListItem,
     index: Int,
     count: Int,
     isSelected: Boolean,
@@ -2165,7 +2181,23 @@ private fun SwipeableInboxItemCard(
         val sourceLabel = remember(item.source, item.category, item.groupLabel) {
             formatInboxSourceCategoryPill(item.source, item.category, item.groupLabel)
         }
-        val diffSummary = remember(item.diffJson) { parseInboxDiffOrNull(item.diffJson) }
+        val diffCounts: Pair<Int, Int>? = remember(item) {
+            when (item) {
+                is InboxItemListRow -> {
+                    val added = item.diffAddedN ?: 0
+                    val removed = item.diffRemovedN ?: 0
+                    if (added > 0 || removed > 0) added to removed else null
+                }
+                is InboxItemEntity -> {
+                    val parsed = parseInboxDiffOrNull(item.diffJson)
+                    if (parsed != null && (parsed.addedN > 0 || parsed.removedN > 0)) {
+                        parsed.addedN to parsed.removedN
+                    } else {
+                        null
+                    }
+                }
+            }
+        }
 
         val containerColor = when {
             isSelected -> colorScheme.primaryContainer.copy(alpha = 0.34f)
@@ -2430,14 +2462,14 @@ private fun SwipeableInboxItemCard(
 
                     // Optional compact diff/cost footer
                     val costLabel = formatInboxItemCostAndTokens(item.costUsd, item.tokensIn, item.tokensOut)
-                    if (diffSummary != null || costLabel != null) {
+                    if (diffCounts != null || costLabel != null) {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            if (diffSummary != null && (diffSummary.addedN > 0 || diffSummary.removedN > 0)) {
+                            if (diffCounts != null) {
                                 Text(
-                                    text = "+${diffSummary.addedN} / -${diffSummary.removedN}",
+                                    text = "+${diffCounts.first} / -${diffCounts.second}",
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontFamily = HyloMonoFontFamily,
                                         fontFeatureSettings = "tnum",
@@ -2461,6 +2493,37 @@ private fun SwipeableInboxItemCard(
             }
         }
     }
+}
+
+private fun InboxListItem.toReaderPlaceholderEntity(): InboxItemEntity = when (this) {
+    is InboxItemEntity -> this
+    is InboxItemListRow -> InboxItemEntity(
+        localId = localId,
+        machineId = machineId,
+        remoteId = remoteId,
+        source = source,
+        lane = lane,
+        category = category,
+        title = title,
+        summary = summary,
+        body = null,
+        status = status,
+        attention = attention,
+        groupKey = groupKey,
+        groupLabel = groupLabel,
+        profileName = profileName,
+        tsEpochSec = tsEpochSec,
+        read = read,
+        starred = starred,
+        archived = archived,
+        snoozedUntilEpochSec = snoozedUntilEpochSec,
+        costUsd = costUsd,
+        tokensIn = tokensIn,
+        tokensOut = tokensOut,
+        hasFullBody = hasFullBody,
+        wokeAtEpochSec = wokeAtEpochSec,
+        effectiveSortSec = effectiveSortSec,
+    )
 }
 
 @Composable
