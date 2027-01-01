@@ -554,6 +554,12 @@ internal sealed interface MdBlockNode {
         val images: List<ImageBlock>,
     ) : MdBlockNode
 
+    @Immutable
+    data class FileAttachmentBlock(
+        val source: String,
+        val label: String = "",
+    ) : MdBlockNode
+
     data object DividerBlock : MdBlockNode
 }
 
@@ -602,6 +608,12 @@ internal sealed interface MdInlineNode {
     data class ImageRef(
         val source: String,
         val alt: String = "",
+    ) : MdInlineNode
+
+    @Immutable
+    data class FileAttachmentRef(
+        val source: String,
+        val label: String = "",
     ) : MdInlineNode
 
     @Immutable
@@ -1036,6 +1048,18 @@ private fun collectChildBlocks(
                             )
                         }
 
+                        is MdInlineNode.FileAttachmentRef -> {
+                            val trimmedParagraph = trimEdgeWhitespaceInlines(currentInline)
+                            if (trimmedParagraph.isNotEmpty()) {
+                                out += MdBlockNode.ParagraphBlock(trimmedParagraph)
+                            }
+                            currentInline = mutableListOf()
+                            out += MdBlockNode.FileAttachmentBlock(
+                                source = inline.source,
+                                label = inline.label,
+                            )
+                        }
+
                         else -> currentInline += inline
                     }
                 }
@@ -1250,7 +1274,14 @@ private fun collectInlines(
                 val destination = node.destination?.trim().orEmpty()
                 if (destination.isNotEmpty()) {
                     val alt = collectPlainText(node).ifBlank { node.title.orEmpty().trim() }
-                    out += MdInlineNode.ImageRef(source = destination, alt = alt)
+                    if (isNonImageMediaFileSource(destination)) {
+                        out += MdInlineNode.FileAttachmentRef(
+                            source = destination,
+                            label = alt.ifBlank { extractMediaDisplayName(destination) },
+                        )
+                    } else {
+                        out += MdInlineNode.ImageRef(source = destination, alt = alt)
+                    }
                 }
             }
             is HtmlInline -> {
@@ -1356,6 +1387,7 @@ internal fun autolinkPlainInlines(
             is MdInlineNode.InlineMath,
             is MdInlineNode.BlockMathSentinel,
             is MdInlineNode.ImageRef,
+            is MdInlineNode.FileAttachmentRef,
             -> out += node
         }
     }
@@ -1400,12 +1432,124 @@ private fun appendAutolinkedPlainText(
 
 private val STANDALONE_MEDIA_LINE_REGEX = Regex("^\\s*MEDIA:\\s*(\\S.*?)\\s*$")
 
+private val RASTER_IMAGE_EXTENSIONS: Set<String> = setOf(
+    "png", "jpg", "jpeg", "webp", "gif", "bmp", "heic", "heif", "avif", "ico",
+)
+
+private val KNOWN_EXTERNAL_NON_IMAGE_EXTENSIONS: Set<String> = setOf(
+    "xlsx", "xlsm", "xls", "ods", "csv", "tsv",
+    "pdf", "doc", "docx", "odt", "rtf",
+    "ppt", "pptx", "odp",
+    "txt", "md", "markdown", "json", "yaml", "yml", "xml", "log",
+    "zip", "tar", "gz", "tgz", "7z", "rar",
+    "mp3", "wav", "m4a", "ogg", "opus", "flac", "aac",
+    "mp4", "mov", "webm", "mkv",
+    "svg", "ics", "vcf", "epub",
+)
+
+internal fun extractMediaEffectivePath(source: String): String {
+    val trimmed = source.trim()
+    if (trimmed.isEmpty()) return ""
+    if (trimmed.startsWith("data:", ignoreCase = true)) return ""
+    if (trimmed.startsWith("file:", ignoreCase = true)) {
+        return AuthenticatedGatewayMediaLoader.localPathFromFileUri(trimmed)
+            ?: trimmed.substringBefore('?').substringBefore('#')
+    }
+    val parsed = runCatching { trimmed.toUri() }.getOrNull()
+    val parsedPath = parsed?.path.orEmpty()
+    if (parsedPath.equals("/api/fs/download", ignoreCase = true) ||
+        parsedPath.equals("/api/fs/read-data-url", ignoreCase = true) ||
+        parsedPath.equals("/api/files/download", ignoreCase = true) ||
+        parsedPath.equals("/api/media", ignoreCase = true)
+    ) {
+        val queryPath = parsed?.getQueryParameter("path")?.trim().orEmpty()
+        if (queryPath.isNotEmpty()) return queryPath
+    }
+    if (trimmed.startsWith("/api/media/proxy", ignoreCase = true) ||
+        parsedPath.equals("/api/media/proxy", ignoreCase = true)
+    ) {
+        val targetUrl = parsed?.getQueryParameter("url")?.trim().orEmpty()
+        if (targetUrl.isNotEmpty()) return targetUrl.substringBefore('?').substringBefore('#')
+    }
+    return trimmed.substringBefore('?').substringBefore('#')
+}
+
+internal fun extractMediaDisplayName(source: String): String {
+    val trimmed = source.trim()
+    if (trimmed.startsWith("data:", ignoreCase = true)) {
+        val mime = AuthenticatedGatewayMediaLoader.parseAnyDataUrlHeader(trimmed)?.first
+        return sanitizeDownloadFileName(null, mime ?: "application/octet-stream")
+    }
+    val effectivePath = extractMediaEffectivePath(trimmed)
+    val basename = effectivePath
+        .substringAfterLast('/')
+        .substringAfterLast('\\')
+        .trim()
+    return basename.ifBlank { "attachment" }
+}
+
+internal fun hasRasterImageExtension(source: String): Boolean {
+    val trimmed = source.trim()
+    if (trimmed.startsWith("data:image/", ignoreCase = true)) {
+        return !trimmed.startsWith("data:image/svg+xml", ignoreCase = true)
+    }
+    val effectivePath = extractMediaEffectivePath(trimmed)
+    val basename = effectivePath.substringAfterLast('/').substringAfterLast('\\').trim()
+    val dotIdx = basename.lastIndexOf('.')
+    val ext = if (dotIdx in 1 until basename.lastIndex) {
+        basename.substring(dotIdx + 1).lowercase(Locale.ROOT)
+    } else {
+        ""
+    }
+    return ext in RASTER_IMAGE_EXTENSIONS
+}
+
+internal fun isNonImageMediaFileSource(source: String): Boolean {
+    val trimmed = source.trim()
+    if (trimmed.isEmpty()) return false
+    if (trimmed.startsWith("data:", ignoreCase = true)) {
+        val mime = AuthenticatedGatewayMediaLoader.parseAnyDataUrlHeader(trimmed)?.first ?: return false
+        return !mime.startsWith("image/") || mime == "image/svg+xml"
+    }
+    val parsed = runCatching { trimmed.toUri() }.getOrNull()
+    val parsedPath = parsed?.path.orEmpty()
+    val isDownloadEndpoint = parsedPath.equals("/api/fs/download", ignoreCase = true) ||
+        parsedPath.equals("/api/files/download", ignoreCase = true)
+    val isGatewayRoute = isDownloadEndpoint ||
+        parsedPath.equals("/api/fs/read-data-url", ignoreCase = true) ||
+        parsedPath.equals("/api/media", ignoreCase = true)
+    val isExternalHttp = (trimmed.startsWith("http://", ignoreCase = true) ||
+        trimmed.startsWith("https://", ignoreCase = true)) && !isGatewayRoute
+
+    val effectivePath = extractMediaEffectivePath(trimmed)
+    val basename = effectivePath.substringAfterLast('/').substringAfterLast('\\').trim()
+    val dotIdx = basename.lastIndexOf('.')
+    val ext = if (dotIdx in 1 until basename.lastIndex) {
+        basename.substring(dotIdx + 1).lowercase(Locale.ROOT)
+    } else {
+        ""
+    }
+    val validExt = ext.isNotEmpty() && ext.length <= 12 && ext.all { it.isLetterOrDigit() }
+    if (!validExt) {
+        return isDownloadEndpoint
+    }
+    if (ext in RASTER_IMAGE_EXTENSIONS) {
+        return false
+    }
+    return if (isExternalHttp) {
+        ext in KNOWN_EXTERNAL_NON_IMAGE_EXTENSIONS
+    } else {
+        true
+    }
+}
+
 private fun containsMediaTag(nodes: List<MdInlineNode>): Boolean = nodes.any { node ->
     when (node) {
         is MdInlineNode.Plain -> node.text.contains("MEDIA:")
         is MdInlineNode.CodeSpan -> node.code.contains("MEDIA:")
         is MdInlineNode.Bold -> containsMediaTag(node.children)
         is MdInlineNode.Italic -> containsMediaTag(node.children)
+        is MdInlineNode.Strike -> containsMediaTag(node.children)
         else -> false
     }
 }
@@ -1429,6 +1573,10 @@ private fun reconstructMediaLineText(
             } else {
                 null
             }
+            is MdInlineNode.Strike -> {
+                val inner = reconstructMediaLineText(single.children, unwrapOuterEmphasis = false) ?: return null
+                "~$inner~"
+            }
             else -> null
         }
     }
@@ -1444,6 +1592,10 @@ private fun reconstructMediaLineText(
             is MdInlineNode.Bold -> {
                 val inner = reconstructMediaLineText(node.children, unwrapOuterEmphasis = false) ?: return null
                 sb.append("__").append(inner).append("__")
+            }
+            is MdInlineNode.Strike -> {
+                val inner = reconstructMediaLineText(node.children, unwrapOuterEmphasis = false) ?: return null
+                sb.append('~').append(inner).append('~')
             }
             else -> return null
         }
@@ -1498,7 +1650,14 @@ private fun expandStandaloneMediaInlines(inlines: List<MdInlineNode>): List<MdIn
         val mediaMatch = candidateLine?.let { STANDALONE_MEDIA_LINE_REGEX.matchEntire(it) }
         val mediaPath = mediaMatch?.groupValues?.get(1)?.let(::stripMatchingMediaDelimiters)
         if (!mediaPath.isNullOrEmpty() && !mediaPath.contains("MEDIA:")) {
-            result += MdInlineNode.ImageRef(source = mediaPath, alt = "Generated media")
+            if (isNonImageMediaFileSource(mediaPath)) {
+                result += MdInlineNode.FileAttachmentRef(
+                    source = mediaPath,
+                    label = extractMediaDisplayName(mediaPath),
+                )
+            } else {
+                result += MdInlineNode.ImageRef(source = mediaPath, alt = "Generated media")
+            }
         } else {
             result.addAll(lineNodes)
         }
@@ -1817,6 +1976,14 @@ private fun MarkdownBlockView(
             )
         }
 
+        is MdBlockNode.FileAttachmentBlock -> {
+            InlineFileAttachmentCard(
+                block = block,
+                blockKey = blockKey,
+                onOpenUrl = onOpenUrl,
+            )
+        }
+
         MdBlockNode.DividerBlock -> {
             HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.6f))
         }
@@ -2032,6 +2199,7 @@ internal fun flattenMarkdownInlines(nodes: List<MdInlineNode>): String = buildSt
             is MdInlineNode.InlineMath -> append(node.latex)
             is MdInlineNode.BlockMathSentinel -> append(node.latex)
             is MdInlineNode.ImageRef -> append(node.alt.ifBlank { node.source })
+            is MdInlineNode.FileAttachmentRef -> append(node.label.ifBlank { extractMediaDisplayName(node.source) })
             is MdInlineNode.Bold -> append(flattenMarkdownInlines(node.children))
             is MdInlineNode.Italic -> append(flattenMarkdownInlines(node.children))
             is MdInlineNode.Strike -> append(flattenMarkdownInlines(node.children))
@@ -2731,6 +2899,9 @@ private fun buildInlineAnnotatedString(
                 }
                 is MdInlineNode.ImageRef -> {
                     append(node.alt.ifBlank { node.source.substringAfterLast('/') })
+                }
+                is MdInlineNode.FileAttachmentRef -> {
+                    append(node.label.ifBlank { extractMediaDisplayName(node.source) })
                 }
                 is MdInlineNode.BlockMathSentinel -> {
                     appendLatexInlineMath(

@@ -145,6 +145,42 @@ suspend fun HermesGatewayRestClient.uploadChatFile(
     )
 }
 
+suspend fun HermesGatewayRestClient.downloadGatewayFsFile(
+    machine: MachineEntity,
+    remotePath: String,
+    profile: String? = null,
+    sessionId: String? = null,
+): GatewayBinaryResponse = executeAuthenticatedBytes(
+    machineId = machine.machineId,
+    baseUrl = machine.baseUrl,
+    allowPrivateCleartext = machine.allowPrivateCleartext,
+    path = buildApiPath(
+        pathSegments = listOf("api", "fs", "download"),
+        queryParams = listOf(
+            "path" to remotePath,
+            "profile" to profile?.takeIf { it.isNotBlank() },
+            "session_id" to sessionId?.takeIf { it.isNotBlank() },
+        ),
+    ),
+    method = "GET",
+    maxResponseBytes = HermesGatewayRestClient.MAX_GATEWAY_FILE_DOWNLOAD_BYTES,
+)
+
+suspend fun HermesGatewayRestClient.downloadGatewayManagedFile(
+    machine: MachineEntity,
+    remotePath: String,
+): GatewayBinaryResponse = executeAuthenticatedBytes(
+    machineId = machine.machineId,
+    baseUrl = machine.baseUrl,
+    allowPrivateCleartext = machine.allowPrivateCleartext,
+    path = buildApiPath(
+        pathSegments = listOf("api", "files", "download"),
+        queryParams = listOf("path" to remotePath),
+    ),
+    method = "GET",
+    maxResponseBytes = HermesGatewayRestClient.MAX_GATEWAY_FILE_DOWNLOAD_BYTES,
+)
+
 suspend fun HermesGatewayRestClient.getGatewayFsDataUrl(
     machine: MachineEntity,
     remotePath: String,

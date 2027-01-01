@@ -27,10 +27,18 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Slideshow
+import androidx.compose.material.icons.rounded.TableChart
+import androidx.compose.material.icons.rounded.VideoFile
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -51,6 +59,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -73,6 +83,8 @@ import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
 import app.pixelmark.hylo.core.designsystem.type.HyloMonoFontFamily
+import app.pixelmark.hylo.core.genui.safety.GenUiSafetyFilter
+import java.util.Locale
 import kotlin.math.abs
 
 /**
@@ -196,6 +208,30 @@ internal fun InlineMediaGalleryCard(
     val activeLoading = loadingBySource[activeBlock.source] == true
     val activeTitle = activeBlock.alt.ifBlank {
         activeBlock.source.substringAfterLast('/').substringBefore('?').ifBlank { "Image" }
+    }
+
+    // If a single gateway-local MEDIA: path has no raster image extension (e.g. an extensionless
+    // file path) and failed bitmap decoding, offer a working file attachment card instead of a dead placeholder.
+    val hasExplicitRasterExt = remember(activeBlock.source) {
+        hasRasterImageExtension(activeBlock.source)
+    }
+    val fallbackAsFile = images.size == 1 &&
+        !activeIsCrossOrigin &&
+        !hasExplicitRasterExt &&
+        mediaLoader != null &&
+        activeMedia == null &&
+        !activeLoading &&
+        loadedBySource.containsKey(activeBlock.source)
+    if (fallbackAsFile) {
+        InlineFileAttachmentCard(
+            block = MdBlockNode.FileAttachmentBlock(
+                source = activeBlock.source,
+                label = extractMediaDisplayName(activeBlock.source).ifBlank { activeTitle },
+            ),
+            blockKey = blockKey,
+            modifier = modifier,
+        )
+        return
     }
 
     var showLightbox by remember(blockKey) { mutableStateOf(false) }
@@ -523,6 +559,319 @@ internal fun InlineMediaGalleryCard(
                 initialIndex = activeEntryIdx,
                 onDismiss = { showLightbox = false },
             )
+        }
+    }
+}
+
+private data class FileAttachmentVisualStyle(
+    val icon: ImageVector,
+    val badgeLabel: String,
+    val containerColor: Color,
+    val contentColor: Color,
+)
+
+@Composable
+private fun rememberFileAttachmentVisualStyle(extension: String): FileAttachmentVisualStyle {
+    val colorScheme = MaterialTheme.colorScheme
+    val ext = extension.lowercase(Locale.ROOT)
+    val badge = ext.uppercase(Locale.ROOT).take(6).ifBlank { "FILE" }
+    return when (ext) {
+        "xlsx", "xlsm", "xls", "ods", "csv", "tsv" -> FileAttachmentVisualStyle(
+            icon = Icons.Rounded.TableChart,
+            badgeLabel = badge,
+            containerColor = colorScheme.secondaryContainer,
+            contentColor = colorScheme.onSecondaryContainer,
+        )
+        "pdf" -> FileAttachmentVisualStyle(
+            icon = Icons.Rounded.PictureAsPdf,
+            badgeLabel = badge,
+            containerColor = colorScheme.errorContainer,
+            contentColor = colorScheme.onErrorContainer,
+        )
+        "ppt", "pptx", "odp" -> FileAttachmentVisualStyle(
+            icon = Icons.Rounded.Slideshow,
+            badgeLabel = badge,
+            containerColor = colorScheme.tertiaryContainer,
+            contentColor = colorScheme.onTertiaryContainer,
+        )
+        "mp3", "wav", "m4a", "ogg", "opus", "flac", "aac" -> FileAttachmentVisualStyle(
+            icon = Icons.Rounded.AudioFile,
+            badgeLabel = badge,
+            containerColor = colorScheme.tertiaryContainer,
+            contentColor = colorScheme.onTertiaryContainer,
+        )
+        "mp4", "mov", "webm", "mkv" -> FileAttachmentVisualStyle(
+            icon = Icons.Rounded.VideoFile,
+            badgeLabel = badge,
+            containerColor = colorScheme.tertiaryContainer,
+            contentColor = colorScheme.onTertiaryContainer,
+        )
+        "zip", "tar", "gz", "tgz", "7z", "rar" -> FileAttachmentVisualStyle(
+            icon = Icons.Rounded.FolderZip,
+            badgeLabel = badge,
+            containerColor = colorScheme.surfaceContainerHigh,
+            contentColor = colorScheme.onSurfaceVariant,
+        )
+        "json", "yaml", "yml", "xml", "html", "htm", "py", "js", "ts", "kt", "java", "sh", "sql", "svg" ->
+            FileAttachmentVisualStyle(
+                icon = Icons.Rounded.Code,
+                badgeLabel = badge,
+                containerColor = colorScheme.primaryContainer,
+                contentColor = colorScheme.onPrimaryContainer,
+            )
+        else -> FileAttachmentVisualStyle(
+            icon = Icons.Rounded.Description,
+            badgeLabel = badge,
+            containerColor = colorScheme.primaryContainer,
+            contentColor = colorScheme.onPrimaryContainer,
+        )
+    }
+}
+
+/**
+ * Downloadable, openable, and shareable inline card for non-image files attached by the agent
+ * via `MEDIA:<path>` (spreadsheets like `.xlsx`, PDFs, documents, archives, audio/video, etc.).
+ * Fetches bytes on demand through [LocalGatewayMediaLoader.loadFile] so large attachments do not
+ * bloat memory while scrolling chat history.
+ */
+@Composable
+internal fun InlineFileAttachmentCard(
+    block: MdBlockNode.FileAttachmentBlock,
+    blockKey: String,
+    onOpenUrl: ((String) -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    val mediaLoader = LocalGatewayMediaLoader.current
+    val mediaScope = LocalGatewayMediaScope.current
+    val pairedOriginUrl = LocalPairedGatewayOrigin.current
+    val colorScheme = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    val isExternalLink = remember(block.source, pairedOriginUrl) {
+        isCrossOriginMarkdownMediaSource(block.source, pairedOriginUrl)
+    }
+    val displayName = remember(block.label, block.source) {
+        block.label.trim().ifBlank { extractMediaDisplayName(block.source) }
+    }
+    val extension = remember(displayName, block.source) {
+        val candidate = displayName.substringAfterLast('.', "").takeIf {
+            displayName.contains('.') && it.length in 1..12 && it.all(Char::isLetterOrDigit)
+        } ?: extractMediaEffectivePath(block.source)
+            .substringAfterLast('/')
+            .substringAfterLast('\\')
+            .let { name ->
+                val dot = name.lastIndexOf('.')
+                if (dot in 1 until name.lastIndex) name.substring(dot + 1) else ""
+            }
+        candidate.lowercase(Locale.ROOT)
+    }
+    val visual = rememberFileAttachmentVisualStyle(extension)
+
+    var cachedFile by remember(block.source, mediaLoader, mediaScope) {
+        mutableStateOf<DownloadedGatewayFile?>(null)
+    }
+    var busyAction by remember(block.source, mediaLoader, mediaScope) {
+        mutableStateOf<String?>(null)
+    }
+    var errorMessage by remember(block.source, mediaLoader, mediaScope) {
+        mutableStateOf<String?>(null)
+    }
+    var savedRecently by remember(block.source) { mutableStateOf(false) }
+
+    LaunchedEffect(savedRecently) {
+        if (savedRecently) {
+            delay(1_800L)
+            savedRecently = false
+        }
+    }
+
+    suspend fun ensureDownloaded(): DownloadedGatewayFile? {
+        cachedFile?.let { return it }
+        val loader = mediaLoader ?: return null
+        val loaded = loader.loadFile(block.source, mediaScope)
+        if (loaded != null) {
+            cachedFile = loaded
+            errorMessage = null
+        } else {
+            errorMessage = "Couldn't download file"
+        }
+        return loaded
+    }
+
+    fun triggerOpen() {
+        if (busyAction != null) return
+        if (isExternalLink) {
+            val safe = GenUiSafetyFilter.sanitizeHttpUrl(block.source)
+            if (safe != null) {
+                onOpenUrl?.invoke(safe)
+            }
+            return
+        }
+        scope.launch {
+            busyAction = "open"
+            errorMessage = null
+            try {
+                val file = ensureDownloaded() ?: return@launch
+                val opened = openDownloadedGatewayFile(context, file)
+                if (!opened) {
+                    errorMessage = "No app available to open ${visual.badgeLabel}"
+                }
+            } finally {
+                busyAction = null
+            }
+        }
+    }
+
+    fun triggerSave() {
+        if (busyAction != null || isExternalLink) return
+        scope.launch {
+            busyAction = "save"
+            errorMessage = null
+            try {
+                val file = ensureDownloaded() ?: return@launch
+                val ok = withContext(Dispatchers.IO) {
+                    saveFileToDeviceDownloads(context, file)
+                }
+                if (ok) {
+                    savedRecently = true
+                    Toast.makeText(context, "Saved to Downloads/Hylo", Toast.LENGTH_SHORT).show()
+                } else {
+                    errorMessage = "Couldn't save file to Downloads"
+                }
+            } finally {
+                busyAction = null
+            }
+        }
+    }
+
+    fun triggerShare() {
+        if (busyAction != null || isExternalLink) return
+        scope.launch {
+            busyAction = "share"
+            errorMessage = null
+            try {
+                val file = ensureDownloaded() ?: return@launch
+                val shared = shareDownloadedGatewayFile(context, file)
+                if (!shared) {
+                    errorMessage = "Couldn't open share sheet"
+                }
+            } finally {
+                busyAction = null
+            }
+        }
+    }
+
+    val subtitleText = when {
+        busyAction != null -> "Downloading…"
+        errorMessage != null -> "$errorMessage · Tap to retry"
+        savedRecently -> "Saved to Downloads/Hylo"
+        isExternalLink -> "${visual.badgeLabel} · Tap to open link"
+        cachedFile != null -> "${visual.badgeLabel} · ${formatAttachmentByteSize(cachedFile!!.rawBytes.size.toLong())} · Tap to open"
+        else -> "${visual.badgeLabel} · Tap to open"
+    }
+
+    Surface(
+        shape = HyloShapeTokens.Large,
+        color = colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.65f)),
+        modifier = modifier
+            .widthIn(max = 420.dp)
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 64.dp)
+            .clip(HyloShapeTokens.Large)
+            .clickable(
+                enabled = busyAction == null && (mediaLoader != null || isExternalLink),
+                role = Role.Button,
+                onClickLabel = "Open $displayName",
+                onClick = ::triggerOpen,
+            )
+            .testTag("${ChatTestTags.CHAT_FILE_CARD_PREFIX}$blockKey"),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Surface(
+                shape = HyloShapeTokens.Medium,
+                color = visual.containerColor,
+                contentColor = visual.contentColor,
+                modifier = Modifier.size(44.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    if (busyAction != null) {
+                        HyloLoadingIndicator(
+                            modifier = Modifier.size(20.dp),
+                            color = visual.contentColor,
+                            contentDescription = "Downloading file",
+                        )
+                    } else {
+                        Icon(
+                            imageVector = visual.icon,
+                            contentDescription = null,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = displayName,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitleText,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = HyloMonoFontFamily,
+                    ),
+                    color = if (errorMessage != null) colorScheme.error else colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            if (!isExternalLink && mediaLoader != null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = ::triggerSave,
+                        enabled = busyAction == null,
+                        modifier = Modifier
+                            .size(HyloMotion.MinimumTouchTarget)
+                            .testTag("${ChatTestTags.CHAT_FILE_SAVE_PREFIX}$blockKey"),
+                    ) {
+                        Icon(
+                            imageVector = if (savedRecently) Icons.Rounded.Check else Icons.Rounded.Download,
+                            contentDescription = "Save $displayName",
+                            tint = if (savedRecently) colorScheme.primary else colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    IconButton(
+                        onClick = ::triggerShare,
+                        enabled = busyAction == null,
+                        modifier = Modifier
+                            .size(HyloMotion.MinimumTouchTarget)
+                            .testTag("${ChatTestTags.CHAT_FILE_SHARE_PREFIX}$blockKey"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Share,
+                            contentDescription = "Share $displayName",
+                            tint = colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
         }
     }
 }

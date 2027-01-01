@@ -200,4 +200,81 @@ class HermesGatewayWave6RestTest {
             assertEquals(0, server.requestCount)
         }
     }
+
+    @Test
+    fun downloadGatewayFsFileAndManagedFile_streamBytesWithAuthAndRefuseRedirects() = runTest {
+        val xlsxBytes = byteArrayOf(0x50, 0x4B, 0x03, 0x04, 0x14, 0x00, 0x06, 0x00)
+        val capturedPaths = mutableListOf<String>()
+
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                capturedPaths += "${request.method} $path"
+                if (request.getHeader("Authorization") != "Bearer at_w6_1") {
+                    return MockResponse().setResponseCode(401)
+                }
+                return when {
+                    path.startsWith("/api/fs/download?") && path.contains("redirect.xlsx") ->
+                        MockResponse()
+                            .setResponseCode(302)
+                            .setHeader("Location", "https://evil.example/payload.xlsx")
+                    path.startsWith("/api/fs/download?") ->
+                        MockResponse()
+                            .setResponseCode(200)
+                            .setHeader(
+                                "Content-Type",
+                                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                            )
+                            .setHeader(
+                                "Content-Disposition",
+                                """attachment; filename="east_coast_weekend_getaways.xlsx"""",
+                            )
+                            .setBody(okio.Buffer().write(xlsxBytes))
+                    path.startsWith("/api/files/download?") ->
+                        MockResponse()
+                            .setResponseCode(200)
+                            .setHeader("Content-Type", "application/pdf")
+                            .setBody(okio.Buffer().write("%PDF-1.4".toByteArray()))
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        val fsDownload = restClient.downloadGatewayFsFile(
+            machine = machine,
+            remotePath = "~/.hermes/cache/scratch/east_coast_weekend_getaways.xlsx",
+            profile = "default",
+            sessionId = "sess-9",
+        )
+        assertTrue(xlsxBytes.contentEquals(fsDownload.bytes))
+        assertEquals(
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            fsDownload.contentType,
+        )
+        assertEquals(
+            """attachment; filename="east_coast_weekend_getaways.xlsx"""",
+            fsDownload.contentDisposition,
+        )
+        assertTrue(
+            capturedPaths.any {
+                it.startsWith("GET /api/fs/download?path=") &&
+                    it.contains("profile=default") &&
+                    it.contains("session_id=sess-9")
+            },
+        )
+
+        val managedDownload = restClient.downloadGatewayManagedFile(
+            machine = machine,
+            remotePath = "/workspace/report.pdf",
+        )
+        assertEquals("%PDF-1.4", managedDownload.bytes.decodeToString())
+        assertEquals("application/pdf", managedDownload.contentType)
+
+        try {
+            restClient.downloadGatewayFsFile(machine = machine, remotePath = "/tmp/redirect.xlsx")
+            fail("Expected RedirectRefused for 302 download response")
+        } catch (ex: GatewayNetworkException) {
+            assertTrue(ex.error is GatewayNetworkError.RedirectRefused)
+        }
+    }
 }

@@ -46,6 +46,34 @@ import java.io.IOException
 import java.io.InputStream
 import java.util.concurrent.TimeUnit
 
+/**
+ * Authenticated raw binary response from gateway file-download endpoints (`/api/fs/download`,
+ * `/api/files/download`).
+ */
+data class GatewayBinaryResponse(
+    val bytes: ByteArray,
+    val contentType: String?,
+    val contentDisposition: String?,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is GatewayBinaryResponse) return false
+        return contentType == other.contentType &&
+            contentDisposition == other.contentDisposition &&
+            bytes.contentEquals(other.bytes)
+    }
+
+    override fun hashCode(): Int {
+        var result = bytes.contentHashCode()
+        result = 31 * result + (contentType?.hashCode() ?: 0)
+        result = 31 * result + (contentDisposition?.hashCode() ?: 0)
+        return result
+    }
+
+    override fun toString(): String =
+        "GatewayBinaryResponse(byteSize=${bytes.size}, contentType=$contentType)"
+}
+
 sealed interface GatewayNetworkError {
     val message: String
 
@@ -846,6 +874,183 @@ class HermesGatewayRestClient(
         }
     }
 
+    internal suspend fun executeAuthenticatedBytes(
+        machineId: String,
+        baseUrl: String,
+        allowPrivateCleartext: Boolean,
+        path: String,
+        method: String = "GET",
+        bodyFactory: () -> RequestBody? = { null },
+        readTimeoutSeconds: Long? = 60L,
+        maxResponseBytes: Long = MAX_GATEWAY_FILE_DOWNLOAD_BYTES,
+    ): GatewayBinaryResponse = withContext(ioDispatcher) {
+        val valid = validatePreFlight(baseUrl, allowPrivateCleartext)
+        val isDemo = DemoModeConstants.isDemoMachineId(machineId)
+        val initialCredentials = if (isDemo) null else credentialVault.getCredentials(machineId)
+        val initialBearer = if (isDemo) DemoModeConstants.DEMO_SENTINEL_TOKEN else initialCredentials?.bearerToken
+        val initialAccessToken = if (isDemo) null else initialCredentials?.accessToken
+        val initialHeaders = initialCredentials?.customHeaders.orEmpty()
+
+        try {
+            executeRawBytesCall(
+                endpoint = valid,
+                allowPrivateCleartext = allowPrivateCleartext,
+                path = path,
+                method = method,
+                body = bodyFactory(),
+                bearerToken = initialBearer,
+                customHeaders = initialHeaders,
+                readTimeoutSeconds = readTimeoutSeconds,
+                maxResponseBytes = maxResponseBytes,
+            )
+        } catch (firstError: GatewayNetworkException) {
+            val httpErr = firstError.error as? GatewayNetworkError.HttpStatus
+            if (httpErr == null || httpErr.statusCode != 401) {
+                throw firstError
+            }
+
+            val refreshOutcome = tokenRefreshCoordinator.refresh(
+                machineId = machineId,
+                baseUrl = valid.normalizedBaseUrl,
+                allowPrivateCleartext = allowPrivateCleartext,
+                failedAccessToken = initialAccessToken,
+            )
+
+            when (refreshOutcome) {
+                is AuthRefreshOutcome.Refreshed -> {
+                    val refreshedHeaders = credentialVault.getCredentials(machineId)?.customHeaders ?: initialHeaders
+                    try {
+                        executeRawBytesCall(
+                            endpoint = valid,
+                            allowPrivateCleartext = allowPrivateCleartext,
+                            path = path,
+                            method = method,
+                            body = bodyFactory(),
+                            bearerToken = refreshOutcome.accessToken,
+                            customHeaders = refreshedHeaders,
+                            readTimeoutSeconds = readTimeoutSeconds,
+                            maxResponseBytes = maxResponseBytes,
+                        )
+                    } catch (replayError: GatewayNetworkException) {
+                        val replayHttp = replayError.error as? GatewayNetworkError.HttpStatus
+                        if (replayHttp != null && replayHttp.statusCode == 401) {
+                            val expired = tokenRefreshCoordinator.markSessionExpired(
+                                machineId = machineId,
+                                detail = "Gateway rejected credentials after refresh. Sign in again.",
+                            )
+                            throw GatewayNetworkException(
+                                GatewayNetworkError.SessionExpired(detail = expired.detail),
+                                replayError,
+                            )
+                        }
+                        throw replayError
+                    }
+                }
+
+                is AuthRefreshOutcome.SessionExpired -> {
+                    throw GatewayNetworkException(
+                        GatewayNetworkError.SessionExpired(detail = refreshOutcome.detail),
+                        firstError,
+                    )
+                }
+
+                is AuthRefreshOutcome.TransientFailure -> {
+                    throw GatewayNetworkException(refreshOutcome.error, firstError)
+                }
+            }
+        }
+    }
+
+    private suspend fun executeRawBytesCall(
+        endpoint: EndpointValidationResult.Valid,
+        allowPrivateCleartext: Boolean,
+        path: String,
+        method: String,
+        body: RequestBody?,
+        bearerToken: String?,
+        customHeaders: Map<String, String>,
+        readTimeoutSeconds: Long? = null,
+        maxResponseBytes: Long = MAX_GATEWAY_FILE_DOWNLOAD_BYTES,
+    ): GatewayBinaryResponse {
+        val requestBuilder = Request.Builder()
+            .url("${endpoint.normalizedBaseUrl}$path")
+            .withCleartextPolicy(allowPrivateCleartext = allowPrivateCleartext)
+            .header("Accept", "*/*")
+            .applyCustomHeaders(customHeaders, allowAuthorization = false)
+
+        if (!bearerToken.isNullOrEmpty()) {
+            requestBuilder.header("Authorization", "Bearer $bearerToken")
+        }
+        requestBuilder.method(method, body)
+
+        val effectiveClient = if (readTimeoutSeconds != null) {
+            httpClient.newBuilder()
+                .readTimeout(readTimeoutSeconds, TimeUnit.SECONDS)
+                .build()
+        } else {
+            httpClient
+        }
+        val response = try {
+            effectiveClient.newCall(requestBuilder.build()).awaitResponse()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (netEx: GatewayNetworkException) {
+            throw netEx
+        } catch (throwable: Throwable) {
+            throw GatewayNetworkException(mapThrowableToNetworkError(throwable, endpoint.host), throwable)
+        }
+
+        response.use { resp ->
+            if (resp.code in 300..399) {
+                throw GatewayNetworkException(
+                    GatewayNetworkError.RedirectRefused(
+                        statusCode = resp.code,
+                        locationHeader = resp.header("Location"),
+                    ),
+                )
+            }
+
+            if (resp.code !in 200..299) {
+                val rawBody = runCatching {
+                    readBoundedBodyString(
+                        body = resp.body,
+                        host = endpoint.host,
+                        path = path,
+                        maxBytes = DEFAULT_JSON_RESPONSE_BYTES,
+                    )
+                }.getOrDefault("")
+                val detail = extractErrorDetail(rawBody, resp.code, json)
+                throw GatewayNetworkException(
+                    GatewayNetworkError.HttpStatus(
+                        statusCode = resp.code,
+                        detail = detail,
+                    ),
+                )
+            }
+
+            val rawBytes = try {
+                readBoundedBodyBytes(
+                    body = resp.body,
+                    host = endpoint.host,
+                    path = path,
+                    maxBytes = maxResponseBytes,
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (netEx: GatewayNetworkException) {
+                throw netEx
+            } catch (readEx: Throwable) {
+                throw GatewayNetworkException(mapThrowableToNetworkError(readEx, endpoint.host), readEx)
+            }
+
+            return GatewayBinaryResponse(
+                bytes = rawBytes,
+                contentType = resp.header("Content-Type")?.trim()?.takeIf { it.isNotEmpty() },
+                contentDisposition = resp.header("Content-Disposition")?.trim()?.takeIf { it.isNotEmpty() },
+            )
+        }
+    }
+
     private suspend fun <T> executeRawJsonCall(
         endpoint: EndpointValidationResult.Valid,
         allowPrivateCleartext: Boolean,
@@ -943,6 +1148,7 @@ class HermesGatewayRestClient(
         const val DEFAULT_JSON_RESPONSE_BYTES: Long = 4L * 1024L * 1024L
         const val MAX_GENUI_JSON_RESPONSE_BYTES: Long = 1L * 1024L * 1024L
         const val MAX_MEDIA_JSON_RESPONSE_BYTES: Long = 40L * 1024L * 1024L
+        const val MAX_GATEWAY_FILE_DOWNLOAD_BYTES: Long = 50L * 1024L * 1024L
         const val MAX_JSON_RESPONSE_BYTES: Long = MAX_MEDIA_JSON_RESPONSE_BYTES
         internal const val STREAM_UPLOAD_CHUNK_BYTES: Int = 64 * 1024
 
@@ -951,6 +1157,43 @@ class HermesGatewayRestClient(
             return segment.none { ch ->
                 ch == '/' || ch == '\\' || ch == '\r' || ch == '\n' || ch == '\u0000'
             }
+        }
+
+        internal fun readBoundedBodyBytes(
+            body: ResponseBody?,
+            host: String,
+            path: String,
+            maxBytes: Long = MAX_GATEWAY_FILE_DOWNLOAD_BYTES,
+        ): ByteArray {
+            if (body == null) return ByteArray(0)
+            val capLabel = if (maxBytes >= 1024L * 1024L) "${maxBytes / (1024L * 1024L)} MiB" else "$maxBytes bytes"
+            val declaredLength = body.contentLength()
+            if (declaredLength > maxBytes) {
+                throw GatewayNetworkException(
+                    GatewayNetworkError.MalformedResponse(
+                        message = "Binary response from '$host$path' exceeded $capLabel cap.",
+                    ),
+                )
+            }
+            val buffer = ByteArrayOutputStream()
+            val chunk = ByteArray(16 * 1024)
+            var total = 0L
+            body.byteStream().use { input ->
+                while (true) {
+                    val read = input.read(chunk)
+                    if (read <= 0) break
+                    total += read
+                    if (total > maxBytes) {
+                        throw GatewayNetworkException(
+                            GatewayNetworkError.MalformedResponse(
+                                message = "Binary response from '$host$path' exceeded $capLabel cap.",
+                            ),
+                        )
+                    }
+                    buffer.write(chunk, 0, read)
+                }
+            }
+            return buffer.toByteArray()
         }
 
         internal fun readBoundedBodyString(

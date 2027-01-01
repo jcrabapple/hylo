@@ -64,6 +64,7 @@ import app.pixelmark.hylo.core.protocol.FsRenameResponse
 import app.pixelmark.hylo.core.protocol.FsWriteTextResponse
 import app.pixelmark.hylo.core.protocol.GatewayCapabilitiesResult
 import app.pixelmark.hylo.core.protocol.GatewayEvent
+import app.pixelmark.hylo.core.protocol.GatewayFsDataUrlResponse
 import app.pixelmark.hylo.core.protocol.GatewayMethods
 import app.pixelmark.hylo.core.protocol.GatewayOkResponse
 import app.pixelmark.hylo.core.protocol.GatewayReadyPayload
@@ -1234,6 +1235,29 @@ class DemoGatewayBackend(
                         FsListEntry(name = it.name, path = it.path, isDirectory = it.isDirectory)
                     }
                     200 to HyloJson.encodeToString(FsListResponse.serializer(), FsListResponse(entries = entries))
+                }
+                "read-data-url" -> {
+                    val filePath = url.queryParameter("path").orEmpty()
+                    val file = workspaceFiles[filePath]
+                    if (file == null || file.isDirectory) {
+                        404 to """{"detail":"Demo file not found: $filePath"}"""
+                    } else {
+                        val b64 = java.util.Base64.getEncoder().encodeToString(file.content.toByteArray(Charsets.UTF_8))
+                        val mime = file.mimeType.ifBlank { "text/plain" }
+                        200 to HyloJson.encodeToString(
+                            GatewayFsDataUrlResponse.serializer(),
+                            GatewayFsDataUrlResponse(dataUrl = "data:$mime;base64,$b64"),
+                        )
+                    }
+                }
+                "download" -> {
+                    val filePath = url.queryParameter("path").orEmpty()
+                    val file = workspaceFiles[filePath]
+                    if (file == null || file.isDirectory) {
+                        404 to """{"detail":"Demo file not found: $filePath"}"""
+                    } else {
+                        200 to file.content
+                    }
                 }
                 "read-text" -> {
                     val filePath = url.queryParameter("path").orEmpty()

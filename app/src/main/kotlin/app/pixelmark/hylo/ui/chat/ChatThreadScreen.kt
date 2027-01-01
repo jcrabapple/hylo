@@ -4082,11 +4082,39 @@ private fun UserPromptCapsule(
                                         )
                                     }
                                 } else {
+                                    val chipContext = LocalContext.current
+                                    val chipScope = rememberCoroutineScope()
+                                    var openingFile by remember(att.path) { mutableStateOf(false) }
                                     Surface(
                                         shape = HyloShapeTokens.Medium,
                                         color = colorScheme.surface.copy(alpha = if (isDark) 0.35f else 0.65f),
                                         contentColor = colorScheme.onPrimaryContainer,
                                         border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.28f)),
+                                        modifier = Modifier
+                                            .clip(HyloShapeTokens.Medium)
+                                            .then(
+                                                if (!isImage && mediaLoader != null) {
+                                                    Modifier.clickable(
+                                                        enabled = !openingFile,
+                                                        role = Role.Button,
+                                                        onClickLabel = "Open $fileName",
+                                                    ) {
+                                                        chipScope.launch {
+                                                            openingFile = true
+                                                            try {
+                                                                val downloaded = mediaLoader.loadFile(att.path, mediaScope)
+                                                                if (downloaded != null) {
+                                                                    openDownloadedGatewayFile(chipContext, downloaded)
+                                                                }
+                                                            } finally {
+                                                                openingFile = false
+                                                            }
+                                                        }
+                                                    }
+                                                } else {
+                                                    Modifier
+                                                },
+                                            ),
                                     ) {
                                         Row(
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),

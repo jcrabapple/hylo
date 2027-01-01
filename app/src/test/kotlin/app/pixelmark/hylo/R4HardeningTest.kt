@@ -392,11 +392,17 @@ class R4HardeningTest {
                 vault.saveSessionToken(machine.machineId, "tok_sec02")
 
                 val loader = AuthenticatedGatewayMediaLoader(database.machineDao(), restClient)
-                // Cross-origin /api/media and /api/fs/read-data-url bypass must be blocked
+                // Cross-origin /api/media, /api/fs/read-data-url, /api/fs/download, and /api/files/download bypass must be blocked
                 assertNull(loader.loadMedia("https://evil.example/api/media?path=/etc/passwd"))
                 assertNull(loader.loadMedia("http://evil.example/api/media?path=/etc/passwd"))
                 assertNull(loader.loadMedia("https://evil.example/api/fs/read-data-url?path=/etc/passwd"))
                 assertNull(loader.loadMedia("http://evil.example/api/fs/read-data-url?path=/etc/passwd"))
+                assertNull(loader.loadFile("https://evil.example/api/fs/download?path=/etc/passwd"))
+                assertNull(loader.loadFile("http://evil.example/api/fs/download?path=/etc/passwd"))
+                assertNull(loader.loadFile("https://evil.example/api/files/download?path=/etc/passwd"))
+                assertNull(loader.loadFile("https://evil.example/api/fs/read-data-url?path=/etc/passwd"))
+                assertNull(loader.loadFile("file://evil.example/share/secret.xlsx"))
+                assertNull(loader.loadFile("file:///tmp/..%2f..%2fetc/passwd"))
                 assertNull(loader.loadMedia("file://evil.example/share/secret.png"))
                 assertNull(loader.loadMedia("file:///tmp/..%2f..%2fetc/passwd"))
                 assertTrue("Cross-origin /api/media must never hit gateway media endpoint", mediaPaths.isEmpty())

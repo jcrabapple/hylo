@@ -823,6 +823,189 @@ class Wave6MobileEssentialsTest {
         }
     }
 
+    @Test
+    fun nonImageMediaAttachmentsParseAsFileCardsDownloadViaFallbacksAndRenderActions() {
+        val rawMarkdown = """
+            MEDIA:~/.hermes/cache/scratch/east_coast_weekend_getaways.xlsx
+
+            MEDIA:"/tmp/my folder/Q1 Report.pdf"
+
+            **MEDIA:/tmp/_draft_/summary.docx**
+
+            `MEDIA:file:///tmp/export%20data.csv`
+
+            MEDIA:/tmp/chart.png
+
+            ![Budget Sheet](/tmp/budget_2027.xlsx)
+        """.trimIndent()
+
+        val blocks = groupConsecutiveImageBlocks(parseMarkdownBlocks(rawMarkdown))
+        val fileBlocks = blocks.filterIsInstance<MdBlockNode.FileAttachmentBlock>()
+        val imageBlocks = blocks.filterIsInstance<MdBlockNode.ImageBlock>()
+
+        assertEquals(5, fileBlocks.size)
+        assertEquals("~/.hermes/cache/scratch/east_coast_weekend_getaways.xlsx", fileBlocks[0].source)
+        assertEquals("east_coast_weekend_getaways.xlsx", fileBlocks[0].label)
+        assertEquals("/tmp/my folder/Q1 Report.pdf", fileBlocks[1].source)
+        assertEquals("Q1 Report.pdf", fileBlocks[1].label)
+        assertEquals("/tmp/_draft_/summary.docx", fileBlocks[2].source)
+        assertEquals("summary.docx", fileBlocks[2].label)
+        assertEquals("file:///tmp/export%20data.csv", fileBlocks[3].source)
+        assertEquals("export data.csv", fileBlocks[3].label)
+        assertEquals("/tmp/budget_2027.xlsx", fileBlocks[4].source)
+        assertEquals("Budget Sheet", fileBlocks[4].label)
+
+        assertEquals(1, imageBlocks.size)
+        assertEquals("/tmp/chart.png", imageBlocks[0].source)
+
+        val xlsxBytes = byteArrayOf(0x50, 0x4B, 0x03, 0x04, 0x14, 0x00, 0x06, 0x00)
+        val xlsxBase64 = Base64.encodeToString(xlsxBytes, Base64.NO_WRAP)
+        val csvBytes = "town,state\nPortland,ME\n".toByteArray()
+        val csvBase64 = Base64.encodeToString(csvBytes, Base64.NO_WRAP)
+        val downloadRequests = mutableListOf<String>()
+        val dataUrlRequests = mutableListOf<String>()
+        val managedRequests = mutableListOf<String>()
+
+        httpHandlerRef.set { req ->
+            val path = req.path.orEmpty()
+            if (req.getHeader("Authorization") != "Bearer at_w6") {
+                return@set MockResponse().setResponseCode(401)
+            }
+            when {
+                path.startsWith("/api/fs/download?") -> {
+                    downloadRequests += path
+                    when {
+                        path.contains("east_coast_weekend_getaways.xlsx") -> MockResponse()
+                            .setResponseCode(200)
+                            .setHeader(
+                                "Content-Type",
+                                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                            )
+                            .setHeader(
+                                "Content-Disposition",
+                                """attachment; filename="east_coast_weekend_getaways.xlsx"""",
+                            )
+                            .setBody(okio.Buffer().write(xlsxBytes))
+                        path.contains("spa_fallback.csv") -> MockResponse()
+                            .setResponseCode(200)
+                            .setHeader("Content-Type", "text/html; charset=utf-8")
+                            .setBody("<!doctype html><html><body>SPA</body></html>")
+                        else -> MockResponse().setResponseCode(404)
+                    }
+                }
+                path.startsWith("/api/fs/read-data-url?") -> {
+                    dataUrlRequests += path
+                    when {
+                        path.contains("spa_fallback.csv") && path.contains("session_id=ephemeral") ->
+                            MockResponse().setResponseCode(404)
+                        path.contains("spa_fallback.csv") -> MockResponse()
+                            .setResponseCode(200)
+                            .setHeader("Content-Type", "application/json")
+                            .setBody("""{"dataUrl":"data:text/csv;base64,$csvBase64"}""")
+                        else -> MockResponse().setResponseCode(404)
+                    }
+                }
+                path.startsWith("/api/files/download?") -> {
+                    managedRequests += path
+                    if (path.contains("managed_only.pdf")) {
+                        MockResponse()
+                            .setResponseCode(200)
+                            .setHeader("Content-Type", "application/pdf")
+                            .setBody(okio.Buffer().write("%PDF-1.4".toByteArray()))
+                    } else {
+                        MockResponse().setResponseCode(404)
+                    }
+                }
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+
+        val realLoader = AuthenticatedGatewayMediaLoader(database.machineDao(), restClient)
+        val scope = GatewayMediaScope(machineId = "m-w6", profile = "default", sessionId = "sess-1")
+        runBlocking {
+            // 1. Primary streaming /api/fs/download succeeds for tilde .xlsx path
+            val xlsxFile = realLoader.loadFile(
+                "~/.hermes/cache/scratch/east_coast_weekend_getaways.xlsx",
+                scope,
+            )
+            assertNotNull(xlsxFile)
+            assertTrue(xlsxBytes.contentEquals(xlsxFile!!.rawBytes))
+            assertEquals("east_coast_weekend_getaways.xlsx", xlsxFile.fileName)
+            assertEquals(
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                xlsxFile.mime,
+            )
+
+            // 2. Unexpected HTML SPA fallback from /api/fs/download falls back to /api/fs/read-data-url
+            //    and drops ephemeral session_id on 404
+            val csvFile = realLoader.loadFile(
+                "file:///tmp/spa_fallback.csv",
+                scope.copy(sessionId = "ephemeral"),
+            )
+            assertNotNull(csvFile)
+            assertEquals("town,state\nPortland,ME\n", csvFile!!.rawBytes.decodeToString())
+            assertEquals("text/csv", csvFile.mime)
+            assertEquals("spa_fallback.csv", csvFile.fileName)
+            assertTrue(dataUrlRequests.any { it.contains("spa_fallback.csv") && !it.contains("session_id=") })
+
+            // 3. Falls back to /api/files/download when /api/fs/* returns 404
+            val managedPdf = realLoader.loadFile("/workspace/managed_only.pdf", scope)
+            assertNotNull(managedPdf)
+            assertEquals("application/pdf", managedPdf!!.mime)
+            assertTrue(managedRequests.any { it.contains("managed_only.pdf") })
+
+            // 4. Inline non-image data URL decodes directly without network
+            val inlineXlsx = realLoader.loadFile(
+                "data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,$xlsxBase64",
+                scope,
+            )
+            assertNotNull(inlineXlsx)
+            assertTrue(xlsxBytes.contentEquals(inlineXlsx!!.rawBytes))
+            assertEquals("attachment.xlsx", inlineXlsx.fileName)
+        }
+
+        // Verify Compose UI renders a file attachment card (not an image placeholder) and downloads on demand
+        val fileLoadCalls = CopyOnWriteArrayList<String>()
+        val fakeLoader = object : GatewayMediaLoader {
+            override suspend fun loadMedia(source: String): DecodedGatewayMedia? = null
+            override suspend fun loadFile(
+                source: String,
+                scope: GatewayMediaScope,
+            ): DownloadedGatewayFile? {
+                fileLoadCalls += source
+                return DownloadedGatewayFile(
+                    rawBytes = xlsxBytes,
+                    mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    fileName = "east_coast_weekend_getaways.xlsx",
+                )
+            }
+        }
+        composeTestRule.setContent {
+            HyloExpressiveTheme(darkTheme = false, animatePaletteTransition = false) {
+                CompositionLocalProvider(LocalGatewayMediaLoader provides fakeLoader) {
+                    MarkdownContent(
+                        markdown = "MEDIA:~/.hermes/cache/scratch/east_coast_weekend_getaways.xlsx\n\nRe-attached from scratch.",
+                        onOpenUrl = {},
+                    )
+                }
+            }
+        }
+
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_FILE_CARD_PREFIX}md_0").assertIsDisplayed()
+        composeTestRule.onNodeWithText("east_coast_weekend_getaways.xlsx").assertIsDisplayed()
+        composeTestRule.onNodeWithText("XLSX · Tap to open").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_FILE_SAVE_PREFIX}md_0").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_FILE_SHARE_PREFIX}md_0").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Generated media").assertDoesNotExist()
+        assertTrue("Non-image file must download on demand, not eagerly on render", fileLoadCalls.isEmpty())
+
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_FILE_SHARE_PREFIX}md_0").performClick()
+        awaitCondition("On-demand file download triggered on tap") {
+            fileLoadCalls.size == 1
+        }
+        assertEquals("~/.hermes/cache/scratch/east_coast_weekend_getaways.xlsx", fileLoadCalls.single())
+    }
+
     private fun awaitCondition(
         label: String,
         timeoutMs: Long = 5_000L,
