@@ -1,4 +1,4 @@
-# Hylo Play Store Submission Guide (`v1.22.0` / `versionCode 43`)
+# Hylo Play Store Submission Guide (`v1.22.1` / `versionCode 44`)
 
 *Package ID:* `app.pixelmark.hylo`  
 *Target SDK:* Android 16 (API 36), Min SDK: Android 10 (API 29), Compile SDK: Android 17 (API 37)<br>
@@ -51,11 +51,11 @@
   Privacy & Security First
   Hylo includes zero third-party analytics, ads, or trackers. Tokens are encrypted at rest in the Android Keystore, cloud backups of local data are disabled, and HTTPS/WSS is enforced by default (with explicit opt-in required for private LAN or Tailscale hosts).
   ```
-- **What's New (`v1.22.0` Release Notes):**
+- **What's New (`v1.22.1` Release Notes):**
   ```text
-  • Upgraded paired Hermes Inbox triage with cron run grouping ("N other runs"), contextual multi-select bulk actions (read/unread, archive, snooze), 5-preset 9:00 AM snooze menu with "Back from snooze" badge and wake-aware ranking, per-profile unread counts, and settle-older-on-open with 8-second Undo.
-  • Consolidated Built-in Gateway Routine Inbox across unpaired Inbox and Routines > Inbox with multi-profile fan-out, search and filters, two-way Archive/Restore with Undo, and three-tier archived-state inference.
-  • Added Offline Demo Mode ("Try demo" on onboarding) with seeded Chats, GenUI Living Board, Agents, Routines/Kanban, Unified Inbox, and Host controls, zero network egress, and clean exit wipe.
+  • Fixed agent file attachments in chat so spreadsheets (.xlsx), PDFs, CSVs, documents, archives, and other non-image files render as clean File Attachment Cards with one-tap Open, Save to Downloads/Hylo, and Share actions instead of broken image placeholders.
+  • Upgraded paired Hermes Inbox triage with cron run grouping ("N other runs"), contextual multi-select bulk actions, 5-preset 9:00 AM snooze menu, and settle-older-on-open with 8-second Undo.
+  • Consolidated Built-in Gateway Routine Inbox across unpaired Inbox and Routines > Inbox with multi-profile fan-out and two-way Archive/Restore.
   ```
 
 ---

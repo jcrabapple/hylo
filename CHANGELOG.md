@@ -2,6 +2,16 @@
 
 All notable changes to Hylo are documented in this file.
 
+## [1.22.1] - 2027-01-01
+
+Patch release fixing agent file attachments in chat so non-image files (such as `.xlsx` spreadsheets, PDFs, documents, CSVs, archives, and media) render as downloadable, openable, and shareable file cards instead of broken `"Generated media"` image placeholders.
+
+### Fixed
+- **Agent & Chat File Attachments (`MarkdownContent`, `ChatMediaGallery`, `GatewayMediaLoader`, `HermesGatewayRestClient`, `HermesGatewayWave6RestExtensions`, `ChatThreadScreen`)**:
+  - Classified non-image `MEDIA:<path>` lines and non-image Markdown media references as `MdBlockNode.FileAttachmentBlock`, rendering `InlineFileAttachmentCard` with the real filename, file-type icon/badge, on-demand download, **Open** (`ACTION_VIEW` via `FileProvider` with Share fallback), **Save** (`MediaStore.Downloads` → `Downloads/Hylo`), and **Share** controls.
+  - Added authenticated bounded binary download support (`GET /api/fs/download`, `GET /api/files/download`) with fallback to `GET /api/fs/read-data-url` (any base64 MIME type) and `GET /api/media`, SPA HTML fallback guards, tilde/absolute path scope retries, MIME inference for Office/spreadsheet/document formats, and `SEC-02` cross-origin blocking.
+  - Added graceful fallback to `InlineFileAttachmentCard` when an extensionless gateway-local `MEDIA:` attachment fails raster image decoding, and made user-attached non-image chips in chat messages tappable to download and open.
+
 ## [1.22.0] - 2026-12-31
 
 Feature release upgrading paired Hermes Inbox triage with cron run grouping, contextual bulk actions, 9:00 AM snooze presets with wake-aware ranking, and settle-older-on-open with 8s Undo, while consolidating Built-in Gateway Routine Inbox across the Inbox and Routines hubs with multi-profile fan-out, two-way archiving, and three-tier archived-state inference.
