@@ -23,6 +23,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -2353,7 +2355,7 @@ class ChatsHubViewModel private constructor(
         }
     }
 
-    private suspend fun fetchAndMergeRoster(
+    internal suspend fun fetchAndMergeRoster(
         machineId: String,
         profileName: String,
         query: String?,
@@ -2368,26 +2370,48 @@ class ChatsHubViewModel private constructor(
             )
         }
         try {
-            val primaryNextCursor = fetchAndMergeSingleProfile(
-                machineId = machineId,
-                profileName = profileName,
-                query = query,
-                autoBackfillInteractive = query.isNullOrBlank(),
-            )
-            if (siblingProfiles.isNotEmpty()) {
+            val distinctSiblings = siblingProfiles
+                .asSequence()
+                .filter { it.isNotBlank() && it != profileName }
+                .distinct()
+                .toList()
+            val primaryNextCursor = if (distinctSiblings.isEmpty()) {
+                fetchAndMergeSingleProfile(
+                    machineId = machineId,
+                    profileName = profileName,
+                    query = query,
+                    autoBackfillInteractive = query.isNullOrBlank(),
+                )
+            } else {
                 coroutineScope {
-                    siblingProfiles.distinct().map { sibling ->
-                        async {
-                            runCatching {
-                                fetchAndMergeSingleProfile(
-                                    machineId = machineId,
-                                    profileName = sibling,
-                                    query = query,
-                                    autoBackfillInteractive = false,
-                                )
+                    val primaryDeferred = async {
+                        fetchAndMergeSingleProfile(
+                            machineId = machineId,
+                            profileName = profileName,
+                            query = query,
+                            autoBackfillInteractive = query.isNullOrBlank(),
+                        )
+                    }
+                    val siblingSemaphore = Semaphore(MAX_CONCURRENT_SIBLING_FETCHES)
+                    distinctSiblings.forEach { sibling ->
+                        launch {
+                            siblingSemaphore.withPermit {
+                                try {
+                                    fetchAndMergeSingleProfile(
+                                        machineId = machineId,
+                                        profileName = sibling,
+                                        query = query,
+                                        autoBackfillInteractive = false,
+                                    )
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Throwable) {
+                                    // Isolate sibling failures so primary and healthy siblings still update.
+                                }
                             }
                         }
-                    }.forEach { it.await() }
+                    }
+                    primaryDeferred.await()
                 }
             }
             transientState.update {
@@ -2431,11 +2455,14 @@ class ChatsHubViewModel private constructor(
         }
     }
 
+    internal var listSessionsOverride: (suspend (String, CanonicalListParams) -> CanonicalListResult)? = null
+
     private suspend fun listSessionsWithLegacyFallback(
         machineId: String,
         params: CanonicalListParams,
     ): CanonicalListResult =
-        gatewaySessionEngine.engineListSessionsWithLegacyFallback(machineId, params)
+        listSessionsOverride?.invoke(machineId, params)
+            ?: gatewaySessionEngine.engineListSessionsWithLegacyFallback(machineId, params)
 
     private suspend fun fetchAndMergeSingleProfile(
         machineId: String,
@@ -2651,6 +2678,7 @@ class ChatsHubViewModel private constructor(
         const val SESSION_CREATE_TIMEOUT_MS: Long = 30_000L
         private const val TARGET_INITIAL_INTERACTIVE_COUNT: Int = 15
         private const val MAX_AUTO_BACKFILL_PAGES: Int = 3
+        internal const val MAX_CONCURRENT_SIBLING_FETCHES: Int = 4
     }
 }
 

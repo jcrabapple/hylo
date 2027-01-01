@@ -344,9 +344,20 @@ interface SessionSummaryDao {
     ) {
         val existingList = listForProfile(machineId, profileName, includeArchived = true)
         val existingById = existingList.associateBy { it.sessionId }
-        val mapped = transform(existingById)
+        val mapped = transform(existingById).map { incoming ->
+            val existing = existingById[incoming.sessionId]
+            if (existing != null && incoming.machineId == machineId && incoming.profileName == profileName) {
+                incoming.copy(
+                    folderId = incoming.folderId ?: existing.folderId,
+                    projectId = incoming.projectId ?: existing.projectId,
+                    projectName = incoming.projectName ?: existing.projectName,
+                )
+            } else {
+                incoming
+            }
+        }
         if (mapped.isNotEmpty()) {
-            upsertAll(mapped)
+            upsertAllRaw(mapped)
         }
         val mappedById = mapped.associateBy { it.sessionId }
         val toDelete = HashSet<String>()
