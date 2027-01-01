@@ -308,6 +308,26 @@ class DiagramBlockCardTest {
         assertEquals(0, response.data.readBytes().size)
         assertTrue(client.shouldOverrideUrlLoading(webView, externalRequest))
 
+        // Main-frame loadDataWithBaseURL data:text/html and sanitized data:image/svg+xml rasterization pass through.
+        val mainFrameDataReq = object : WebResourceRequest {
+            override fun getUrl(): Uri = "data:text/html;charset=utf-8;base64,".toUri()
+            override fun isForMainFrame(): Boolean = true
+            override fun isRedirect(): Boolean = false
+            override fun hasGesture(): Boolean = false
+            override fun getMethod(): String = "GET"
+            override fun getRequestHeaders(): MutableMap<String, String> = mutableMapOf()
+        }
+        assertNull(client.shouldInterceptRequest(webView, mainFrameDataReq))
+        val svgRasterReq = object : WebResourceRequest {
+            override fun getUrl(): Uri = "data:image/svg+xml;base64,PHN2Zy8+".toUri()
+            override fun isForMainFrame(): Boolean = false
+            override fun isRedirect(): Boolean = false
+            override fun hasGesture(): Boolean = false
+            override fun getMethod(): String = "GET"
+            override fun getRequestHeaders(): MutableMap<String, String> = mutableMapOf()
+        }
+        assertNull(client.shouldInterceptRequest(webView, svgRasterReq))
+
         // Verify bundled offline mermaid.min.js asset exists and shell uses strict securityLevel + CSP.
         val assetStream = context.assets.open(HeadlessWebViewDiagramRenderer.MERMAID_ASSET_PATH)
         val assetHeader = assetStream.bufferedReader().use { it.readLine().orEmpty() }

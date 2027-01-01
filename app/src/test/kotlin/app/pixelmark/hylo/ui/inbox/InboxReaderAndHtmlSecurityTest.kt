@@ -30,6 +30,7 @@ import app.pixelmark.hylo.core.protocol.InboxItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -150,6 +151,50 @@ class InboxReaderAndHtmlSecurityTest {
         )
         assertEquals(403, blockedSubresource?.statusCode)
 
+        // Main-frame loadDataWithBaseURL data:text/html request must pass through (null) so
+        // Chromium WebView does not abort with net::ERR_HTTP_RESPONSE_CODE_FAILURE.
+        assertNull(
+            client.shouldInterceptRequest(
+                null,
+                fakeWebResourceRequest("data:text/html;charset=utf-8;base64,", hasGesture = false, isMainFrame = true),
+            ),
+        )
+        assertNull(
+            client.shouldInterceptRequest(
+                null,
+                fakeWebResourceRequest("about:blank", hasGesture = false, isMainFrame = true),
+            ),
+        )
+        // Safe inline raster data:image/* subresource passes through; subframe data:text/html,
+        // data:image/svg+xml, and file:// remain blocked with HTTP 403.
+        assertNull(
+            client.shouldInterceptRequest(
+                null,
+                fakeWebResourceRequest("data:image/png;base64,iVBORw0KGgo=", hasGesture = false, isMainFrame = false),
+            ),
+        )
+        assertEquals(
+            403,
+            client.shouldInterceptRequest(
+                null,
+                fakeWebResourceRequest("data:text/html;charset=utf-8;base64,PGgxPmg8L2gxPg==", hasGesture = false, isMainFrame = false),
+            )?.statusCode,
+        )
+        assertEquals(
+            403,
+            client.shouldInterceptRequest(
+                null,
+                fakeWebResourceRequest("data:image/svg+xml;base64,PHN2Zy8+", hasGesture = false, isMainFrame = false),
+            )?.statusCode,
+        )
+        assertEquals(
+            403,
+            client.shouldInterceptRequest(
+                null,
+                fakeWebResourceRequest("file:///etc/passwd", hasGesture = false, isMainFrame = false),
+            )?.statusCode,
+        )
+
         // Programmatic/meta-refresh navigation without user gesture must be blocked
         assertTrue(
             client.shouldOverrideUrlLoading(
@@ -243,10 +288,14 @@ class InboxReaderAndHtmlSecurityTest {
         assertTrue("Expected a fresh WebView instance after reload", recoveredWebView !== webView)
     }
 
-    private fun fakeWebResourceRequest(url: String, hasGesture: Boolean): WebResourceRequest =
+    private fun fakeWebResourceRequest(
+        url: String,
+        hasGesture: Boolean,
+        isMainFrame: Boolean = true,
+    ): WebResourceRequest =
         object : WebResourceRequest {
             override fun getUrl(): Uri = Uri.parse(url)
-            override fun isForMainFrame(): Boolean = true
+            override fun isForMainFrame(): Boolean = isMainFrame
             override fun isRedirect(): Boolean = false
             override fun hasGesture(): Boolean = hasGesture
             override fun getMethod(): String = "GET"

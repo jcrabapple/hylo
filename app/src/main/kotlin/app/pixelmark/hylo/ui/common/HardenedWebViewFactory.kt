@@ -14,12 +14,45 @@ import java.io.ByteArrayInputStream
  * Hylo (diagram renderer, chat HTML previews, and Hermes Inbox HTML reader).
  *
  * Enforces:
- * - HTTP 403 empty response on every subresource request (`shouldInterceptRequest`).
+ * - Allows only the local main-frame `data:text/html` document passed via `loadDataWithBaseURL`
+ *   (plus `about:blank` during teardown) and safe inline raster `data:image/...` subresources
+ *   (and `data:image/svg+xml` only when explicitly enabled for the isolated diagram rasterizer).
+ * - HTTP 403 empty response on every other request (`shouldInterceptRequest`) — blocking all
+ *   `http://`, `https://`, `file://`, `content://`, `blob:`, subframe `data:text/html`, and
+ *   script/network subresources.
  * - Optional gesture-gated `http://` / `https://` link handoff (`shouldOverrideUrlLoading`).
  * - Renderer-process termination handling (`onRenderProcessGone` returning `true`) so an OS-killed
  *   WebView renderer recovers gracefully instead of crashing the app process.
  */
 object HardenedWebViewFactory {
+
+    private val MAIN_FRAME_HTML_DATA_URI_RE = Regex(
+        """^data:text/html(?:[;,]|$)""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val SAFE_INLINE_IMAGE_DATA_URI_RE = Regex(
+        """^data:image/(?:png|jpe?g|gif|webp|avif)[;,]""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val INLINE_SVG_DATA_URI_RE = Regex(
+        """^data:image/svg\+xml[;,]""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    internal fun shouldAllowOfflineRequest(
+        request: WebResourceRequest?,
+        allowSvgDataSubresources: Boolean = false,
+    ): Boolean {
+        if (request == null) return false
+        val rawUrl = request.url?.toString()?.trim() ?: return false
+        if (request.isForMainFrame) {
+            if (rawUrl.equals("about:blank", ignoreCase = true)) return true
+            if (MAIN_FRAME_HTML_DATA_URI_RE.containsMatchIn(rawUrl)) return true
+        }
+        if (SAFE_INLINE_IMAGE_DATA_URI_RE.containsMatchIn(rawUrl)) return true
+        if (allowSvgDataSubresources && INLINE_SVG_DATA_URI_RE.containsMatchIn(rawUrl)) return true
+        return false
+    }
 
     fun createBlockedWebResourceResponse(): WebResourceResponse = WebResourceResponse(
         "text/plain",
@@ -34,13 +67,23 @@ object HardenedWebViewFactory {
         onOpenExternalUrl: ((String) -> Unit)? = null,
         requireUserGestureForLinks: Boolean = true,
         sanitizeExternalUrl: (String?) -> String? = GenUiSafetyFilter::sanitizeHttpUrl,
+        allowSvgDataSubresources: Boolean = false,
         onPageFinished: ((WebView?, String?) -> Unit)? = null,
         onRenderProcessGone: (WebView?, RenderProcessGoneDetail?) -> Unit = { _, _ -> },
     ): WebViewClient = object : WebViewClient() {
         override fun shouldInterceptRequest(
             view: WebView?,
             request: WebResourceRequest?,
-        ): WebResourceResponse = createBlockedWebResourceResponse()
+        ): WebResourceResponse? = if (
+            shouldAllowOfflineRequest(
+                request = request,
+                allowSvgDataSubresources = allowSvgDataSubresources,
+            )
+        ) {
+            null
+        } else {
+            createBlockedWebResourceResponse()
+        }
 
         override fun shouldOverrideUrlLoading(
             view: WebView?,

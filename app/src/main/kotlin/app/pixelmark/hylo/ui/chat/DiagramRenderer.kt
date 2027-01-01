@@ -696,6 +696,7 @@ object DiagramWebViewHardening {
         onRenderProcessGone: (WebView?, RenderProcessGoneDetail?) -> Unit = { _, _ -> },
     ): WebViewClient = HardenedWebViewFactory.createHardenedWebViewClient(
         onOpenExternalUrl = null,
+        allowSvgDataSubresources = true,
         onPageFinished = { _, _ -> onPageReady() },
         onRenderProcessGone = onRenderProcessGone,
     )
