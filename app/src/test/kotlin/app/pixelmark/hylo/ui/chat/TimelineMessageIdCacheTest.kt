@@ -310,4 +310,240 @@ class TimelineMessageIdCacheTest {
             cachedMedianNs < baselineMedianNs,
         )
     }
+
+    @Test
+    fun tailUpdateFastPath_handlesDuplicateTailMessagesAndFallsBackCleanly() {
+        val hashCalls = AtomicInteger(0)
+        val digest = MessageDigest.getInstance("SHA-256")
+        val cache = TimelineMessageIdCache { item ->
+            hashCalls.incrementAndGet()
+            computeTimelineItemBaseFingerprint(item, digest)
+        }
+
+        val duplicateReply = "Assistant response number 1 with detailed explanation and markdown `code` blocks."
+        val history = buildHistoricalTimeline(20)
+        var timeline: List<TimelineItem> = history + streamingTurn("Initial")
+        val initialMap = cache.resolve(timeline)
+        assertEquals(computeTimelineMessageIds(timeline), initialMap)
+        assertEquals(0, cache.tailFastPathCountForTesting())
+
+        // Single-tail updates via O(1) replaceTail must hit the tail fast path and keep old snapshots immutable.
+        val tail1 = streamingTurn("Initial more")
+        timeline = timeline.replaceTail(tail1)
+        val map1 = cache.resolve(timeline)
+        assertEquals(1, cache.tailFastPathCountForTesting())
+        assertEquals(computeTimelineMessageIds(timeline), map1)
+        assertEquals(computeTimelineMessageIds(history + streamingTurn("Initial")), initialMap)
+
+        // Tail matching an existing historical turn must get occurrence suffix :1.
+        val duplicateTail = streamingTurn(duplicateReply)
+        timeline = timeline.replaceTail(duplicateTail)
+        val mapDup = cache.resolve(timeline)
+        assertEquals(2, cache.tailFastPathCountForTesting())
+        assertEquals(computeTimelineMessageIds(timeline), mapDup)
+        assertTrue(mapDup["turn_live_1"]!!.endsWith(":1"))
+
+        // Mid-list mutation must fall back cleanly to full resolution (no tail fast path increment).
+        val mutatedMid = timeline.mapIndexed { idx, item ->
+            if (idx == 5) {
+                TimelineItem.AssistantTurn(
+                    itemKey = item.itemKey,
+                    turnId = "turn_5_edited",
+                    parts = listOf(
+                        AssistantTurnPart.ProseSegment(
+                            partId = "p_5_edited",
+                            segmentIndex = 0,
+                            rawText = "Edited mid-list item",
+                            isSealed = true,
+                        ),
+                    ),
+                )
+            } else {
+                item
+            }
+        }
+        val beforeMidFastPath = cache.tailFastPathCountForTesting()
+        val mapMid = cache.resolve(mutatedMid)
+        assertEquals(beforeMidFastPath, cache.tailFastPathCountForTesting())
+        assertEquals(computeTimelineMessageIds(mutatedMid), mapMid)
+
+        // Prepend and delete must also fall back cleanly and match computeTimelineMessageIds.
+        val prepended = listOf(TimelineItem.UserMessage(itemKey = "u_prepended", text = "Older page")) + mutatedMid
+        assertEquals(computeTimelineMessageIds(prepended), cache.resolve(prepended))
+        assertEquals(beforeMidFastPath, cache.tailFastPathCountForTesting())
+
+        val deleted = prepended.dropLast(2)
+        assertEquals(computeTimelineMessageIds(deleted), cache.resolve(deleted))
+        assertEquals(beforeMidFastPath, cache.tailFastPathCountForTesting())
+    }
+
+    @Test
+    fun benchmark_100HistoryTurnsWith2000RapidStreamingDeltas_tailFastPathAndFrameBatching() {
+        val history = buildHistoricalTimeline(100)
+        val totalDeltas = 2_000
+        val tokens = Array(totalDeltas) { i -> " token_$i" }
+        // Simulate ~16ms frame cadence batching ~50 rapid deltas per frame (40 flushes across 2,000 tokens).
+        val deltasPerFrame = 50
+
+        // Exact work counts: baseline (per-token full recompute + full timeline copy) vs optimized (frame-batched + tail fast path).
+        var baselineHashes = 0
+        var baselineUtf8Bytes = 0L
+        var baselineTimelineCopies = 0
+        run {
+            var timeline = history + streamingTurn("")
+            var prose = ""
+            for (token in tokens) {
+                prose += token
+                baselineTimelineCopies++
+                val nextTurn = streamingTurn(prose)
+                timeline = timeline.mapIndexed { idx, item -> if (idx == timeline.lastIndex) nextTurn else item }
+                for (item in timeline) {
+                    val md = extractTimelineItemMarkdown(item)
+                    if (md.isNotEmpty()) {
+                        baselineHashes++
+                        val role = if (item is TimelineItem.UserMessage) "user" else "assistant"
+                        baselineUtf8Bytes += "$role|$md".toByteArray(Charsets.UTF_8).size
+                    }
+                }
+            }
+        }
+
+        val countingDigest = MessageDigest.getInstance("SHA-256")
+        var optimizedHashes = 0
+        var optimizedUtf8Bytes = 0L
+        var optimizedTimelineCopies = 0
+        val countingCache = TimelineMessageIdCache { item ->
+            val md = extractTimelineItemMarkdown(item)
+            if (md.isNotEmpty()) {
+                optimizedHashes++
+                val role = if (item is TimelineItem.UserMessage) "user" else "assistant"
+                optimizedUtf8Bytes += "$role|$md".toByteArray(Charsets.UTF_8).size
+            }
+            computeTimelineItemBaseFingerprint(item, countingDigest)
+        }
+        var optimizedLastIds: Map<String, String> = emptyMap()
+        var finalOptimizedTimeline: List<TimelineItem> = emptyList()
+        run {
+            var timeline: List<TimelineItem> = history + streamingTurn("")
+            optimizedTimelineCopies++ // initial turn append
+            countingCache.resolve(timeline)
+            val batchBuffer = StringBuilder()
+            var currentTurn = timeline.last() as TimelineItem.AssistantTurn
+            for (i in tokens.indices) {
+                batchBuffer.append(tokens[i])
+                if ((i + 1) % deltasPerFrame == 0 || i == tokens.lastIndex) {
+                    val prevSeg = currentTurn.parts.first() as AssistantTurnPart.ProseSegment
+                    currentTurn = currentTurn.copy(parts = listOf(prevSeg.withAppendedDelta(batchBuffer.toString())))
+                    batchBuffer.setLength(0)
+                    timeline = timeline.replaceTail(currentTurn)
+                    optimizedLastIds = countingCache.resolve(timeline)
+                }
+            }
+            finalOptimizedTimeline = timeline
+        }
+
+        assertEquals(computeTimelineMessageIds(finalOptimizedTimeline), optimizedLastIds)
+        assertTrue(
+            "Expected tail fast path to be used on batched flushes",
+            countingCache.tailFastPathCountForTesting() >= totalDeltas / deltasPerFrame,
+        )
+        assertTrue(
+            "Expected >=90% reduction in SHA-256 hashes (baseline=$baselineHashes, optimized=$optimizedHashes)",
+            optimizedHashes * 10 <= baselineHashes,
+        )
+        assertTrue(
+            "Expected >=90% reduction in UTF-8 bytes allocated (baseline=$baselineUtf8Bytes, optimized=$optimizedUtf8Bytes)",
+            optimizedUtf8Bytes * 10 <= baselineUtf8Bytes,
+        )
+        assertTrue(
+            "Expected >=90% reduction in timeline list copies (baseline=$baselineTimelineCopies, optimized=$optimizedTimelineCopies)",
+            optimizedTimelineCopies * 10 <= baselineTimelineCopies,
+        )
+
+        // Warm up JIT for both paths.
+        repeat(2) {
+            var bTimeline = history + streamingTurn("")
+            var bProse = ""
+            for (i in 0 until 200) {
+                bProse += tokens[i]
+                val nextTurn = streamingTurn(bProse)
+                bTimeline = bTimeline.mapIndexed { idx, item -> if (idx == bTimeline.lastIndex) nextTurn else item }
+                computeTimelineMessageIds(bTimeline)
+            }
+
+            val wCache = TimelineMessageIdCache()
+            var oTimeline: List<TimelineItem> = history + streamingTurn("")
+            wCache.resolve(oTimeline)
+            val sb = StringBuilder()
+            var cur = oTimeline.last() as TimelineItem.AssistantTurn
+            for (i in tokens.indices) {
+                sb.append(tokens[i])
+                if ((i + 1) % deltasPerFrame == 0 || i == tokens.lastIndex) {
+                    val prevSeg = cur.parts.first() as AssistantTurnPart.ProseSegment
+                    cur = cur.copy(parts = listOf(prevSeg.withAppendedDelta(sb.toString())))
+                    sb.setLength(0)
+                    oTimeline = oTimeline.replaceTail(cur)
+                    wCache.resolve(oTimeline)
+                }
+            }
+        }
+
+        val runs = 5
+        val baselineSamples = LongArray(runs)
+        val optimizedSamples = LongArray(runs)
+        for (run in 0 until runs) {
+            val bStart = System.nanoTime()
+            var bTimeline = history + streamingTurn("")
+            var bProse = ""
+            var bLast: Map<String, String> = emptyMap()
+            for (token in tokens) {
+                bProse += token
+                val nextTurn = streamingTurn(bProse)
+                bTimeline = bTimeline.mapIndexed { idx, item -> if (idx == bTimeline.lastIndex) nextTurn else item }
+                bLast = computeTimelineMessageIds(bTimeline)
+            }
+            baselineSamples[run] = System.nanoTime() - bStart
+
+            val cache = TimelineMessageIdCache()
+            val oStart = System.nanoTime()
+            var oTimeline: List<TimelineItem> = history + streamingTurn("")
+            cache.resolve(oTimeline)
+            val sb = StringBuilder()
+            var cur = oTimeline.last() as TimelineItem.AssistantTurn
+            var oLast: Map<String, String> = emptyMap()
+            for (i in tokens.indices) {
+                sb.append(tokens[i])
+                if ((i + 1) % deltasPerFrame == 0 || i == tokens.lastIndex) {
+                    val prevSeg = cur.parts.first() as AssistantTurnPart.ProseSegment
+                    cur = cur.copy(parts = listOf(prevSeg.withAppendedDelta(sb.toString())))
+                    sb.setLength(0)
+                    oTimeline = oTimeline.replaceTail(cur)
+                    oLast = cache.resolve(oTimeline)
+                }
+            }
+            optimizedSamples[run] = System.nanoTime() - oStart
+
+            assertEquals(bLast, oLast)
+        }
+
+        baselineSamples.sort()
+        optimizedSamples.sort()
+        val baselineMedianNs = baselineSamples[runs / 2]
+        val optimizedMedianNs = optimizedSamples[runs / 2]
+        val baselineMs = baselineMedianNs / 1_000_000.0
+        val optimizedMs = optimizedMedianNs / 1_000_000.0
+        val reductionPct = (1.0 - optimizedMedianNs.toDouble() / baselineMedianNs.coerceAtLeast(1L).toDouble()) * 100.0
+        println(
+            "TimelineMessageIdCache 2000-delta streaming benchmark (100 history + 2000 deltas, median of $runs): " +
+                "baseline=${"%.2f".format(baselineMs)}ms ($baselineHashes hashes, ${baselineUtf8Bytes}B UTF-8, $baselineTimelineCopies copies), " +
+                "optimized=${"%.2f".format(optimizedMs)}ms ($optimizedHashes hashes, ${optimizedUtf8Bytes}B UTF-8, $optimizedTimelineCopies copies), " +
+                "reduction=${"%.1f".format(reductionPct)}%",
+        )
+
+        assertTrue(
+            "Expected >=80% median wall-clock reduction, got ${"%.1f".format(reductionPct)}% " +
+                "(baseline=${"%.2f".format(baselineMs)}ms, optimized=${"%.2f".format(optimizedMs)}ms)",
+            reductionPct >= 80.0,
+        )
+    }
 }

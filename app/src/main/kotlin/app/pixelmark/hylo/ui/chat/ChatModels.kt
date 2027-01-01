@@ -12,6 +12,8 @@ import app.pixelmark.hylo.core.database.prefs.QuickPhrase
 import app.pixelmark.hylo.core.database.prefs.StarredMessageRecord
 import app.pixelmark.hylo.core.designsystem.component.AgentShapeId
 import java.security.MessageDigest
+import java.util.AbstractMap.SimpleImmutableEntry
+import java.util.concurrent.atomic.AtomicLong
 import app.pixelmark.hylo.core.genui.parser.GenUiDirectiveParser
 import app.pixelmark.hylo.core.genui.parser.MessageSegment
 import app.pixelmark.hylo.core.genui.state.GenUiGatewayTarget
@@ -475,14 +477,128 @@ internal fun computeTimelineMessageIds(timeline: List<TimelineItem>): Map<String
     return result
 }
 
+internal class TailReplacedTimelineList(
+    internal val backingPrefix: List<TimelineItem>,
+    internal val prefixSize: Int,
+    private val tail: TimelineItem,
+) : AbstractList<TimelineItem>(), RandomAccess {
+    override val size: Int = prefixSize + 1
+
+    override fun get(index: Int): TimelineItem {
+        if (index < 0 || index >= size) {
+            throw IndexOutOfBoundsException("Index: $index, Size: $size")
+        }
+        return if (index == prefixSize) tail else backingPrefix[index]
+    }
+}
+
+internal fun List<TimelineItem>.replaceTail(newTail: TimelineItem): List<TimelineItem> {
+    if (isEmpty()) return listOf(newTail)
+    return if (this is TailReplacedTimelineList) {
+        TailReplacedTimelineList(
+            backingPrefix = backingPrefix,
+            prefixSize = prefixSize,
+            tail = newTail,
+        )
+    } else {
+        TailReplacedTimelineList(
+            backingPrefix = this,
+            prefixSize = size - 1,
+            tail = newTail,
+        )
+    }
+}
+
+internal fun List<TimelineItem>.sharesPrefixWith(other: List<TimelineItem>): Boolean {
+    if (this.size != other.size || this.isEmpty()) return false
+    if (this is TailReplacedTimelineList && other is TailReplacedTimelineList) {
+        return this.backingPrefix === other.backingPrefix && this.prefixSize == other.prefixSize
+    }
+    if (other is TailReplacedTimelineList && other.backingPrefix === this && other.prefixSize == this.size - 1) {
+        return true
+    }
+    if (this is TailReplacedTimelineList && this.backingPrefix === other && this.prefixSize == other.size - 1) {
+        return true
+    }
+    return false
+}
+
+internal fun isSingleTailReferenceUpdate(
+    prev: List<TimelineItem>,
+    next: List<TimelineItem>,
+): Boolean {
+    if (prev.size != next.size || prev.isEmpty()) return false
+    val lastIdx = next.size - 1
+    if (prev[lastIdx] === next[lastIdx]) return false
+    if (prev.sharesPrefixWith(next)) return true
+    for (i in 0 until lastIdx) {
+        if (prev[i] !== next[i]) return false
+    }
+    return true
+}
+
+private class TailOverlayMap(
+    private val prefix: Map<String, String>,
+    private val tailKey: String,
+    private val tailValue: String,
+) : AbstractMap<String, String>() {
+    override val size: Int
+        get() = prefix.size + 1
+
+    override fun containsKey(key: String): Boolean =
+        key == tailKey || prefix.containsKey(key)
+
+    override fun get(key: String): String? =
+        if (key == tailKey) tailValue else prefix[key]
+
+    override val entries: Set<Map.Entry<String, String>>
+        get() = object : AbstractSet<Map.Entry<String, String>>() {
+            override val size: Int
+                get() = prefix.size + 1
+
+            override fun iterator(): Iterator<Map.Entry<String, String>> =
+                object : Iterator<Map.Entry<String, String>> {
+                    private val prefixIterator = prefix.entries.iterator()
+                    private var tailYielded = false
+
+                    override fun hasNext(): Boolean = prefixIterator.hasNext() || !tailYielded
+
+                    override fun next(): Map.Entry<String, String> {
+                        if (prefixIterator.hasNext()) return prefixIterator.next()
+                        if (!tailYielded) {
+                            tailYielded = true
+                            return SimpleImmutableEntry(tailKey, tailValue)
+                        }
+                        throw NoSuchElementException()
+                    }
+                }
+        }
+}
+
+private class TailAppendedList<T>(
+    private val prefix: List<T>,
+    private val suffix: List<T>,
+) : AbstractList<T>(), RandomAccess {
+    override val size: Int = prefix.size + suffix.size
+
+    override fun get(index: Int): T {
+        if (index < 0 || index >= size) {
+            throw IndexOutOfBoundsException("Index: $index, Size: $size")
+        }
+        return if (index < prefix.size) prefix[index] else suffix[index - prefix.size]
+    }
+}
+
 /**
  * Incrementally maintains deterministic `fp:<role>:<sha256_16>:<occ>` message IDs for a timeline.
  *
  * Unchanged items that keep the exact same immutable [TimelineItem] instance reference at a given
  * `itemKey` reuse their cached base fingerprint without re-extracting markdown or running SHA-256.
- * Occurrence suffixes (`<occ>`) are assigned in timeline order on each changed timeline so
- * prepended transcript pages and duplicate messages match [computeTimelineMessageIds] identically,
- * and keys no longer present in the timeline are evicted immediately.
+ * Single-tail streaming updates take an O(1) prefix fast path without reallocating full-size maps
+ * or rescanning unchanged turns. Occurrence suffixes (`<occ>`) are assigned in timeline order on
+ * each changed timeline so prepended transcript pages and duplicate messages match
+ * [computeTimelineMessageIds] identically, and keys no longer present in the timeline are evicted
+ * immediately.
  */
 internal class TimelineMessageIdCache(
     private val baseFingerprintComputer: ((TimelineItem) -> String?)? = null,
@@ -495,37 +611,73 @@ internal class TimelineMessageIdCache(
     )
 
     private val lock = Any()
-    private var entries: Map<String, CacheEntry> = emptyMap()
+    private var prefixEntries: Map<String, CacheEntry> = emptyMap()
+    private var prefixCounts: Map<String, Int> = emptyMap()
+    private var prefixResult: Map<String, String> = emptyMap()
+    private var tailEntry: CacheEntry? = null
+    private var canUseTailFastPath: Boolean = false
     private var lastTimeline: List<TimelineItem>? = null
     private var lastResult: Map<String, String> = emptyMap()
     private var reusableDigest: MessageDigest? = null
+    private var tailFastPathCount: Int = 0
 
     fun resolve(timeline: List<TimelineItem>): Map<String, String> = synchronized(lock) {
         if (timeline === lastTimeline) return lastResult
         if (timeline.isEmpty()) {
-            entries = emptyMap()
+            prefixEntries = emptyMap()
+            prefixCounts = emptyMap()
+            prefixResult = emptyMap()
+            tailEntry = null
+            canUseTailFastPath = false
             lastTimeline = timeline
             lastResult = emptyMap()
             return emptyMap()
         }
-        val prevEntries = entries
+
+        val prevTimeline = lastTimeline
+        if (canUseTailFastPath && prevTimeline != null && isSingleTailReferenceUpdate(prevTimeline, timeline)) {
+            val newTail = timeline[timeline.size - 1]
+            val tailKey = newTail.itemKey
+            if (!prefixEntries.containsKey(tailKey)) {
+                tailFastPathCount++
+                val nextTailEntry = if (newTail is TimelineItem.CompactionDivider) {
+                    null
+                } else {
+                    CacheEntry(item = newTail, baseFingerprint = computeBase(newTail))
+                }
+                val nextResult = buildTailResult(
+                    prefixMap = prefixResult,
+                    prefixBaseCounts = prefixCounts,
+                    entry = nextTailEntry,
+                )
+                tailEntry = nextTailEntry
+                lastTimeline = timeline
+                lastResult = nextResult
+                return nextResult
+            }
+        }
+
+        val prevPrefixEntries = prefixEntries
+        val prevTailEntry = tailEntry
+        val prefixLen = timeline.size - 1
         val capacity = ((timeline.size * 4) / 3 + 1).coerceAtLeast(16)
-        val nextEntries = HashMap<String, CacheEntry>(capacity)
-        val counts = HashMap<String, Int>(capacity)
-        val result = HashMap<String, String>(capacity)
-        for (item in timeline) {
+        val nextPrefixEntries = HashMap<String, CacheEntry>(capacity)
+        val nextPrefixCounts = HashMap<String, Int>(capacity)
+        val nextPrefixResult = HashMap<String, String>(capacity)
+        for (i in 0 until prefixLen) {
+            val item = timeline[i]
             if (item is TimelineItem.CompactionDivider) continue
             val key = item.itemKey
-            val cached = prevEntries[key]
+            val cached = lookupPrevEntry(key, prevPrefixEntries, prevTailEntry)
             val entry = if (cached != null && cached.item === item) {
                 cached
             } else {
                 CacheEntry(item = item, baseFingerprint = computeBase(item))
             }
-            nextEntries[key] = entry
+            nextPrefixEntries[key] = entry
             val base = entry.baseFingerprint ?: continue
-            val occ = counts.getOrDefault(base, 0)
-            counts[base] = occ + 1
+            val occ = nextPrefixCounts.getOrDefault(base, 0)
+            nextPrefixCounts[base] = occ + 1
             val messageId = if (entry.lastOcc == occ && entry.lastMessageId != null) {
                 entry.lastMessageId!!
             } else {
@@ -534,21 +686,117 @@ internal class TimelineMessageIdCache(
                     entry.lastMessageId = it
                 }
             }
-            result[key] = messageId
+            nextPrefixResult[key] = messageId
         }
-        entries = nextEntries
+
+        val tailItem = timeline[prefixLen]
+        val tailKey = tailItem.itemKey
+        if (tailItem is TimelineItem.CompactionDivider) {
+            prefixEntries = nextPrefixEntries
+            prefixCounts = nextPrefixCounts
+            prefixResult = nextPrefixResult
+            tailEntry = null
+            canUseTailFastPath = true
+            lastTimeline = timeline
+            lastResult = nextPrefixResult
+            return nextPrefixResult
+        }
+
+        val cachedTail = lookupPrevEntry(tailKey, prevPrefixEntries, prevTailEntry)
+        val nextTailEntry = if (cachedTail != null && cachedTail.item === tailItem) {
+            cachedTail
+        } else {
+            CacheEntry(item = tailItem, baseFingerprint = computeBase(tailItem))
+        }
+
+        if (nextPrefixEntries.containsKey(tailKey)) {
+            // Defensive fallback if duplicate itemKeys ever exist in a synthetic timeline.
+            nextPrefixEntries[tailKey] = nextTailEntry
+            val base = nextTailEntry.baseFingerprint
+            if (base != null) {
+                val occ = nextPrefixCounts.getOrDefault(base, 0)
+                nextPrefixCounts[base] = occ + 1
+                val messageId = if (nextTailEntry.lastOcc == occ && nextTailEntry.lastMessageId != null) {
+                    nextTailEntry.lastMessageId!!
+                } else {
+                    "fp:$base:$occ".also {
+                        nextTailEntry.lastOcc = occ
+                        nextTailEntry.lastMessageId = it
+                    }
+                }
+                nextPrefixResult[tailKey] = messageId
+            }
+            prefixEntries = nextPrefixEntries
+            prefixCounts = nextPrefixCounts
+            prefixResult = nextPrefixResult
+            tailEntry = null
+            canUseTailFastPath = false
+            lastTimeline = timeline
+            lastResult = nextPrefixResult
+            return nextPrefixResult
+        }
+
+        val result = buildTailResult(
+            prefixMap = nextPrefixResult,
+            prefixBaseCounts = nextPrefixCounts,
+            entry = nextTailEntry,
+        )
+        prefixEntries = nextPrefixEntries
+        prefixCounts = nextPrefixCounts
+        prefixResult = nextPrefixResult
+        tailEntry = nextTailEntry
+        canUseTailFastPath = true
         lastTimeline = timeline
         lastResult = result
         return result
     }
 
+    private fun lookupPrevEntry(
+        key: String,
+        prevPrefix: Map<String, CacheEntry>,
+        prevTail: CacheEntry?,
+    ): CacheEntry? {
+        if (prevTail != null && prevTail.item.itemKey == key) return prevTail
+        return prevPrefix[key]
+    }
+
+    private fun buildTailResult(
+        prefixMap: Map<String, String>,
+        prefixBaseCounts: Map<String, Int>,
+        entry: CacheEntry?,
+    ): Map<String, String> {
+        val base = entry?.baseFingerprint ?: return prefixMap
+        val occ = prefixBaseCounts.getOrDefault(base, 0)
+        val messageId = if (entry.lastOcc == occ && entry.lastMessageId != null) {
+            entry.lastMessageId!!
+        } else {
+            "fp:$base:$occ".also {
+                entry.lastOcc = occ
+                entry.lastMessageId = it
+            }
+        }
+        return TailOverlayMap(
+            prefix = prefixMap,
+            tailKey = entry.item.itemKey,
+            tailValue = messageId,
+        )
+    }
+
     fun clear() = synchronized(lock) {
-        entries = emptyMap()
+        prefixEntries = emptyMap()
+        prefixCounts = emptyMap()
+        prefixResult = emptyMap()
+        tailEntry = null
+        canUseTailFastPath = false
         lastTimeline = null
         lastResult = emptyMap()
     }
 
-    internal fun cachedEntryCountForTesting(): Int = synchronized(lock) { entries.size }
+    internal fun cachedEntryCountForTesting(): Int = synchronized(lock) {
+        prefixEntries.size + if (tailEntry != null) 1 else 0
+    }
+
+    internal fun tailFastPathCountForTesting(): Int = synchronized(lock) { tailFastPathCount }
 
     private fun computeBase(item: TimelineItem): String? {
         val custom = baseFingerprintComputer
@@ -605,79 +853,374 @@ internal fun extractAssistantTurnBoardOccurrences(
 /**
  * Incrementally maintains ordered [LivingBoardOccurrence] entries for a timeline.
  *
- * Short-circuits in O(1) when given the exact same `timeline` list reference, and reuses cached
- * per-turn occurrences for unchanged [TimelineItem.AssistantTurn] references keyed by `itemKey`.
- * Transcript reading order is preserved across streaming updates and prepended transcript pages,
- * and keys removed from the timeline are evicted immediately.
+ * Short-circuits in O(1) when given the exact same `timeline` list reference, takes an O(1) prefix
+ * fast path when only the final streaming turn changes reference (scanning only newly appended prose
+ * suffixes plus a `DIRECTIVE_PREFIX.length - 1` overlap window when no directive exists yet), and
+ * reuses cached per-turn occurrences for unchanged [TimelineItem.AssistantTurn] references keyed by
+ * `itemKey`. Transcript reading order is preserved across streaming updates and prepended transcript
+ * pages, and keys removed from the timeline are evicted immediately.
  */
 internal class TimelineBoardOccurrenceCache(
     private val turnOccurrenceExtractor: ((TimelineItem.AssistantTurn) -> List<LivingBoardOccurrence>)? = null,
 ) {
-    private class CacheEntry(
-        val item: TimelineItem.AssistantTurn,
+    private class PartCacheState(
+        val part: AssistantTurnPart,
+        val partId: String,
+        val rawText: String?,
+        val textLineageId: Long,
+        val isSealed: Boolean,
+        val hasDirectivePrefix: Boolean,
         val occurrences: List<LivingBoardOccurrence>,
     )
 
+    private class CacheEntry(
+        val item: TimelineItem.AssistantTurn,
+        val occurrences: List<LivingBoardOccurrence>,
+        val partStates: List<PartCacheState>? = null,
+    )
+
     private val lock = Any()
-    private var entries: Map<String, CacheEntry> = emptyMap()
+    private var prefixEntries: Map<String, CacheEntry> = emptyMap()
+    private var prefixOccurrences: List<LivingBoardOccurrence> = emptyList()
+    private var tailEntry: CacheEntry? = null
+    private var canUseTailFastPath: Boolean = false
     private var lastTimeline: List<TimelineItem>? = null
     private var lastResult: List<LivingBoardOccurrence> = emptyList()
     private var resolveCallCount: Int = 0
     private var turnExtractionCount: Int = 0
+    private var tailFastPathCount: Int = 0
+    private var directiveScanCount: Int = 0
+    private var directiveScanCharCount: Long = 0L
 
     fun resolve(timeline: List<TimelineItem>): List<LivingBoardOccurrence> = synchronized(lock) {
         resolveCallCount++
         if (timeline === lastTimeline) return lastResult
         if (timeline.isEmpty()) {
-            entries = emptyMap()
+            prefixEntries = emptyMap()
+            prefixOccurrences = emptyList()
+            tailEntry = null
+            canUseTailFastPath = false
             lastTimeline = timeline
             lastResult = emptyList()
             return emptyList()
         }
-        val prevEntries = entries
+
+        val prevTimeline = lastTimeline
+        if (canUseTailFastPath && prevTimeline != null && isSingleTailReferenceUpdate(prevTimeline, timeline)) {
+            val newTail = timeline[timeline.size - 1]
+            if (newTail !is TimelineItem.AssistantTurn) {
+                tailFastPathCount++
+                tailEntry = null
+                lastTimeline = timeline
+                lastResult = prefixOccurrences
+                return prefixOccurrences
+            }
+            val tailKey = newTail.itemKey
+            if (!prefixEntries.containsKey(tailKey)) {
+                tailFastPathCount++
+                val prevTail = tailEntry?.takeIf { it.item.itemKey == tailKey }
+                val nextTailEntry = extractTurnEntry(newTail, prevTail)
+                val nextResult = combineOccurrences(
+                    prefix = prefixOccurrences,
+                    prevTailOccurrences = prevTail?.occurrences,
+                    nextTailOccurrences = nextTailEntry.occurrences,
+                    previousCombined = lastResult,
+                )
+                tailEntry = nextTailEntry
+                lastTimeline = timeline
+                lastResult = nextResult
+                return nextResult
+            }
+        }
+
+        val prevPrefixEntries = prefixEntries
+        val prevTailEntry = tailEntry
+        val prefixLen = timeline.size - 1
         val capacity = ((timeline.size * 4) / 3 + 1).coerceAtLeast(16)
-        val nextEntries = HashMap<String, CacheEntry>(capacity)
-        val result = ArrayList<LivingBoardOccurrence>()
-        for (item in timeline) {
+        val nextPrefixEntries = HashMap<String, CacheEntry>(capacity)
+        val nextPrefixOccurrences = ArrayList<LivingBoardOccurrence>()
+        for (i in 0 until prefixLen) {
+            val item = timeline[i]
             if (item !is TimelineItem.AssistantTurn) continue
             val key = item.itemKey
-            val cached = prevEntries[key]
+            val cached = lookupPrevEntry(key, prevPrefixEntries, prevTailEntry)
             val entry = if (cached != null && cached.item === item) {
                 cached
             } else {
-                turnExtractionCount++
-                CacheEntry(item = item, occurrences = extractTurn(item))
+                extractTurnEntry(item, cached)
             }
-            nextEntries[key] = entry
+            nextPrefixEntries[key] = entry
             if (entry.occurrences.isNotEmpty()) {
-                result.addAll(entry.occurrences)
+                nextPrefixOccurrences.addAll(entry.occurrences)
             }
         }
-        entries = nextEntries
+
+        val tailItem = timeline[prefixLen]
+        if (tailItem !is TimelineItem.AssistantTurn) {
+            prefixEntries = nextPrefixEntries
+            prefixOccurrences = nextPrefixOccurrences
+            tailEntry = null
+            canUseTailFastPath = true
+            lastTimeline = timeline
+            lastResult = nextPrefixOccurrences
+            return nextPrefixOccurrences
+        }
+
+        val tailKey = tailItem.itemKey
+        val cachedTail = lookupPrevEntry(tailKey, prevPrefixEntries, prevTailEntry)
+        val nextTailEntry = if (cachedTail != null && cachedTail.item === tailItem) {
+            cachedTail
+        } else {
+            extractTurnEntry(tailItem, cachedTail)
+        }
+
+        if (nextPrefixEntries.containsKey(tailKey)) {
+            nextPrefixEntries[tailKey] = nextTailEntry
+            if (nextTailEntry.occurrences.isNotEmpty()) {
+                nextPrefixOccurrences.addAll(nextTailEntry.occurrences)
+            }
+            prefixEntries = nextPrefixEntries
+            prefixOccurrences = nextPrefixOccurrences
+            tailEntry = null
+            canUseTailFastPath = false
+            lastTimeline = timeline
+            lastResult = nextPrefixOccurrences
+            return nextPrefixOccurrences
+        }
+
+        val result = combineOccurrences(
+            prefix = nextPrefixOccurrences,
+            prevTailOccurrences = null,
+            nextTailOccurrences = nextTailEntry.occurrences,
+            previousCombined = emptyList(),
+        )
+        prefixEntries = nextPrefixEntries
+        prefixOccurrences = nextPrefixOccurrences
+        tailEntry = nextTailEntry
+        canUseTailFastPath = true
         lastTimeline = timeline
         lastResult = result
         return result
+    }
+
+    private fun lookupPrevEntry(
+        key: String,
+        prevPrefix: Map<String, CacheEntry>,
+        prevTail: CacheEntry?,
+    ): CacheEntry? {
+        if (prevTail != null && prevTail.item.itemKey == key) return prevTail
+        return prevPrefix[key]
+    }
+
+    private fun combineOccurrences(
+        prefix: List<LivingBoardOccurrence>,
+        prevTailOccurrences: List<LivingBoardOccurrence>?,
+        nextTailOccurrences: List<LivingBoardOccurrence>,
+        previousCombined: List<LivingBoardOccurrence>,
+    ): List<LivingBoardOccurrence> {
+        if (nextTailOccurrences.isEmpty()) return prefix
+        if (prefix.isEmpty()) return nextTailOccurrences
+        if (prevTailOccurrences != null && prevTailOccurrences == nextTailOccurrences) {
+            return previousCombined
+        }
+        return TailAppendedList(prefix, nextTailOccurrences)
+    }
+
+    private fun extractTurnEntry(
+        item: TimelineItem.AssistantTurn,
+        prevEntry: CacheEntry?,
+    ): CacheEntry {
+        turnExtractionCount++
+        val custom = turnOccurrenceExtractor
+        if (custom != null) {
+            return CacheEntry(item = item, occurrences = custom(item))
+        }
+        return extractTurnIncremental(item, prevEntry)
+    }
+
+    private fun extractTurnIncremental(
+        item: TimelineItem.AssistantTurn,
+        prevEntry: CacheEntry?,
+    ): CacheEntry {
+        val prevParts = prevEntry?.partStates
+        val prevStreaming = prevEntry?.item?.isTurnStreaming ?: false
+        val partStates = ArrayList<PartCacheState>(item.parts.size)
+        var occurrences: MutableList<LivingBoardOccurrence>? = null
+        val overlap = GenUiDirectiveParser.DIRECTIVE_PREFIX.length - 1
+
+        for (i in item.parts.indices) {
+            val part = item.parts[i]
+            val prevState = prevParts?.getOrNull(i)?.takeIf { it.partId == part.partId }
+            val state = when (part) {
+                is AssistantTurnPart.ProseSegment -> {
+                    if (prevState != null &&
+                        prevState.part === part &&
+                        prevStreaming == item.isTurnStreaming
+                    ) {
+                        prevState
+                    } else if (prevState != null && !prevState.hasDirectivePrefix) {
+                        val prevRaw = prevState.rawText.orEmpty()
+                        val hasPrefix = when {
+                            part.rawText === prevRaw -> false
+                            part.appendedFromLineageId != 0L &&
+                                part.appendedFromLineageId == prevState.textLineageId &&
+                                part.appendedFromLength == prevRaw.length -> {
+                                val startIdx = (prevRaw.length - overlap).coerceAtLeast(0)
+                                directiveScanCount++
+                                directiveScanCharCount += (part.rawText.length - startIdx).coerceAtLeast(0)
+                                part.rawText.indexOf(GenUiDirectiveParser.DIRECTIVE_PREFIX, startIdx) >= 0
+                            }
+                            else -> {
+                                directiveScanCount++
+                                directiveScanCharCount += part.rawText.length
+                                part.rawText.indexOf(GenUiDirectiveParser.DIRECTIVE_PREFIX, 0) >= 0
+                            }
+                        }
+                        if (!hasPrefix) {
+                            PartCacheState(
+                                part = part,
+                                partId = part.partId,
+                                rawText = part.rawText,
+                                textLineageId = part.textLineageId,
+                                isSealed = part.isSealed,
+                                hasDirectivePrefix = false,
+                                occurrences = emptyList(),
+                            )
+                        } else {
+                            PartCacheState(
+                                part = part,
+                                partId = part.partId,
+                                rawText = part.rawText,
+                                textLineageId = part.textLineageId,
+                                isSealed = part.isSealed,
+                                hasDirectivePrefix = true,
+                                occurrences = parseProseOccurrences(part, item.isTurnStreaming),
+                            )
+                        }
+                    } else {
+                        val hasPrefix = if (prevState != null && prevState.hasDirectivePrefix &&
+                            part.appendedFromLineageId != 0L &&
+                            part.appendedFromLineageId == prevState.textLineageId
+                        ) {
+                            true
+                        } else {
+                            directiveScanCount++
+                            directiveScanCharCount += part.rawText.length
+                            part.rawText.indexOf(GenUiDirectiveParser.DIRECTIVE_PREFIX, 0) >= 0
+                        }
+                        val partOcc = if (hasPrefix) {
+                            parseProseOccurrences(part, item.isTurnStreaming)
+                        } else {
+                            emptyList()
+                        }
+                        PartCacheState(
+                            part = part,
+                            partId = part.partId,
+                            rawText = part.rawText,
+                            textLineageId = part.textLineageId,
+                            isSealed = part.isSealed,
+                            hasDirectivePrefix = hasPrefix,
+                            occurrences = partOcc,
+                        )
+                    }
+                }
+                is AssistantTurnPart.PluginBoard -> {
+                    if (prevState != null && prevState.part === part) {
+                        prevState
+                    } else {
+                        PartCacheState(
+                            part = part,
+                            partId = part.partId,
+                            rawText = null,
+                            textLineageId = 0L,
+                            isSealed = true,
+                            hasDirectivePrefix = false,
+                            occurrences = listOf(
+                                LivingBoardOccurrence(
+                                    occurrenceKey = "${part.partId}_plugin_${part.blockId}",
+                                    blockId = part.blockId,
+                                ),
+                            ),
+                        )
+                    }
+                }
+                is AssistantTurnPart.ToolGroup -> {
+                    if (prevState != null && prevState.part === part) {
+                        prevState
+                    } else {
+                        PartCacheState(
+                            part = part,
+                            partId = part.partId,
+                            rawText = null,
+                            textLineageId = 0L,
+                            isSealed = true,
+                            hasDirectivePrefix = false,
+                            occurrences = emptyList(),
+                        )
+                    }
+                }
+            }
+            partStates.add(state)
+            if (state.occurrences.isNotEmpty()) {
+                val list = occurrences ?: ArrayList<LivingBoardOccurrence>().also { occurrences = it }
+                list.addAll(state.occurrences)
+            }
+        }
+        return CacheEntry(
+            item = item,
+            occurrences = occurrences ?: emptyList(),
+            partStates = partStates,
+        )
+    }
+
+    private fun parseProseOccurrences(
+        part: AssistantTurnPart.ProseSegment,
+        isTurnStreaming: Boolean,
+    ): List<LivingBoardOccurrence> {
+        val segments = GenUiDirectiveParser.parse(
+            text = part.rawText,
+            isStreaming = isTurnStreaming && !part.isSealed,
+        )
+        var list: MutableList<LivingBoardOccurrence>? = null
+        segments.forEachIndexed { segIdx, seg ->
+            if (seg is MessageSegment.GenUiBoard) {
+                val target = list ?: ArrayList<LivingBoardOccurrence>().also { list = it }
+                target.add(
+                    LivingBoardOccurrence(
+                        occurrenceKey = "${part.partId}_seg_${segIdx}_${seg.blockId}",
+                        blockId = seg.blockId,
+                    ),
+                )
+            }
+        }
+        return list ?: emptyList()
     }
 
     fun resolveKeys(timeline: List<TimelineItem>): Set<String> =
         resolve(timeline).mapTo(LinkedHashSet()) { it.occurrenceKey }
 
     fun clear() = synchronized(lock) {
-        entries = emptyMap()
+        prefixEntries = emptyMap()
+        prefixOccurrences = emptyList()
+        tailEntry = null
+        canUseTailFastPath = false
         lastTimeline = null
         lastResult = emptyList()
     }
 
-    internal fun cachedEntryCountForTesting(): Int = synchronized(lock) { entries.size }
+    internal fun cachedEntryCountForTesting(): Int = synchronized(lock) {
+        prefixEntries.size + if (tailEntry != null) 1 else 0
+    }
 
     internal fun resolveCallCountForTesting(): Int = synchronized(lock) { resolveCallCount }
 
     internal fun turnExtractionCountForTesting(): Int = synchronized(lock) { turnExtractionCount }
 
-    private fun extractTurn(item: TimelineItem.AssistantTurn): List<LivingBoardOccurrence> {
-        val custom = turnOccurrenceExtractor
-        return if (custom != null) custom(item) else extractAssistantTurnBoardOccurrences(item)
-    }
+    internal fun tailFastPathCountForTesting(): Int = synchronized(lock) { tailFastPathCount }
+
+    internal fun directiveScanCountForTesting(): Int = synchronized(lock) { directiveScanCount }
+
+    internal fun directiveScanCharCountForTesting(): Long = synchronized(lock) { directiveScanCharCount }
 }
 
 @Immutable
@@ -791,7 +1334,25 @@ sealed interface AssistantTurnPart {
         val segmentIndex: Int,
         val rawText: String,
         val isSealed: Boolean = false,
-    ) : AssistantTurnPart
+    ) : AssistantTurnPart {
+        internal val textLineageId: Long = nextLineageId.incrementAndGet()
+        internal var appendedFromLineageId: Long = 0L
+            private set
+        internal var appendedFromLength: Int = 0
+            private set
+
+        internal fun withAppendedDelta(delta: String): ProseSegment {
+            if (delta.isEmpty()) return this
+            val next = copy(rawText = rawText + delta)
+            next.appendedFromLineageId = textLineageId
+            next.appendedFromLength = rawText.length
+            return next
+        }
+
+        private companion object {
+            val nextLineageId = AtomicLong(0L)
+        }
+    }
 
     @Immutable
     data class ToolGroup(
