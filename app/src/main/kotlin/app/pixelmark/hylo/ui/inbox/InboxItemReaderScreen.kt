@@ -85,6 +85,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.pixelmark.hylo.core.database.entity.AgentProfileEntity
 import app.pixelmark.hylo.core.database.entity.InboxItemEntity
+import app.pixelmark.hylo.core.designsystem.color.LocalHyloSemanticColors
 import app.pixelmark.hylo.core.designsystem.component.AgentPolygonBadge
 import app.pixelmark.hylo.core.designsystem.component.AgentShapeId
 import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator
@@ -983,7 +984,7 @@ private fun InboxRunDiffCard(
 ) {
     val haptics = rememberHyloHaptics()
     val colorScheme = MaterialTheme.colorScheme
-    val isDark = colorScheme.surface.luminance() < 0.5f
+    val semanticColors = LocalHyloSemanticColors.current
     val calmerMotion = LocalHyloCalmerMotion.current
     var expanded by rememberSaveable(diff.addedN, diff.removedN, diff.hunks.size) { mutableStateOf(false) }
 
@@ -993,10 +994,10 @@ private fun InboxRunDiffCard(
         label = "diff_card_chevron",
     )
 
-    val addedBg = if (isDark) Color(0xFF163523) else Color(0xFFE3F7EA)
-    val addedFg = if (isDark) Color(0xFF8BE2A8) else Color(0xFF155E2E)
-    val removedBg = if (isDark) Color(0xFF3E1C20) else Color(0xFFFDE8EA)
-    val removedFg = if (isDark) Color(0xFFFFA5AE) else Color(0xFF8E1F2A)
+    val addedBg = semanticColors.diffAddedContainer
+    val addedFg = semanticColors.onDiffAddedContainer
+    val removedBg = semanticColors.diffRemovedContainer
+    val removedFg = semanticColors.onDiffRemovedContainer
 
     Surface(
         shape = HyloShapeTokens.LargeIncreased,

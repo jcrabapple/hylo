@@ -84,7 +84,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.testTag
@@ -100,6 +99,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import app.pixelmark.hylo.core.designsystem.color.HyloSemanticColors
+import app.pixelmark.hylo.core.designsystem.color.LocalHyloSemanticColors
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
 import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
@@ -181,14 +182,11 @@ internal fun isLongReasoningSection(text: String): Boolean {
 private fun toolStatusColor(
     status: ToolExecutionStatus,
     colorScheme: ColorScheme,
-): Color {
-    val isDark = colorScheme.surface.luminance() < 0.5f
-    val successColor = if (isDark) Color(0xFF4ADE80) else Color(0xFF15803D)
-    return when (status) {
-        ToolExecutionStatus.RUNNING, ToolExecutionStatus.GENERATING -> colorScheme.primary
-        ToolExecutionStatus.COMPLETED -> successColor
-        ToolExecutionStatus.FAILED -> colorScheme.error
-    }
+    semanticColors: HyloSemanticColors,
+): Color = when (status) {
+    ToolExecutionStatus.RUNNING, ToolExecutionStatus.GENERATING -> colorScheme.primary
+    ToolExecutionStatus.COMPLETED -> semanticColors.success
+    ToolExecutionStatus.FAILED -> colorScheme.error
 }
 
 private fun toolStatusLabel(status: ToolExecutionStatus): String = when (status) {
@@ -325,7 +323,7 @@ internal fun CompactToolTimeline(
             key(tool.id) {
                 val hasPrevious = idx > 0
                 val hasNext = idx < tools.lastIndex
-                val statusColor = toolStatusColor(tool.status, colorScheme)
+                val statusColor = toolStatusColor(tool.status, colorScheme, LocalHyloSemanticColors.current)
                 val badge = formatToolDurationBadge(tool)
 
                 Box(modifier = Modifier.fillMaxWidth()) {
@@ -545,7 +543,7 @@ internal fun ToolDetailsSheet(
                                 Icon(
                                     imageVector = toolCategoryIcon(tool.name),
                                     contentDescription = null,
-                                    tint = toolStatusColor(tool.status, colorScheme),
+                                    tint = toolStatusColor(tool.status, colorScheme, LocalHyloSemanticColors.current),
                                     modifier = Modifier.size(16.dp),
                                 )
                                 if (showOffsets) {

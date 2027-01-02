@@ -274,6 +274,9 @@ import app.pixelmark.hylo.core.database.prefs.ChatDisplayOverrides
 import app.pixelmark.hylo.core.database.prefs.ChatStyle
 import app.pixelmark.hylo.core.database.prefs.EffectiveChatDisplaySettings
 import app.pixelmark.hylo.core.database.prefs.SavedRoutineTemplate
+import app.pixelmark.hylo.core.designsystem.color.HyloPaletteEngine
+import app.pixelmark.hylo.core.designsystem.color.HyloSemanticColors
+import app.pixelmark.hylo.core.designsystem.color.LocalHyloSemanticColors
 import app.pixelmark.hylo.core.designsystem.component.AgentPolygonAvatar
 import app.pixelmark.hylo.ui.common.LocalUserProfile
 import app.pixelmark.hylo.ui.common.UserProfileAvatar
@@ -2811,25 +2814,10 @@ private fun hairlineBorderColor(colorScheme: ColorScheme): Color =
     }
 
 private fun secondaryMetaInk(colorScheme: ColorScheme): Color =
-    if (colorScheme.surface.luminance() < 0.5f) {
-        Color(0xFFA1A6B3)
-    } else {
-        colorScheme.onSurfaceVariant
-    }
+    colorScheme.onSurfaceVariant
 
 private fun idleControlInk(colorScheme: ColorScheme): Color =
-    if (colorScheme.surface.luminance() < 0.5f) {
-        Color(0xFFA1A6B3)
-    } else {
-        colorScheme.onSurfaceVariant
-    }
-
-private fun semanticSuccessColor(colorScheme: ColorScheme): Color =
-    if (colorScheme.surface.luminance() < 0.5f) {
-        Color(0xFF4ADE80)
-    } else {
-        Color(0xFF15803D)
-    }
+    colorScheme.onSurfaceVariant
 
 private fun resolveActiveRunStatusLabel(uiState: ChatThreadUiState): String {
     uiState.waitElapsedSeconds?.let { elapsed ->
@@ -4243,7 +4231,7 @@ private fun UserPromptCapsule(
                     Icon(
                         imageVector = if (justCopied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
                         contentDescription = "Copy prompt",
-                        tint = if (justCopied) semanticSuccessColor(colorScheme) else secondaryMetaInk(colorScheme),
+                        tint = if (justCopied) LocalHyloSemanticColors.current.success else secondaryMetaInk(colorScheme),
                         modifier = Modifier.size(16.dp),
                     )
                 }
@@ -4934,7 +4922,7 @@ internal fun AssistantTurnBlock(
                     Icon(
                         imageVector = if (justCopiedTurn) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
                         contentDescription = "Copy response",
-                        tint = if (justCopiedTurn) semanticSuccessColor(colorScheme) else secondaryMetaInk(colorScheme),
+                        tint = if (justCopiedTurn) LocalHyloSemanticColors.current.success else secondaryMetaInk(colorScheme),
                         modifier = Modifier.size(16.dp),
                     )
                 }
@@ -5040,7 +5028,7 @@ private fun UnifiedTurnProcessRail(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val metaInk = secondaryMetaInk(colorScheme)
-    val successColor = semanticSuccessColor(colorScheme)
+    val successColor = LocalHyloSemanticColors.current.success
     val showReasoning = isReasoningStreaming || reasoningText.isNotBlank()
     val hasTools = toolGroups.isNotEmpty()
     if (!showReasoning && !hasTools) return
@@ -6429,6 +6417,10 @@ private fun FloatingComposerDock(
 internal fun resolveContextHairlineColors(
     colorScheme: ColorScheme,
     percent: Int,
+    semanticColors: HyloSemanticColors = HyloPaletteEngine.buildSemanticColors(
+        colorScheme = colorScheme,
+        darkTheme = colorScheme.surface.luminance() < 0.5f,
+    ),
 ): Pair<Color, Color> {
     val isDark = colorScheme.surface.luminance() < 0.5f
     val trackColor = if (isDark) {
@@ -6438,7 +6430,7 @@ internal fun resolveContextHairlineColors(
     }
     val fillColor = when {
         percent >= 88 -> colorScheme.error
-        percent >= 70 -> if (isDark) Color(0xFFF59E0B) else Color(0xFF92400E)
+        percent >= 70 -> semanticColors.warning
         else -> colorScheme.primary
     }
     return trackColor to fillColor
@@ -6459,9 +6451,11 @@ private fun ComposerContextUsageHairline(
         label = "composer_context_hairline",
     )
     val colorScheme = MaterialTheme.colorScheme
+    val semanticColors = LocalHyloSemanticColors.current
     val (trackColor, targetFillColor) = resolveContextHairlineColors(
         colorScheme = colorScheme,
         percent = pct,
+        semanticColors = semanticColors,
     )
     val fillColor by animateColorAsState(
         targetValue = targetFillColor,
@@ -6501,7 +6495,7 @@ private fun ContextWarningChip(
     onClick: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val isDark = colorScheme.surface.luminance() < 0.5f
+    val semanticColors = LocalHyloSemanticColors.current
     val (bg, fg, border) = if (percent >= 92) {
         Triple(
             colorScheme.errorContainer.copy(alpha = 0.9f),
@@ -6510,9 +6504,9 @@ private fun ContextWarningChip(
         )
     } else {
         Triple(
-            if (isDark) Color(0xFF2D2212) else Color(0xFFFEF3C7),
-            if (isDark) Color(0xFFFBBF24) else Color(0xFF92400E),
-            if (isDark) Color(0xFFF59E0B).copy(alpha = 0.45f) else Color(0xFFD97706).copy(alpha = 0.45f),
+            semanticColors.warningContainer,
+            semanticColors.onWarningContainer,
+            semanticColors.warning.copy(alpha = 0.45f),
         )
     }
 
@@ -7692,7 +7686,7 @@ private fun FoldedTurnActivityRow(
         label = "folded_turn_chevron",
     )
     val colorScheme = MaterialTheme.colorScheme
-    val successColor = semanticSuccessColor(colorScheme)
+    val successColor = LocalHyloSemanticColors.current.success
     val metaInk = secondaryMetaInk(colorScheme)
     val hasReasoning = reasoningText.isNotBlank()
     val allTools = remember(toolGroups) { toolGroups.flatMap { it.tools } }
