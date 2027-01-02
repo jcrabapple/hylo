@@ -78,6 +78,7 @@ import app.pixelmark.hylo.core.protocol.GatewayMethods
 import app.pixelmark.hylo.core.protocol.GatewayReadyPayload
 import app.pixelmark.hylo.core.protocol.HyloJson
 import app.pixelmark.hylo.core.protocol.IncomingRpcFrame
+import app.pixelmark.hylo.core.protocol.SessionMutateParams
 import app.pixelmark.hylo.core.protocol.JsonRpcError
 import app.pixelmark.hylo.core.protocol.JsonRpcErrorCodes
 import app.pixelmark.hylo.core.protocol.JsonRpcRequest
@@ -332,6 +333,18 @@ class GatewaySessionEngine(
     private var recoveryJob: Job? = null
 
     private val perMachineWatermarks = ConcurrentHashMap<String, ConcurrentHashMap<String, ReplayWatermark>>()
+    private val perMachineRevisions = ConcurrentHashMap<String, ConcurrentHashMap<SessionRevisionKey, CachedSessionRevision>>()
+
+    data class CachedSessionRevision(
+        val revision: Long,
+        val executionGeneration: Long? = null,
+        val updatedAtEpochMs: Long = 0L,
+    )
+
+    private data class SessionRevisionKey(
+        val normalizedProfile: String,
+        val sessionId: String,
+    )
 
     private inline fun updateStateIfEpochCurrent(
         epoch: Long,
@@ -433,8 +446,60 @@ class GatewaySessionEngine(
     fun clearMachineWatermarks(machineId: String) {
         if (machineId.isBlank()) return
         perMachineWatermarks.remove(machineId)
+        perMachineRevisions.remove(machineId)
         deltaDeduplicator.clearMachine(machineId)
     }
+
+    fun getCachedSessionRevision(
+        machineId: String,
+        profileName: String?,
+        sessionId: String,
+    ): CachedSessionRevision? {
+        if (machineId.isBlank() || sessionId.isBlank()) return null
+        val key = SessionRevisionKey(
+            normalizedProfile = normalizeRevisionProfileName(profileName),
+            sessionId = sessionId,
+        )
+        return perMachineRevisions[machineId]?.get(key)
+    }
+
+    fun updateCachedSessionRevision(
+        machineId: String,
+        profileName: String?,
+        sessionId: String,
+        revision: Long,
+        executionGeneration: Long? = null,
+    ) {
+        if (machineId.isBlank() || sessionId.isBlank() || revision < 0L) return
+        val key = SessionRevisionKey(
+            normalizedProfile = normalizeRevisionProfileName(profileName),
+            sessionId = sessionId,
+        )
+        val machineMap = perMachineRevisions.computeIfAbsent(machineId) { ConcurrentHashMap() }
+        machineMap.compute(key) { _, existing ->
+            CachedSessionRevision(
+                revision = revision,
+                executionGeneration = executionGeneration ?: existing?.executionGeneration,
+                updatedAtEpochMs = clockEpochMs(),
+            )
+        }
+        while (machineMap.size > MAX_REVISIONS_PER_MACHINE) {
+            val oldestKey = machineMap.entries.asSequence()
+                .filter { it.key != key }
+                .minByOrNull { it.value.updatedAtEpochMs }
+                ?.key
+                ?: break
+            machineMap.remove(oldestKey)
+        }
+    }
+
+    fun clearMachineRevisions(machineId: String) {
+        if (machineId.isBlank()) return
+        perMachineRevisions.remove(machineId)
+    }
+
+    private fun normalizeRevisionProfileName(profileName: String?): String =
+        profileName?.trim()?.lowercase()?.ifBlank { "default" } ?: "default"
 
     /**
      * Sends a typed JSON-RPC 2.0 request over the active multiplexed WebSocket for [machineId] (`W2-D4`).
@@ -954,6 +1019,7 @@ class GatewaySessionEngine(
             }
             _serverCapabilities.value = emptySet()
             inFlightReloadKeys.clear()
+            perMachineRevisions.clear()
             closeActiveSocketQuietly(NORMAL_CLOSE_CODE, "client disconnect")
             _connectionState.value = ConnectionStatus.Disconnected
         }
@@ -2402,6 +2468,87 @@ class GatewaySessionEngine(
         }
     }
 
+    private fun hydrateSessionRevisionFromResultIfPresent(
+        machineId: String,
+        method: String,
+        resultElement: JsonElement,
+        fallbackProfileName: String? = null,
+        fallbackSessionId: String? = null,
+    ) {
+        val obj = resultElement as? JsonObject ?: return
+        when (method) {
+            GatewayMethods.SESSION_CREATE,
+            GatewayMethods.SESSION_RESUME -> {
+                val revision = (obj["revision"] as? JsonPrimitive)?.longOrNull ?: return
+                val executionGeneration = (obj["execution_generation"] as? JsonPrimitive)?.longOrNull
+                val runtimeSessionId = (obj["session_id"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                val storedSessionId = (obj["stored_session_id"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                val primaryId = runtimeSessionId.ifBlank { storedSessionId }.ifBlank { fallbackSessionId.orEmpty() }
+                if (primaryId.isBlank()) return
+                val profileName = ((obj["info"] as? JsonObject)?.get("profile_name") as? JsonPrimitive)?.contentOrNull
+                    ?.takeIf { it.isNotBlank() }
+                    ?: fallbackProfileName
+                updateCachedSessionRevision(
+                    machineId = machineId,
+                    profileName = profileName,
+                    sessionId = primaryId,
+                    revision = revision,
+                    executionGeneration = executionGeneration,
+                )
+                if (storedSessionId.isNotBlank() && storedSessionId != primaryId) {
+                    updateCachedSessionRevision(
+                        machineId = machineId,
+                        profileName = profileName,
+                        sessionId = storedSessionId,
+                        revision = revision,
+                        executionGeneration = executionGeneration,
+                    )
+                }
+            }
+            GatewayMethods.SESSION_MUTATE -> {
+                val revision = (obj["revision"] as? JsonPrimitive)?.longOrNull ?: return
+                val executionGeneration = (obj["execution_generation"] as? JsonPrimitive)?.longOrNull
+                val sessionId = (obj["session_id"] as? JsonPrimitive)?.contentOrNull
+                    ?.takeIf { it.isNotBlank() }
+                    ?: fallbackSessionId
+                    ?: return
+                updateCachedSessionRevision(
+                    machineId = machineId,
+                    profileName = fallbackProfileName,
+                    sessionId = sessionId,
+                    revision = revision,
+                    executionGeneration = executionGeneration,
+                )
+            }
+        }
+    }
+
+    private fun hydrateSessionRevisionFromErrorIfPresent(
+        machineId: String,
+        method: String,
+        error: JsonRpcError,
+        fallbackProfileName: String?,
+        fallbackSessionId: String?,
+    ) {
+        if (method != GatewayMethods.SESSION_MUTATE) return
+        val errorData = error.data as? JsonObject ?: return
+        val reason = (errorData["reason"] as? JsonPrimitive)?.contentOrNull ?: error.message
+        if (reason != "revision_conflict" && reason != "stale_generation") return
+        val freshRevision = (errorData["revision"] as? JsonPrimitive)?.longOrNull ?: return
+        val freshGeneration = (errorData["execution_generation"] as? JsonPrimitive)?.longOrNull
+        val sessionId = (errorData["session_id"] as? JsonPrimitive)?.contentOrNull
+            ?.takeIf { it.isNotBlank() }
+            ?: fallbackSessionId
+            ?: return
+        updateCachedSessionRevision(
+            machineId = machineId,
+            profileName = fallbackProfileName,
+            sessionId = sessionId,
+            revision = freshRevision,
+            executionGeneration = freshGeneration,
+        )
+    }
+
     private suspend fun awaitDisconnectWithPeriodicPing(
         webSocket: WebSocket,
         socketContext: ActiveSocketContext,
@@ -2453,29 +2600,50 @@ class GatewaySessionEngine(
         timeoutMs: Long = rpcTimeoutMs,
     ): R {
         val processResponse: (IncomingRpcFrame.Response) -> R = { response ->
+            val requestMeta: Pair<String?, String?> = when {
+                params is SessionMutateParams -> params.profile to params.sessionId
+                method == GatewayMethods.SESSION_CREATE ||
+                    method == GatewayMethods.SESSION_RESUME ||
+                    method == GatewayMethods.SESSION_MUTATE -> {
+                    runCatching {
+                        val encoded = json.encodeToJsonElement(paramsSerializer, params) as? JsonObject
+                        val profile = (encoded?.get("profile") as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+                        val sid = (encoded?.get("session_id") as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+                        profile to sid
+                    }.getOrDefault(null to null)
+                }
+                else -> null to null
+            }
+            val requestProfile = requestMeta.first
+            val requestSessionId = requestMeta.second
+
             val err = response.error
             if (err != null) {
+                hydrateSessionRevisionFromErrorIfPresent(
+                    machineId = machineId,
+                    method = method,
+                    error = err,
+                    fallbackProfileName = requestProfile,
+                    fallbackSessionId = requestSessionId,
+                )
                 throw GatewayRpcException(method, err)
             }
             val resultElement = response.result
                 ?: throw IOException("JSON-RPC response for '$method' omitted result.")
 
-            val requestProfile = if (method == GatewayMethods.SESSION_CREATE || method == GatewayMethods.SESSION_RESUME) {
-                runCatching {
-                    ((json.encodeToJsonElement(paramsSerializer, params) as? JsonObject)?.get("profile") as? JsonPrimitive)
-                        ?.contentOrNull
-                        ?.takeIf { it.isNotBlank() }
-                }.getOrNull()
-            } else {
-                null
-            }
-
-            // Update watermarks and re-deliver open_requests + canonical prompts BEFORE returning result (W2-D4, W2-D8)
+            // Update watermarks, revision cache, and re-deliver open_requests + canonical prompts BEFORE returning result (W2-D4, W2-D8)
             hydrateSnapshotWatermarkIfPresent(
                 machineId = machineId,
                 method = method,
                 resultElement = resultElement,
                 fallbackProfileName = requestProfile,
+            )
+            hydrateSessionRevisionFromResultIfPresent(
+                machineId = machineId,
+                method = method,
+                resultElement = resultElement,
+                fallbackProfileName = requestProfile,
+                fallbackSessionId = requestSessionId,
             )
             hydrateOpenRequestsFromJson(
                 machineId = machineId,
@@ -2965,6 +3133,7 @@ class GatewaySessionEngine(
         private const val PROTOCOL_RETRY_CLOSE_CODE: Int = 4000
         private const val MAX_ANSWERED_SERVER_REQUEST_IDS: Int = 256
         const val MAX_WATERMARKS_PER_MACHINE: Int = 200
+        const val MAX_REVISIONS_PER_MACHINE: Int = 512
         private val HYDRATING_RPC_METHODS: Set<String> = setOf(
             GatewayMethods.SESSION_CREATE,
             GatewayMethods.SESSION_RESUME,
