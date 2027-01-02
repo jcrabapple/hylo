@@ -51,6 +51,7 @@ import app.pixelmark.hylo.system.widget.HyloWidgetUpdater
 import app.pixelmark.hylo.system.widget.WidgetInboxCache
 import app.pixelmark.hylo.ui.host.ChatSettingsAction
 import app.pixelmark.hylo.ui.host.NotificationSettingsAction
+import app.pixelmark.hylo.ui.host.SecurityPrivacySettingsAction
 import app.pixelmark.hylo.ui.host.SystemReliabilityAction
 import app.pixelmark.hylo.ui.navigation.TopLevelDestination
 import app.pixelmark.hylo.ui.settings.AppSettingsSubScreen
@@ -672,6 +673,19 @@ class StudioDeckViewModel internal constructor(
                     preferencesRepository.setRoutineAlertOverride(action.routineKey, action.override)
                 NotificationSettingsAction.ClearAllRoutineAlertOverrides ->
                     preferencesRepository.clearAllRoutineAlertOverrides()
+            }
+        }
+    }
+
+    fun applySecurityPrivacySettingsAction(action: SecurityPrivacySettingsAction) {
+        viewModelScope.launch {
+            when (action) {
+                is SecurityPrivacySettingsAction.SetAppLockEnabled ->
+                    preferencesRepository.setAppLockEnabled(action.enabled)
+                is SecurityPrivacySettingsAction.SetAppLockTimeout ->
+                    preferencesRepository.setAppLockTimeout(action.timeout)
+                is SecurityPrivacySettingsAction.SetHideFromRecentsEnabled ->
+                    preferencesRepository.setHideFromRecentsEnabled(action.enabled)
             }
         }
     }

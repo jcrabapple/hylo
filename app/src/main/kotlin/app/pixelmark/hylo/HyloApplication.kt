@@ -27,6 +27,7 @@ import app.pixelmark.hylo.core.database.entity.MachineEntity
 import app.pixelmark.hylo.core.database.prefs.HyloPreferencesRepository
 import app.pixelmark.hylo.core.network.demo.DemoModeState
 import app.pixelmark.hylo.core.network.di.GatewayEngineScope
+import app.pixelmark.hylo.security.AppLockController
 import app.pixelmark.hylo.system.intent.HyloSystemIntents
 import app.pixelmark.hylo.system.notifications.HyloLiveUpdateManager
 import app.pixelmark.hylo.system.notifications.InboxNotificationChannels
@@ -62,6 +63,9 @@ class HyloApplication : Application(), SingletonImageLoader.Factory {
     lateinit var demoModeStateProvider: Provider<DemoModeState>
 
     @Inject
+    lateinit var appLockControllerProvider: Provider<AppLockController>
+
+    @Inject
     @GatewayEngineScope
     lateinit var engineScope: CoroutineScope
 
@@ -75,6 +79,13 @@ class HyloApplication : Application(), SingletonImageLoader.Factory {
         InboxNotificationChannels.registerAll(this)
         registerActivityLifecycleCallbacks(
             ForegroundActivityTracker { inForeground ->
+                if (::appLockControllerProvider.isInitialized) {
+                    if (inForeground) {
+                        appLockControllerProvider.get().onAppForegrounded()
+                    } else {
+                        appLockControllerProvider.get().onAppBackgrounded()
+                    }
+                }
                 if (::liveUpdateManagerProvider.isInitialized) {
                     liveUpdateManagerProvider.get().setAppInForeground(inForeground)
                 }
@@ -90,6 +101,27 @@ class HyloApplication : Application(), SingletonImageLoader.Factory {
             HyloSystemIntents.warmInternalTokenAsync(this, engineScope)
         }
         if (::engineScope.isInitialized && ::preferencesRepositoryProvider.isInitialized) {
+            if (::appLockControllerProvider.isInitialized) {
+                engineScope.launch {
+                    try {
+                        preferencesRepositoryProvider.get().preferences
+                            .distinctUntilChanged { a, b ->
+                                a.appLockEnabled == b.appLockEnabled &&
+                                    a.appLockTimeout == b.appLockTimeout
+                            }
+                            .collectLatest { prefs ->
+                                appLockControllerProvider.get().syncPreferences(
+                                    appLockEnabled = prefs.appLockEnabled,
+                                    appLockTimeout = prefs.appLockTimeout,
+                                )
+                            }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Throwable) {
+                        // Best-effort preference sync on app boot.
+                    }
+                }
+            }
             engineScope.launch {
                 try {
                     val isDemo = ::demoModeStateProvider.isInitialized && demoModeStateProvider.get().isActive

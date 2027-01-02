@@ -47,6 +47,17 @@ enum class InboxSortOrder(val label: String) {
     OLDEST("Oldest"),
 }
 
+enum class AppLockTimeout(
+    val label: String,
+    val chipLabel: String,
+    val durationMs: Long,
+) {
+    IMMEDIATELY("Immediately", "Immediately", 0L),
+    ONE_MINUTE("1 minute", "1 min", 60_000L),
+    FIVE_MINUTES("5 minutes", "5 min", 5 * 60_000L),
+    FIFTEEN_MINUTES("15 minutes", "15 min", 15 * 60_000L),
+}
+
 enum class ReadingFontFamily(val label: String) {
     SANS("Sans"),
     SERIF("Serif"),
@@ -244,6 +255,9 @@ data class UserPreferences(
     val isDemoModeActive: Boolean = false,
     val inboxGroupByJob: Boolean = true,
     val inboxSortOrder: InboxSortOrder = InboxSortOrder.NEWEST,
+    val appLockEnabled: Boolean = false,
+    val appLockTimeout: AppLockTimeout = AppLockTimeout.ONE_MINUTE,
+    val hideFromRecentsEnabled: Boolean = false,
 ) {
     fun resolveChatDisplay(sessionKey: String?): EffectiveChatDisplaySettings {
         val ov = sessionKey?.let { chatDisplayOverrides[it] }
@@ -411,6 +425,11 @@ class HyloPreferencesRepository @Inject constructor(
             val inboxSortOrder = prefs[KEY_INBOX_SORT_ORDER]
                 ?.let { raw -> InboxSortOrder.entries.firstOrNull { it.name == raw } }
                 ?: InboxSortOrder.NEWEST
+            val appLockEnabled = prefs[KEY_APP_LOCK_ENABLED] ?: false
+            val appLockTimeout = prefs[KEY_APP_LOCK_TIMEOUT]
+                ?.let { raw -> AppLockTimeout.entries.firstOrNull { it.name == raw } }
+                ?: AppLockTimeout.ONE_MINUTE
+            val hideFromRecentsEnabled = prefs[KEY_HIDE_FROM_RECENTS_ENABLED] ?: false
 
             UserPreferences(
                 themeMode = themeMode,
@@ -455,6 +474,9 @@ class HyloPreferencesRepository @Inject constructor(
                 isDemoModeActive = isDemoModeActive,
                 inboxGroupByJob = inboxGroupByJob,
                 inboxSortOrder = inboxSortOrder,
+                appLockEnabled = appLockEnabled,
+                appLockTimeout = appLockTimeout,
+                hideFromRecentsEnabled = hideFromRecentsEnabled,
             )
         }
 
@@ -939,6 +961,24 @@ class HyloPreferencesRepository @Inject constructor(
         }
     }
 
+    suspend fun setAppLockEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_APP_LOCK_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setAppLockTimeout(timeout: AppLockTimeout) {
+        dataStore.edit { prefs ->
+            prefs[KEY_APP_LOCK_TIMEOUT] = timeout.name
+        }
+    }
+
+    suspend fun setHideFromRecentsEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_HIDE_FROM_RECENTS_ENABLED] = enabled
+        }
+    }
+
     companion object {
         const val MIN_TTS_SPEECH_RATE: Float = 0.75f
         const val MAX_TTS_SPEECH_RATE: Float = 1.75f
@@ -1010,6 +1050,9 @@ class HyloPreferencesRepository @Inject constructor(
         private val KEY_DEMO_MODE_ACTIVE = booleanPreferencesKey("demo_mode_active")
         private val KEY_INBOX_GROUP_BY_JOB = booleanPreferencesKey("inbox_group_by_job")
         private val KEY_INBOX_SORT_ORDER = stringPreferencesKey("inbox_sort_order")
+        private val KEY_APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
+        private val KEY_APP_LOCK_TIMEOUT = stringPreferencesKey("app_lock_timeout")
+        private val KEY_HIDE_FROM_RECENTS_ENABLED = booleanPreferencesKey("hide_from_recents_enabled")
 
         private fun decodeOverrides(raw: String?): Map<String, ChatDisplayOverrides> {
             if (raw.isNullOrBlank()) return emptyMap()

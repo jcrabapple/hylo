@@ -5,11 +5,11 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.fragment.app.FragmentActivity
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -65,6 +65,8 @@ import app.pixelmark.hylo.core.designsystem.component.HyloContainedLoadingIndica
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.theme.HyloExpressiveTheme
 import app.pixelmark.hylo.core.network.ConnectionStatus
+import app.pixelmark.hylo.security.AppLockController
+import app.pixelmark.hylo.security.AppLockUiState
 import app.pixelmark.hylo.system.intent.HyloSystemAction
 import app.pixelmark.hylo.system.intent.HyloSystemIntents
 import app.pixelmark.hylo.system.intent.StartNewChatSource
@@ -82,6 +84,9 @@ import app.pixelmark.hylo.ui.chat.LocalLinkPreviewImageLoader
 import app.pixelmark.hylo.ui.host.ConfigSubMode
 import app.pixelmark.hylo.ui.host.HostControlTab
 import app.pixelmark.hylo.ui.host.HostControlViewModel
+import app.pixelmark.hylo.ui.host.SecurityPrivacySettingsAction
+import app.pixelmark.hylo.ui.common.EnforceCurrentWindowsFlagSecure
+import app.pixelmark.hylo.ui.security.AppLockShieldScreen
 import app.pixelmark.hylo.ui.inbox.HermesInboxViewModel
 import app.pixelmark.hylo.ui.inbox.InboxFilterChip
 import app.pixelmark.hylo.ui.inbox.InboxWorkspaceLane
@@ -101,7 +106,7 @@ import java.io.FileOutputStream
 import java.util.UUID
 
 @AndroidEntryPoint
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
 
     private val _authBounceEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
     val authBounceEvents: SharedFlow<Unit> = _authBounceEvents.asSharedFlow()
@@ -117,6 +122,9 @@ class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var inboxPushTransport: InboxPushTransport
+
+    @Inject
+    lateinit var appLockController: AppLockController
 
     private val studioDeckViewModel: StudioDeckViewModel by viewModels()
 
@@ -145,6 +153,8 @@ class MainActivity : ComponentActivity() {
                     allowColdStartResume = allowColdStartResume,
                     onOpenAsBubble = liveUpdateManager::openSessionAsBubble,
                     inboxPushTransport = inboxPushTransport,
+                    appLockController = appLockController,
+                    onFlushDeferredActions = ::flushDeferredIncomingActions,
                 )
             }
         }
@@ -162,17 +172,31 @@ class MainActivity : ComponentActivity() {
         handleAuthBounceIntent(candidate)
         val systemAction = HyloSystemIntents.parseSystemAction(this, candidate)
         if (systemAction != null) {
-            studioDeckViewModel.submitSystemAction(systemAction)
             // Clear consumed action/extras so configuration changes never replay it.
             HyloSystemIntents.clearConsumedSystemAction(candidate)
+            val immediate = appLockController.enqueueOrReturnImmediate(systemAction)
+            if (immediate != null) {
+                studioDeckViewModel.submitSystemAction(immediate)
+            }
         }
     }
 
     private fun handleAuthBounceIntent(candidate: Intent?) {
         if (isAuthCompleteIntent(candidate)) {
-            _authBounceEvents.tryEmit(Unit)
             // Clear the consumed deep-link data so rotation never replays stale auth bounce state.
             candidate?.data = null
+            if (appLockController.enqueueOrReturnImmediateAuthBounce()) {
+                _authBounceEvents.tryEmit(Unit)
+            }
+        }
+    }
+
+    private fun flushDeferredIncomingActions() {
+        if (appLockController.consumeDeferredAuthBounce()) {
+            _authBounceEvents.tryEmit(Unit)
+        }
+        appLockController.drainDeferredSystemActions().forEach { action ->
+            studioDeckViewModel.submitSystemAction(action)
         }
     }
 
@@ -201,11 +225,52 @@ fun HyloAppRoot(
         model: String,
     ) -> Boolean = { _, _, _, _, _ -> false },
     inboxPushTransport: InboxPushTransport? = null,
+    appLockController: AppLockController? = null,
+    onFlushDeferredActions: () -> Unit = {},
 ) {
     val deckState by studioDeckViewModel.uiState.collectAsStateWithLifecycle()
     val quickPhrases by studioDeckViewModel.quickPhrases.collectAsStateWithLifecycle()
     val starredMessages by studioDeckViewModel.machineStarredMessages.collectAsStateWithLifecycle()
     val pendingSystemAction by studioDeckViewModel.pendingSystemAction.collectAsStateWithLifecycle()
+    val appLockState by if (appLockController != null) {
+        appLockController.state.collectAsStateWithLifecycle()
+    } else {
+        remember { mutableStateOf(AppLockUiState(isInitialized = true, isLocked = false)) }
+    }
+
+    LaunchedEffect(
+        appLockController,
+        deckState.isInitialLoadComplete,
+        deckState.preferences.appLockEnabled,
+        deckState.preferences.appLockTimeout,
+    ) {
+        if (appLockController != null && deckState.isInitialLoadComplete) {
+            appLockController.syncPreferences(
+                appLockEnabled = deckState.preferences.appLockEnabled,
+                appLockTimeout = deckState.preferences.appLockTimeout,
+            )
+        }
+    }
+
+    LaunchedEffect(appLockState.isInitialized, appLockState.isLocked) {
+        if (appLockState.isInitialized && !appLockState.isLocked) {
+            onFlushDeferredActions()
+        }
+    }
+
+    val isAppLocked = appLockController != null &&
+        deckState.isInitialLoadComplete &&
+        (appLockState.isLocked || (!appLockState.isInitialized && deckState.preferences.appLockEnabled))
+
+    val shouldEnforceRootSecure = deckState.isInitialLoadComplete && (
+        deckState.preferences.hideFromRecentsEnabled ||
+            deckState.preferences.appLockEnabled ||
+            isAppLocked
+    )
+    if (shouldEnforceRootSecure) {
+        EnforceCurrentWindowsFlagSecure()
+    }
+
     val systemDark = isSystemInDarkTheme()
     val darkTheme = deckState.resolveDarkTheme(systemDark)
 
@@ -241,6 +306,22 @@ fun HyloAppRoot(
                         )
                     }
                 }
+            }
+
+            isAppLocked -> {
+                AppLockShieldScreen(
+                    onUnlocked = {
+                        appLockController?.onUnlockSucceeded()
+                        onFlushDeferredActions()
+                    },
+                    onAuthPromptActiveChange = { active ->
+                        if (active) {
+                            appLockController?.beginAuthenticationPrompt()
+                        } else {
+                            appLockController?.endAuthenticationPrompt()
+                        }
+                    },
+                )
             }
 
             showOnboarding -> {
@@ -654,6 +735,19 @@ fun HyloAppRoot(
                     onAppModeChange = studioDeckViewModel::setAppMode,
                     onChatSettingsAction = studioDeckViewModel::applyChatSettingsAction,
                     onNotificationSettingsAction = studioDeckViewModel::applyNotificationSettingsAction,
+                    onSecurityPrivacySettingsAction = { action ->
+                        if (action is SecurityPrivacySettingsAction.SetAppLockEnabled) {
+                            appLockController?.onAppLockSettingConfirmed(action.enabled)
+                        }
+                        studioDeckViewModel.applySecurityPrivacySettingsAction(action)
+                    },
+                    onAuthPromptActiveChange = { active ->
+                        if (active) {
+                            appLockController?.beginAuthenticationPrompt()
+                        } else {
+                            appLockController?.endAuthenticationPrompt()
+                        }
+                    },
                     onOpenSettings = { studioDeckViewModel.openSettings() },
                     onSelectSettingsSubScreen = studioDeckViewModel::selectSettingsSubScreen,
                     onDismissSettings = studioDeckViewModel::dismissSettings,
