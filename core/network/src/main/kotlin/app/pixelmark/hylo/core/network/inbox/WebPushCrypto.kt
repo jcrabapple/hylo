@@ -77,6 +77,7 @@ object WebPushCrypto {
     private val CEK_INFO = "Content-Encoding: aes128gcm\u0000".toByteArray(Charsets.US_ASCII)
     private val NONCE_INFO = "Content-Encoding: nonce\u0000".toByteArray(Charsets.US_ASCII)
     private val WAKE_LABEL = "hermes-inbox-wake-v1".toByteArray(Charsets.US_ASCII)
+    private val GATEWAY_WAKE_LABEL = "hermes-gateway-wake-v1".toByteArray(Charsets.US_ASCII)
     private val PAD_BUCKETS = intArrayOf(512, 1024, 2048, 3993)
 
     private val secureRandom = SecureRandom()
@@ -103,25 +104,56 @@ object WebPushCrypto {
      * Wire format: `0x01 || nonce(16) || delivery_id(uint64 BE, 8) || HMAC-SHA256[:24]`.
      * Returns the `deliveryId` on success, or `null` if invalid or tampered.
      */
-    fun verifyTickleHmac(frame: ByteArray, authSecret: ByteArray): Long? {
+    fun verifyTickleHmac(frame: ByteArray, authSecret: ByteArray): Long? =
+        verifyTickleHmacWithLabel(frame, authSecret, WAKE_LABEL)
+
+    /**
+     * Verifies a 49-byte Hermes Gateway HMAC-SHA256 wake-tickle frame in constant time.
+     *
+     * Uses domain-separated label `"hermes-gateway-wake-v1"` with the same 49-byte wire format.
+     */
+    fun verifyGatewayTickleHmac(frame: ByteArray, authSecret: ByteArray): Long? =
+        verifyTickleHmacWithLabel(frame, authSecret, GATEWAY_WAKE_LABEL)
+
+    private fun verifyTickleHmacWithLabel(
+        frame: ByteArray,
+        authSecret: ByteArray,
+        label: ByteArray,
+    ): Long? {
         if (!isTickleFrame(frame) || authSecret.size != AUTH_SECRET_SIZE) return null
         val nonce = frame.copyOfRange(1, 17)
         val deliveryIdBe = frame.copyOfRange(17, 25)
         val receivedTag = frame.copyOfRange(25, 49)
         val expectedTag = hmacSha256(
             key = authSecret,
-            data = concat(WAKE_LABEL, nonce, deliveryIdBe),
+            data = concat(label, nonce, deliveryIdBe),
         ).copyOfRange(0, 24)
         if (!MessageDigest.isEqual(expectedTag, receivedTag)) return null
         return ByteBuffer.wrap(deliveryIdBe).long
     }
 
     /**
-     * Constructs a 49-byte HMAC-SHA256 wake-tickle frame matching the server wire format.
+     * Constructs a 49-byte HMAC-SHA256 wake-tickle frame matching the Hermes Inbox server wire format.
      */
     fun buildTickleHmac(
         deliveryId: Long,
         authSecret: ByteArray,
+        nonce: ByteArray? = null,
+    ): ByteArray = buildTickleHmacWithLabel(deliveryId, authSecret, WAKE_LABEL, nonce)
+
+    /**
+     * Constructs a 49-byte HMAC-SHA256 wake-tickle frame matching the Hermes Gateway wire format.
+     */
+    fun buildGatewayTickleHmac(
+        deliveryId: Long,
+        authSecret: ByteArray,
+        nonce: ByteArray? = null,
+    ): ByteArray = buildTickleHmacWithLabel(deliveryId, authSecret, GATEWAY_WAKE_LABEL, nonce)
+
+    private fun buildTickleHmacWithLabel(
+        deliveryId: Long,
+        authSecret: ByteArray,
+        label: ByteArray,
         nonce: ByteArray? = null,
     ): ByteArray {
         require(authSecret.size == AUTH_SECRET_SIZE) { "authSecret must be $AUTH_SECRET_SIZE bytes" }
@@ -130,7 +162,7 @@ object WebPushCrypto {
         val deliveryIdBe = ByteBuffer.allocate(8).putLong(deliveryId).array()
         val tag = hmacSha256(
             key = authSecret,
-            data = concat(WAKE_LABEL, resolvedNonce, deliveryIdBe),
+            data = concat(label, resolvedNonce, deliveryIdBe),
         ).copyOfRange(0, 24)
         return concat(byteArrayOf(TICKLE_VERSION), resolvedNonce, deliveryIdBe, tag)
     }

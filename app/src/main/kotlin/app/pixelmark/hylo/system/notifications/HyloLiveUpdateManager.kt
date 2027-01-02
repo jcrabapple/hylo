@@ -59,16 +59,20 @@ import app.pixelmark.hylo.core.network.listCronJobs
 import app.pixelmark.hylo.core.network.listEventTriggerDeliveries
 import app.pixelmark.hylo.core.network.listEventTriggers
 import app.pixelmark.hylo.core.network.sendRpc
+import app.pixelmark.hylo.core.protocol.ApprovalRequestParams
 import app.pixelmark.hylo.core.protocol.CronChangedPayload
 import app.pixelmark.hylo.core.protocol.CronJobItem
 import app.pixelmark.hylo.core.protocol.EventTriggerItem
 import app.pixelmark.hylo.core.protocol.GatewayEvent
 import app.pixelmark.hylo.core.protocol.GatewayMethods
+import app.pixelmark.hylo.core.protocol.GatewayPushPayloadDto
 import app.pixelmark.hylo.core.protocol.InboxItem
 import app.pixelmark.hylo.core.protocol.InboxListParams
 import app.pixelmark.hylo.core.protocol.InboxListResult
+import app.pixelmark.hylo.core.protocol.ServerRequestMethods
 import app.pixelmark.hylo.core.protocol.ServerRequestPayload
 import app.pixelmark.hylo.core.protocol.TriggersChangedPayload
+import kotlinx.serialization.json.JsonPrimitive
 import app.pixelmark.hylo.system.intent.HyloSystemIntents
 import app.pixelmark.hylo.ui.common.UserAvatarStorage
 import app.pixelmark.hylo.ui.navigation.TopLevelDestination
@@ -246,6 +250,8 @@ class HyloLiveUpdateManager private constructor(
     private val notifiedConnectionOpIds = LinkedHashSet<String>()
 
     private val routineLock = Any()
+    private val replyDedupLock = Any()
+    private val notifiedChatReplyKeys = LinkedHashSet<String>()
     private val routineSessionMetaById = ConcurrentHashMap<String, RoutineSessionMeta>()
     private val dbRoutineSessionIds = ConcurrentHashMap.newKeySet<String>()
     private val cronWatermarksByMachine = HashMap<String, HashMap<String, CronJobWatermark>>()
@@ -927,9 +933,9 @@ class HyloLiveUpdateManager private constructor(
         isRoutineHint: Boolean,
         routineKeyHint: String?,
         isFailure: Boolean,
-    ) {
-        if (appInForeground.get() || !canPostNotifications(context)) return
-        if (machineId.isBlank() || sessionId.isBlank()) return
+    ): Boolean {
+        if (appInForeground.get() || !canPostNotifications(context)) return false
+        if (machineId.isBlank() || sessionId.isBlank()) return false
 
         val routineMeta = routineSessionMetaById[sessionId]
         val isRoutine = isRoutineHint || isRoutineSession(sessionId)
@@ -937,9 +943,9 @@ class HyloLiveUpdateManager private constructor(
 
         if (isRoutine) {
             val routineKey = routineKeyHint ?: routineMeta?.routineKey
-            if (!prefs.shouldNotifyRoutine(routineKey, isFailure = isFailure)) return
+            if (!prefs.shouldNotifyRoutine(routineKey, isFailure = isFailure)) return false
             val dedupKey = "routine_reply:$machineId:$sessionId"
-            if (!markRunNotified(dedupKey)) return
+            if (!markRunNotified(dedupKey)) return false
             ensureChannelsCreated()
             val resolvedName = routineMeta?.routineName?.takeIf { it.isNotBlank() }
                 ?: title.removePrefix("@$profileName · ").ifBlank { "Routine" }
@@ -972,11 +978,12 @@ class HyloLiveUpdateManager private constructor(
                     onlyAlertOnce = true,
                 ),
             )
-            return
+            return true
         }
 
-        if (!prefs.chatRepliesNotificationsEnabled) return
-        if (isSessionVisibleInBubble(machineId, sessionId)) return
+        if (!prefs.chatRepliesNotificationsEnabled) return false
+        if (isSessionVisibleInBubble(machineId, sessionId)) return false
+        if (!markChatReplyNotified(machineId, sessionId, summary)) return false
         ensureChannelsCreated()
         val notifId = completionNotificationId("reply:$machineId:$sessionId")
         val notification = if (prefs.chatBubblesEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -999,6 +1006,206 @@ class HyloLiveUpdateManager private constructor(
             )
         }
         postNotificationSafely(notifId, notification)
+        return true
+    }
+
+    /**
+     * Routes a decrypted RFC 8291 Hermes Gateway push payload to the appropriate notification
+     * channel (`CHANNEL_APPROVALS`, `CHANNEL_ROUTINE_APPROVALS`, `CHANNEL_CHAT_REPLIES`, or
+     * `CHANNEL_CRON_BACKGROUND`) with lockscreen redaction (`VISIBILITY_PRIVATE`), inline shade
+     * actions targeting [HyloNotificationActionReceiver], and WebSocket/push deduplication.
+     *
+     * Returns `true` if a new Android notification was posted, or `false` if suppressed as a
+     * duplicate, foregrounded, invalid, or disabled by user preferences.
+     */
+    fun handleGatewayPushPayload(
+        machineId: String,
+        payload: GatewayPushPayloadDto,
+    ): Boolean {
+        val cleanMachineId = payload.machineId?.trim()?.takeIf { it.isNotEmpty() }
+            ?: machineId.trim()
+        if (cleanMachineId.isEmpty() || DemoModeConstants.isDemoMachineId(cleanMachineId)) return false
+        if (appInForeground.get() || !canPostNotifications(context)) return false
+
+        val cleanProfile = payload.profileName.trim().ifBlank { MachineEntity.DEFAULT_PROFILE_NAME }
+        val normalizedKind = payload.kind.trim().lowercase()
+
+        return when (normalizedKind) {
+            GatewayPushPayloadDto.KIND_APPROVAL,
+            GatewayPushPayloadDto.KIND_TOOL_APPROVAL,
+            GatewayPushPayloadDto.KIND_ROUTINE_APPROVAL,
+            -> {
+                val requestId = payload.requestId?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: payload.eventId.trim().takeIf { it.isNotEmpty() }
+                    ?: return false
+                val isRoutineApproval = normalizedKind == GatewayPushPayloadDto.KIND_ROUTINE_APPROVAL ||
+                    !payload.routineKey.isNullOrBlank()
+                val sessionId = payload.sessionId.trim().ifBlank {
+                    if (isRoutineApproval) "cron:$requestId" else ""
+                }
+                if (isRoutineApproval && sessionId.isNotBlank()) {
+                    routineSessionMetaById[sessionId] = RoutineSessionMeta(
+                        routineKey = payload.routineKey?.trim()?.takeIf { it.isNotEmpty() },
+                        routineName = payload.routineName?.trim()?.takeIf { it.isNotEmpty() }
+                            ?: payload.title.trim().ifBlank { "Routine" },
+                        profileName = cleanProfile,
+                    )
+                }
+                val request = PendingServerRequest(
+                    id = requestId,
+                    rawId = JsonPrimitive(requestId),
+                    machineId = cleanMachineId,
+                    sessionId = sessionId,
+                    method = ServerRequestMethods.APPROVAL,
+                    payload = ServerRequestPayload.Approval(
+                        ApprovalRequestParams(
+                            sessionId = sessionId,
+                            requestId = requestId,
+                            command = payload.command.orEmpty(),
+                            description = payload.description?.takeIf { it.isNotBlank() } ?: payload.text,
+                            toolName = payload.toolName,
+                            risk = payload.risk,
+                            smartDenied = payload.smartDenied,
+                        ),
+                    ),
+                    receivedAtEpochMs = if (payload.ts > 0L) payload.ts else System.currentTimeMillis(),
+                    transport = ServerRequestTransport.CanonicalControl(
+                        executionGeneration = 0L,
+                        profileName = cleanProfile,
+                    ),
+                )
+                synchronized(approvalLock) {
+                    if (appInForeground.get() || !canPostNotifications(context)) return false
+                    if (requestId in notifiedRequestIds) return false
+                    if (!shouldPostApprovalAlert(request)) return false
+                    postApprovalAlert(request)
+                    notifiedRequestIds.add(requestId)
+                    true
+                }
+            }
+
+            GatewayPushPayloadDto.KIND_CHAT_REPLY,
+            GatewayPushPayloadDto.KIND_MESSAGE_COMPLETE,
+            -> {
+                val sessionId = payload.sessionId.trim()
+                if (sessionId.isEmpty()) return false
+                val title = payload.title.trim().ifBlank {
+                    if (!cleanProfile.equals("default", ignoreCase = true)) {
+                        "@$cleanProfile · Hermes replied"
+                    } else {
+                        "Hermes replied"
+                    }
+                }
+                val summary = stripMarkdownForNotification(payload.text).ifBlank { "Reply ready." }
+                maybePostSessionReplyNotification(
+                    machineId = cleanMachineId,
+                    profileName = cleanProfile,
+                    sessionId = sessionId,
+                    title = title,
+                    summary = summary,
+                    isRoutineHint = false,
+                    routineKeyHint = null,
+                    isFailure = payload.isFailure,
+                )
+            }
+
+            GatewayPushPayloadDto.KIND_ROUTINE,
+            GatewayPushPayloadDto.KIND_ROUTINE_ALERT,
+            -> {
+                val sessionId = payload.sessionId.trim().ifBlank {
+                    val key = payload.routineKey?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: payload.eventId.trim().takeIf { it.isNotEmpty() }
+                        ?: "push"
+                    "cron_output:$key"
+                }
+                val title = payload.routineName?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: payload.title.trim().ifBlank { "Routine" }
+                val summary = stripMarkdownForNotification(payload.text).ifBlank {
+                    if (payload.isFailure) "Routine failed." else "Routine completed."
+                }
+                maybePostSessionReplyNotification(
+                    machineId = cleanMachineId,
+                    profileName = cleanProfile,
+                    sessionId = sessionId,
+                    title = title,
+                    summary = summary,
+                    isRoutineHint = true,
+                    routineKeyHint = payload.routineKey?.trim()?.takeIf { it.isNotEmpty() },
+                    isFailure = payload.isFailure,
+                )
+            }
+
+            else -> false
+        }
+    }
+
+    /**
+     * Posts unread reply notifications fetched during an expedited Gateway wake-tickle sync,
+     * deduplicating against live WebSocket and encrypted push deliveries.
+     */
+    fun postGatewayWakeUnreadReplies(
+        machineId: String,
+        profileName: String,
+        items: List<InboxItem>,
+    ): Int {
+        val cleanMachineId = machineId.trim()
+        if (cleanMachineId.isEmpty() || DemoModeConstants.isDemoMachineId(cleanMachineId)) return 0
+        if (appInForeground.get() || !canPostNotifications(context)) return 0
+        val cleanProfile = profileName.trim().ifBlank { MachineEntity.DEFAULT_PROFILE_NAME }
+        var postedCount = 0
+        for (item in items) {
+            if (!item.unread) continue
+            val sid = item.sessionId.trim()
+            if (sid.isEmpty()) continue
+            val isRoutine = item.jobId.isNotBlank() || isRoutineSession(sid)
+            val title = item.jobName.trim().ifBlank {
+                if (!cleanProfile.equals("default", ignoreCase = true)) {
+                    "@$cleanProfile · Hermes replied"
+                } else {
+                    "Hermes replied"
+                }
+            }
+            val summary = stripMarkdownForNotification(item.preview).ifBlank { "Reply ready." }
+            val posted = maybePostSessionReplyNotification(
+                machineId = cleanMachineId,
+                profileName = cleanProfile,
+                sessionId = sid,
+                title = title,
+                summary = summary,
+                isRoutineHint = isRoutine,
+                routineKeyHint = item.jobId.takeIf { it.isNotBlank() }?.let {
+                    RoutineNotificationKey.cron(cleanProfile, it)
+                },
+                isFailure = false,
+            )
+            if (posted) postedCount++
+        }
+        return postedCount
+    }
+
+    private fun markChatReplyNotified(
+        machineId: String,
+        sessionId: String,
+        summary: String,
+    ): Boolean {
+        val fingerprint = hashReplyFingerprint(summary)
+        val key = "reply:$machineId:$sessionId:$fingerprint"
+        return synchronized(replyDedupLock) {
+            if (key in notifiedChatReplyKeys) return false
+            notifiedChatReplyKeys.add(key)
+            while (notifiedChatReplyKeys.size > MAX_NOTIFIED_RUN_KEYS) {
+                val oldest = notifiedChatReplyKeys.firstOrNull() ?: break
+                notifiedChatReplyKeys.remove(oldest)
+            }
+            true
+        }
+    }
+
+    private fun hashReplyFingerprint(summary: String): String {
+        val normalized = summary.trim().replace(Regex("\\s+"), " ")
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(normalized.toByteArray(Charsets.UTF_8))
+        return digest.take(12).joinToString(separator = "") { b -> "%02x".format(b) }
     }
 
     private fun handleCronChangedEvent(
