@@ -5,8 +5,58 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import app.pixelmark.hylo.core.protocol.InstalledSkillItem
+import app.pixelmark.hylo.core.protocol.MoaModelSlot
 
 class AgentsSubTabsPolishTest {
+
+    @Test
+    fun formatModelSlotDisplay_avoidsDuplicateProviderPrefix() {
+        assertEquals("", formatModelSlotDisplay("", ""))
+        assertEquals("gpt-4.1", formatModelSlotDisplay("", "gpt-4.1"))
+        assertEquals("openrouter / anthropic/claude-sonnet-4", formatModelSlotDisplay("openrouter", "anthropic/claude-sonnet-4"))
+        assertEquals("gemini/gemini-2.5-pro", formatModelSlotDisplay("gemini", "gemini/gemini-2.5-pro"))
+    }
+
+    @Test
+    fun formatAdvancedRoutingSummary_usesPlainCopyWithoutMoaShorthand() {
+        val summary = formatAdvancedRoutingSummary(
+            customAuxiliaryCount = 2,
+            synthesisEnabled = true,
+            fallbackCount = 1,
+            credentialKeyCount = 3,
+        )
+        assertEquals("2 custom aux · Synthesis on · 1 fallback · 3 keys", summary)
+        assertFalse(summary.contains("MoA", ignoreCase = true))
+
+        val emptySummary = formatAdvancedRoutingSummary(
+            customAuxiliaryCount = 0,
+            synthesisEnabled = false,
+            fallbackCount = 0,
+            credentialKeyCount = 1,
+        )
+        assertEquals("Default aux · Synthesis off · 0 fallbacks · 1 key", emptySummary)
+    }
+
+    @Test
+    fun moaReferenceModelHelpers_addDeduplicateToggleAndRemove() {
+        val initial = listOf(MoaModelSlot(provider = "openai", model = "gpt-4.1", enabled = false))
+        val reEnabled = addMoaReferenceModel(initial, "openai", "gpt-4.1")
+        assertEquals(1, reEnabled.size)
+        assertTrue(reEnabled[0].enabled)
+
+        val added = addMoaReferenceModel(reEnabled, "google", "gemini-2.5-pro")
+        assertEquals(2, added.size)
+        assertEquals("google", added[1].provider)
+        assertEquals("gemini-2.5-pro", added[1].model)
+        assertTrue(added[1].enabled)
+
+        val toggled = toggleMoaReferenceModel(added, index = 1, enabled = false)
+        assertFalse(toggled[1].enabled)
+
+        val removed = removeMoaReferenceModel(toggled, index = 0)
+        assertEquals(1, removed.size)
+        assertEquals("gemini-2.5-pro", removed[0].model)
+    }
 
     @Test
     fun formatContextWindowLabel_formatsBinaryMillionsAndKilobytesCleanly() {
