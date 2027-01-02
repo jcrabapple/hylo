@@ -270,6 +270,9 @@ object ChatTestTags {
     const val CHAT_SNACKBAR_HOST = "chat_snackbar_host"
     const val CHAT_SNACKBAR_ACTION = "chat_snackbar_action"
 
+    const val SERVER_REQ_MINIMIZE_BUTTON = "server_req_minimize_button"
+    const val SERVER_REQ_COLLAPSED_PILL = "server_req_collapsed_pill"
+
     const val SERVER_REQ_APPROVAL_CARD = "server_req_approval_card"
     const val APPROVAL_BTN_ONCE = "approval_btn_once"
     const val APPROVAL_BTN_SESSION = "approval_btn_session"

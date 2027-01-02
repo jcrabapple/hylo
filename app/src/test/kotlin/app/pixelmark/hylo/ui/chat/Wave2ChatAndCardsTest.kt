@@ -9,6 +9,8 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
@@ -87,13 +89,25 @@ import app.pixelmark.hylo.core.genui.state.GenUiLivingBoardRegistry
 import app.pixelmark.hylo.core.network.ConnectionStatus
 import app.pixelmark.hylo.core.network.GatewaySessionEngine
 import app.pixelmark.hylo.core.network.HermesGatewayRestClient
+import app.pixelmark.hylo.core.network.PendingConnectionOperation
+import app.pixelmark.hylo.core.network.PendingServerRequest
 import app.pixelmark.hylo.core.network.TokenRefreshCoordinator
 import app.pixelmark.hylo.core.network.enforceCleartextEndpointSecurity
+import app.pixelmark.hylo.core.protocol.ApprovalChoice
+import app.pixelmark.hylo.core.protocol.ApprovalKind
+import app.pixelmark.hylo.core.protocol.ApprovalRequestParams
+import app.pixelmark.hylo.core.protocol.ApprovalResult
 import app.pixelmark.hylo.core.protocol.AuthKind
+import app.pixelmark.hylo.core.protocol.ConnectionOperationTarget
+import app.pixelmark.hylo.core.protocol.ConnectionTargetActions
+import app.pixelmark.hylo.core.protocol.ConnectionTargetEnvField
+import app.pixelmark.hylo.core.protocol.ConnectionTargetKinds
+import app.pixelmark.hylo.core.protocol.ConnectionTargetStates
 import app.pixelmark.hylo.core.protocol.GatewayMethods
 import app.pixelmark.hylo.core.protocol.HERMES_GATEWAY_SUBPROTOCOL
 import app.pixelmark.hylo.core.protocol.HyloJson
 import app.pixelmark.hylo.core.protocol.ReasoningEffortLadder
+import app.pixelmark.hylo.core.protocol.ServerRequestPayload
 import app.pixelmark.hylo.core.protocol.ValueResult
 import app.pixelmark.hylo.core.security.EndpointSecurityValidator
 import app.pixelmark.hylo.core.security.InMemoryCredentialVault
@@ -2692,5 +2706,286 @@ class Wave2ChatAndCardsTest {
             chatsHubVm.uiState.value.sessions.firstOrNull { it.sessionId == "sess-pinned-1" }?.isPinned == false
         }
         composeTestRule.onNodeWithTag(ChatTestTags.CHATS_SESSION_CONTEXT_MENU).assertDoesNotExist()
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w412dp-h900dp")
+    fun serverRequestDeck_minimizesAndExpandsClarifyCardWhilePreservingDraftAnswers() {
+        runBlocking { seedPairedMachine() }
+        val (_, _, chatThreadVm) = mountStudioDeckWithWave2Chat()
+
+        awaitCondition("connected") {
+            sessionEngine.connectionState.value is ConnectionStatus.Connected &&
+                trackedServerSockets.isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag(ChatTestTags.CHATS_FAB_NEW_CHAT).performClick()
+        awaitCondition("session open") {
+            chatThreadVm.uiState.value.activeSessionId == "sess-new-gui-1"
+        }
+
+        val serverWs = trackedServerSockets.last()
+        serverWs.send(
+            """
+            {
+              "jsonrpc": "2.0",
+              "id": "srq-clarify-min",
+              "method": "clarify",
+              "params": {
+                "session_id": "sess-new-gui-1",
+                "questions": [
+                  {"qid": "env", "question": "Target environment?", "choices": ["Staging", "Production"], "multi_select": false},
+                  {"qid": "checks", "question": "Verification gates?", "choices": ["Unit tests", "Lint"], "multi_select": true}
+                ]
+              }
+            }
+            """.trimIndent(),
+        )
+
+        awaitCondition("ClarifyCard displayed") {
+            chatThreadVm.uiState.value.inlineServerRequests.size == 1
+        }
+        composeTestRule.onNodeWithTag(ChatTestTags.SERVER_REQ_CLARIFY_CARD).assertIsDisplayed()
+
+        // Step 1: pick "Staging" and advance to step 2
+        composeTestRule.onNodeWithTag("${ChatTestTags.CLARIFY_CHIP_PREFIX}env_0").performClick()
+        composeTestRule.onNodeWithTag(ChatTestTags.CLARIFY_NEXT_SUBMIT_BUTTON).performClick()
+        composeTestRule.waitForIdle()
+
+        // Step 2: pick "Unit tests" and type custom text
+        composeTestRule.onNodeWithText("2 / 2").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("${ChatTestTags.CLARIFY_CHIP_PREFIX}checks_0").performClick()
+        composeTestRule.onNodeWithTag(ChatTestTags.CLARIFY_OTHER_INPUT).performTextInput("APK size check")
+
+        // Minimize into compact pill without cancelling the request
+        composeTestRule
+            .onNodeWithTag(ChatTestTags.SERVER_REQ_MINIMIZE_BUTTON)
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag(ChatTestTags.SERVER_REQ_CLARIFY_CARD).assertDoesNotExist()
+        composeTestRule.onNodeWithTag(ChatTestTags.SERVER_REQ_COLLAPSED_PILL).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Agent question").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Verification gates?").assertIsDisplayed()
+        assertTrue(
+            "Minimizing ClarifyCard must not send a cancelled response",
+            receivedClientResponses.none { it["id"]?.jsonPrimitive?.content == "srq-clarify-min" },
+        )
+
+        // Expand pill and verify step index + previous answers are preserved on submit
+        composeTestRule.onNodeWithTag(ChatTestTags.SERVER_REQ_COLLAPSED_PILL).performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag(ChatTestTags.SERVER_REQ_CLARIFY_CARD).assertIsDisplayed()
+        composeTestRule.onNodeWithText("2 / 2").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Verification gates?").assertIsDisplayed()
+        composeTestRule.onNodeWithTag(ChatTestTags.CLARIFY_NEXT_SUBMIT_BUTTON).performClick()
+
+        awaitCondition("ClarifyResult delivered after minimize/expand") {
+            receivedClientResponses.any { it["id"]?.jsonPrimitive?.content == "srq-clarify-min" } &&
+                chatThreadVm.uiState.value.inlineServerRequests.isEmpty()
+        }
+
+        val clarifyResult = receivedClientResponses.single {
+            it["id"]?.jsonPrimitive?.content == "srq-clarify-min"
+        }["result"]!!.jsonObject
+        assertEquals("submitted", clarifyResult["outcome"]?.jsonPrimitive?.content)
+        val answers = clarifyResult["answers"]!!.jsonObject
+        assertEquals("Staging", answers["env"]?.jsonPrimitive?.content)
+        assertEquals("Unit tests, APK size check", answers["checks"]?.jsonPrimitive?.content)
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w412dp-h900dp")
+    fun serverRequestDeck_minimizesApprovalCardResetsAlwaysArmingPreservesDenyReasonAndAutoExpandsOnNewFrontRequest() {
+        val highRiskCmd = PendingServerRequest(
+            id = "req-high-risk",
+            rawId = JsonPrimitive("req-high-risk"),
+            machineId = "m1",
+            method = "approval",
+            sessionId = "sess-1",
+            receivedAtEpochMs = 1_797_280_000_000L,
+            payload = ServerRequestPayload.Approval(
+                ApprovalRequestParams(
+                    sessionId = "sess-1",
+                    requestId = "ap-high",
+                    kind = ApprovalKind.COMMAND,
+                    command = "rm -rf /var/lib/hermes/snapshots/staging-2026-*",
+                    risk = "high",
+                    choices = listOf(
+                        ApprovalChoice.ONCE,
+                        ApprovalChoice.SESSION,
+                        ApprovalChoice.ALWAYS,
+                        ApprovalChoice.DENY,
+                    ),
+                ),
+            ),
+        )
+        val networkApproval = PendingServerRequest(
+            id = "req-network",
+            rawId = JsonPrimitive("req-network"),
+            machineId = "m1",
+            method = "approval",
+            sessionId = "sess-1",
+            receivedAtEpochMs = 1_797_280_001_000L,
+            payload = ServerRequestPayload.Approval(
+                ApprovalRequestParams(
+                    sessionId = "sess-1",
+                    requestId = "ap-net",
+                    kind = ApprovalKind.NETWORK,
+                    host = "api.example.org:443",
+                    choices = listOf(ApprovalChoice.ONCE, ApprovalChoice.DENY),
+                ),
+            ),
+        )
+
+        var requestsState by mutableStateOf(listOf(highRiskCmd, networkApproval))
+        val capturedResults = CopyOnWriteArrayList<Pair<String, ApprovalResult>>()
+
+        composeTestRule.setContent {
+            HyloExpressiveTheme {
+                ServerRequestDeck(
+                    inlineRequests = requestsState,
+                    onRespondApproval = { id, result -> capturedResults.add(id to result) },
+                    onRespondClarify = { _, _ -> },
+                )
+            }
+        }
+
+        // Arm Always, then minimize: pill shows HIGH RISK + 1 / 2 queue counter
+        composeTestRule.onNodeWithTag(ChatTestTags.APPROVAL_BTN_ALWAYS).performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Tap again to save rule").assertIsDisplayed()
+
+        composeTestRule
+            .onNodeWithTag(ChatTestTags.SERVER_REQ_MINIMIZE_BUTTON)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag(ChatTestTags.SERVER_REQ_APPROVAL_CARD).assertDoesNotExist()
+        composeTestRule.onNodeWithTag(ChatTestTags.SERVER_REQ_COLLAPSED_PILL).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Approval needed").assertIsDisplayed()
+        composeTestRule.onNodeWithText("HIGH RISK").assertIsDisplayed()
+        composeTestRule.onNodeWithText("1 / 2").assertIsDisplayed()
+
+        // Expand pill: alwaysArmed must be reset for safety
+        composeTestRule.onNodeWithTag(ChatTestTags.SERVER_REQ_COLLAPSED_PILL).performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag(ChatTestTags.SERVER_REQ_APPROVAL_CARD).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Tap again to save rule").assertDoesNotExist()
+
+        // Collapse again, then advance queue to new front request -> must auto-expand!
+        composeTestRule.onNodeWithTag(ChatTestTags.SERVER_REQ_MINIMIZE_BUTTON).performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag(ChatTestTags.SERVER_REQ_COLLAPSED_PILL).assertIsDisplayed()
+
+        composeTestRule.runOnUiThread {
+            requestsState = listOf(networkApproval)
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag(ChatTestTags.SERVER_REQ_COLLAPSED_PILL).assertDoesNotExist()
+        composeTestRule.onNodeWithTag(ChatTestTags.SERVER_REQ_APPROVAL_CARD).assertIsDisplayed()
+        composeTestRule.onNodeWithText("api.example.org:443").assertIsDisplayed()
+
+        // Typed deny reason must survive minimize/expand round-trip
+        composeTestRule.onNodeWithTag(ChatTestTags.APPROVAL_DENY_REASON_INPUT).performTextInput("Blocked by policy")
+        composeTestRule.onNodeWithTag(ChatTestTags.SERVER_REQ_MINIMIZE_BUTTON).performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag(ChatTestTags.SERVER_REQ_COLLAPSED_PILL).performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag(ChatTestTags.APPROVAL_BTN_DENY).performClick()
+        composeTestRule.waitForIdle()
+
+        assertEquals(1, capturedResults.size)
+        assertEquals("req-network", capturedResults.single().first)
+        assertEquals(ApprovalChoice.DENY, capturedResults.single().second.choice)
+        assertEquals("Blocked by policy", capturedResults.single().second.reason)
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w412dp-h900dp")
+    fun serverRequestDeck_connectionOperationCardOmitsMinimizeWhenHasSecretFieldsAndAllowsWhenNonSecret() {
+        val secretOp = PendingConnectionOperation(
+            opId = "op-secret",
+            machineId = "m1",
+            sessionId = "sess-1",
+            seq = 1L,
+            deadlineAtEpochSeconds = (System.currentTimeMillis() / 1_000L + 120L).toDouble(),
+            targets = listOf(
+                ConnectionOperationTarget(
+                    name = "secret-mcp",
+                    kind = ConnectionTargetKinds.MCP,
+                    action = ConnectionTargetActions.INSTALL,
+                    state = ConnectionTargetStates.PENDING,
+                    requiredEnv = listOf(
+                        ConnectionTargetEnvField(
+                            name = "API_KEY",
+                            required = true,
+                            secret = true,
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val nonSecretOp = PendingConnectionOperation(
+            opId = "op-plain",
+            machineId = "m1",
+            sessionId = "sess-1",
+            seq = 2L,
+            deadlineAtEpochSeconds = (System.currentTimeMillis() / 1_000L + 120L).toDouble(),
+            targets = listOf(
+                ConnectionOperationTarget(
+                    name = "plain-mcp",
+                    kind = ConnectionTargetKinds.MCP,
+                    action = ConnectionTargetActions.INSTALL,
+                    state = ConnectionTargetStates.PENDING,
+                    requiredEnv = listOf(
+                        ConnectionTargetEnvField(
+                            name = "REGION",
+                            required = false,
+                            secret = false,
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        var opsState by mutableStateOf(listOf(secretOp))
+
+        composeTestRule.setContent {
+            HyloExpressiveTheme {
+                ServerRequestDeck(
+                    inlineRequests = emptyList(),
+                    inlineConnectionOperations = opsState,
+                    onRespondApproval = { _, _ -> },
+                    onRespondClarify = { _, _ -> },
+                )
+            }
+        }
+
+        // Secret connection operation must omit minimize button so secrets are not wiped on dispose
+        composeTestRule.onNodeWithTag(ChatTestTags.SERVER_REQ_CONNECTION_CARD).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(ChatTestTags.SERVER_REQ_MINIMIZE_BUTTON).assertDoesNotExist()
+
+        // Non-secret connection operation can be minimized and expanded
+        composeTestRule.runOnUiThread {
+            opsState = listOf(nonSecretOp)
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag(ChatTestTags.SERVER_REQ_CONNECTION_CARD).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(ChatTestTags.SERVER_REQ_MINIMIZE_BUTTON).assertIsDisplayed().performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag(ChatTestTags.SERVER_REQ_CONNECTION_CARD).assertDoesNotExist()
+        composeTestRule.onNodeWithTag(ChatTestTags.SERVER_REQ_COLLAPSED_PILL).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Connection approval").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag(ChatTestTags.SERVER_REQ_COLLAPSED_PILL).performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag(ChatTestTags.SERVER_REQ_CONNECTION_CARD).assertIsDisplayed()
     }
 }
