@@ -3,7 +3,6 @@ package app.pixelmark.hylo.ui.chat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -19,6 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -375,15 +376,67 @@ internal fun ConversationMinimapRail(
         },
         label = "minimap_rail_alpha",
     )
-    val interactiveWideZone = isDragging || isScrolledAwayFromBottom || targetAlpha > 0.05f
-    val hitWidth = if (interactiveWideZone) 44.dp else 18.dp
+    val hitWidth = 14.dp
+    val canDrag = isDragging || targetAlpha > 0.05f || isScrolledAwayFromBottom
 
-    val visibleInfo = listState.layoutInfo.visibleItemsInfo
-    val totalItems = listState.layoutInfo.totalItemsCount.coerceAtLeast(1)
-    val firstVisibleIdx = visibleInfo.firstOrNull()?.index ?: 0
-    val lastVisibleIdx = visibleInfo.lastOrNull()?.index ?: firstVisibleIdx
-    val thumbTopFraction = (firstVisibleIdx.toFloat() / totalItems.toFloat()).coerceIn(0f, 1f)
-    val thumbEndFraction = ((lastVisibleIdx + 1).toFloat() / totalItems.toFloat()).coerceIn(thumbTopFraction, 1f)
+    val viewportFractions by remember(listState) {
+        derivedStateOf {
+            val layoutInfo = listState.layoutInfo
+            val visibleInfo = layoutInfo.visibleItemsInfo
+            val totalItems = layoutInfo.totalItemsCount.coerceAtLeast(1)
+            val firstVisibleIdx = visibleInfo.firstOrNull()?.index ?: 0
+            val lastVisibleIdx = visibleInfo.lastOrNull()?.index ?: firstVisibleIdx
+            val top = (firstVisibleIdx.toFloat() / totalItems.toFloat()).coerceIn(0f, 1f)
+            val end = ((lastVisibleIdx + 1).toFloat() / totalItems.toFloat()).coerceIn(top, 1f)
+            top to end
+        }
+    }
+    val thumbTopFraction = viewportFractions.first
+    val thumbEndFraction = viewportFractions.second
+
+    val dragModifier = if (canDrag) {
+        Modifier.pointerInput(markers.size, canDrag) {
+            detectVerticalDragGestures(
+                onDragStart = { offset ->
+                    isDragging = true
+                    recentlyActive = true
+                    val frac = (offset.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                    dragFraction = frac
+                    val marker = resolveMinimapMarkerForFraction(frac, latestMarkers)
+                    activeScrubMarker = marker
+                    if (marker != null) {
+                        latestOnScrub(
+                            clampMinimapTargetListIndex(marker.listIndex, listState.layoutInfo.totalItemsCount),
+                            false,
+                        )
+                    }
+                },
+                onDragEnd = {
+                    isDragging = false
+                    activeScrubMarker = null
+                },
+                onDragCancel = {
+                    isDragging = false
+                    activeScrubMarker = null
+                },
+                onVerticalDrag = { change, _ ->
+                    change.consume()
+                    val frac = (change.position.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                    dragFraction = frac
+                    val marker = resolveMinimapMarkerForFraction(frac, latestMarkers)
+                    if (marker != null && marker.listIndex != activeScrubMarker?.listIndex) {
+                        activeScrubMarker = marker
+                        latestOnScrub(
+                            clampMinimapTargetListIndex(marker.listIndex, listState.layoutInfo.totalItemsCount),
+                            false,
+                        )
+                    }
+                },
+            )
+        }
+    } else {
+        Modifier
+    }
 
     BoxWithConstraints(
         modifier = modifier
@@ -400,64 +453,16 @@ internal fun ConversationMinimapRail(
                 .fillMaxHeight()
                 .width(hitWidth)
                 .graphicsLayer { alpha = animatedAlpha.coerceAtLeast(if (isScrolledAwayFromBottom) 0.18f else 0f) }
-                .pointerInput(markers.size) {
-                    detectTapGestures { offset ->
-                        val frac = (offset.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
-                        val marker = resolveMinimapMarkerForFraction(frac, latestMarkers) ?: return@detectTapGestures
-                        recentlyActive = true
-                        latestOnScrub(
-                            clampMinimapTargetListIndex(marker.listIndex, listState.layoutInfo.totalItemsCount),
-                            !calmerMotion,
-                        )
-                    }
-                }
-                .pointerInput(markers.size) {
-                    detectVerticalDragGestures(
-                        onDragStart = { offset ->
-                            isDragging = true
-                            recentlyActive = true
-                            val frac = (offset.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
-                            dragFraction = frac
-                            val marker = resolveMinimapMarkerForFraction(frac, latestMarkers)
-                            activeScrubMarker = marker
-                            if (marker != null) {
-                                latestOnScrub(
-                                    clampMinimapTargetListIndex(marker.listIndex, listState.layoutInfo.totalItemsCount),
-                                    false,
-                                )
-                            }
-                        },
-                        onDragEnd = {
-                            isDragging = false
-                            activeScrubMarker = null
-                        },
-                        onDragCancel = {
-                            isDragging = false
-                            activeScrubMarker = null
-                        },
-                        onVerticalDrag = { change, _ ->
-                            change.consume()
-                            val frac = (change.position.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
-                            dragFraction = frac
-                            val marker = resolveMinimapMarkerForFraction(frac, latestMarkers)
-                            if (marker != null && marker.listIndex != activeScrubMarker?.listIndex) {
-                                activeScrubMarker = marker
-                                latestOnScrub(
-                                    clampMinimapTargetListIndex(marker.listIndex, listState.layoutInfo.totalItemsCount),
-                                    false,
-                                )
-                            }
-                        },
-                    )
-                }
+                .then(dragModifier)
                 .testTag(ChatTestTags.CHAT_MINIMAP_RAIL),
             contentAlignment = Alignment.CenterEnd,
         ) {
             Canvas(
                 modifier = Modifier
                     .fillMaxHeight()
-                    .width(18.dp)
-                    .padding(end = 4.dp, top = 6.dp, bottom = 6.dp),
+                    .width(14.dp)
+                    .padding(end = 3.dp, top = 6.dp, bottom = 6.dp)
+                    .clearAndSetSemantics {},
             ) {
                 val trackW = size.width
                 val trackH = size.height

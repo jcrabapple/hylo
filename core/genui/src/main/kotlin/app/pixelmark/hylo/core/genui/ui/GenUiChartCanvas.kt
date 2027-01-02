@@ -42,12 +42,15 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -219,6 +222,49 @@ fun GenUiChartBlockView(
                                 rangeText,
                                 latestVal,
                             ).joinToString(". ")
+
+                            val maxBucketCount = maxOf(
+                                chart.xLabels.size,
+                                chart.series.maxOfOrNull { it.data.size } ?: 0,
+                            )
+                            if (selectedIndex in 0 until maxBucketCount && !readoutSummary.isNullOrBlank()) {
+                                this.stateDescription = readoutSummary
+                            }
+                            if (maxBucketCount > 0) {
+                                this.customActions = buildList {
+                                    add(
+                                        CustomAccessibilityAction(label = "Next data point") {
+                                            if (selectedIndex < maxBucketCount - 1) {
+                                                selectedIndex = if (selectedIndex < 0) 0 else selectedIndex + 1
+                                                true
+                                            } else {
+                                                false
+                                            }
+                                        },
+                                    )
+                                    add(
+                                        CustomAccessibilityAction(label = "Previous data point") {
+                                            if (selectedIndex > 0) {
+                                                selectedIndex -= 1
+                                                true
+                                            } else if (selectedIndex < 0) {
+                                                selectedIndex = maxBucketCount - 1
+                                                true
+                                            } else {
+                                                false
+                                            }
+                                        },
+                                    )
+                                    if (selectedIndex >= 0) {
+                                        add(
+                                            CustomAccessibilityAction(label = "Clear selection") {
+                                                selectedIndex = -1
+                                                true
+                                            },
+                                        )
+                                    }
+                                }
+                            }
                         },
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
