@@ -42,6 +42,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -72,6 +73,9 @@ fun VoiceMicTriggerButton(
     var isHolding by remember { mutableStateOf(false) }
     val dictateVoiceDescription = stringResource(R.string.chat_voice_dictate_cd)
 
+    val voiceDictationCd = stringResource(R.string.chat_voice_dictation_cd)
+    val startVoiceDictationLabel = stringResource(R.string.chat_voice_dictation_start_action)
+
     Box(
         modifier = modifier
             .defaultMinSize(
@@ -79,6 +83,14 @@ fun VoiceMicTriggerButton(
                 minHeight = HyloMotion.MinimumTouchTarget,
             )
             .clip(CircleShape)
+            .semantics {
+                role = Role.Button
+                contentDescription = voiceDictationCd
+                onClick(label = startVoiceDictationLabel) {
+                    onTapStart()
+                    true
+                }
+            }
             .pointerInput(Unit) {
                 detectTapGestures(
                     onTap = { onTapStart() },

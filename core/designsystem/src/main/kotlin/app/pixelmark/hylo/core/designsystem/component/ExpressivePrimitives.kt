@@ -40,6 +40,8 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -229,7 +231,7 @@ fun AgentPolygonBadge(
     val targetProgress = if (active && morphOnActive && !calmerMotion) 1f else 0f
     val morphProgress by animateFloatAsState(
         targetValue = targetProgress,
-        animationSpec = HyloMotion.spatialDefault(),
+        animationSpec = if (calmerMotion) androidx.compose.animation.core.snap() else HyloMotion.spatialDefault(),
         label = "agent_polygon_badge_morph",
     )
     val morph = remember(shapeId) {
@@ -279,9 +281,10 @@ fun AgentPolygonAvatar(
     content: (@Composable () -> Unit)? = null,
 ) {
     val targetProgress = if (active && morphOnActive) 1f else 0f
+    val calmerMotion = LocalHyloCalmerMotion.current
     val morphProgress by animateFloatAsState(
         targetValue = targetProgress,
-        animationSpec = HyloMotion.spatialDefault(),
+        animationSpec = if (calmerMotion) androidx.compose.animation.core.snap() else HyloMotion.spatialDefault(),
         label = "agent_polygon_morph",
     )
     val morph = remember(shapeId) {
@@ -930,6 +933,8 @@ data class HyloNavBarItem(
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector,
     val testTag: String? = null,
+    val badgeCount: Int = 0,
+    val hasAttention: Boolean = false,
 )
 
 /**
@@ -980,6 +985,10 @@ fun HyloFloatingBottomBar(
     val pillColor = colorScheme.secondaryContainer.copy(
         alpha = if (backdropState != null) 0.84f else 1f,
     )
+
+    val isCompactFiveUp = items.size >= 5
+    val itemHorizontalPadding = if (isCompactFiveUp) 2.dp else 4.dp
+    val outerHorizontalPadding = if (isCompactFiveUp) 12.dp else 16.dp
 
     val barInnerContent: @Composable () -> Unit = {
         Box(
@@ -1052,18 +1061,55 @@ fun HyloFloatingBottomBar(
                                 onSelectIndex(index)
                             }
                             .semantics { this.selected = isSelected }
-                            .padding(horizontal = 4.dp, vertical = 6.dp),
+                            .padding(horizontal = itemHorizontalPadding, vertical = 6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        Icon(
-                            imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
-                            contentDescription = null,
-                            tint = tint,
-                            modifier = Modifier
-                                .size(20.dp)
-                                .scale(iconScale),
-                        )
+                        val iconContent: @Composable () -> Unit = {
+                            Icon(
+                                imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
+                                contentDescription = null,
+                                tint = tint,
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .scale(iconScale),
+                            )
+                        }
+                        if (item.badgeCount > 0 || item.hasAttention) {
+                            val badgeContainerColor = if (item.hasAttention) {
+                                colorScheme.error
+                            } else {
+                                colorScheme.primary
+                            }
+                            val badgeContentColor = if (item.hasAttention) {
+                                colorScheme.onError
+                            } else {
+                                colorScheme.onPrimary
+                            }
+                            BadgedBox(
+                                badge = {
+                                    if (item.badgeCount > 0) {
+                                        Badge(
+                                            containerColor = badgeContainerColor,
+                                            contentColor = badgeContentColor,
+                                        ) {
+                                            Text(
+                                                text = if (item.badgeCount > 99) "99+" else item.badgeCount.toString(),
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    } else {
+                                        Badge(
+                                            containerColor = badgeContainerColor,
+                                        )
+                                    }
+                                },
+                            ) {
+                                iconContent()
+                            }
+                        } else {
+                            iconContent()
+                        }
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = item.label,
@@ -1086,7 +1132,7 @@ fun HyloFloatingBottomBar(
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = outerHorizontalPadding, vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
         if (backdropState != null) {

@@ -11,29 +11,36 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material3.Button
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -193,6 +200,8 @@ internal fun InlineSubagentTimeline(
     liveSubagents: List<SubagentSnapshot>,
     onLoadSubagentTail: (suspend (String) -> SubagentTailResult?)? = null,
     onStopSubagent: ((String) -> Unit)? = null,
+    onSteerSubagent: ((String, String) -> Unit)? = null,
+    onOpenChildSession: ((String, String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val rows = remember(tool, liveSubagents) { resolveSubagentRows(tool, liveSubagents) }
@@ -462,6 +471,8 @@ internal fun InlineSubagentTimeline(
             task = inspectedTask,
             onLoadTail = onLoadSubagentTail,
             onStop = onStopSubagent,
+            onSteer = onSteerSubagent,
+            onOpenChildSession = onOpenChildSession,
             onDismiss = { inspectedTaskKey = null },
         )
     }
@@ -480,6 +491,8 @@ internal fun SubagentInspectorSheet(
     onLoadTail: (suspend (String) -> SubagentTailResult?)?,
     onStop: ((String) -> Unit)?,
     onDismiss: () -> Unit,
+    onSteer: ((String, String) -> Unit)? = null,
+    onOpenChildSession: ((String, String) -> Unit)? = null,
 ) {
     val sheetState = rememberBottomSheetState(
         initialValue = SheetValue.Hidden,
@@ -492,6 +505,7 @@ internal fun SubagentInspectorSheet(
 
     var tailResult by remember(task.subagentId) { mutableStateOf<SubagentTailResult?>(null) }
     var isLoadingTail by remember(task.subagentId) { mutableStateOf(task.subagentId != null && onLoadTail != null) }
+    var steerDraft by rememberSaveable(task.subagentId ?: task.key) { mutableStateOf("") }
 
     LaunchedEffect(task.subagentId, isLive) {
         val subId = task.subagentId ?: return@LaunchedEffect
@@ -558,7 +572,7 @@ internal fun SubagentInspectorSheet(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 val statusWord = stringResource(
                     when (task.status) {
@@ -580,12 +594,34 @@ internal fun SubagentInspectorSheet(
                         fontFeatureSettings = "tnum",
                     ),
                     color = metaInk,
+                    modifier = Modifier.weight(1f),
                 )
+                if (!task.childSessionId.isNullOrBlank() && onOpenChildSession != null) {
+                    FilledTonalButton(
+                        onClick = {
+                            val childId = task.childSessionId
+                            onDismiss()
+                            onOpenChildSession(childId, task.goal)
+                        },
+                        shape = HyloShapeTokens.Full,
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                            .testTag("chat_subagent_open_session"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(stringResource(R.string.chat_subagent_open_session), style = MaterialTheme.typography.labelMedium)
+                    }
+                }
                 if (isLive && task.subagentId != null && onStop != null) {
                     OutlinedButton(
                         onClick = { onStop(task.subagentId) },
                         shape = HyloShapeTokens.Full,
-                        modifier = Modifier.defaultMinSize(minHeight = 36.dp),
+                        modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Stop,
@@ -698,6 +734,49 @@ internal fun SubagentInspectorSheet(
                             style = MaterialTheme.typography.bodySmall,
                             color = metaInk,
                         )
+                    }
+                }
+            }
+
+            if (isLive && task.subagentId != null && onSteer != null) {
+                HorizontalDivider(thickness = 1.dp, color = colorScheme.outlineVariant.copy(alpha = 0.55f))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = steerDraft,
+                        onValueChange = { steerDraft = it },
+                        placeholder = { Text(stringResource(R.string.chat_subagent_steer_placeholder)) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("chat_subagent_steer_input"),
+                    )
+                    Button(
+                        onClick = {
+                            val message = steerDraft.trim()
+                            if (message.isNotEmpty()) {
+                                onSteer(task.subagentId, message)
+                                steerDraft = ""
+                            }
+                        },
+                        enabled = steerDraft.isNotBlank(),
+                        shape = HyloShapeTokens.Full,
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                            .testTag("chat_subagent_steer_send"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Send,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(stringResource(R.string.chat_subagent_steer_action))
                     }
                 }
             }

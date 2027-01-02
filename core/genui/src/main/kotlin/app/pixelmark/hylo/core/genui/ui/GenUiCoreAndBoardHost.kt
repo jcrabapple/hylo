@@ -28,11 +28,13 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -1165,7 +1167,8 @@ private fun GenUiFullScreenExpandDialog(
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
-                    .navigationBarsPadding(),
+                    .navigationBarsPadding()
+                    .imePadding(),
             ) {
                 Row(
                     modifier = Modifier
@@ -1232,11 +1235,13 @@ private fun GenUiFullScreenExpandDialog(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
+                    contentAlignment = Alignment.TopCenter,
                 ) {
-                    val dialogContentWidth = (maxWidth - 32.dp).coerceAtLeast(240.dp)
+                    val dialogContentWidth = (maxWidth - 32.dp).coerceIn(240.dp, 840.dp)
                     Column(
                         modifier = Modifier
-                            .fillMaxSize()
+                            .widthIn(max = 840.dp)
+                            .fillMaxWidth()
                             .verticalScroll(rememberScrollState())
                             .padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),

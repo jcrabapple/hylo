@@ -43,7 +43,9 @@
     <string name="onboarding_hero_title">Link your gateway</string>
     <string name="onboarding_hero_body">Connect Hylo to a Hermes Gateway Webapp host on your LAN, Tailscale, or HTTPS tunnel.</string>
     <string name="onboarding_gateway_url_label">Gateway URL</string>
-    <string name="onboarding_gateway_url_placeholder" translatable="false">https://hermes.example.com</string>
+    <string name="onboarding_gateway_url_placeholder">https://hermes.example.com or http://100.x.y.z:9120</string>
+    <string name="onboarding_paste_gateway_url_cd">Paste gateway URL</string>
+    <string name="onboarding_clear_gateway_url_cd">Clear gateway URL</string>
     <string name="onboarding_advanced_network_options">Advanced network options</string>
     <string name="onboarding_machine_label_optional">Machine label (optional)</string>
     <string name="onboarding_machine_label_placeholder">Studio workstation</string>
@@ -850,6 +852,8 @@
     <string name="chat_request_cancel">Cancel</string>
     <string name="chat_request_take_control">Take Control</string>
     <string name="chat_request_approval_needed">Approval needed</string>
+    <string name="chat_request_schedule_approval">Schedule routine approval</string>
+    <string name="chat_request_schedule_edit_approval">Edit schedule approval</string>
     <string name="chat_request_show_less">Show less</string>
     <string name="chat_request_show_full">Show full</string>
     <string name="chat_request_deny_reason_placeholder">Deny reason (optional)</string>
@@ -1116,6 +1120,10 @@
     <string name="chat_thread_restore">Restore</string>
     <string name="chat_thread_restore_checkpoint_title">Restore checkpoint?</string>
     <string name="chat_thread_restore_checkpoint_body">Working tree files will roll back to checkpoint %1$s while preserving manual edits outside the turn.</string>
+    <string name="chat_thread_restore_checkpoint_body_include_edits">Working tree files will roll back to checkpoint %1$s, including manual edits.</string>
+    <string name="chat_thread_restore_checkpoint_loading_diff_cd">Loading checkpoint diff</string>
+    <string name="chat_thread_restore_checkpoint_loading_diff">Loading diff preview…</string>
+    <string name="chat_thread_restore_checkpoint_include_user_edits">Include manual user edits</string>
     <string name="chat_thread_edit_queued_title">Edit queued prompt</string>
     <string name="chat_thread_update">Update</string>
     <string name="chat_thread_attach_title">Attach to message</string>
@@ -1152,4 +1160,35 @@
     <string name="chat_diagram_copy_source_cd">Copy diagram source</string>
     <string name="chat_html_copied_source_cd">Copied HTML source</string>
     <string name="chat_html_copy_source_cd">Copy HTML source</string>
+    <plurals name="chat_model_show_all_models">
+        <item quantity="one">Show all %1$d model</item>
+        <item quantity="other">Show all %1$d models</item>
+    </plurals>
+    <string name="chat_subagent_open_session">Open session</string>
+    <string name="chat_subagent_steer_placeholder">Steer subagent…</string>
+    <string name="chat_subagent_steer_action">Steer</string>
+    <string name="chat_tts_starting">Starting read aloud…</string>
+    <string name="chat_tts_paused">Paused</string>
+    <string name="chat_tts_reading">Reading aloud</string>
+    <string name="chat_tts_status_with_chunk">%1$s · %2$d / %3$d</string>
+    <string name="chat_tts_previous_section_cd">Previous section</string>
+    <string name="chat_tts_resume_cd">Resume read aloud</string>
+    <string name="chat_tts_pause_cd">Pause read aloud</string>
+    <string name="chat_tts_next_section_cd">Next section</string>
+    <string name="chat_tts_stop_cd">Stop read aloud</string>
+    <string name="chat_compact_focus_label">Focus instruction (optional)</string>
+    <string name="chat_compact_focus_placeholder">e.g. keep API decisions and open bugs</string>
+    <string name="chat_request_unsupported_title">Unsupported request</string>
+    <string name="chat_request_unsupported_body">This host sent \'%1$s\', which isn\'t supported on Android yet. Decline it to let the turn continue.</string>
+    <string name="chat_request_decline">Decline</string>
+    <string name="chat_voice_dictation_cd">Voice dictation</string>
+    <string name="chat_voice_dictation_start_action">Start voice dictation</string>
+    <string name="inbox_notification_rules_title">Inbox Notification Rules</string>
+    <string name="inbox_reader_source_label">Source</string>
+    <string name="inbox_reader_wrap_on">Wrap: On</string>
+    <string name="inbox_reader_wrap_off">Wrap: Off</string>
+    <string name="onboarding_divider_or_self_hosted">OR SELF-HOSTED GATEWAY</string>
+    <string name="onboarding_use_deployment_session_token">Use a Deployment Session Token instead</string>
+    <string name="shell_inbox_all_caught_up">Inbox is all caught up</string>
+    <string name="shell_inbox_empty_body">Routine deliveries, briefings, and digests from %1$s appear here once connected.</string>
 </resources>

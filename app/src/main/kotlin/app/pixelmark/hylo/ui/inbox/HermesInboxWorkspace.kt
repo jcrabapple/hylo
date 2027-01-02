@@ -113,10 +113,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -461,12 +463,14 @@ fun HermesInboxWorkspace(
             )
         }
 
+        val isCompactReaderOpen = !showBuiltInGateway && state.selectedItemId != null
+        val readerDockInsetDp: Dp = if (isCompactReaderOpen) 76.dp else 0.dp
         SnackbarHost(
             hostState = snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(horizontal = 16.dp, vertical = 12.dp)
-                .padding(bottom = floatingBarInset + dockInsetDp)
+                .padding(bottom = floatingBarInset + dockInsetDp + readerDockInsetDp)
                 .testTag(InboxWorkspaceTestTags.SNACKBAR_HOST),
         )
     }
@@ -528,8 +532,14 @@ private fun PairedHermesInboxPane(
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val isWideMode = maxWidth >= 840.dp
+        val firstItem = state.items.firstOrNull()
+        LaunchedEffect(isWideMode, state.selectedItemId, firstItem?.remoteId) {
+            if (isWideMode && state.selectedItemId == null && firstItem != null) {
+                onSelectItem(firstItem)
+            }
+        }
         val activeReaderItem: InboxItemEntity? = if (isWideMode) {
-            explicitSelectedItem ?: state.items.firstOrNull()?.toReaderPlaceholderEntity()
+            explicitSelectedItem ?: firstItem?.toReaderPlaceholderEntity()
         } else {
             explicitSelectedItem
         }
@@ -2296,6 +2306,28 @@ private fun SwipeableInboxItemCard(
                         onLongClick = {
                             haptics(HyloHapticEvent.CONFIRM)
                             onLongClick()
+                        },
+                    )
+                    .then(
+                        if (!isSelectionMode) {
+                            Modifier.semantics {
+                                customActions = listOf(
+                                    CustomAccessibilityAction(
+                                        label = if (item.read) "Mark unread" else "Mark read",
+                                    ) {
+                                        onToggleRead()
+                                        true
+                                    },
+                                    CustomAccessibilityAction(
+                                        label = if (item.archived) "Unarchive" else "Archive",
+                                    ) {
+                                        onToggleArchive()
+                                        true
+                                    },
+                                )
+                            }
+                        } else {
+                            Modifier
                         },
                     )
                     .testTag("${InboxWorkspaceTestTags.ITEM_CARD_PREFIX}${item.remoteId}"),

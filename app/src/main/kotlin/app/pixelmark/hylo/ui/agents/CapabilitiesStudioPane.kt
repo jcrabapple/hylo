@@ -752,8 +752,18 @@ private fun SkillEditorSheet(
     onSave: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val initialContent = remember(state.skillName, state.isLoading) { state.content }
+    var showDiscardConfirm by remember(state.skillName) { mutableStateOf(false) }
+    val isDirty = !state.isLoading && state.content != initialContent
+    val requestDismiss = {
+        if (isDirty) {
+            showDiscardConfirm = true
+        } else {
+            onDismiss()
+        }
+    }
     HyloBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = requestDismiss,
         sheetState = rememberBottomSheetState(
             initialValue = SheetValue.Hidden,
             enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
@@ -763,56 +773,27 @@ private fun SkillEditorSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
+                .padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(
-                text = if (state.isNew) "New Skill" else "SKILL.md · ${state.skillName}",
-                style = MaterialTheme.typography.headlineSmallEmphasized,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            if (state.isNew) {
-                OutlinedTextField(
-                    value = state.skillName,
-                    onValueChange = onNameChange,
-                    label = { Text("Skill name") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = state.category,
-                    onValueChange = onCategoryChange,
-                    label = { Text("Category (optional)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            if (state.isLoading) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(160.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    HyloLoadingIndicator(contentDescription = "Loading SKILL.md")
-                }
-            } else {
-                OutlinedTextField(
-                    value = state.content,
-                    onValueChange = onContentChange,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(260.dp)
-                        .testTag(AgentsStudioTestTags.SKILLS_EDITOR_INPUT),
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = HyloMonoFontFamily),
-                )
-            }
+            // Sticky header row so Save/Cancel stay reachable above the soft keyboard
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                TextButton(onClick = onDismiss) { Text("Cancel") }
+                TextButton(
+                    onClick = requestDismiss,
+                    modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+                ) { Text("Cancel") }
+                Text(
+                    text = if (state.isNew) "New Skill" else "SKILL.md",
+                    style = MaterialTheme.typography.titleMediumEmphasized,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
                 Button(
                     onClick = onSave,
                     enabled = !state.isLoading && !state.isSaving && state.skillName.trim().isNotEmpty(),
@@ -822,6 +803,84 @@ private fun SkillEditorSheet(
                         .testTag(AgentsStudioTestTags.SKILLS_EDITOR_SAVE_BUTTON),
                 ) {
                     Text(if (state.isSaving) "Saving..." else "Save SKILL.md")
+                }
+            }
+            if (showDiscardConfirm) {
+                Surface(
+                    shape = HyloShapeTokens.Medium,
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "Discard unsaved edits?",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = { showDiscardConfirm = false }) { Text("Keep editing") }
+                        TextButton(onClick = onDismiss) { Text("Discard") }
+                    }
+                }
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (state.isNew) {
+                    OutlinedTextField(
+                        value = state.skillName,
+                        onValueChange = onNameChange,
+                        label = { Text("Skill name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = state.category,
+                        onValueChange = onCategoryChange,
+                        label = { Text("Category (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    Text(
+                        text = state.skillName,
+                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = HyloMonoFontFamily),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (state.isLoading) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(160.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        HyloLoadingIndicator(contentDescription = "Loading SKILL.md")
+                    }
+                } else {
+                    OutlinedTextField(
+                        value = state.content,
+                        onValueChange = {
+                            showDiscardConfirm = false
+                            onContentChange(it)
+                        },
+                        minLines = 8,
+                        maxLines = 18,
+                        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag(AgentsStudioTestTags.SKILLS_EDITOR_INPUT),
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = HyloMonoFontFamily),
+                    )
                 }
             }
         }

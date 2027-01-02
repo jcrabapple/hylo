@@ -154,6 +154,7 @@ internal fun BotModeChatsContent(
     onViewBotRoutines: (String) -> Unit,
     onSelectAppMode: (AppExperienceMode) -> Unit,
     modifier: Modifier = Modifier,
+    onToggleShowChannelsOnly: () -> Unit = {},
     showTodayEntry: Boolean = false,
     todayLiveDot: Boolean = false,
     onOpenToday: () -> Unit = {},
@@ -188,6 +189,7 @@ internal fun BotModeChatsContent(
 
     val hasActiveFilter = uiState.showHiddenBots ||
         uiState.showCronSessions ||
+        uiState.showChannelsOnly ||
         uiState.showArchivedSessions ||
         uiState.showAttentionOnly ||
         uiState.hasActiveOrganizationFilter
@@ -567,6 +569,7 @@ internal fun BotModeChatsContent(
             },
             onToggleShowHiddenBots = onToggleShowHiddenBots,
             onToggleShowCronSessions = onToggleShowCronSessions,
+            onToggleShowChannelsOnly = onToggleShowChannelsOnly,
             onToggleShowArchivedSessions = onToggleShowArchivedSessions,
             onToggleShowAttentionOnly = onToggleShowAttentionOnly,
             onSelectFolderFilter = onSelectFolderFilter,
@@ -972,6 +975,25 @@ private fun BotTreeSessionRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+                val channelLabel = SessionCategoryClassifier.externalChannelLabel(
+                    source = session.source,
+                    sessionId = session.sessionId,
+                )
+                if (channelLabel != null) {
+                    Surface(
+                        shape = HyloShapeTokens.ExtraSmall,
+                        color = colorScheme.secondaryContainer,
+                        contentColor = colorScheme.onSecondaryContainer,
+                        modifier = Modifier.testTag("${ChatTestTags.CHATS_CHANNEL_BADGE_PREFIX}${session.sessionId}"),
+                    ) {
+                        Text(
+                            text = channelLabel,
+                            style = MaterialTheme.typography.labelSmallEmphasized,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                        )
+                    }
+                }
                 Text(
                     text = formatRelativeTime(session.lastActiveAtEpochMs),
                     style = MaterialTheme.typography.labelSmall,
@@ -1269,6 +1291,7 @@ private fun BotModeFilterSheet(
     onToggleShowCronSessions: () -> Unit,
     onToggleShowArchivedSessions: () -> Unit,
     onToggleShowAttentionOnly: () -> Unit,
+    onToggleShowChannelsOnly: () -> Unit = {},
     onSelectFolderFilter: (String?) -> Unit = {},
     onToggleTagFilter: (String) -> Unit = {},
     onSelectProjectFilter: (String?) -> Unit = {},
@@ -1309,7 +1332,7 @@ private fun BotModeFilterSheet(
                     checked = uiState.showHiddenBots,
                     onCheckedChange = { onToggleShowHiddenBots() },
                     index = 0,
-                    count = 4,
+                    count = 5,
                 )
                 FilterSwitchRow(
                     icon = Icons.Rounded.NotificationsActive,
@@ -1318,7 +1341,16 @@ private fun BotModeFilterSheet(
                     checked = uiState.showAttentionOnly,
                     onCheckedChange = { onToggleShowAttentionOnly() },
                     index = 1,
-                    count = 4,
+                    count = 5,
+                )
+                FilterSwitchRow(
+                    icon = Icons.Rounded.Forum,
+                    title = "Channel chats only",
+                    subtitle = "Show only Telegram, Discord, Slack & other channel threads",
+                    checked = uiState.showChannelsOnly,
+                    onCheckedChange = { onToggleShowChannelsOnly() },
+                    index = 2,
+                    count = 5,
                 )
                 FilterSwitchRow(
                     icon = Icons.Rounded.Schedule,
@@ -1326,8 +1358,8 @@ private fun BotModeFilterSheet(
                     subtitle = "Include scheduled routine runs under each bot",
                     checked = uiState.showCronSessions,
                     onCheckedChange = { onToggleShowCronSessions() },
-                    index = 2,
-                    count = 4,
+                    index = 3,
+                    count = 5,
                 )
                 FilterSwitchRow(
                     icon = Icons.Rounded.Archive,
@@ -1335,8 +1367,8 @@ private fun BotModeFilterSheet(
                     subtitle = "Browse archived threads under each bot",
                     checked = uiState.showArchivedSessions,
                     onCheckedChange = { onToggleShowArchivedSessions() },
-                    index = 3,
-                    count = 4,
+                    index = 4,
+                    count = 5,
                 )
             }
 

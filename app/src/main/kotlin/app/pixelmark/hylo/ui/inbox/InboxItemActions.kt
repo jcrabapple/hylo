@@ -266,6 +266,8 @@ object InboxItemActionResolver {
         val actions = mutableListOf<InboxItemAction>()
 
         // 1. Existing Kanban card jump OR Create Kanban Card
+        val isKanbanItem = item.source.equals("kanban", ignoreCase = true) ||
+            item.category.equals("kanban", ignoreCase = true)
         if (!kanbanTaskId.isNullOrBlank()) {
             actions += InboxItemAction.OpenKanbanCard(
                 boardSlug = kanbanBoard,
@@ -273,7 +275,7 @@ object InboxItemActionResolver {
                 label = "Open Kanban Card",
                 compactLabel = "Open Card",
             )
-        } else {
+        } else if (!(fullEntity == null && isKanbanItem)) {
             val draft = buildKanbanDraft(
                 item = item,
                 prUrl = prUrl,

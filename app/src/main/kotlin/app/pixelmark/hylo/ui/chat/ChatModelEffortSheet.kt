@@ -808,7 +808,7 @@ private fun QuickEffortOverviewStep(
 }
 
 @Composable
-private fun ModelChooserStep(
+internal fun ModelChooserStep(
     currentModel: String,
     activeProviderSlug: String,
     currentReasoningEffort: String,
@@ -838,8 +838,9 @@ private fun ModelChooserStep(
     var expandedProviders by remember(defaultExpandedProvider) {
         mutableStateOf(setOfNotNull(defaultExpandedProvider))
     }
+    var expandedCatalogProviders by rememberSaveable { mutableStateOf(emptySet<String>()) }
 
-    val filteredProviders = remember(providers, query) {
+    val fullFilteredProviders = remember(providers, query) {
         providers.mapNotNull { provider ->
             val orderedModels = buildList {
                 provider.featuredModels.orEmpty().forEach { m ->
@@ -850,7 +851,7 @@ private fun ModelChooserStep(
                 }
             }
             val matches = if (query.isEmpty()) {
-                orderedModels.take(40)
+                orderedModels
             } else {
                 orderedModels.filter { modelId ->
                     modelId.contains(query, ignoreCase = true) ||
@@ -862,12 +863,23 @@ private fun ModelChooserStep(
         }
     }
 
-    val favoriteEntries = remember(filteredProviders, starredModels) {
+    val filteredProviders = remember(fullFilteredProviders, query, expandedCatalogProviders) {
+        fullFilteredProviders.map { (provider, allMatches) ->
+            val shown = if (query.isEmpty() && allMatches.size > 40 && provider.slug !in expandedCatalogProviders) {
+                allMatches.take(40)
+            } else {
+                allMatches
+            }
+            Triple(provider, shown, allMatches.size)
+        }
+    }
+
+    val favoriteEntries = remember(fullFilteredProviders, starredModels) {
         if (starredModels.isEmpty()) {
             emptyList()
         } else {
             val lookup = buildMap<String, Pair<ModelOptionProvider, String>> {
-                for ((provider, models) in filteredProviders) {
+                for ((provider, models) in fullFilteredProviders) {
                     for (modelId in models) {
                         put(modelStarKey(provider.slug, modelId), provider to modelId)
                     }
@@ -1059,7 +1071,7 @@ private fun ModelChooserStep(
                     }
                 }
 
-                for ((provider, models) in filteredProviders) {
+                for ((provider, models, totalCount) in filteredProviders) {
                     val isOpen = query.isNotEmpty() || provider.slug in expandedProviders
                     item(key = "provider_hdr_${provider.slug}") {
                         val headerBrand = remember(provider.slug) {
@@ -1145,7 +1157,7 @@ private fun ModelChooserStep(
                                     }
                                 }
                                 Text(
-                                    text = models.size.toString(),
+                                    text = totalCount.toString(),
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontFamily = HyloMonoFontFamily,
                                         fontFeatureSettings = "tnum",
@@ -1199,6 +1211,19 @@ private fun ModelChooserStep(
                                             onToggleStarModel(starKey)
                                         },
                                     )
+                                }
+                                if (query.isEmpty() && totalCount > 40 && provider.slug !in expandedCatalogProviders) {
+                                    TextButton(
+                                        onClick = {
+                                            expandedCatalogProviders = expandedCatalogProviders + provider.slug
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                            .testTag("chat_model_show_all_${provider.slug}"),
+                                    ) {
+                                        Text(pluralStringResource(R.plurals.chat_model_show_all_models, totalCount, totalCount))
+                                    }
                                 }
                             }
                         }

@@ -64,6 +64,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -166,6 +167,7 @@ fun InboxItemReaderScreen(
 
     var lightPaperOverride by rememberSaveable(item.machineId, item.remoteId) { mutableStateOf(false) }
     var showRawSource by rememberSaveable(item.machineId, item.remoteId) { mutableStateOf(false) }
+    var wrapRawSource by rememberSaveable(item.machineId, item.remoteId) { mutableStateOf(true) }
     var snoozeMenuExpanded by remember { mutableStateOf(false) }
     var dockSnoozeMenuExpanded by remember { mutableStateOf(false) }
     var overflowMenuExpanded by remember { mutableStateOf(false) }
@@ -191,7 +193,7 @@ fun InboxItemReaderScreen(
     val isHtmlBody = item.bodyContentType.equals(InboxItemEntity.BODY_TYPE_HTML, ignoreCase = true)
     val isFailureOrAttention = item.attention || item.status.equals("failed", ignoreCase = true)
     val snoozedUntil = item.snoozedUntilEpochSec
-    val isSnoozed = snoozedUntil != null && snoozedUntil > 0.0
+    val isSnoozed = snoozedUntil != null && snoozedUntil > (System.currentTimeMillis() / 1_000.0)
     val effectiveBody = remember(item.body, item.summary) {
         item.body?.takeIf { it.isNotBlank() } ?: item.summary
     }
@@ -700,18 +702,49 @@ fun InboxItemReaderScreen(
                             border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.5f)),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            SelectionContainer {
-                                Text(
-                                    text = effectiveBody,
-                                    style = MaterialTheme.typography.bodySmall.copy(
-                                        fontFamily = HyloMonoFontFamily,
-                                    ),
-                                    color = colorScheme.onSurface,
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState())
-                                        .padding(14.dp),
-                                )
+                                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.inbox_reader_source_label),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
+                                        color = colorScheme.onSurfaceVariant,
+                                    )
+                                    TextButton(
+                                        onClick = { wrapRawSource = !wrapRawSource },
+                                        modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+                                    ) {
+                                        Text(
+                                            text = stringResource(
+                                                if (wrapRawSource) R.string.inbox_reader_wrap_on else R.string.inbox_reader_wrap_off,
+                                            ),
+                                            style = MaterialTheme.typography.labelSmallEmphasized,
+                                        )
+                                    }
+                                }
+                                HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.35f))
+                                SelectionContainer {
+                                    Text(
+                                        text = effectiveBody,
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontFamily = HyloMonoFontFamily,
+                                        ),
+                                        color = colorScheme.onSurface,
+                                        softWrap = wrapRawSource,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .then(
+                                                if (wrapRawSource) Modifier
+                                                else Modifier.horizontalScroll(rememberScrollState()),
+                                            )
+                                            .padding(14.dp),
+                                    )
+                                }
                             }
                         }
                     }

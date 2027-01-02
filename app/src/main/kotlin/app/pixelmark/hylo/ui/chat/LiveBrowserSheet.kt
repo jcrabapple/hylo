@@ -10,6 +10,7 @@ import android.graphics.BitmapFactory
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
@@ -328,6 +329,7 @@ fun LiveBrowserSheet(
             color = colorScheme.surface,
             contentColor = colorScheme.onSurface,
         ) {
+            Box(modifier = Modifier.fillMaxSize()) {
             Column(modifier = Modifier.fillMaxSize()) {
                 // Top Security & Navigation Bar
                 Surface(
@@ -346,7 +348,12 @@ fun LiveBrowserSheet(
                             IconButton(
                                 onClick = {
                                     haptics(HyloHapticEvent.TICK)
-                                    onDismiss()
+                                    if (onHandBackToBot != null) {
+                                        showHandBackConfirm = true
+                                    } else {
+                                        streamClient?.setRecording(enabled = false, paused = false)
+                                        onDismiss()
+                                    }
                                 },
                                 modifier = Modifier.defaultMinSize(
                                     minWidth = HyloMotion.MinimumTouchTarget,
@@ -446,9 +453,10 @@ fun LiveBrowserSheet(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
                                 .padding(horizontal = 8.dp, vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -502,7 +510,7 @@ fun LiveBrowserSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                if (zoom > 1.05f) {
+                                if (zoom > 1.01f) {
                                     TextButton(
                                         onClick = {
                                             zoom = 1f
@@ -1234,48 +1242,75 @@ fun LiveBrowserSheet(
                     }
                 }
             }
-        }
-    }
 
-    if (showHandBackConfirm && onHandBackToBot != null) {
-        AlertDialog(
-            onDismissRequest = { showHandBackConfirm = false },
-            title = {
-                Text(
-                    text = stringResource(R.string.chat_browser_hand_back_title),
-                    style = MaterialTheme.typography.headlineSmallEmphasized,
-                )
-            },
-            text = {
-                Text(
-                    text = stringResource(R.string.chat_browser_hand_back_body),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showHandBackConfirm = false
-                        haptics(HyloHapticEvent.TAP)
-                        onHandBackToBot()
-                    },
-                    shape = HyloShapeTokens.Full,
+            if (showHandBackConfirm && onHandBackToBot != null) {
+                Box(
                     modifier = Modifier
-                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
-                        .testTag(ChatTestTags.LIVE_BROWSER_HAND_BACK_CONFIRM_BUTTON),
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.56f))
+                        .clickable(
+                            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                            indication = null,
+                            onClick = { showHandBackConfirm = false },
+                        )
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Text(stringResource(R.string.chat_browser_hand_back_confirm), style = MaterialTheme.typography.labelLargeEmphasized)
+                    Surface(
+                        shape = HyloShapeTokens.ExtraLarge,
+                        color = colorScheme.surfaceContainerHigh,
+                        contentColor = colorScheme.onSurface,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(
+                                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                indication = null,
+                                onClick = {},
+                            ),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(24.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.chat_browser_hand_back_title),
+                                style = MaterialTheme.typography.headlineSmallEmphasized,
+                            )
+                            Text(
+                                text = stringResource(R.string.chat_browser_hand_back_body),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colorScheme.onSurfaceVariant,
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                            ) {
+                                TextButton(
+                                    onClick = { showHandBackConfirm = false },
+                                    modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+                                ) {
+                                    Text(stringResource(R.string.chat_browser_keep_control))
+                                }
+                                Button(
+                                    onClick = {
+                                        showHandBackConfirm = false
+                                        haptics(HyloHapticEvent.TAP)
+                                        onHandBackToBot()
+                                    },
+                                    shape = HyloShapeTokens.Full,
+                                    modifier = Modifier
+                                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                        .testTag(ChatTestTags.LIVE_BROWSER_HAND_BACK_CONFIRM_BUTTON),
+                                ) {
+                                    Text(stringResource(R.string.chat_browser_hand_back_confirm), style = MaterialTheme.typography.labelLargeEmphasized)
+                                }
+                            }
+                        }
+                    }
                 }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { showHandBackConfirm = false },
-                    modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
-                ) {
-                    Text(stringResource(R.string.chat_browser_keep_control))
-                }
-            },
-        )
+            }
+            }
+        }
     }
 }
 

@@ -67,6 +67,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -462,6 +465,7 @@ internal fun GenUiFormBlockView(
                                 shape = HyloShapeTokens.Small,
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .semantics { contentDescription = field.label }
                                     .testTag("genui_form_field_${form.id}_${field.id}"),
                             )
                         }
@@ -585,6 +589,10 @@ internal fun GenUiFormBlockView(
                             } else {
                                 safeMin
                             }
+                            val formattedSliderValue = GenUiNumberFormatter.formatWithUnit(
+                                GenUiNumberFormatter.formatNumber(safeVal.toDouble()),
+                                field.unit,
+                            )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -603,13 +611,14 @@ internal fun GenUiFormBlockView(
                                     valueRange = safeMin..safeMax,
                                     modifier = Modifier
                                         .weight(1f)
-                                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+                                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                        .semantics {
+                                            contentDescription = field.label
+                                            stateDescription = formattedSliderValue
+                                        },
                                 )
                                 Text(
-                                    text = GenUiNumberFormatter.formatWithUnit(
-                                        GenUiNumberFormatter.formatNumber(safeVal.toDouble()),
-                                        field.unit,
-                                    ),
+                                    text = formattedSliderValue,
                                     style = MaterialTheme.typography.labelMedium.copy(fontFamily = HyloMonoFontFamily),
                                     color = MaterialTheme.colorScheme.primary,
                                 )
@@ -761,6 +770,10 @@ private fun GenUiParameterSliderRow(
     testTag: String,
     onValueChange: (Double) -> Unit,
 ) {
+    val formattedValue = GenUiNumberFormatter.formatWithUnit(
+        GenUiNumberFormatter.formatNumber(currentValue),
+        spec.unit,
+    )
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -777,10 +790,7 @@ private fun GenUiParameterSliderRow(
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
             ) {
                 Text(
-                    text = GenUiNumberFormatter.formatWithUnit(
-                        GenUiNumberFormatter.formatNumber(currentValue),
-                        spec.unit,
-                    ),
+                    text = formattedValue,
                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
@@ -799,6 +809,10 @@ private fun GenUiParameterSliderRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                .semantics {
+                    contentDescription = spec.label
+                    stateDescription = formattedValue
+                }
                 .testTag(testTag),
         )
     }
