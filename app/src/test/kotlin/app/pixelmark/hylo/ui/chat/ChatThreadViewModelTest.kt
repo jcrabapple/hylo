@@ -1118,4 +1118,53 @@ class ChatThreadViewModelTest {
             Shadows.shadowOf(Looper.getMainLooper()).idle()
         }
     }
+
+    @Test
+    fun messageComplete_sanitizesRawErrorsAndFailureReasonsBeforeStoringOnTurn() {
+        connectAndAwait()
+        vm.openCreatedSession("m-vm", "default", snapshot("sess-err-sanitize", running = false))
+        awaitCondition("sess-err-sanitize opened") { vm.uiState.value.activeSessionId == "sess-err-sanitize" }
+
+        val ws = trackedSockets.last()
+
+        // 1. Raw error with API key, Authorization header, and stack trace must be redacted before reaching AssistantTurn.
+        ws.send(
+            """{"jsonrpc":"2.0","method":"event","params":{"type":"message.complete","seq":1,"session_id":"sess-err-sanitize","payload":{"text":"","error":"Error: upstream rejected sk-live-supersecret987654321 Authorization: Bearer top_secret_jwt\n\tat com.provider.Client.call(Client.kt:42)"}}}""",
+        )
+        awaitCondition("sanitized error turn recorded") {
+            vm.uiState.value.timeline.any { it is TimelineItem.AssistantTurn && !it.turnError.isNullOrBlank() }
+        }
+        val firstTurn = vm.uiState.value.timeline.filterIsInstance<TimelineItem.AssistantTurn>().last()
+        assertEquals(
+            "Couldn't complete this reply. Try again or switch models.",
+            firstTurn.turnError,
+        )
+        val firstDetails = firstTurn.turnErrorDetails.orEmpty()
+        assertTrue("Expected redacted details to be populated", firstDetails.isNotBlank())
+        assertFalse("Raw API key must never leak into turnError", firstTurn.turnError.orEmpty().contains("sk-live-"))
+        assertFalse("Raw API key must never leak into turnErrorDetails", firstDetails.contains("sk-live-supersecret987654321"))
+        assertFalse("Bearer token must never leak into turnErrorDetails", firstDetails.contains("top_secret_jwt"))
+        assertFalse("Stack frame must never leak into turnErrorDetails", firstDetails.contains("Client.kt:42"))
+        assertTrue("Expected redaction placeholder in details", firstDetails.contains("[redacted"))
+
+        // 2. failure_reason alone (with null error) also creates/updates turnError through GatewayErrorMapper.
+        ws.send(
+            """{"jsonrpc":"2.0","method":"event","params":{"type":"message.start","seq":2,"session_id":"sess-err-sanitize","payload":{"turn_id":"turn-fail-reason"}}}""",
+        )
+        awaitCondition("second turn started") {
+            vm.uiState.value.timeline.any { it is TimelineItem.AssistantTurn && it.turnId == "turn-fail-reason" }
+        }
+        ws.send(
+            """{"jsonrpc":"2.0","method":"event","params":{"type":"message.complete","seq":3,"session_id":"sess-err-sanitize","payload":{"text":"","failure_reason":"The model hit a temporary rate limit."}}}""",
+        )
+        awaitCondition("failure_reason turn settled") {
+            val t = vm.uiState.value.timeline.filterIsInstance<TimelineItem.AssistantTurn>()
+                .firstOrNull { it.turnId == "turn-fail-reason" }
+            t != null && !t.isTurnStreaming && !t.turnError.isNullOrBlank()
+        }
+        val secondTurn = vm.uiState.value.timeline.filterIsInstance<TimelineItem.AssistantTurn>()
+            .first { it.turnId == "turn-fail-reason" }
+        assertEquals("The model hit a temporary rate limit.", secondTurn.turnError)
+        assertNull("Plain-language domain error should not duplicate technical details", secondTurn.turnErrorDetails)
+    }
 }

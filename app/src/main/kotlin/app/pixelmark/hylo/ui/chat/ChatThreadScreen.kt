@@ -114,6 +114,8 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Error
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Image
@@ -1289,7 +1291,7 @@ fun ChatThreadScreen(
     }
     val hasRegeneratableUserRow = remember(uiState.timeline) {
         val lastUser = uiState.timeline.lastOrNull { it is TimelineItem.UserMessage } as? TimelineItem.UserMessage
-        lastUser?.rowId != null && lastUser.text.isNotBlank()
+        lastUser?.rowId != null && (lastUser.text.isNotBlank() || lastUser.attachments.isNotEmpty())
     }
     val isConversationEmpty = uiState.timeline.isEmpty() &&
         uiState.pendingOutbox.isEmpty() &&
@@ -1593,6 +1595,7 @@ fun ChatThreadScreen(
                                                             hasNewReplyBelow = false
                                                             onRegenerateLastTurn()
                                                         },
+                                                        onSwitchModel = { showModelPickerSheet = true },
                                                         onSendGenUiPrompt = { prompt ->
                                                             GenUiSafetyFilter.sanitizePromptToRun(prompt)?.let { safePrompt ->
                                                                 isPinnedToBottom = true
@@ -4412,7 +4415,7 @@ private fun StructuredPromptContent(
 }
 
 @Composable
-private fun PendingOutboxCapsule(
+internal fun PendingOutboxCapsule(
     entity: PendingSubmissionEntity,
     isConnected: Boolean,
     onRetry: () -> Unit,
@@ -4429,7 +4432,6 @@ private fun PendingOutboxCapsule(
     val accentRailColor = colorScheme.primary
 
     Surface(
-        onClick = onRetry,
         modifier = Modifier
             .fillMaxWidth()
             .graphicsLayer { alpha = 0.84f }
@@ -4496,6 +4498,24 @@ private fun PendingOutboxCapsule(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                         )
                     }
+                    if (isConnected) {
+                        TextButton(
+                            onClick = onRetry,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .defaultMinSize(
+                                    minWidth = HyloMotion.MinimumTouchTarget,
+                                    minHeight = HyloMotion.MinimumTouchTarget,
+                                )
+                                .testTag("${ChatTestTags.CHAT_PENDING_RETRY_PREFIX}${entity.submissionId}"),
+                        ) {
+                            Text(
+                                text = "Retry",
+                                style = MaterialTheme.typography.labelMediumEmphasized,
+                                color = colorScheme.primary,
+                            )
+                        }
+                    }
                 }
                 Text(
                     text = entity.text,
@@ -4549,6 +4569,7 @@ internal fun AssistantTurnBlock(
     isSpeakingThisTurn: Boolean = false,
     onToggleReadAloud: (String) -> Unit = {},
     onRegenerate: () -> Unit = {},
+    onSwitchModel: (() -> Unit)? = null,
     onSendGenUiPrompt: (String) -> Unit,
     onPrefillComposer: (String) -> Unit,
     onJumpToOwner: (String) -> Unit,
@@ -4873,20 +4894,14 @@ internal fun AssistantTurnBlock(
         }
 
         if (!turn.turnError.isNullOrBlank()) {
-            Surface(
-                shape = HyloShapeTokens.Small,
-                color = colorScheme.errorContainer,
-                contentColor = colorScheme.onErrorContainer,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .semantics { liveRegion = LiveRegionMode.Polite },
-            ) {
-                Text(
-                    text = turn.turnError,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(10.dp),
-                )
-            }
+            AssistantTurnErrorCard(
+                turnKey = turn.itemKey,
+                errorMessage = turn.turnError,
+                errorDetails = turn.turnErrorDetails,
+                canRegenerate = canRegenerate,
+                onRetry = onRegenerate,
+                onSwitchModel = onSwitchModel,
+            )
         }
 
         if (!turn.isTurnStreaming && copyableText.isNotEmpty()) {
@@ -4956,7 +4971,7 @@ internal fun AssistantTurnBlock(
                         modifier = Modifier.size(16.dp),
                     )
                 }
-                if (canRegenerate) {
+                if (canRegenerate && turn.turnError.isNullOrBlank()) {
                     IconButton(
                         onClick = onRegenerate,
                         modifier = Modifier
@@ -4969,6 +4984,183 @@ internal fun AssistantTurnBlock(
                             tint = secondaryMetaInk(colorScheme),
                             modifier = Modifier.size(16.dp),
                         )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AssistantTurnErrorCard(
+    turnKey: String,
+    errorMessage: String,
+    errorDetails: String?,
+    canRegenerate: Boolean,
+    onRetry: () -> Unit,
+    onSwitchModel: (() -> Unit)?,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val isDark = colorScheme.surface.luminance() < 0.5f
+    val cleanDetails = errorDetails?.trim()?.takeIf { it.isNotEmpty() }
+    var detailsExpanded by rememberSaveable(turnKey, cleanDetails) { mutableStateOf(false) }
+
+    Surface(
+        shape = HyloShapeTokens.Large,
+        color = colorScheme.errorContainer,
+        contentColor = colorScheme.onErrorContainer,
+        border = BorderStroke(1.dp, colorScheme.error.copy(alpha = if (isDark) 0.35f else 0.28f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics { liveRegion = LiveRegionMode.Polite }
+            .testTag("${ChatTestTags.CHAT_TURN_ERROR_CARD_PREFIX}$turnKey"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ErrorOutline,
+                    contentDescription = null,
+                    tint = colorScheme.error,
+                    modifier = Modifier
+                        .padding(top = 2.dp)
+                        .size(20.dp),
+                )
+                Text(
+                    text = errorMessage,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colorScheme.onErrorContainer,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            if (cleanDetails != null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 32.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    TextButton(
+                        onClick = { detailsExpanded = !detailsExpanded },
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                        colors = ButtonDefaults.textButtonColors(
+                            contentColor = colorScheme.error,
+                        ),
+                        modifier = Modifier
+                            .defaultMinSize(
+                                minWidth = HyloMotion.MinimumTouchTarget,
+                                minHeight = HyloMotion.MinimumTouchTarget,
+                            )
+                            .testTag("${ChatTestTags.CHAT_TURN_ERROR_DETAILS_TOGGLE_PREFIX}$turnKey"),
+                    ) {
+                        Text(
+                            text = if (detailsExpanded) "Hide details" else "Details",
+                            style = MaterialTheme.typography.labelMediumEmphasized,
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(
+                            imageVector = if (detailsExpanded) {
+                                Icons.Rounded.ExpandLess
+                            } else {
+                                Icons.Rounded.ExpandMore
+                            },
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                    AnimatedVisibility(
+                        visible = detailsExpanded,
+                        enter = chatSmoothExpandEnter(),
+                        exit = chatSmoothExpandExit(),
+                    ) {
+                        SelectionContainer {
+                            Text(
+                                text = cleanDetails,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colorScheme.onErrorContainer.copy(alpha = 0.85f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 4.dp)
+                                    .testTag("${ChatTestTags.CHAT_TURN_ERROR_DETAILS_CONTENT_PREFIX}$turnKey"),
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (canRegenerate || onSwitchModel != null) {
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 32.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (canRegenerate) {
+                        FilledTonalButton(
+                            onClick = onRetry,
+                            shape = HyloShapeTokens.Full,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = colorScheme.error.copy(alpha = if (isDark) 0.24f else 0.16f),
+                                contentColor = colorScheme.onErrorContainer,
+                            ),
+                            modifier = Modifier
+                                .defaultMinSize(
+                                    minWidth = HyloMotion.MinimumTouchTarget,
+                                    minHeight = HyloMotion.MinimumTouchTarget,
+                                )
+                                .testTag(ChatTestTags.CHAT_REGENERATE_BUTTON),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Retry",
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    if (onSwitchModel != null) {
+                        OutlinedButton(
+                            onClick = onSwitchModel,
+                            shape = HyloShapeTokens.Full,
+                            border = BorderStroke(1.dp, colorScheme.error.copy(alpha = 0.45f)),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = colorScheme.onErrorContainer,
+                            ),
+                            modifier = Modifier
+                                .defaultMinSize(
+                                    minWidth = HyloMotion.MinimumTouchTarget,
+                                    minHeight = HyloMotion.MinimumTouchTarget,
+                                )
+                                .testTag("${ChatTestTags.CHAT_TURN_ERROR_SWITCH_MODEL_PREFIX}$turnKey"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Switch model",
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }
