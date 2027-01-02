@@ -1721,6 +1721,71 @@ class HyloDatabaseTest {
         }
     }
 
+    @Test
+    fun setArchivedForSessions_batchesPerProfileAndChunksOver500Ids() = runTest {
+        machineDao.upsert(sampleMachine(id = "m-batch", name = "Batch Host", isPrimary = true))
+        val targetRows = (1..520).map { idx ->
+            SessionSummaryEntity(
+                machineId = "m-batch",
+                profileName = "default",
+                sessionId = "s-$idx",
+                title = "Chat $idx",
+                preview = "",
+                lastReply = "",
+                model = "gpt-5",
+                isArchived = false,
+                updatedAtEpochMs = 1_000L,
+            )
+        }
+        val otherProfileRow = SessionSummaryEntity(
+            machineId = "m-batch",
+            profileName = "ops",
+            sessionId = "s-1",
+            title = "Ops Chat 1",
+            preview = "",
+            lastReply = "",
+            model = "gpt-5",
+            isArchived = false,
+            updatedAtEpochMs = 1_000L,
+        )
+        sessionSummaryDao.upsertAll(targetRows + otherProfileRow)
+
+        // Empty list is a safe no-op
+        sessionSummaryDao.setArchivedForSessions(
+            machineId = "m-batch",
+            profileName = "default",
+            sessionIds = emptyList(),
+            isArchived = true,
+            updatedAtEpochMs = 2_000L,
+        )
+        assertEquals(false, sessionSummaryDao.getSession("m-batch", "default", "s-1")?.isArchived)
+
+        // Batch >500 IDs (with duplicates) archives all 520 target rows without touching other profiles
+        sessionSummaryDao.setArchivedForSessions(
+            machineId = "m-batch",
+            profileName = "default",
+            sessionIds = targetRows.map { it.sessionId } + listOf("s-1", "s-520"),
+            isArchived = true,
+            updatedAtEpochMs = 3_000L,
+        )
+        val defaultAfter = sessionSummaryDao.listForProfile("m-batch", "default", includeArchived = true)
+        assertEquals(520, defaultAfter.size)
+        assertTrue(defaultAfter.all { it.isArchived })
+        assertEquals(false, sessionSummaryDao.getSession("m-batch", "ops", "s-1")?.isArchived)
+
+        // Restore a subset
+        sessionSummaryDao.setArchivedForSessions(
+            machineId = "m-batch",
+            profileName = "default",
+            sessionIds = listOf("s-1", "s-520"),
+            isArchived = false,
+            updatedAtEpochMs = 4_000L,
+        )
+        assertEquals(false, sessionSummaryDao.getSession("m-batch", "default", "s-1")?.isArchived)
+        assertEquals(false, sessionSummaryDao.getSession("m-batch", "default", "s-520")?.isArchived)
+        assertEquals(true, sessionSummaryDao.getSession("m-batch", "default", "s-250")?.isArchived)
+    }
+
     private fun sampleMachine(
         id: String,
         name: String,

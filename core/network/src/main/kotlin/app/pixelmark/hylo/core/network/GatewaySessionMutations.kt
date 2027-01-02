@@ -40,6 +40,8 @@ suspend fun GatewaySessionEngine.mutateSessionWithConflictRetry(
     payload: JsonObject,
     includeGeneration: Boolean = false,
     maxRetries: Int = 3,
+    initialRevision: Long? = null,
+    initialGeneration: Long? = null,
 ): SessionMutateResult {
     val boundedRetries = maxRetries.coerceAtLeast(0)
     suspend fun sendOnce(expectedRevision: Long, expectedGeneration: Long?): SessionMutateResult =
@@ -57,8 +59,17 @@ suspend fun GatewaySessionEngine.mutateSessionWithConflictRetry(
             ),
         )
 
-    var expectedRevision = 0L
-    var expectedGeneration: Long? = if (includeGeneration) 0L else null
+    val cachedRevision = getCachedSessionRevision(
+        machineId = machineId,
+        profileName = profileName,
+        sessionId = sessionId,
+    )
+    var expectedRevision = initialRevision ?: cachedRevision?.revision ?: 0L
+    var expectedGeneration: Long? = if (includeGeneration) {
+        initialGeneration ?: cachedRevision?.executionGeneration ?: 0L
+    } else {
+        null
+    }
     var attempt = 0
     while (true) {
         try {
@@ -97,6 +108,8 @@ suspend fun GatewaySessionEngine.mutateSessionArchiveWithRetry(
     sessionId: String,
     archived: Boolean,
     maxRetries: Int = 3,
+    initialRevision: Long? = null,
+    initialGeneration: Long? = null,
 ): Boolean = try {
     mutateSessionWithConflictRetry(
         machineId = machineId,
@@ -106,6 +119,8 @@ suspend fun GatewaySessionEngine.mutateSessionArchiveWithRetry(
         payload = JsonObject(mapOf("archived" to JsonPrimitive(archived))),
         includeGeneration = false,
         maxRetries = maxRetries,
+        initialRevision = initialRevision,
+        initialGeneration = initialGeneration,
     )
     true
 } catch (cancelled: CancellationException) {
