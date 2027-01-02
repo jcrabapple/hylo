@@ -1398,12 +1398,6 @@ class Wave5SystemIntegrationTest {
         assertNotNull(audioAction)
         assertEquals(listOf(audioUri), audioAction?.sharedFileUris)
 
-        val unsupportedShare = Intent(Intent.ACTION_SEND).apply {
-            type = "application/zip"
-            putExtra(Intent.EXTRA_STREAM, Uri.parse("content://external.provider/archive.zip"))
-        }
-        assertNull(HyloSystemIntents.parseSystemAction(context, unsupportedShare))
-
         val internalPdfShare = Intent(Intent.ACTION_SEND).apply {
             type = "application/pdf"
             putExtra(Intent.EXTRA_STREAM, Uri.parse("content://${context.packageName}.fileprovider/private.pdf"))

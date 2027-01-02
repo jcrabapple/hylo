@@ -120,6 +120,8 @@ import app.pixelmark.hylo.core.protocol.PromptSideAgentResult
 import app.pixelmark.hylo.core.protocol.PromptSteerQueuedParams
 import app.pixelmark.hylo.core.protocol.PromptSubmitResult
 import app.pixelmark.hylo.core.protocol.ReasoningEffortLadder
+import app.pixelmark.hylo.core.protocol.RollbackDiffParams
+import app.pixelmark.hylo.core.protocol.RollbackDiffResult
 import app.pixelmark.hylo.core.protocol.RollbackListParams
 import app.pixelmark.hylo.core.protocol.RollbackListResult
 import app.pixelmark.hylo.core.protocol.RollbackRestoreParams
@@ -145,6 +147,8 @@ import app.pixelmark.hylo.core.protocol.StoredTranscriptRow
 import app.pixelmark.hylo.core.protocol.SubagentIdParams
 import app.pixelmark.hylo.core.protocol.SubagentInterruptResult
 import app.pixelmark.hylo.core.protocol.SubagentSnapshot
+import app.pixelmark.hylo.core.protocol.SubagentSteerParams
+import app.pixelmark.hylo.core.protocol.SubagentSteerResult
 import app.pixelmark.hylo.core.protocol.SubagentTailResult
 import app.pixelmark.hylo.core.protocol.TranscriptMessage
 import app.pixelmark.hylo.core.protocol.Usage
@@ -646,7 +650,8 @@ class ChatThreadViewModel internal constructor(
         val inlineRequests = matchingRequests.filter { req ->
             req.payload is ServerRequestPayload.Approval ||
                 req.payload is ServerRequestPayload.Clarify ||
-                req.payload is ServerRequestPayload.BrowserHandoff
+                req.payload is ServerRequestPayload.BrowserHandoff ||
+                req.payload is ServerRequestPayload.Unsupported
         }
         val firstSecretRequest = matchingRequests.firstOrNull { req ->
             req.payload is ServerRequestPayload.Sudo ||
@@ -3386,6 +3391,14 @@ class ChatThreadViewModel internal constructor(
             id = requestId,
             result = result,
             serializer = ClarifyResult.serializer(),
+        )
+    }
+
+    fun declineUnsupportedServerRequest(requestId: String) {
+        gatewaySessionEngine.rejectServerRequest(
+            id = requestId,
+            code = JsonRpcErrorCodes.NOT_SHOWN,
+            message = "not shown on Android",
         )
     }
 
@@ -6589,27 +6602,61 @@ class ChatThreadViewModel internal constructor(
         }
     }
 
-    fun branchSession(title: String? = null) {
+    fun branchSession(
+        title: String? = null,
+        fromRowId: Long? = null,
+        prefillText: String? = null,
+    ) {
         val cur = workingState.value
         val sid = cur.activeSessionId?.takeIf { it.isNotBlank() } ?: return
         val machineId = cur.machineId.takeIf { it.isNotBlank() } ?: return
+        val targetUserOrdinal = if (fromRowId != null) {
+            cur.timeline.filterIsInstance<TimelineItem.UserMessage>()
+                .indexOfFirst { it.rowId == fromRowId }
+        } else {
+            -1
+        }
+        val expectedPrefillTrimmed = prefillText?.trim().orEmpty()
 
-        val payload = JsonObject(
+        val titleOnlyPayload = JsonObject(
             buildMap {
                 title?.trim()?.takeIf { it.isNotEmpty() }?.let { put("title", JsonPrimitive(it)) }
             },
         )
+        val branchPayload = if (fromRowId != null) {
+            JsonObject(titleOnlyPayload + ("target_message_id" to JsonPrimitive(fromRowId)))
+        } else {
+            titleOnlyPayload
+        }
         sessionScope.launch {
             try {
-                val res = sendSessionMutationWithConflictRetry(
-                    machineId = machineId,
-                    profileName = cur.profileName,
-                    sessionId = sid,
-                    operation = "branch",
-                    initialRevision = cur.sessionRevision,
-                    initialGeneration = cur.executionGeneration,
-                    payload = payload,
-                )
+                val res = try {
+                    sendSessionMutationWithConflictRetry(
+                        machineId = machineId,
+                        profileName = cur.profileName,
+                        sessionId = sid,
+                        operation = "branch",
+                        initialRevision = cur.sessionRevision,
+                        initialGeneration = cur.executionGeneration,
+                        payload = branchPayload,
+                    )
+                } catch (rpcEx: GatewaySessionEngine.GatewayRpcException) {
+                    if (fromRowId != null &&
+                        rpcEx.rpcError.code in setOf(JsonRpcErrorCodes.INVALID_PARAMS, 4000, 4001)
+                    ) {
+                        sendSessionMutationWithConflictRetry(
+                            machineId = machineId,
+                            profileName = cur.profileName,
+                            sessionId = sid,
+                            operation = "branch",
+                            initialRevision = cur.sessionRevision,
+                            initialGeneration = cur.executionGeneration,
+                            payload = titleOnlyPayload,
+                        )
+                    } else {
+                        throw rpcEx
+                    }
+                }
                 if (!workingState.value.matchesSession(machineId, sid)) return@launch
                 val branchId = res.branchedSessionId?.takeIf { it.isNotBlank() }
                 if (branchId != null) {
@@ -6620,6 +6667,31 @@ class ChatThreadViewModel internal constructor(
                         fallbackTitle = "${cur.sessionTitle} (Branch)",
                         fallbackModel = cur.modelLabel,
                     )
+                    if (fromRowId != null) {
+                        reloadSessionSnapshotAndTranscript(
+                            machineId = machineId,
+                            profileName = cur.profileName,
+                            sessionId = branchId,
+                        )
+                        val branchState = workingState.value
+                        val onBranch = branchState.machineId == machineId &&
+                            (branchState.activeSessionId == branchId || branchState.storedSessionId == branchId)
+                        if (onBranch) {
+                            val branchUsers = branchState.timeline.filterIsInstance<TimelineItem.UserMessage>()
+                            val matchedBranchUser = branchUsers.getOrNull(targetUserOrdinal)?.takeIf { candidate ->
+                                candidate.rowId != null &&
+                                    (expectedPrefillTrimmed.isEmpty() || candidate.text.trim() == expectedPrefillTrimmed)
+                            }
+                            if (matchedBranchUser?.rowId != null) {
+                                rewindToUserMessage(
+                                    rowId = matchedBranchUser.rowId,
+                                    prefillText = prefillText,
+                                )
+                            } else if (prefillText != null) {
+                                onDraftChanged(prefillText)
+                            }
+                        }
+                    }
                     workingState.update { state ->
                         if (state.machineId == machineId && (state.activeSessionId == branchId || state.storedSessionId == branchId)) {
                             state.copy(notice = HubNotice.info("Branched conversation"))
@@ -6637,7 +6709,7 @@ class ChatThreadViewModel internal constructor(
                         notice = GatewayErrorMapper.map(
                             throwable = err,
                             fallbackMessage = "Unable to branch conversation. Please try again.",
-                            retryAction = { branchSession(title) },
+                            retryAction = { branchSession(title, fromRowId, prefillText) },
                         ),
                     )
                 }
@@ -6705,6 +6777,67 @@ class ChatThreadViewModel internal constructor(
                     )
                 }
             }
+        }
+    }
+
+    fun steerSubagent(subagentId: String, text: String) {
+        val cur = workingState.value
+        val sid = cur.activeSessionId?.takeIf { it.isNotBlank() } ?: return
+        val machineId = cur.machineId.takeIf { it.isNotBlank() } ?: return
+        val targetId = subagentId.trim().takeIf { it.isNotEmpty() } ?: return
+        val trimmedText = text.trim().takeIf { it.isNotEmpty() } ?: return
+        sessionScope.launch {
+            try {
+                gatewaySessionEngine.sendRpc<SubagentSteerParams, SubagentSteerResult>(
+                    machineId = machineId,
+                    method = GatewayMethods.SUBAGENT_STEER,
+                    params = SubagentSteerParams(
+                        sessionId = sid,
+                        subagentId = targetId,
+                        text = trimmedText,
+                        profile = cur.profileName,
+                    ),
+                )
+                workingState.update { state ->
+                    if (!state.matchesSession(machineId, sid)) return@update state
+                    state.copy(notice = HubNotice.info("Steer sent to subagent"))
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
+                workingState.update { state ->
+                    if (!state.matchesSession(machineId, sid)) return@update state
+                    state.copy(
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Unable to steer subagent. Please try again.",
+                            retryAction = { steerSubagent(subagentId, text) },
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    suspend fun loadCheckpointDiff(hash: String): RollbackDiffResult? {
+        val cur = workingState.value
+        val sid = cur.activeSessionId?.takeIf { it.isNotBlank() } ?: return null
+        val machineId = cur.machineId.takeIf { it.isNotBlank() } ?: return null
+        val targetHash = hash.trim().takeIf { it.isNotEmpty() } ?: return null
+        return try {
+            gatewaySessionEngine.sendRpc<RollbackDiffParams, RollbackDiffResult>(
+                machineId = machineId,
+                method = GatewayMethods.ROLLBACK_DIFF,
+                params = RollbackDiffParams(
+                    sessionId = sid,
+                    hash = targetHash,
+                    profile = cur.profileName,
+                ),
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            null
         }
     }
 
@@ -7687,11 +7820,13 @@ internal fun mapStoredRowsToTimelineWithRanges(
             "user" -> {
                 flushAssistantTurn()
                 val text = extractMessageText(row.text, row.content)
-                if (text.isNotBlank()) {
+                val attachments = extractStoredUserAttachments(row.content, row.text)
+                if (text.isNotBlank() || attachments.isNotEmpty()) {
                     val itemKey = nextUniqueKey("${keyPrefix}_usr_$stableId")
                     items += TimelineItem.UserMessage(
                         itemKey = itemKey,
                         text = text,
+                        attachments = attachments,
                         rowId = row.rowId,
                     )
                     row.rowId?.let { rowIdRangesByKey[itemKey] = it..it }
@@ -8059,6 +8194,95 @@ private fun extractMessageText(
             }
         }.joinToString("\n")
         else -> ""
+    }
+}
+
+internal fun extractStoredUserAttachments(
+    content: JsonElement?,
+    directText: String?,
+): List<CanonicalAttachment> {
+    val result = mutableListOf<CanonicalAttachment>()
+    val seenPaths = mutableSetOf<String>()
+
+    fun addAttachment(rawPath: String?, rawMime: String?, fallbackMime: String) {
+        val cleanPath = rawPath?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        if (!seenPaths.add(cleanPath)) return
+        val mime = rawMime?.trim()?.takeIf { it.isNotEmpty() }
+            ?: guessAttachmentMime(cleanPath, fallbackMime)
+        result += CanonicalAttachment(path = cleanPath, mime = mime)
+    }
+
+    if (content is JsonArray) {
+        for (element in content) {
+            val obj = element as? JsonObject ?: continue
+            val type = (obj["type"] as? JsonPrimitive)?.contentOrNull?.lowercase().orEmpty()
+            when (type) {
+                "image_url", "input_image" -> {
+                    val imageUrlElem = obj["image_url"]
+                    val url = when (imageUrlElem) {
+                        is JsonObject -> (imageUrlElem["url"] as? JsonPrimitive)?.contentOrNull
+                        is JsonPrimitive -> imageUrlElem.contentOrNull
+                        else -> (obj["url"] as? JsonPrimitive)?.contentOrNull
+                            ?: (obj["path"] as? JsonPrimitive)?.contentOrNull
+                    }
+                    val mime = (obj["mime"] as? JsonPrimitive)?.contentOrNull
+                        ?: (obj["mime_type"] as? JsonPrimitive)?.contentOrNull
+                        ?: (obj["media_type"] as? JsonPrimitive)?.contentOrNull
+                    addAttachment(url, mime, fallbackMime = "image/*")
+                }
+                "image" -> {
+                    val path = (obj["path"] as? JsonPrimitive)?.contentOrNull
+                        ?: (obj["url"] as? JsonPrimitive)?.contentOrNull
+                        ?: (obj["source"] as? JsonObject)?.let { src ->
+                            (src["url"] as? JsonPrimitive)?.contentOrNull
+                                ?: (src["path"] as? JsonPrimitive)?.contentOrNull
+                                ?: (src["data"] as? JsonPrimitive)?.contentOrNull?.let { data ->
+                                    val mt = (src["media_type"] as? JsonPrimitive)?.contentOrNull ?: "image/png"
+                                    if (data.startsWith("data:")) data else "data:$mt;base64,$data"
+                                }
+                        }
+                    val mime = (obj["mime"] as? JsonPrimitive)?.contentOrNull
+                        ?: (obj["mime_type"] as? JsonPrimitive)?.contentOrNull
+                        ?: (obj["source"] as? JsonObject)?.let { (it["media_type"] as? JsonPrimitive)?.contentOrNull }
+                    addAttachment(path, mime, fallbackMime = "image/*")
+                }
+                "media", "file" -> {
+                    val path = (obj["path"] as? JsonPrimitive)?.contentOrNull
+                        ?: (obj["url"] as? JsonPrimitive)?.contentOrNull
+                    val mime = (obj["mime"] as? JsonPrimitive)?.contentOrNull
+                        ?: (obj["mime_type"] as? JsonPrimitive)?.contentOrNull
+                    addAttachment(path, mime, fallbackMime = "application/octet-stream")
+                }
+            }
+        }
+    }
+
+    val mediaLines = directText ?: (content as? JsonPrimitive)?.contentOrNull
+    if (!mediaLines.isNullOrBlank()) {
+        for (line in mediaLines.lineSequence()) {
+            val trimmed = line.trim()
+            if (trimmed.startsWith("MEDIA:", ignoreCase = true)) {
+                val path = trimmed.substringAfter(':').trim()
+                addAttachment(path, rawMime = null, fallbackMime = "application/octet-stream")
+            }
+        }
+    }
+    return result
+}
+
+private fun guessAttachmentMime(path: String, fallback: String): String {
+    if (path.startsWith("data:", ignoreCase = true)) {
+        return path.substringAfter(':').substringBefore(';').substringBefore(',').ifBlank { fallback }
+    }
+    val lower = path.substringBefore('?').substringBefore('#').lowercase()
+    return when {
+        lower.endsWith(".png") -> "image/png"
+        lower.endsWith(".jpg") || lower.endsWith(".jpeg") -> "image/jpeg"
+        lower.endsWith(".webp") -> "image/webp"
+        lower.endsWith(".gif") -> "image/gif"
+        lower.endsWith(".svg") -> "image/svg+xml"
+        lower.endsWith(".pdf") -> "application/pdf"
+        else -> fallback
     }
 }
 

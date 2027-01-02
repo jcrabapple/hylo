@@ -28,11 +28,13 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Pause
@@ -48,6 +50,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -548,6 +551,7 @@ private fun BackgroundProcessesSubPane(
         } else {
             items(uiState.backgroundProcesses, key = { "${it.sessionId}_${it.pid}_${it.command}" }) { proc ->
                 val liveChunk = uiState.liveProcessOutputs[proc.sessionId]
+                    ?: proc.pid?.toString()?.let { uiState.liveProcessOutputs[it] }
                 val outputText = liveChunk ?: proc.outputTail ?: proc.outputPreview
                 Surface(
                     shape = RoundedCornerShape(16.dp),
@@ -805,11 +809,52 @@ private fun MemoryLearningGraphSubPane(
                     }
 
                     if (memStatus != null) {
-                        Text(
-                            text = "MEMORY.md: ${formatHostByteSize(memStatus.builtinFiles.memory.toLong())} · USER.md: ${formatHostByteSize(memStatus.builtinFiles.user.toLong())}",
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            listOf(
+                                Triple("MEMORY.md", memStatus.builtinFiles.memory, "host_memory_file_memory_md"),
+                                Triple("USER.md", memStatus.builtinFiles.user, "host_memory_file_user_md"),
+                            ).forEach { (fileName, byteSize, tag) ->
+                                Surface(
+                                    onClick = { viewModel.openBuiltinMemoryFile(fileName) },
+                                    shape = HyloShapeTokens.Medium,
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                        .testTag(tag),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = fileName,
+                                                style = MaterialTheme.typography.labelLarge.copy(fontFamily = HyloMonoFontFamily),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                text = formatHostByteSize(byteSize.toLong()),
+                                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = Icons.Rounded.Edit,
+                                            contentDescription = "Edit $fileName",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         if (memStatus.providers.isNotEmpty()) {
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -858,21 +903,43 @@ private fun MemoryLearningGraphSubPane(
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                         ) { Text("Reset Memory") }
                         if (showResetMemoryConfirm) {
+                            var selectedResetTarget by rememberSaveable { mutableStateOf("memory") }
                             AlertDialog(
                                 onDismissRequest = { showResetMemoryConfirm = false },
-                                title = { Text("Reset memory store?") },
+                                title = { Text("Reset memory for @${uiState.activeProfileName}?") },
                                 text = {
-                                    Text("This permanently clears the host's saved memory entries and cannot be undone.")
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Text(
+                                            "This permanently clears the selected memory store for @${uiState.activeProfileName} and cannot be undone.",
+                                        )
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            listOf(
+                                                "memory" to "MEMORY.md",
+                                                "user" to "USER.md",
+                                                "all" to "All memory",
+                                            ).forEach { (targetValue, targetLabel) ->
+                                                FilterChip(
+                                                    selected = selectedResetTarget == targetValue,
+                                                    onClick = { selectedResetTarget = targetValue },
+                                                    label = { Text(targetLabel) },
+                                                    modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+                                                )
+                                            }
+                                        }
+                                    }
                                 },
                                 confirmButton = {
                                     TextButton(
                                         onClick = {
                                             showResetMemoryConfirm = false
-                                            viewModel.resetMemoryStore("memory")
+                                            viewModel.resetMemoryStore(selectedResetTarget)
                                         },
                                     ) {
                                         Text(
-                                            text = "Reset memory",
+                                            text = "Reset",
                                             color = MaterialTheme.colorScheme.error,
                                         )
                                     }
@@ -1041,6 +1108,143 @@ private fun MemoryLearningGraphSubPane(
             onSave = { content -> viewModel.saveLearningNode(node.id, content) },
             onDelete = { viewModel.deleteLearningNode(node.id) },
         )
+    }
+
+    uiState.openedMemoryFile?.let { file ->
+        BuiltinMemoryFileEditorSheet(
+            file = file,
+            isBusy = uiState.isBusy,
+            onDismiss = viewModel::closeBuiltinMemoryFile,
+            onSave = { updated -> viewModel.saveBuiltinMemoryFile(file.filename, file.path, updated) },
+        )
+    }
+}
+
+@Composable
+private fun BuiltinMemoryFileEditorSheet(
+    file: OpenedMemoryFile,
+    isBusy: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit,
+) {
+    var draft by rememberSaveable(file.path, file.content) { mutableStateOf(file.content) }
+    var showDiscardConfirm by rememberSaveable(file.path) { mutableStateOf(false) }
+    val isDirty = draft != file.content
+    val haptics = rememberHyloHaptics()
+    val requestDismiss = {
+        if (isDirty) {
+            showDiscardConfirm = true
+        } else {
+            onDismiss()
+        }
+    }
+    val sheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+    )
+    HyloBottomSheet(onDismissRequest = requestDismiss, sheetState = sheetState) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                TextButton(
+                    onClick = requestDismiss,
+                    modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+                ) {
+                    Text("Cancel")
+                }
+                Text(
+                    text = file.filename,
+                    style = MaterialTheme.typography.titleMediumEmphasized.copy(fontFamily = HyloMonoFontFamily),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                    textAlign = TextAlign.Center,
+                )
+                Button(
+                    onClick = {
+                        haptics(HyloHapticEvent.CONFIRM)
+                        onSave(draft)
+                    },
+                    enabled = !isBusy,
+                    shape = HyloShapeTokens.Full,
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                        .testTag("host_memory_file_editor_save"),
+                ) {
+                    Text("Save")
+                }
+            }
+            if (showDiscardConfirm) {
+                Surface(
+                    shape = HyloShapeTokens.Medium,
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text("Discard unsaved edits?", style = MaterialTheme.typography.bodySmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(
+                                onClick = { showDiscardConfirm = false },
+                                modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+                            ) {
+                                Text("Keep")
+                            }
+                            TextButton(
+                                onClick = {
+                                    showDiscardConfirm = false
+                                    onDismiss()
+                                },
+                                modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+                            ) {
+                                Text("Discard", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+                }
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = file.path,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = HyloMonoFontFamily),
+                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
+                    minLines = 8,
+                    maxLines = 20,
+                    placeholder = { Text("Markdown notes for ${file.filename}…") },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("host_memory_file_editor_input"),
+                )
+            }
+        }
     }
 }
 
@@ -1261,8 +1465,8 @@ private fun LearningNodeEditorSheet(
     onSave: (String) -> Unit,
     onDelete: () -> Unit,
 ) {
-    var content by remember(node.id, node.content) { mutableStateOf(node.content) }
-    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var content by rememberSaveable(node.id, node.content) { mutableStateOf(node.content) }
+    var showDeleteConfirm by rememberSaveable(node.id) { mutableStateOf(false) }
     val haptics = rememberHyloHaptics()
     val sheetState = rememberBottomSheetState(
         initialValue = SheetValue.Hidden,
@@ -1364,7 +1568,10 @@ private fun BrowsersSubPane(
     uiState: HostControlUiState,
     viewModel: HostControlViewModel,
 ) {
-    var activeStreamTarget by remember { mutableStateOf<Pair<BrowserSessionDescriptor, Boolean>?>(null) }
+    var activeStreamSessionId by rememberSaveable { mutableStateOf<String?>(null) }
+    var activeStreamOrigin by rememberSaveable { mutableStateOf("") }
+    var activeStreamProfile by rememberSaveable { mutableStateOf("") }
+    var activeStreamInteractive by rememberSaveable { mutableStateOf(false) }
     var pendingCloseSession by remember { mutableStateOf<BrowserSessionDescriptor?>(null) }
 
     LazyColumn(
@@ -1496,7 +1703,12 @@ private fun BrowsersSubPane(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             OutlinedButton(
-                                onClick = { activeStreamTarget = browser to false },
+                                onClick = {
+                                    activeStreamSessionId = browser.sessionId
+                                    activeStreamOrigin = browser.url.ifBlank { browser.sessionId }
+                                    activeStreamProfile = browser.profile
+                                    activeStreamInteractive = false
+                                },
                                 enabled = !uiState.isBusy,
                                 shape = HyloShapeTokens.Full,
                                 modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
@@ -1510,7 +1722,12 @@ private fun BrowsersSubPane(
                                 Text("Peek", style = MaterialTheme.typography.labelLargeEmphasized)
                             }
                             FilledTonalButton(
-                                onClick = { activeStreamTarget = browser to true },
+                                onClick = {
+                                    activeStreamSessionId = browser.sessionId
+                                    activeStreamOrigin = browser.url.ifBlank { browser.sessionId }
+                                    activeStreamProfile = browser.profile
+                                    activeStreamInteractive = true
+                                },
                                 enabled = !uiState.isBusy,
                                 shape = HyloShapeTokens.Full,
                                 modifier = Modifier
@@ -1546,19 +1763,23 @@ private fun BrowsersSubPane(
         }
     }
 
-    val streamTarget = activeStreamTarget
+    val streamSessionId = activeStreamSessionId
     val machine = uiState.machine
-    if (streamTarget != null && machine != null) {
-        val (descriptor, interactive) = streamTarget
+    if (streamSessionId != null && machine != null) {
         LiveBrowserSheet(
             machine = machine,
-            browserSessionId = descriptor.sessionId,
-            initialOrigin = descriptor.url.ifBlank { descriptor.sessionId },
+            browserSessionId = streamSessionId,
+            initialOrigin = activeStreamOrigin.ifBlank { streamSessionId },
             initialReason = null,
-            initialInteractive = interactive,
+            initialInteractive = activeStreamInteractive,
             streamClientFactory = viewModel.browserStreamClientFactory,
-            profileName = descriptor.profile.takeIf { it.isNotBlank() },
-            onDismiss = { activeStreamTarget = null },
+            profileName = activeStreamProfile.takeIf { it.isNotBlank() },
+            onDismiss = {
+                activeStreamSessionId = null
+                activeStreamOrigin = ""
+                activeStreamProfile = ""
+                activeStreamInteractive = false
+            },
         )
     }
 

@@ -1281,12 +1281,20 @@ private fun EditSchemaSettingSheet(
                         currentValue is JsonObject ||
                         draft.contains('\n') ||
                         draft.length > 60
+                    val validationResult = remember(field.type, draft) {
+                        HostControlViewModel.validateConfigFieldValue(field.type, draft)
+                    }
+                    val validationError = validationResult.exceptionOrNull()?.message
                     OutlinedTextField(
                         value = draft,
                         onValueChange = { draft = it },
                         singleLine = !multiLine,
                         minLines = if (multiLine) 2 else 1,
                         maxLines = if (multiLine) 6 else 1,
+                        isError = validationError != null,
+                        supportingText = validationError?.let { msg ->
+                            { Text(text = msg) }
+                        },
                         keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
                         textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = HyloMonoFontFamily),
                         modifier = Modifier
@@ -1315,10 +1323,11 @@ private fun EditSchemaSettingSheet(
                         ) { Text("Cancel") }
                         Button(
                             onClick = {
+                                val parsed = validationResult.getOrNull() ?: return@Button
                                 haptics(HyloHapticEvent.CONFIRM)
-                                onSave(HostControlViewModel.parseConfigFieldValue(field.type, draft))
+                                onSave(parsed)
                             },
-                            enabled = !isBusy && draft != initialDraft,
+                            enabled = !isBusy && draft != initialDraft && validationResult.isSuccess,
                             shape = HyloShapeTokens.Full,
                             modifier = Modifier
                                 .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
@@ -1883,9 +1892,9 @@ private fun EnvSecretEditorSheet(
     onDismiss: () -> Unit,
     onSave: (key: String, value: String) -> Unit,
 ) {
-    var keyDraft by remember(initialKey) { mutableStateOf(initialKey) }
-    var valueDraft by remember { mutableStateOf("") }
-    var showValue by remember { mutableStateOf(false) }
+    var keyDraft by rememberSaveable(initialKey) { mutableStateOf(initialKey) }
+    var valueDraft by remember(initialKey) { mutableStateOf("") }
+    var showValue by remember(initialKey) { mutableStateOf(false) }
     val haptics = rememberHyloHaptics()
     val sheetState = rememberBottomSheetState(
         initialValue = SheetValue.Hidden,

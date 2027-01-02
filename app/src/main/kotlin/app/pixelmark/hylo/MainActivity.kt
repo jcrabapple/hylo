@@ -68,6 +68,8 @@ import app.pixelmark.hylo.ui.chat.LocalLinkPreviewImageLoader
 import app.pixelmark.hylo.ui.chat.ShareTargetPickerSheet
 import app.pixelmark.hylo.ui.chat.ShareTargetSelection
 import app.pixelmark.hylo.ui.chat.copySharedFileUrisToCache
+import app.pixelmark.hylo.ui.chat.voice.LocalHyloTtsEngine
+import app.pixelmark.hylo.ui.chat.voice.TtsEngine
 import app.pixelmark.hylo.ui.host.ConfigSubMode
 import app.pixelmark.hylo.ui.host.HostControlTab
 import app.pixelmark.hylo.ui.host.HostControlViewModel
@@ -107,6 +109,9 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var inboxPushTransport: InboxPushTransport
 
+    @Inject
+    lateinit var localTtsEngine: TtsEngine
+
     private val studioDeckViewModel: StudioDeckViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -128,6 +133,7 @@ class MainActivity : ComponentActivity() {
                 LocalChatLinkPreviewFetcher provides chatLinkPreviewRepository,
                 LocalLinkPreviewImageLoader provides chatLinkPreviewRepository.previewImageLoader,
                 LocalGatewayMediaLoader provides gatewayMediaLoader,
+                LocalHyloTtsEngine provides localTtsEngine,
             ) {
                 HyloAppRoot(
                     studioDeckViewModel = studioDeckViewModel,
@@ -257,6 +263,13 @@ fun HyloAppRoot(
                             )
                         }
                     }
+                }
+
+                LaunchedEffect(pendingSystemAction?.eventId, onboardingOverlay?.requestId) {
+                    val event = pendingSystemAction ?: return@LaunchedEffect
+                    val pairAction = event.action as? HyloSystemAction.PairGateway ?: return@LaunchedEffect
+                    onboardingViewModel.onUrlChanged(pairAction.rawUrl)
+                    studioDeckViewModel.consumeSystemAction(event.eventId)
                 }
 
                 val dismissOnboarding = {
@@ -404,8 +417,39 @@ fun HyloAppRoot(
                             ) {
                                 return@LaunchedEffect
                             }
-                            studioDeckViewModel.selectDestination(TopLevelDestination.CHATS)
                             val appContext = context.applicationContext
+                            if (action.appendToActiveChat && !chatThreadViewModel.uiState.value.activeSessionId.isNullOrBlank()) {
+                                studioDeckViewModel.selectDestination(TopLevelDestination.CHATS)
+                                if (!action.initialText.isNullOrBlank()) {
+                                    val currentDraft = chatThreadViewModel.uiState.value.draftText
+                                    val nextDraft = if (currentDraft.isBlank()) {
+                                        action.initialText
+                                    } else {
+                                        "$currentDraft\n\n${action.initialText}"
+                                    }
+                                    chatThreadViewModel.onDraftChanged(nextDraft)
+                                    chatThreadViewModel.flushCurrentDraft()
+                                    if (action.textWasTruncated) {
+                                        Toast.makeText(
+                                            appContext,
+                                            "Selection trimmed to 16 KB",
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
+                                }
+                                action.cachedImagePaths.forEach { path ->
+                                    chatThreadViewModel.attachCameraPhoto(File(path))
+                                }
+                                if (action.sharedImageUris.isNotEmpty()) {
+                                    chatThreadViewModel.attachPhotos(action.sharedImageUris)
+                                }
+                                if (action.sharedFileUris.isNotEmpty()) {
+                                    chatThreadViewModel.attachFiles(action.sharedFileUris)
+                                }
+                                studioDeckViewModel.consumeSystemAction(event.eventId)
+                                return@LaunchedEffect
+                            }
+                            studioDeckViewModel.selectDestination(TopLevelDestination.CHATS)
                             // Flush any unsent draft from the currently open chat before switching.
                             chatThreadViewModel.flushCurrentDraft()
                             val cachedFileSpecs = action.cachedFilePaths.map { path ->
@@ -489,9 +533,20 @@ fun HyloAppRoot(
                             studioDeckViewModel.consumeSystemAction(event.eventId)
                         }
 
+                        is HyloSystemAction.PairGateway -> {
+                            studioDeckViewModel.requestAddMachine()
+                            if (deckState.isDemoModeActive) {
+                                studioDeckViewModel.consumeSystemAction(event.eventId)
+                            }
+                        }
+
                         is HyloSystemAction.OpenHermesInbox -> {
-                            studioDeckViewModel.selectDestination(TopLevelDestination.ROUTINES)
-                            routinesViewModel.selectTab(RoutinesHubTab.INBOX)
+                            if (deckState.preferences.showInboxTabInNav) {
+                                studioDeckViewModel.selectDestination(TopLevelDestination.INBOX)
+                            } else {
+                                studioDeckViewModel.selectDestination(TopLevelDestination.ROUTINES)
+                                routinesViewModel.selectTab(RoutinesHubTab.INBOX)
+                            }
                             hermesInboxViewModel.updateSearchQuery("")
                             hermesInboxViewModel.selectProfile(null)
                             hermesInboxViewModel.selectInboxFilter(InboxFilterChip.ALL)
@@ -515,8 +570,12 @@ fun HyloAppRoot(
                         }
 
                         is HyloSystemAction.PairHermesInbox -> {
-                            studioDeckViewModel.selectDestination(TopLevelDestination.ROUTINES)
-                            routinesViewModel.selectTab(RoutinesHubTab.INBOX)
+                            if (deckState.preferences.showInboxTabInNav) {
+                                studioDeckViewModel.selectDestination(TopLevelDestination.INBOX)
+                            } else {
+                                studioDeckViewModel.selectDestination(TopLevelDestination.ROUTINES)
+                                routinesViewModel.selectTab(RoutinesHubTab.INBOX)
+                            }
                             pendingInboxPairUri = action.rawPairUri
                             studioDeckViewModel.consumeSystemAction(event.eventId)
                         }
@@ -671,6 +730,7 @@ fun HyloAppRoot(
                     onCalmerMotionChange = studioDeckViewModel::setCalmerMotion,
                     onLinkPreviewsChange = studioDeckViewModel::setLinkPreviewsEnabled,
                     onCronNotificationsChange = studioDeckViewModel::setCronNotificationsEnabled,
+                    onShowInboxTabInNavChange = studioDeckViewModel::setShowInboxTabInNav,
                     onAppModeChange = studioDeckViewModel::setAppMode,
                     onChatSettingsAction = studioDeckViewModel::applyChatSettingsAction,
                     onNotificationSettingsAction = studioDeckViewModel::applyNotificationSettingsAction,

@@ -1026,7 +1026,7 @@ internal fun RoutineGlobalPolicySheet(
                     style = MaterialTheme.typography.titleLargeEmphasized,
                 )
                 Text(
-                    text = "Live active chat replies & approvals are managed separately in Host > Config > Notifications.",
+                    text = "Live active chat replies & approvals are managed separately in Settings > Notifications.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

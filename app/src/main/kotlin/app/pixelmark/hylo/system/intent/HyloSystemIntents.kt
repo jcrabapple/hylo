@@ -37,12 +37,12 @@ sealed interface HyloSystemAction {
     data class StartNewChat(
         val initialText: String? = null,
         val sharedImageUris: List<Uri> = emptyList(),
-        val cachedImagePaths: List<String> = emptyList(),
-        val droppedImageCount: Int = 0,
         val sharedFileUris: List<Uri> = emptyList(),
+        val cachedImagePaths: List<String> = emptyList(),
         val cachedFilePaths: List<String> = emptyList(),
         val cachedFileDisplayNames: Map<String, String> = emptyMap(),
         val cachedFileMimeTypes: Map<String, String> = emptyMap(),
+        val droppedImageCount: Int = 0,
         val droppedFileCount: Int = 0,
         val profileOverride: String? = null,
         val targetMachineId: String? = null,
@@ -51,8 +51,13 @@ sealed interface HyloSystemAction {
         val targetSessionTitle: String = "",
         val targetSessionModel: String = "",
         val requiresConfirmation: Boolean = false,
+        val appendToActiveChat: Boolean = false,
         val source: StartNewChatSource = StartNewChatSource.INTERNAL,
         val textWasTruncated: Boolean = false,
+    ) : HyloSystemAction
+
+    data class PairGateway(
+        val rawUrl: String,
     ) : HyloSystemAction
 
     data class SelectDestination(
@@ -117,6 +122,8 @@ object HyloSystemIntents {
     const val MAX_SHARED_TEXT_CHARS: Int = 16_000
     const val MAX_SHARED_TEXT_UTF8_BYTES: Int = ChatDraftsRepository.MAX_DRAFT_BYTES
     const val MAX_SHARED_IMAGES: Int = 4
+    const val MAX_SHARED_FILES: Int = 4
+    const val MAX_CONNECT_URL_CHARS: Int = 2_048
 
     const val EXTRA_MACHINE_ID: String = "app.pixelmark.hylo.extra.MACHINE_ID"
     const val EXTRA_PROFILE_NAME: String = "app.pixelmark.hylo.extra.PROFILE_NAME"
@@ -545,13 +552,21 @@ object HyloSystemIntents {
 
             Intent.ACTION_VIEW -> {
                 val uri = intent.data
-                if (uri != null &&
-                    uri.scheme.equals("hermesinbox", ignoreCase = true) &&
-                    uri.host.equals("pair", ignoreCase = true)
-                ) {
-                    HyloSystemAction.PairHermesInbox(rawPairUri = uri.toString())
-                } else {
-                    null
+                when {
+                    uri != null &&
+                        uri.scheme.equals("hermesinbox", ignoreCase = true) &&
+                        uri.host.equals("pair", ignoreCase = true) -> {
+                        HyloSystemAction.PairHermesInbox(rawPairUri = uri.toString())
+                    }
+                    uri != null &&
+                        uri.scheme.equals("hylo", ignoreCase = true) &&
+                        uri.host.equals("connect", ignoreCase = true) -> {
+                        val connectUrl = uri.getQueryParameter("url")
+                            ?.trim()
+                            ?.takeIf { it.isNotEmpty() && it.length <= MAX_CONNECT_URL_CHARS }
+                        connectUrl?.let { HyloSystemAction.PairGateway(rawUrl = it) }
+                    }
+                    else -> null
                 }
             }
 
@@ -564,6 +579,14 @@ object HyloSystemIntents {
 
     fun clearConsumedSystemAction(intent: Intent?) {
         if (intent == null) return
+        if (intent.action == Intent.ACTION_VIEW &&
+            intent.data?.scheme.equals("hylo", ignoreCase = true) &&
+            intent.data?.host.equals("connect", ignoreCase = true)
+        ) {
+            intent.action = null
+            intent.data = null
+            return
+        }
         when (intent.action) {
             ACTION_NEW_CHAT,
             ACTION_OPEN_SESSION,
@@ -617,11 +640,6 @@ object HyloSystemIntents {
         )
     }
 
-    private enum class SharedUriKind {
-        IMAGE,
-        FILE,
-    }
-
     @Suppress("DEPRECATION")
     private fun parseShareSendIntent(context: Context, intent: Intent): HyloSystemAction? {
         val (combinedText, wasTruncated) = combineSubjectAndBodyWithTruncation(
@@ -633,16 +651,14 @@ object HyloSystemIntents {
         } else {
             intent.getParcelableExtra(Intent.EXTRA_STREAM)
         }
-        val classifiedKind = streamUri?.let { classifySharedUri(context, it, intent.type) }
-        val imageUris = if (streamUri != null && classifiedKind == SharedUriKind.IMAGE) {
-            listOf(streamUri)
-        } else {
-            emptyList()
-        }
-        val fileUris = if (streamUri != null && classifiedKind == SharedUriKind.FILE) {
-            listOf(streamUri)
-        } else {
-            emptyList()
+        val imageUris = mutableListOf<Uri>()
+        val fileUris = mutableListOf<Uri>()
+        if (streamUri != null && isSafeExternalContentUri(context, streamUri)) {
+            if (isImageStreamUri(context, streamUri, intent.type)) {
+                imageUris += streamUri
+            } else {
+                fileUris += streamUri
+            }
         }
         if (combinedText.isNullOrBlank() && imageUris.isEmpty() && fileUris.isEmpty()) return null
         return HyloSystemAction.StartNewChat(
@@ -657,30 +673,28 @@ object HyloSystemIntents {
 
     @Suppress("DEPRECATION")
     private fun parseShareMultipleIntent(context: Context, intent: Intent): HyloSystemAction? {
-        val rawUris: List<Uri> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        val safeUris: List<Uri> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
         } else {
             intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM).orEmpty()
-        }
-        val classifiedItems: List<Pair<Uri, SharedUriKind>> = rawUris.mapNotNull { uri ->
-            classifySharedUri(context, uri, intent.type)?.let { kind -> uri to kind }
-        }
-        val cappedItems = classifiedItems.take(MAX_SHARED_IMAGES)
-        val droppedItems = classifiedItems.drop(MAX_SHARED_IMAGES)
-        val imageUris = cappedItems.filter { it.second == SharedUriKind.IMAGE }.map { it.first }
-        val fileUris = cappedItems.filter { it.second == SharedUriKind.FILE }.map { it.first }
-        val droppedImageCount = droppedItems.count { it.second == SharedUriKind.IMAGE }
-        val droppedFileCount = droppedItems.count { it.second == SharedUriKind.FILE }
+        }.filter { isSafeExternalContentUri(context, it) }
+
+        val (allImages, allFiles) = safeUris.partition { isImageStreamUri(context, it, intent.type) }
+        val cappedImages = allImages.take(MAX_SHARED_IMAGES)
+        val droppedImageCount = (allImages.size - cappedImages.size).coerceAtLeast(0)
+        val cappedFiles = allFiles.take(MAX_SHARED_FILES)
+        val droppedFileCount = (allFiles.size - cappedFiles.size).coerceAtLeast(0)
+
         val (combinedText, wasTruncated) = combineSubjectAndBodyWithTruncation(
             subject = intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString(),
             body = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString(),
         )
-        if (imageUris.isEmpty() && fileUris.isEmpty() && combinedText.isNullOrBlank()) return null
+        if (cappedImages.isEmpty() && cappedFiles.isEmpty() && combinedText.isNullOrBlank()) return null
         return HyloSystemAction.StartNewChat(
             initialText = combinedText,
-            sharedImageUris = imageUris,
+            sharedImageUris = cappedImages,
+            sharedFileUris = cappedFiles,
             droppedImageCount = droppedImageCount,
-            sharedFileUris = fileUris,
             droppedFileCount = droppedFileCount,
             requiresConfirmation = true,
             source = StartNewChatSource.SHARE_SHEET,
@@ -688,28 +702,16 @@ object HyloSystemIntents {
         )
     }
 
-    private fun classifySharedUri(
+    private fun isImageStreamUri(
         context: Context,
         uri: Uri,
         intentType: String?,
-    ): SharedUriKind? {
-        if (!isSafeExternalContentUri(context, uri)) return null
-        val resolvedMime = runCatching { context.contentResolver.getType(uri) }
-            .getOrNull()
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
-        val effectiveMime = (resolvedMime ?: intentType?.trim()?.takeIf { it.isNotEmpty() })
-            ?.substringBefore(';')
-            ?.trim()
-            ?.lowercase(Locale.ROOT)
-            ?: return null
-        return when {
-            effectiveMime.startsWith("image/") -> SharedUriKind.IMAGE
-            effectiveMime == "application/pdf" -> SharedUriKind.FILE
-            effectiveMime == "application/json" -> SharedUriKind.FILE
-            effectiveMime.startsWith("text/") -> SharedUriKind.FILE
-            effectiveMime.startsWith("audio/") -> SharedUriKind.FILE
-            else -> null
+    ): Boolean {
+        val resolvedMime = runCatching { context.contentResolver.getType(uri) }.getOrNull()
+        return if (resolvedMime != null) {
+            resolvedMime.startsWith("image/", ignoreCase = true)
+        } else {
+            intentType?.startsWith("image/", ignoreCase = true) == true
         }
     }
 
