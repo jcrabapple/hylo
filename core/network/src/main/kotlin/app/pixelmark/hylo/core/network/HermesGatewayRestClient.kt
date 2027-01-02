@@ -274,6 +274,7 @@ class HermesGatewayRestClient(
         baseUrl: String,
         allowPrivateCleartext: Boolean,
         sessionToken: String,
+        customHeaders: Map<String, String>? = null,
     ): AuthMeResponse = withContext(ioDispatcher) {
         val trimmed = sessionToken.trim()
         if (trimmed.isEmpty()) {
@@ -285,7 +286,8 @@ class HermesGatewayRestClient(
             )
         }
         val valid = validatePreFlight(baseUrl, allowPrivateCleartext)
-        val customHeaders = credentialVault.getCredentials(machineId)?.customHeaders.orEmpty()
+        val effectiveCustomHeaders = customHeaders
+            ?: credentialVault.getCredentials(machineId)?.customHeaders.orEmpty()
         try {
             val authMe = executeRawJsonCall(
                 endpoint = valid,
@@ -294,7 +296,7 @@ class HermesGatewayRestClient(
                 method = "GET",
                 body = null,
                 bearerToken = trimmed,
-                customHeaders = customHeaders,
+                customHeaders = effectiveCustomHeaders,
                 serializer = AuthMeResponse.serializer(),
             )
             withContext(NonCancellable) {

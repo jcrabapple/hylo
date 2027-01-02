@@ -1,7 +1,10 @@
-@file:OptIn(ExperimentalLayoutApi::class)
+@file:OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 
 package app.pixelmark.hylo.ui.host
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -17,6 +20,8 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,6 +30,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Build
@@ -33,11 +39,13 @@ import androidx.compose.material.icons.rounded.DataUsage
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.HealthAndSafety
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -45,9 +53,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -56,9 +66,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
 import app.pixelmark.hylo.core.designsystem.component.HyloConnectedButtonGroup
 import app.pixelmark.hylo.core.designsystem.component.HyloExpandableSection
 import app.pixelmark.hylo.core.designsystem.component.HyloRichSegmentedCard
@@ -69,6 +81,10 @@ import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.motion.rememberHyloHaptics
 import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
 import app.pixelmark.hylo.core.designsystem.type.HyloMonoFontFamily
+import app.pixelmark.hylo.ui.common.EnforceWindowFlagSecure
+import app.pixelmark.hylo.ui.common.ProxyAuthEditorSection
+import app.pixelmark.hylo.ui.common.ProxyAuthPreset
+import app.pixelmark.hylo.ui.common.ProxyAuthValidator
 import java.util.Locale
 
 @Composable
@@ -726,6 +742,19 @@ private fun MaintenanceAndControlsSubPane(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Add Host")
                         }
+                        if (uiState.machine != null) {
+                            OutlinedButton(
+                                onClick = viewModel::openProxyAuthSheet,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                    .testTag(HostControlTestTags.OPS_PROXY_AUTH_BUTTON),
+                            ) {
+                                Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Proxy Auth")
+                            }
+                        }
                     }
                 }
             }
@@ -792,6 +821,128 @@ private fun MaintenanceAndControlsSubPane(
             },
         )
     }
+
+    if (uiState.isProxyAuthSheetOpen) {
+        HostProxyAuthBottomSheet(
+            uiState = uiState,
+            viewModel = viewModel,
+        )
+    }
+}
+
+@Composable
+private fun HostProxyAuthBottomSheet(
+    uiState: HostControlUiState,
+    viewModel: HostControlViewModel,
+) {
+    val activityWindow = LocalContext.current.findHostActivity()?.window
+    EnforceWindowFlagSecure(activityWindow)
+
+    val haptics = rememberHyloHaptics()
+    val machine = uiState.machine
+    val baseUrl = machine?.baseUrl.orEmpty()
+    val isCleartextUrl = ProxyAuthValidator.isCleartextHttpUrl(baseUrl)
+    val sheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+    )
+
+    HyloBottomSheet(
+        onDismissRequest = viewModel::dismissProxyAuthSheet,
+        sheetState = sheetState,
+        secure = true,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 20.dp, vertical = 12.dp)
+                .testTag(HostControlTestTags.PROXY_AUTH_SHEET),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Text(
+                text = "Proxy Authentication",
+                style = MaterialTheme.typography.headlineSmallEmphasized,
+            )
+
+            if (baseUrl.isNotBlank()) {
+                Text(
+                    text = baseUrl,
+                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = HyloMonoFontFamily),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            ProxyAuthEditorSection(
+                state = uiState.proxyAuthForm,
+                isCleartextUrl = isCleartextUrl,
+                enabled = !uiState.isSavingProxyAuth,
+                onSelectPreset = viewModel::onProxyAuthPresetSelected,
+                onCfClientIdChanged = viewModel::onProxyCfClientIdChanged,
+                onCfClientSecretChanged = viewModel::onProxyCfClientSecretChanged,
+                onToggleCfSecretVisibility = viewModel::onToggleProxyCfSecretVisibility,
+                onPangolinTokenIdChanged = viewModel::onProxyPangolinTokenIdChanged,
+                onPangolinTokenChanged = viewModel::onProxyPangolinTokenChanged,
+                onTogglePangolinTokenVisibility = viewModel::onToggleProxyPangolinTokenVisibility,
+                onAddCustomHeader = viewModel::onAddProxyCustomHeader,
+                onCustomHeaderNameChanged = viewModel::onProxyCustomHeaderNameChanged,
+                onCustomHeaderValueChanged = viewModel::onProxyCustomHeaderValueChanged,
+                onToggleCustomHeaderVisibility = viewModel::onToggleProxyCustomHeaderVisibility,
+                onRemoveCustomHeader = viewModel::onRemoveProxyCustomHeader,
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        haptics(HyloHapticEvent.TICK)
+                        viewModel.clearProxyAuthHeaders()
+                    },
+                    enabled = !uiState.isSavingProxyAuth,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                        .testTag(HostControlTestTags.PROXY_AUTH_CLEAR_BUTTON),
+                ) {
+                    Text(
+                        text = "Clear headers",
+                        style = MaterialTheme.typography.labelLargeEmphasized,
+                    )
+                }
+
+                Button(
+                    onClick = {
+                        haptics(HyloHapticEvent.CONFIRM)
+                        viewModel.saveProxyAuthHeaders()
+                    },
+                    enabled = !uiState.isSavingProxyAuth &&
+                        (!isCleartextUrl || uiState.proxyAuthForm.preset == ProxyAuthPreset.NONE),
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                        .testTag(HostControlTestTags.PROXY_AUTH_SAVE_BUTTON),
+                ) {
+                    Text(
+                        text = if (uiState.isSavingProxyAuth) "Saving…" else "Save & reconnect",
+                        style = MaterialTheme.typography.labelLargeEmphasized,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private tailrec fun Context.findHostActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findHostActivity()
+    else -> null
 }
 
 private fun formatCompactTokens(tokens: Long): String = when {
