@@ -92,7 +92,6 @@ import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -139,6 +138,7 @@ import app.pixelmark.hylo.core.designsystem.component.AgentPolygonAvatar
 import app.pixelmark.hylo.core.designsystem.component.AgentShapeId
 import app.pixelmark.hylo.core.designsystem.component.HyloCenteredSegmentedMenu
 import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator
+import app.pixelmark.hylo.core.designsystem.component.HyloPullToRefreshBox
 import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedMenuItem
 import app.pixelmark.hylo.core.designsystem.component.LocalHyloFloatingBarInset
 import app.pixelmark.hylo.core.designsystem.component.hyloSpotlightDim
@@ -442,7 +442,7 @@ fun ChatsHubScreen(
                     )
                 }
 
-                PullToRefreshBox(
+                HyloPullToRefreshBox(
                     isRefreshing = uiState.isManualRefreshing,
                     onRefresh = onRefresh,
                     modifier = Modifier

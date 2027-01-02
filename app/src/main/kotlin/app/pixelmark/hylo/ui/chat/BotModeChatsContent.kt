@@ -75,7 +75,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -110,6 +109,7 @@ import app.pixelmark.hylo.core.designsystem.component.AgentShapeId
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
 import app.pixelmark.hylo.core.designsystem.component.HyloConnectedButtonGroup
 import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator
+import app.pixelmark.hylo.core.designsystem.component.HyloPullToRefreshBox
 import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedCardGroup
 import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedCardItem
 import app.pixelmark.hylo.core.designsystem.component.LocalHyloFloatingBarInset
@@ -334,7 +334,7 @@ internal fun BotModeChatsContent(
                 )
             }
 
-            PullToRefreshBox(
+            HyloPullToRefreshBox(
                 isRefreshing = uiState.isManualRefreshing,
                 onRefresh = onRefresh,
                 modifier = Modifier
