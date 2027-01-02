@@ -284,6 +284,7 @@ import app.pixelmark.hylo.core.designsystem.component.AgentPolygonBadge
 import app.pixelmark.hylo.core.designsystem.component.AgentShapeId
 import app.pixelmark.hylo.core.designsystem.component.HyloBackdropState
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
+import app.pixelmark.hylo.core.designsystem.component.HyloFloatingChromeScrim
 import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator
 import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedListDefaults
 import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedListGroup
@@ -1983,27 +1984,19 @@ fun ChatThreadScreen(
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth(),
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            Brush.verticalGradient(
-                                colorStops = arrayOf(
-                                    0.0f to Color.Transparent,
-                                    0.35f to dockBackdropSurface.copy(alpha = 0.65f),
-                                    0.75f to dockBackdropSurface.copy(alpha = 0.92f),
-                                    1.0f to dockBackdropSurface,
-                                ),
-                            ),
-                        )
-                        .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
-                        .padding(horizontal = if (isExpandedWidth) 20.dp else 12.dp)
-                        .padding(bottom = 12.dp)
-                        .onSizeChanged { dockHeightPx = it.height },
+                HyloFloatingChromeScrim(
+                    surfaceColor = dockBackdropSurface,
+                    fadeHeight = 16.dp,
+                    modifier = Modifier.fillMaxWidth(),
                     contentAlignment = Alignment.BottomCenter,
                 ) {
                     Column(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+                            .padding(horizontal = if (isExpandedWidth) 20.dp else 12.dp)
+                            .padding(bottom = 12.dp)
+                            .onSizeChanged { dockHeightPx = it.height },
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         uiState.notice?.let { notice ->

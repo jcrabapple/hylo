@@ -17,8 +17,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -85,6 +88,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.center
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.Outline
@@ -1078,46 +1082,131 @@ fun HyloFloatingBottomBar(
         }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        contentAlignment = Alignment.Center,
+    HyloFloatingChromeScrim(
+        fadeHeight = 12.dp,
+        contentAlignment = Alignment.BottomCenter,
     ) {
-        if (backdropState != null) {
-            Box(
-                modifier = modifier
-                    .widthIn(max = 420.dp)
-                    .fillMaxWidth()
-                    .shadow(
-                        elevation = if (isDarkSurface) 4.dp else 8.dp,
-                        shape = HyloShapeTokens.Full,
-                        clip = false,
-                        ambientColor = Color.Black.copy(alpha = 0.16f),
-                        spotColor = Color.Black.copy(alpha = 0.18f),
-                    )
-                    .hyloFrostedGlass(
-                        backdropState = backdropState,
-                        shape = HyloShapeTokens.Full,
-                        blurRadius = 24.dp,
-                        fallbackColor = colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (backdropState != null) {
+                Box(
+                    modifier = modifier
+                        .widthIn(max = 420.dp)
+                        .fillMaxWidth()
+                        .shadow(
+                            elevation = if (isDarkSurface) 4.dp else 8.dp,
+                            shape = HyloShapeTokens.Full,
+                            clip = false,
+                            ambientColor = Color.Black.copy(alpha = 0.16f),
+                            spotColor = Color.Black.copy(alpha = 0.18f),
+                        )
+                        .hyloFrostedGlass(
+                            backdropState = backdropState,
+                            shape = HyloShapeTokens.Full,
+                            blurRadius = 24.dp,
+                            fallbackColor = colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
+                        ),
+                ) {
+                    barInnerContent()
+                }
+            } else {
+                Surface(
+                    modifier = modifier
+                        .widthIn(max = 420.dp)
+                        .fillMaxWidth(),
+                    shape = HyloShapeTokens.Full,
+                    color = colorScheme.surfaceContainerHigh,
+                    tonalElevation = 3.dp,
+                    shadowElevation = 6.dp,
+                    border = if (isDarkSurface) BorderStroke(1.dp, colorScheme.outlineVariant) else null,
+                    content = barInnerContent,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Paints a vertical surface-matched scrim behind floating bottom chrome (such as
+ * [HyloFloatingBottomBar] or the chat composer dock) so scrolled content fades out cleanly above
+ * the floating capsule and never bleeds into the gesture-bar area below it.
+ */
+@Composable
+fun HyloFloatingChromeScrim(
+    modifier: Modifier = Modifier,
+    surfaceColor: Color = MaterialTheme.colorScheme.surface,
+    fadeHeight: Dp = 16.dp,
+    contentAlignment: Alignment = Alignment.BottomCenter,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(
+                Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0.0f to Color.Transparent,
+                        0.28f to surfaceColor.copy(alpha = 0.72f),
+                        0.55f to surfaceColor,
+                        1.0f to surfaceColor,
                     ),
+                ),
+            )
+            .padding(top = fadeHeight),
+        contentAlignment = contentAlignment,
+        content = content,
+    )
+}
+
+/**
+ * Responsive hero action bar that arranges one full-width primary action above a balanced 2-column
+ * grid of secondary actions on compact phone widths (`< compactMaxWidth`), avoiding orphaned pills
+ * on narrow viewports while flowing horizontally on wider screens.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun HyloHeroActionBar(
+    primaryAction: @Composable (Modifier) -> Unit,
+    secondaryActions: List<@Composable (Modifier) -> Unit>,
+    modifier: Modifier = Modifier,
+    compactMaxWidth: Dp = 460.dp,
+    spacing: Dp = 8.dp,
+) {
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        if (maxWidth < compactMaxWidth) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(spacing),
             ) {
-                barInnerContent()
+                primaryAction(Modifier.fillMaxWidth())
+                for (rowActions in secondaryActions.chunked(2)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(spacing),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        for (action in rowActions) {
+                            action(Modifier.weight(1f))
+                        }
+                    }
+                }
             }
         } else {
-            Surface(
-                modifier = modifier
-                    .widthIn(max = 420.dp)
-                    .fillMaxWidth(),
-                shape = HyloShapeTokens.Full,
-                color = colorScheme.surfaceContainerHigh,
-                tonalElevation = 3.dp,
-                shadowElevation = 6.dp,
-                border = if (isDarkSurface) BorderStroke(1.dp, colorScheme.outlineVariant) else null,
-                content = barInnerContent,
-            )
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(spacing),
+                verticalArrangement = Arrangement.spacedBy(spacing),
+            ) {
+                primaryAction(Modifier)
+                for (action in secondaryActions) {
+                    action(Modifier)
+                }
+            }
         }
     }
 }

@@ -131,11 +131,6 @@ internal fun GenUiKpisBlockView(
                         modifier = Modifier.weight(1f),
                     )
                 }
-                if (rowItems.size < columns) {
-                    repeat(columns - rowItems.size) {
-                        Spacer(modifier = Modifier.weight(1f))
-                    }
-                }
             }
         }
     }

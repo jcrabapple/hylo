@@ -49,6 +49,7 @@ import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Label
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddComment
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Check
@@ -141,6 +142,7 @@ import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator
 import app.pixelmark.hylo.core.designsystem.component.HyloPullToRefreshBox
 import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedMenuItem
 import app.pixelmark.hylo.core.designsystem.component.LocalHyloFloatingBarInset
+import app.pixelmark.hylo.core.designsystem.component.LocalHyloFloatingChromeInsets
 import app.pixelmark.hylo.core.designsystem.component.hyloSpotlightDim
 import app.pixelmark.hylo.core.designsystem.motion.HyloHapticEvent
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
@@ -259,7 +261,9 @@ fun ChatsHubScreen(
         uiState.tags.associate { it.tagId to it.name }
     }
     val fabHaptics = rememberHyloHaptics()
-    val floatingBarInset = LocalHyloFloatingBarInset.current
+    val chromeInsets = LocalHyloFloatingChromeInsets.current
+    val floatingBarInset = chromeInsets.containerBottomPadding.takeIf { it > 0.dp }
+        ?: LocalHyloFloatingBarInset.current
     val snackbarHostState = remember { SnackbarHostState() }
     val snackbarScope = rememberCoroutineScope()
 
@@ -376,13 +380,30 @@ fun ChatsHubScreen(
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
                     )
                 } else {
-                    ChatsSearchPill(
-                        query = uiState.searchQuery,
-                        isSearchingRemote = uiState.isSearchingRemote,
-                        onQueryChange = onSearchQueryChanged,
-                        onClear = onClearSearchQuery,
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ChatsSearchPill(
+                            query = uiState.searchQuery,
+                            isSearchingRemote = uiState.isSearchingRemote,
+                            onQueryChange = onSearchQueryChanged,
+                            onClear = onClearSearchQuery,
+                            modifier = Modifier.weight(1f),
+                        )
+                        ChatsHeaderNewChatButton(
+                            isCreatingSession = uiState.isCreatingSession,
+                            onClick = {
+                                if (!uiState.isCreatingSession) {
+                                    fabHaptics(HyloHapticEvent.TAP)
+                                    onCreateNewChat(if (isBotDrillDown) uiState.focusedBotProfile else null)
+                                }
+                            },
+                        )
+                    }
                 }
 
                 ChatsFilterChipRow(
@@ -488,7 +509,7 @@ fun ChatsHubScreen(
                     } else {
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(bottom = 140.dp + floatingBarInset),
+                            contentPadding = PaddingValues(bottom = 24.dp + floatingBarInset),
                         ) {
                         if (uiState.attentionItems.isNotEmpty() && !uiState.isSelectionMode) {
                             item(key = "needs_attention_strip") {
@@ -660,42 +681,13 @@ fun ChatsHubScreen(
                         .padding(horizontal = 16.dp, vertical = 12.dp)
                         .padding(bottom = floatingBarInset),
                 )
-            } else {
-                FloatingActionButton(
-                    onClick = {
-                        if (!uiState.isCreatingSession) {
-                            fabHaptics(HyloHapticEvent.TAP)
-                            onCreateNewChat(if (isBotDrillDown) uiState.focusedBotProfile else null)
-                        }
-                    },
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 16.dp + floatingBarInset)
-                        .defaultMinSize(minWidth = 56.dp, minHeight = 56.dp)
-                        .testTag(ChatTestTags.CHATS_FAB_NEW_CHAT),
-                ) {
-                    if (uiState.isCreatingSession) {
-                        HyloLoadingIndicator(
-                            modifier = Modifier.size(22.dp),
-                            contentDescription = "Starting new chat",
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.AddComment,
-                            contentDescription = "New chat",
-                            modifier = Modifier.size(24.dp),
-                        )
-                    }
-                }
             }
 
             SnackbarHost(
                 hostState = snackbarHostState,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(start = 16.dp, end = 88.dp, bottom = 16.dp + floatingBarInset),
+                    .padding(start = 16.dp, end = 16.dp, bottom = 16.dp + floatingBarInset),
             )
         }
         }
@@ -1040,6 +1032,55 @@ internal fun ChatsUnreadInboxStrip(
             Text(
                 text = "Open",
                 style = MaterialTheme.typography.labelMediumEmphasized,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ChatsHeaderNewChatButton(
+    isCreatingSession: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        onClick = onClick,
+        enabled = !isCreatingSession,
+        shape = HyloShapeTokens.Full,
+        color = MaterialTheme.colorScheme.primaryContainer,
+        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        modifier = modifier
+            .defaultMinSize(
+                minWidth = HyloMotion.MinimumTouchTarget,
+                minHeight = HyloMotion.MinimumTouchTarget,
+            )
+            .semantics(mergeDescendants = true) {
+                contentDescription = if (isCreatingSession) "Starting new chat" else "New chat"
+            }
+            .testTag(ChatTestTags.CHATS_FAB_NEW_CHAT),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (isCreatingSession) {
+                HyloLoadingIndicator(
+                    modifier = Modifier.size(18.dp),
+                    contentDescription = null,
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Text(
+                text = "New",
+                style = MaterialTheme.typography.labelLargeEmphasized,
+                maxLines = 1,
+                softWrap = false,
             )
         }
     }
