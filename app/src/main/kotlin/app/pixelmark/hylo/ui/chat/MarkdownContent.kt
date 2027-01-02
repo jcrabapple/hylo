@@ -130,6 +130,7 @@ import org.commonmark.parser.Parser
 import app.pixelmark.hylo.core.database.prefs.ChatReadingTypography
 import app.pixelmark.hylo.core.database.prefs.ReadingFontFamily
 import app.pixelmark.hylo.core.designsystem.color.HyloSyntaxPalette
+import app.pixelmark.hylo.core.designsystem.color.LocalHyloSemanticColors
 import app.pixelmark.hylo.core.designsystem.color.rememberHyloSyntaxPalette
 import app.pixelmark.hylo.core.designsystem.component.ExtractedMarkdownMath
 import app.pixelmark.hylo.core.designsystem.component.HyloCenteredSegmentedMenu
@@ -1720,14 +1721,16 @@ private fun MarkdownBlockView(
     onLinkLongPress: (MarkdownLinkActionTarget) -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val linkColor = LocalHyloSemanticColors.current.link
     val proseLetterSpacing = if (metrics.letterSpacingEm > 0f) metrics.letterSpacingEm.em else 0.sp
     when (block) {
         is MdBlockNode.HeadingBlock -> {
-            val annotated = remember(block.inlines, colorScheme, syntaxPalette, metrics, onOpenUrl, onOpenMailto) {
+            val annotated = remember(block.inlines, colorScheme, syntaxPalette, linkColor, metrics, onOpenUrl, onOpenMailto) {
                 buildInlineAnnotatedString(
                     nodes = block.inlines,
                     colorScheme = colorScheme,
                     syntaxPalette = syntaxPalette,
+                    linkColor = linkColor,
                     metrics = metrics,
                     onOpenUrl = onOpenUrl,
                     onOpenMailto = onOpenMailto,
@@ -1789,11 +1792,12 @@ private fun MarkdownBlockView(
                     )
                 }
             } else {
-                val annotated = remember(block.inlines, colorScheme, syntaxPalette, metrics, onOpenUrl, onOpenMailto) {
+                val annotated = remember(block.inlines, colorScheme, syntaxPalette, linkColor, metrics, onOpenUrl, onOpenMailto) {
                     buildInlineAnnotatedString(
                         nodes = block.inlines,
                         colorScheme = colorScheme,
                         syntaxPalette = syntaxPalette,
+                        linkColor = linkColor,
                         metrics = metrics,
                         onOpenUrl = onOpenUrl,
                         onOpenMailto = onOpenMailto,
@@ -2425,10 +2429,12 @@ private fun MarkdownGfmTableCard(
                             ) {
                                 for (col in 0 until colCount) {
                                     val cellNodes = rowCells.getOrNull(col).orEmpty()
+                                    val linkColor = LocalHyloSemanticColors.current.link
                                     val annotatedValue = remember(
                                         cellNodes,
                                         colorScheme,
                                         syntaxPalette,
+                                        linkColor,
                                         metrics,
                                         onOpenUrl,
                                         onOpenMailto,
@@ -2440,6 +2446,7 @@ private fun MarkdownGfmTableCard(
                                                 nodes = cellNodes,
                                                 colorScheme = colorScheme,
                                                 syntaxPalette = syntaxPalette,
+                                                linkColor = linkColor,
                                                 metrics = metrics,
                                                 onOpenUrl = onOpenUrl,
                                                 onOpenMailto = onOpenMailto,
@@ -2490,10 +2497,12 @@ private fun MarkdownGfmTableCard(
                             ) {
                                 for (col in 0 until colCount) {
                                     val cellNodes = table.headers.getOrNull(col).orEmpty()
+                                    val linkColor = LocalHyloSemanticColors.current.link
                                     val annotatedCell = remember(
                                         cellNodes,
                                         colorScheme,
                                         syntaxPalette,
+                                        linkColor,
                                         metrics,
                                         onOpenUrl,
                                         onOpenMailto,
@@ -2502,6 +2511,7 @@ private fun MarkdownGfmTableCard(
                                             nodes = cellNodes,
                                             colorScheme = colorScheme,
                                             syntaxPalette = syntaxPalette,
+                                            linkColor = linkColor,
                                             metrics = metrics,
                                             onOpenUrl = onOpenUrl,
                                             onOpenMailto = onOpenMailto,
@@ -2533,10 +2543,12 @@ private fun MarkdownGfmTableCard(
                             ) {
                                 for (col in 0 until colCount) {
                                     val cellNodes = rowCells.getOrNull(col).orEmpty()
+                                    val linkColor = LocalHyloSemanticColors.current.link
                                     val annotatedCell = remember(
                                         cellNodes,
                                         colorScheme,
                                         syntaxPalette,
+                                        linkColor,
                                         metrics,
                                         onOpenUrl,
                                         onOpenMailto,
@@ -2545,6 +2557,7 @@ private fun MarkdownGfmTableCard(
                                             nodes = cellNodes,
                                             colorScheme = colorScheme,
                                             syntaxPalette = syntaxPalette,
+                                            linkColor = linkColor,
                                             metrics = metrics,
                                             onOpenUrl = onOpenUrl,
                                             onOpenMailto = onOpenMailto,
@@ -2851,13 +2864,13 @@ private fun buildInlineAnnotatedString(
     nodes: List<MdInlineNode>,
     colorScheme: ColorScheme,
     syntaxPalette: HyloSyntaxPalette,
+    linkColor: Color,
     metrics: ResolvedReadingMetrics,
     onOpenUrl: (String) -> Unit,
     onOpenMailto: (EmailDraftPayload) -> Unit = {},
 ): AnnotatedString = buildAnnotatedString {
-    val isDark = colorScheme.surface.luminance() < 0.5f
     val inlineCodeInk = syntaxPalette.inlineCodeInk
-    val linkInk = if (isDark) Color(0xFF8AB4F8) else Color(0xFF0B57D0)
+    val linkInk = linkColor
     fun appendNodes(list: List<MdInlineNode>) {
         for (node in list) {
             when (node) {

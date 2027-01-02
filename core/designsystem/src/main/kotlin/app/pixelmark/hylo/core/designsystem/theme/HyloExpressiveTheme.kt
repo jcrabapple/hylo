@@ -16,6 +16,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import app.pixelmark.hylo.core.designsystem.color.HyloPaletteEngine
+import app.pixelmark.hylo.core.designsystem.color.HyloSemanticColors
+import app.pixelmark.hylo.core.designsystem.color.LocalHyloSemanticColorsProvider
 import app.pixelmark.hylo.core.designsystem.color.PaletteSource
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.motion.LocalHyloCalmerMotion
@@ -65,6 +67,21 @@ fun HyloExpressiveTheme(
     } else {
         targetColorScheme
     }
+    val targetSemanticColors = remember(targetColorScheme, darkTheme, amoledBlack) {
+        HyloPaletteEngine.buildSemanticColors(
+            colorScheme = targetColorScheme,
+            darkTheme = darkTheme,
+            amoledBlack = amoledBlack,
+        )
+    }
+    val semanticColors = if (animatePaletteTransition) {
+        animateHyloSemanticColors(
+            target = targetSemanticColors,
+            effectsSpec = motionScheme.defaultEffectsSpec(),
+        )
+    } else {
+        targetSemanticColors
+    }
     val resolvedTypography = typography ?: HyloTypography.rememberTypography()
 
     CompositionLocalProvider(LocalHyloCalmerMotion provides effectiveCalmerMotion) {
@@ -76,6 +93,7 @@ fun HyloExpressiveTheme(
         ) {
             CompositionLocalProvider(
                 LocalContentColor provides colorScheme.onSurface,
+                LocalHyloSemanticColorsProvider provides semanticColors,
                 content = content,
             )
         }
@@ -147,5 +165,41 @@ private fun animateHyloColorScheme(
         onError = onError,
         errorContainer = errorContainer,
         onErrorContainer = onErrorContainer,
+    )
+}
+
+@Composable
+private fun animateHyloSemanticColors(
+    target: HyloSemanticColors,
+    effectsSpec: FiniteAnimationSpec<Color>,
+): HyloSemanticColors {
+    val success by animateColorAsState(target.success, effectsSpec, label = "hylo_semantic_success")
+    val onSuccess by animateColorAsState(target.onSuccess, effectsSpec, label = "hylo_semantic_onSuccess")
+    val successContainer by animateColorAsState(target.successContainer, effectsSpec, label = "hylo_semantic_successContainer")
+    val onSuccessContainer by animateColorAsState(target.onSuccessContainer, effectsSpec, label = "hylo_semantic_onSuccessContainer")
+    val warning by animateColorAsState(target.warning, effectsSpec, label = "hylo_semantic_warning")
+    val onWarning by animateColorAsState(target.onWarning, effectsSpec, label = "hylo_semantic_onWarning")
+    val warningContainer by animateColorAsState(target.warningContainer, effectsSpec, label = "hylo_semantic_warningContainer")
+    val onWarningContainer by animateColorAsState(target.onWarningContainer, effectsSpec, label = "hylo_semantic_onWarningContainer")
+    val diffAddedContainer by animateColorAsState(target.diffAddedContainer, effectsSpec, label = "hylo_semantic_diffAddedContainer")
+    val onDiffAddedContainer by animateColorAsState(target.onDiffAddedContainer, effectsSpec, label = "hylo_semantic_onDiffAddedContainer")
+    val diffRemovedContainer by animateColorAsState(target.diffRemovedContainer, effectsSpec, label = "hylo_semantic_diffRemovedContainer")
+    val onDiffRemovedContainer by animateColorAsState(target.onDiffRemovedContainer, effectsSpec, label = "hylo_semantic_onDiffRemovedContainer")
+    val link by animateColorAsState(target.link, effectsSpec, label = "hylo_semantic_link")
+
+    return HyloSemanticColors(
+        success = success,
+        onSuccess = onSuccess,
+        successContainer = successContainer,
+        onSuccessContainer = onSuccessContainer,
+        warning = warning,
+        onWarning = onWarning,
+        warningContainer = warningContainer,
+        onWarningContainer = onWarningContainer,
+        diffAddedContainer = diffAddedContainer,
+        onDiffAddedContainer = onDiffAddedContainer,
+        diffRemovedContainer = diffRemovedContainer,
+        onDiffRemovedContainer = onDiffRemovedContainer,
+        link = link,
     )
 }

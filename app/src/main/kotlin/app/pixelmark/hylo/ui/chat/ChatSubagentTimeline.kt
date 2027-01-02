@@ -53,7 +53,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -66,6 +65,8 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import app.pixelmark.hylo.core.designsystem.color.HyloSemanticColors
+import app.pixelmark.hylo.core.designsystem.color.LocalHyloSemanticColors
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
 import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
@@ -171,14 +172,11 @@ private fun mapSnapshotStatus(
 private fun subagentStatusColor(
     status: ToolExecutionStatus,
     colorScheme: ColorScheme,
-): Color {
-    val isDark = colorScheme.surface.luminance() < 0.5f
-    val successColor = if (isDark) Color(0xFF4ADE80) else Color(0xFF15803D)
-    return when (status) {
-        ToolExecutionStatus.RUNNING, ToolExecutionStatus.GENERATING -> colorScheme.primary
-        ToolExecutionStatus.COMPLETED -> successColor
-        ToolExecutionStatus.FAILED -> colorScheme.error
-    }
+    semanticColors: HyloSemanticColors,
+): Color = when (status) {
+    ToolExecutionStatus.RUNNING, ToolExecutionStatus.GENERATING -> colorScheme.primary
+    ToolExecutionStatus.COMPLETED -> semanticColors.success
+    ToolExecutionStatus.FAILED -> colorScheme.error
 }
 
 /**
@@ -198,6 +196,7 @@ internal fun InlineSubagentTimeline(
     if (rows.isEmpty()) return
 
     val colorScheme = MaterialTheme.colorScheme
+    val semanticColors = LocalHyloSemanticColors.current
     val metaInk = colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
     val railColor = colorScheme.outlineVariant.copy(alpha = 0.65f)
     val anyLive = rows.any { it.status == ToolExecutionStatus.RUNNING || it.status == ToolExecutionStatus.GENERATING }
@@ -287,7 +286,7 @@ internal fun InlineSubagentTimeline(
                                 val rowExpanded = expandedRowKey == task.key
                                 val isLive = task.status == ToolExecutionStatus.RUNNING ||
                                     task.status == ToolExecutionStatus.GENERATING
-                                val tint = subagentStatusColor(task.status, colorScheme)
+                                val tint = subagentStatusColor(task.status, colorScheme, semanticColors)
                                 val nestedIndent = (task.depth.coerceAtMost(3) * 12).dp
                                 val hasPrevious = idx > 0
                                 val hasNext = idx < rows.lastIndex

@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import com.materialkolor.PaletteStyle
 import com.materialkolor.dynamicColorScheme
+import com.materialkolor.hct.Hct
 import com.materialkolor.ktx.toColor
 import com.materialkolor.ktx.toHct
 import kotlin.math.max
@@ -45,6 +46,14 @@ sealed interface PaletteSource {
 object HyloPaletteEngine {
     private const val WCAG_AA_NORMAL: Double = 4.5
     private const val WCAG_AAA_CONTAINER: Double = 7.0
+
+    // Base semantic seed hues in HCT space.
+    private const val SUCCESS_BASE_HUE: Double = 145.0
+    private const val WARNING_BASE_HUE: Double = 68.0
+    private const val LINK_BASE_HUE: Double = 256.0
+    private const val HARMONIZE_FACTOR: Double = 0.25
+    private const val MAX_SEMANTIC_HUE_SHIFT_DEG: Double = 12.0
+    private const val MAX_WARNING_HUE_SHIFT_DEG: Double = 10.0
 
     fun buildColorScheme(
         seed: Color,
@@ -118,6 +127,318 @@ object HyloPaletteEngine {
                 darkTheme = darkTheme,
                 amoledBlack = amoledBlack,
                 context = context,
+            )
+        }
+    }
+
+    /**
+     * Pure function that builds HCT-harmonized, contrast-verified [HyloSemanticColors] for any
+     * [ColorScheme], [darkTheme], and [amoledBlack] combination.
+     *
+     * - Harmonizes green (success/diff-added), amber (warning), and blue (link) hues gently toward
+     *   [ColorScheme.primary] in HCT space while keeping semantic meanings distinct.
+     * - Keeps diff-removed anchored to [HyloColorTokens.PinnedErrorSeed] (`#BA1A1A`) so warm
+     *   `CopperSpark` and `OchreSignal` agent seeds never collide with diff-removal roles.
+     * - Enforces WCAG AAA (`>= 7.0:1`) on light semantic containers and WCAG AA (`>= 4.5:1`) on
+     *   dark/AMOLED containers and all surface-paired foreground roles.
+     */
+    fun buildSemanticColors(
+        colorScheme: ColorScheme,
+        darkTheme: Boolean,
+        amoledBlack: Boolean = false,
+    ): HyloSemanticColors {
+        val primaryHue = colorScheme.primary.toHct().hue
+        val successHue = harmonizeHue(
+            semanticHue = SUCCESS_BASE_HUE,
+            targetPrimaryHue = primaryHue,
+            maxShiftDegrees = MAX_SEMANTIC_HUE_SHIFT_DEG,
+        )
+        val warningHue = harmonizeHue(
+            semanticHue = WARNING_BASE_HUE,
+            targetPrimaryHue = primaryHue,
+            maxShiftDegrees = MAX_WARNING_HUE_SHIFT_DEG,
+        )
+        val linkHue = harmonizeHue(
+            semanticHue = LINK_BASE_HUE,
+            targetPrimaryHue = primaryHue,
+            maxShiftDegrees = MAX_SEMANTIC_HUE_SHIFT_DEG,
+        )
+        // Pin diff-removed to PinnedErrorSeed so warm Copper/Ochre agent seeds never drift into it.
+        val diffRemovedHue = HyloColorTokens.PinnedErrorSeed.toHct().hue
+
+        val surfaceBackdrops = buildList {
+            add(colorScheme.background)
+            add(colorScheme.surface)
+            add(colorScheme.surfaceContainerLowest)
+            add(colorScheme.surfaceContainerLow)
+            add(colorScheme.surfaceContainer)
+            add(colorScheme.surfaceContainerHigh)
+            add(colorScheme.surfaceContainerHighest)
+            if (darkTheme && amoledBlack) {
+                add(HyloColorTokens.AmoledBackground)
+                add(HyloColorTokens.AmoledSurfaceContainerLow)
+                add(HyloColorTokens.AmoledSurfaceContainer)
+                add(HyloColorTokens.AmoledSurfaceContainerHigh)
+                add(HyloColorTokens.AmoledSurfaceContainerHighest)
+            }
+        }
+
+        return if (!darkTheme) {
+            val success = ensureContrastAgainstAll(
+                foreground = clampHctTone(
+                    Hct.from(successHue, 48.0, 36.0).toColor(),
+                    minTone = 0.0,
+                    maxTone = 40.0,
+                ),
+                backgrounds = surfaceBackdrops,
+                minRatio = WCAG_AA_NORMAL,
+                preferDarkForeground = true,
+            )
+            val onSuccess = ensureContrastAgainstAll(
+                foreground = Hct.from(successHue, 16.0, 99.0).toColor(),
+                backgrounds = listOf(success),
+                minRatio = WCAG_AA_NORMAL,
+                preferDarkForeground = false,
+            )
+            val successContainer = clampHctTone(
+                Hct.from(successHue, 28.0, 93.0).toColor(),
+                minTone = 90.0,
+                maxTone = 98.0,
+            )
+            val onSuccessContainer = ensureContrastAgainstAll(
+                foreground = clampHctTone(
+                    Hct.from(successHue, 48.0, 24.0).toColor(),
+                    minTone = 0.0,
+                    maxTone = 30.0,
+                ),
+                backgrounds = listOf(successContainer),
+                minRatio = WCAG_AAA_CONTAINER,
+                preferDarkForeground = true,
+            )
+
+            val warning = ensureContrastAgainstAll(
+                foreground = clampHctTone(
+                    Hct.from(warningHue, 52.0, 38.0).toColor(),
+                    minTone = 0.0,
+                    maxTone = 42.0,
+                ),
+                backgrounds = surfaceBackdrops,
+                minRatio = WCAG_AA_NORMAL,
+                preferDarkForeground = true,
+            )
+            val onWarning = ensureContrastAgainstAll(
+                foreground = Hct.from(warningHue, 16.0, 99.0).toColor(),
+                backgrounds = listOf(warning),
+                minRatio = WCAG_AA_NORMAL,
+                preferDarkForeground = false,
+            )
+            val warningContainer = clampHctTone(
+                Hct.from(warningHue, 34.0, 93.0).toColor(),
+                minTone = 90.0,
+                maxTone = 98.0,
+            )
+            val onWarningContainer = ensureContrastAgainstAll(
+                foreground = clampHctTone(
+                    Hct.from(warningHue, 52.0, 24.0).toColor(),
+                    minTone = 0.0,
+                    maxTone = 30.0,
+                ),
+                backgrounds = listOf(warningContainer),
+                minRatio = WCAG_AAA_CONTAINER,
+                preferDarkForeground = true,
+            )
+
+            val diffAddedContainer = clampHctTone(
+                Hct.from(successHue, 24.0, 94.0).toColor(),
+                minTone = 90.0,
+                maxTone = 98.0,
+            )
+            val onDiffAddedContainer = ensureContrastAgainstAll(
+                foreground = clampHctTone(
+                    Hct.from(successHue, 46.0, 24.0).toColor(),
+                    minTone = 0.0,
+                    maxTone = 30.0,
+                ),
+                backgrounds = listOf(diffAddedContainer),
+                minRatio = WCAG_AAA_CONTAINER,
+                preferDarkForeground = true,
+            )
+
+            val diffRemovedContainer = clampHctTone(
+                Hct.from(diffRemovedHue, 24.0, 94.0).toColor(),
+                minTone = 90.0,
+                maxTone = 98.0,
+            )
+            val onDiffRemovedContainer = ensureContrastAgainstAll(
+                foreground = clampHctTone(
+                    Hct.from(diffRemovedHue, 48.0, 24.0).toColor(),
+                    minTone = 0.0,
+                    maxTone = 30.0,
+                ),
+                backgrounds = listOf(diffRemovedContainer),
+                minRatio = WCAG_AAA_CONTAINER,
+                preferDarkForeground = true,
+            )
+
+            val link = ensureContrastAgainstAll(
+                foreground = clampHctTone(
+                    Hct.from(linkHue, 52.0, 38.0).toColor(),
+                    minTone = 0.0,
+                    maxTone = 42.0,
+                ),
+                backgrounds = surfaceBackdrops,
+                minRatio = WCAG_AA_NORMAL,
+                preferDarkForeground = true,
+            )
+
+            HyloSemanticColors(
+                success = success,
+                onSuccess = onSuccess,
+                successContainer = successContainer,
+                onSuccessContainer = onSuccessContainer,
+                warning = warning,
+                onWarning = onWarning,
+                warningContainer = warningContainer,
+                onWarningContainer = onWarningContainer,
+                diffAddedContainer = diffAddedContainer,
+                onDiffAddedContainer = onDiffAddedContainer,
+                diffRemovedContainer = diffRemovedContainer,
+                onDiffRemovedContainer = onDiffRemovedContainer,
+                link = link,
+            )
+        } else {
+            val containerBaseTone = if (amoledBlack) 17.0 else 20.0
+            val diffContainerBaseTone = if (amoledBlack) 16.0 else 19.0
+
+            val success = ensureContrastAgainstAll(
+                foreground = clampHctTone(
+                    Hct.from(successHue, 48.0, 80.0).toColor(),
+                    minTone = 75.0,
+                    maxTone = 95.0,
+                ),
+                backgrounds = surfaceBackdrops,
+                minRatio = WCAG_AA_NORMAL,
+                preferDarkForeground = false,
+            )
+            val onSuccess = ensureContrastAgainstAll(
+                foreground = clampHctTone(
+                    Hct.from(successHue, 32.0, 18.0).toColor(),
+                    minTone = 0.0,
+                    maxTone = 25.0,
+                ),
+                backgrounds = listOf(success),
+                minRatio = WCAG_AA_NORMAL,
+                preferDarkForeground = true,
+            )
+            val successContainer = clampHctTone(
+                Hct.from(successHue, 30.0, containerBaseTone).toColor(),
+                minTone = 12.0,
+                maxTone = 30.0,
+            )
+            val onSuccessContainer = ensureContrastAgainstAll(
+                foreground = clampHctTone(
+                    Hct.from(successHue, 42.0, 86.0).toColor(),
+                    minTone = 80.0,
+                    maxTone = 98.0,
+                ),
+                backgrounds = listOf(successContainer),
+                minRatio = WCAG_AA_NORMAL,
+                preferDarkForeground = false,
+            )
+
+            val warning = ensureContrastAgainstAll(
+                foreground = clampHctTone(
+                    Hct.from(warningHue, 58.0, 80.0).toColor(),
+                    minTone = 75.0,
+                    maxTone = 95.0,
+                ),
+                backgrounds = surfaceBackdrops,
+                minRatio = WCAG_AA_NORMAL,
+                preferDarkForeground = false,
+            )
+            val onWarning = ensureContrastAgainstAll(
+                foreground = clampHctTone(
+                    Hct.from(warningHue, 36.0, 18.0).toColor(),
+                    minTone = 0.0,
+                    maxTone = 25.0,
+                ),
+                backgrounds = listOf(warning),
+                minRatio = WCAG_AA_NORMAL,
+                preferDarkForeground = true,
+            )
+            val warningContainer = clampHctTone(
+                Hct.from(warningHue, 32.0, containerBaseTone).toColor(),
+                minTone = 12.0,
+                maxTone = 30.0,
+            )
+            val onWarningContainer = ensureContrastAgainstAll(
+                foreground = clampHctTone(
+                    Hct.from(warningHue, 52.0, 86.0).toColor(),
+                    minTone = 80.0,
+                    maxTone = 98.0,
+                ),
+                backgrounds = listOf(warningContainer),
+                minRatio = WCAG_AA_NORMAL,
+                preferDarkForeground = false,
+            )
+
+            val diffAddedContainer = clampHctTone(
+                Hct.from(successHue, 28.0, diffContainerBaseTone).toColor(),
+                minTone = 12.0,
+                maxTone = 30.0,
+            )
+            val onDiffAddedContainer = ensureContrastAgainstAll(
+                foreground = clampHctTone(
+                    Hct.from(successHue, 42.0, 86.0).toColor(),
+                    minTone = 80.0,
+                    maxTone = 98.0,
+                ),
+                backgrounds = listOf(diffAddedContainer),
+                minRatio = WCAG_AA_NORMAL,
+                preferDarkForeground = false,
+            )
+
+            val diffRemovedContainer = clampHctTone(
+                Hct.from(diffRemovedHue, 28.0, diffContainerBaseTone).toColor(),
+                minTone = 12.0,
+                maxTone = 30.0,
+            )
+            val onDiffRemovedContainer = ensureContrastAgainstAll(
+                foreground = clampHctTone(
+                    Hct.from(diffRemovedHue, 44.0, 86.0).toColor(),
+                    minTone = 80.0,
+                    maxTone = 98.0,
+                ),
+                backgrounds = listOf(diffRemovedContainer),
+                minRatio = WCAG_AA_NORMAL,
+                preferDarkForeground = false,
+            )
+
+            val link = ensureContrastAgainstAll(
+                foreground = clampHctTone(
+                    Hct.from(linkHue, 46.0, 80.0).toColor(),
+                    minTone = 75.0,
+                    maxTone = 95.0,
+                ),
+                backgrounds = surfaceBackdrops,
+                minRatio = WCAG_AA_NORMAL,
+                preferDarkForeground = false,
+            )
+
+            HyloSemanticColors(
+                success = success,
+                onSuccess = onSuccess,
+                successContainer = successContainer,
+                onSuccessContainer = onSuccessContainer,
+                warning = warning,
+                onWarning = onWarning,
+                warningContainer = warningContainer,
+                onWarningContainer = onWarningContainer,
+                diffAddedContainer = diffAddedContainer,
+                onDiffAddedContainer = onDiffAddedContainer,
+                diffRemovedContainer = diffRemovedContainer,
+                onDiffRemovedContainer = onDiffRemovedContainer,
+                link = link,
             )
         }
     }
@@ -421,6 +742,27 @@ object HyloPaletteEngine {
             surfaceContainerHighest = surfaceContainerHighest,
             outlineVariant = outlineVariant,
         )
+    }
+
+    private fun normalizeHue(hue: Double): Double = ((hue % 360.0) + 360.0) % 360.0
+
+    private fun shortestHueDelta(fromHue: Double, toHue: Double): Double {
+        val raw = normalizeHue(toHue) - normalizeHue(fromHue)
+        return when {
+            raw > 180.0 -> raw - 360.0
+            raw < -180.0 -> raw + 360.0
+            else -> raw
+        }
+    }
+
+    private fun harmonizeHue(
+        semanticHue: Double,
+        targetPrimaryHue: Double,
+        maxShiftDegrees: Double,
+    ): Double {
+        val delta = shortestHueDelta(semanticHue, targetPrimaryHue)
+        val shift = (delta * HARMONIZE_FACTOR).coerceIn(-maxShiftDegrees, maxShiftDegrees)
+        return normalizeHue(semanticHue + shift)
     }
 
     private fun clampHctTone(

@@ -191,4 +191,101 @@ class HyloPaletteContrastTest {
         assertNotEquals(agentScheme.primary, agentScheme.error)
         assertCoreSurfaceAndRoleAa("agentCopperSpark", agentScheme)
     }
+
+    @Test
+    fun semanticColors_clearWcagAaaOnLightContainersAndWcagAaAcrossAllSeedsAndModes() {
+        val seeds = HyloColorTokens.CuratedAgentSeeds + HyloColorTokens.HyloSignatureSeed
+        val modes = listOf(
+            Triple("light", false, false),
+            Triple("dark", true, false),
+            Triple("amoled", true, true),
+        )
+
+        for (seed in seeds) {
+            for ((modeName, darkTheme, amoledBlack) in modes) {
+                val label = "semantic($modeName, seed=0x${Integer.toHexString(seed.toArgb())})"
+                val scheme = HyloPaletteEngine.buildColorScheme(
+                    seed = seed,
+                    darkTheme = darkTheme,
+                    amoledBlack = amoledBlack,
+                )
+                val semantic = HyloPaletteEngine.buildSemanticColors(
+                    colorScheme = scheme,
+                    darkTheme = darkTheme,
+                    amoledBlack = amoledBlack,
+                )
+
+                val containerMinRatio = if (!darkTheme) 7.0 else 4.5
+                val containerPairs = listOf(
+                    "successContainer" to (semantic.onSuccessContainer to semantic.successContainer),
+                    "warningContainer" to (semantic.onWarningContainer to semantic.warningContainer),
+                    "diffAddedContainer" to (semantic.onDiffAddedContainer to semantic.diffAddedContainer),
+                    "diffRemovedContainer" to (semantic.onDiffRemovedContainer to semantic.diffRemovedContainer),
+                )
+                for ((role, pair) in containerPairs) {
+                    val ratio = contrastRatio(pair.first, pair.second)
+                    assertTrue(
+                        "$label -> $role failed (ratio=$ratio < $containerMinRatio)",
+                        ratio >= containerMinRatio,
+                    )
+                }
+
+                val onAccentPairs = listOf(
+                    "onSuccess/success" to (semantic.onSuccess to semantic.success),
+                    "onWarning/warning" to (semantic.onWarning to semantic.warning),
+                )
+                for ((role, pair) in onAccentPairs) {
+                    val ratio = contrastRatio(pair.first, pair.second)
+                    assertTrue(
+                        "$label -> $role WCAG AA failed (ratio=$ratio < 4.5)",
+                        ratio >= 4.5,
+                    )
+                }
+
+                val surfaces = listOf(
+                    "background" to scheme.background,
+                    "surface" to scheme.surface,
+                    "surfaceContainerLowest" to scheme.surfaceContainerLowest,
+                    "surfaceContainerLow" to scheme.surfaceContainerLow,
+                    "surfaceContainer" to scheme.surfaceContainer,
+                    "surfaceContainerHigh" to scheme.surfaceContainerHigh,
+                    "surfaceContainerHighest" to scheme.surfaceContainerHighest,
+                )
+                val surfaceForegrounds = listOf(
+                    "success" to semantic.success,
+                    "warning" to semantic.warning,
+                    "link" to semantic.link,
+                )
+                for ((fgName, fg) in surfaceForegrounds) {
+                    for ((bgName, bg) in surfaces) {
+                        val ratio = contrastRatio(fg, bg)
+                        assertTrue(
+                            "$label -> $fgName on $bgName WCAG AA failed (ratio=$ratio < 4.5)",
+                            ratio >= 4.5,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun semanticColors_harmonizeAcrossAgentSeedsAndKeepDiffRemovedPinned() {
+        val irisScheme = HyloPaletteEngine.buildColorScheme(HyloColorTokens.IrisRelay, darkTheme = true)
+        val copperScheme = HyloPaletteEngine.buildColorScheme(HyloColorTokens.CopperSpark, darkTheme = true)
+        val mossScheme = HyloPaletteEngine.buildColorScheme(HyloColorTokens.MossStudio, darkTheme = true)
+
+        val irisSemantic = HyloPaletteEngine.buildSemanticColors(irisScheme, darkTheme = true)
+        val copperSemantic = HyloPaletteEngine.buildSemanticColors(copperScheme, darkTheme = true)
+        val mossSemantic = HyloPaletteEngine.buildSemanticColors(mossScheme, darkTheme = true)
+
+        assertNotEquals(irisSemantic.success, copperSemantic.success)
+        assertNotEquals(irisSemantic.warning, mossSemantic.warning)
+        assertNotEquals(irisSemantic.link, copperSemantic.link)
+
+        // Diff-removed remains pinned to PinnedErrorSeed across all agent seeds.
+        assertEquals(irisSemantic.diffRemovedContainer, copperSemantic.diffRemovedContainer)
+        assertEquals(irisSemantic.onDiffRemovedContainer, copperSemantic.onDiffRemovedContainer)
+        assertEquals(irisSemantic.diffRemovedContainer, mossSemantic.diffRemovedContainer)
+    }
 }

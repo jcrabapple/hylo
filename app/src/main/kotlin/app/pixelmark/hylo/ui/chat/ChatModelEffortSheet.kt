@@ -85,6 +85,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.pixelmark.hylo.core.designsystem.color.LocalHyloSemanticColors
 import app.pixelmark.hylo.core.designsystem.component.AgentShapeId
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
 import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator
@@ -424,10 +425,10 @@ private fun QuickEffortOverviewStep(
             item(key = "effort_step_context") {
                 val contextPct = usageSummary.resolvedPercent ?: 0
                 val contextText = usageSummary.badgeLabel ?: "0%"
-                val isDark = colorScheme.surface.luminance() < 0.5f
+                val semanticColors = LocalHyloSemanticColors.current
                 val contextAccent = when {
                     contextPct >= 88 -> colorScheme.error
-                    contextPct >= 70 -> if (isDark) Color(0xFFF59E0B) else Color(0xFFD97706)
+                    contextPct >= 70 -> semanticColors.warning
                     else -> colorScheme.primary
                 }
                 Surface(

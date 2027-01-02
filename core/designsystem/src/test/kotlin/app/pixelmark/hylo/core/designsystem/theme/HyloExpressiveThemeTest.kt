@@ -38,6 +38,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import app.pixelmark.hylo.core.designsystem.color.HyloColorTokens
 import app.pixelmark.hylo.core.designsystem.color.HyloPaletteEngine
+import app.pixelmark.hylo.core.designsystem.color.HyloSemanticColors
+import app.pixelmark.hylo.core.designsystem.color.LocalHyloSemanticColors
 import app.pixelmark.hylo.core.designsystem.color.PaletteSource
 import app.pixelmark.hylo.core.designsystem.component.AgentPolygonAvatar
 import app.pixelmark.hylo.core.designsystem.component.AgentShapeId
@@ -98,6 +100,7 @@ class HyloExpressiveThemeTest {
         var observedOnError: Color = Color.Unspecified
         var observedErrorContainer: Color = Color.Unspecified
         var observedOnErrorContainer: Color = Color.Unspecified
+        var observedSemantic: HyloSemanticColors? = null
 
         composeTestRule.setContent {
             HyloExpressiveTheme(
@@ -111,6 +114,7 @@ class HyloExpressiveThemeTest {
                 observedOnError = MaterialTheme.colorScheme.onError
                 observedErrorContainer = MaterialTheme.colorScheme.errorContainer
                 observedOnErrorContainer = MaterialTheme.colorScheme.onErrorContainer
+                observedSemantic = LocalHyloSemanticColors.current
                 assertEquals(HyloShapes.extraLargeIncreased, MaterialTheme.shapes.extraLargeIncreased)
                 Text(
                     text = "Studio Deck",
@@ -125,11 +129,17 @@ class HyloExpressiveThemeTest {
             darkTheme = false,
             amoledBlack = false,
         )
+        val expectedLightIrisSemantic = HyloPaletteEngine.buildSemanticColors(
+            colorScheme = expectedLightIris,
+            darkTheme = false,
+            amoledBlack = false,
+        )
         assertEquals(expectedLightIris.primary, observedPrimary)
         assertEquals(expectedLightIris.error, observedError)
         assertEquals(expectedLightIris.onError, observedOnError)
         assertEquals(expectedLightIris.errorContainer, observedErrorContainer)
         assertEquals(expectedLightIris.onErrorContainer, observedOnErrorContainer)
+        assertEquals(expectedLightIrisSemantic, observedSemantic)
 
         composeTestRule.runOnIdle {
             darkTheme = true
@@ -140,6 +150,11 @@ class HyloExpressiveThemeTest {
             darkTheme = true,
             amoledBlack = false,
         )
+        val expectedDarkIrisSemantic = HyloPaletteEngine.buildSemanticColors(
+            colorScheme = expectedDarkIris,
+            darkTheme = true,
+            amoledBlack = false,
+        )
         assertEquals(expectedDarkIris.primary, observedPrimary)
         assertNotEquals(Color.Black, observedSurface)
         assertEquals(expectedDarkIris.error, observedError)
@@ -147,6 +162,7 @@ class HyloExpressiveThemeTest {
         assertEquals(expectedDarkIris.errorContainer, observedErrorContainer)
         assertEquals(expectedDarkIris.onErrorContainer, observedOnErrorContainer)
         assertNotEquals(expectedLightIris.errorContainer, observedErrorContainer)
+        assertEquals(expectedDarkIrisSemantic, observedSemantic)
 
         composeTestRule.runOnIdle {
             paletteSource = PaletteSource.AgentSeed(HyloColorTokens.JadeCanopy.toArgb())
@@ -154,13 +170,19 @@ class HyloExpressiveThemeTest {
         }
         composeTestRule.waitForIdle()
 
-        val expectedJadePrimary = HyloPaletteEngine.buildColorScheme(
+        val expectedJadeScheme = HyloPaletteEngine.buildColorScheme(
             seed = HyloColorTokens.JadeCanopy,
             darkTheme = true,
             amoledBlack = true,
-        ).primary
-        assertEquals(expectedJadePrimary, observedPrimary)
+        )
+        val expectedJadeSemantic = HyloPaletteEngine.buildSemanticColors(
+            colorScheme = expectedJadeScheme,
+            darkTheme = true,
+            amoledBlack = true,
+        )
+        assertEquals(expectedJadeScheme.primary, observedPrimary)
         assertEquals(Color.Black, observedSurface)
+        assertEquals(expectedJadeSemantic, observedSemantic)
     }
 
     @OptIn(ExperimentalLayoutApi::class)
