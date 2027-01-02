@@ -8,8 +8,11 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -1604,25 +1607,34 @@ class ChatsHubViewModel private constructor(
         viewModelScope.launch {
             transientState.update { it.copy(isBulkOperating = true, notice = null) }
             val closedIds = LinkedHashSet<String>()
-            var hostSyncFailures = 0
-            for (session in targets) {
-                sessionSummaryDao.setArchived(
-                    machineId = session.machineId,
-                    profileName = session.profileName,
-                    sessionId = session.sessionId,
+            val nowMs = System.currentTimeMillis()
+            targets.groupBy { it.machineId to it.profileName }.forEach { (key, rows) ->
+                sessionSummaryDao.setArchivedForSessions(
+                    machineId = key.first,
+                    profileName = key.second,
+                    sessionIds = rows.map { it.sessionId },
                     isArchived = archive,
+                    updatedAtEpochMs = nowMs,
                 )
-                if (archive) {
-                    closedIds += session.sessionId
-                }
-                val synced = gatewaySessionEngine.mutateSessionArchiveWithRetry(
-                    machineId = session.machineId,
-                    profileName = session.profileName,
-                    sessionId = session.sessionId,
-                    archived = archive,
-                    maxRetries = 3,
-                )
-                if (!synced) hostSyncFailures++
+            }
+            if (archive) {
+                targets.forEach { closedIds += it.sessionId }
+            }
+            val semaphore = Semaphore(BULK_RPC_CONCURRENCY)
+            val hostSyncFailures = coroutineScope {
+                targets.map { session ->
+                    async {
+                        semaphore.withPermit {
+                            gatewaySessionEngine.mutateSessionArchiveWithRetry(
+                                machineId = session.machineId,
+                                profileName = session.profileName,
+                                sessionId = session.sessionId,
+                                archived = archive,
+                                maxRetries = 3,
+                            )
+                        }
+                    }
+                }.awaitAll().count { synced -> !synced }
             }
             if (closedIds.isNotEmpty()) {
                 onSessionsClosed(closedIds)
@@ -2676,6 +2688,7 @@ class ChatsHubViewModel private constructor(
     companion object {
         const val DEFAULT_PAGE_LIMIT: Int = 200
         const val SESSION_CREATE_TIMEOUT_MS: Long = 30_000L
+        const val BULK_RPC_CONCURRENCY: Int = 6
         private const val TARGET_INITIAL_INTERACTIVE_COUNT: Int = 15
         private const val MAX_AUTO_BACKFILL_PAGES: Int = 3
         internal const val MAX_CONCURRENT_SIBLING_FETCHES: Int = 4
