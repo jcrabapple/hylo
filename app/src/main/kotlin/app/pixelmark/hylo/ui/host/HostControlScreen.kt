@@ -57,6 +57,7 @@ fun HostControlScreen(
     onNotificationSettingsAction: (NotificationSettingsAction) -> Unit = {},
     onReconnect: () -> Unit = {},
     onSignInAgain: () -> Unit = {},
+    onOpenConnectionDiagnostics: () -> Unit = {},
 ) {
     Column(
         modifier = modifier
@@ -127,6 +128,7 @@ fun HostControlScreen(
                     userPreferences = userPreferences,
                     onChatSettingsAction = onChatSettingsAction,
                     onNotificationSettingsAction = onNotificationSettingsAction,
+                    onOpenConnectionDiagnostics = onOpenConnectionDiagnostics,
                 )
             }
         } else {
@@ -153,6 +155,7 @@ fun HostControlScreen(
                     userPreferences = userPreferences,
                     onChatSettingsAction = onChatSettingsAction,
                     onNotificationSettingsAction = onNotificationSettingsAction,
+                    onOpenConnectionDiagnostics = onOpenConnectionDiagnostics,
                 )
             }
         }
@@ -176,6 +179,7 @@ private fun HostControlTabContent(
     userPreferences: UserPreferences,
     onChatSettingsAction: (ChatSettingsAction) -> Unit,
     onNotificationSettingsAction: (NotificationSettingsAction) -> Unit,
+    onOpenConnectionDiagnostics: () -> Unit,
 ) {
     when (uiState.selectedTab) {
         HostControlTab.WORKSPACE -> WorkspaceFilesGitPane(
@@ -199,6 +203,7 @@ private fun HostControlTabContent(
             viewModel = viewModel,
             onOpenMachineSheet = onOpenMachineSheet,
             onRequestAddMachine = onRequestAddMachine,
+            onOpenConnectionDiagnostics = onOpenConnectionDiagnostics,
         )
     }
 }

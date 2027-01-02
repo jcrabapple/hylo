@@ -81,6 +81,7 @@ import app.pixelmark.hylo.ui.chat.LocalGatewayMediaLoader
 import app.pixelmark.hylo.ui.chat.LocalLinkPreviewImageLoader
 import app.pixelmark.hylo.ui.chat.voice.LocalHyloTtsEngine
 import app.pixelmark.hylo.ui.chat.voice.TtsEngine
+import app.pixelmark.hylo.ui.diagnostics.ConnectionDiagnosticsViewModel
 import app.pixelmark.hylo.ui.host.ConfigSubMode
 import app.pixelmark.hylo.ui.host.HostControlTab
 import app.pixelmark.hylo.ui.host.HostControlViewModel
@@ -313,6 +314,7 @@ fun HyloAppRoot(
                 val routinesViewModel: RoutinesViewModel = hiltViewModel()
                 val hermesInboxViewModel: HermesInboxViewModel = hiltViewModel()
                 val hostControlViewModel: HostControlViewModel = hiltViewModel()
+                val connectionDiagnosticsViewModel: ConnectionDiagnosticsViewModel = hiltViewModel()
                 val hermesInboxState by hermesInboxViewModel.uiState.collectAsStateWithLifecycle()
                 var pendingInboxPairUri by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -817,6 +819,7 @@ fun HyloAppRoot(
                     agentsStudioViewModel = agentsStudioViewModel,
                     routinesViewModel = routinesViewModel,
                     hostControlViewModel = hostControlViewModel,
+                    connectionDiagnosticsViewModel = connectionDiagnosticsViewModel,
                     inboxBindings = inboxBindings,
                     onRemoveMachine = studioDeckViewModel::removeMachine,
                     quickPhrases = quickPhrases,

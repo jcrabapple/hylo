@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
@@ -97,6 +98,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.pixelmark.hylo.BuildConfig
+import app.pixelmark.hylo.core.database.entity.MachineEntity
 import app.pixelmark.hylo.core.database.prefs.AppExperienceMode
 import app.pixelmark.hylo.core.database.prefs.ChatStyle
 import app.pixelmark.hylo.core.database.prefs.RoutineNotificationMode
@@ -119,6 +121,8 @@ import app.pixelmark.hylo.core.protocol.CronJobItem
 import app.pixelmark.hylo.core.protocol.EventTriggerItem
 import app.pixelmark.hylo.system.notifications.HyloLiveUpdateManager
 import app.pixelmark.hylo.system.widget.HyloWidgetUpdater
+import app.pixelmark.hylo.ui.diagnostics.ConnectionDiagnosticsSubScreen
+import app.pixelmark.hylo.ui.diagnostics.ConnectionDiagnosticsUiState
 import app.pixelmark.hylo.ui.host.ChatSettingsAction
 import app.pixelmark.hylo.ui.host.HostControlTestTags
 import app.pixelmark.hylo.ui.host.NotificationSettingsAction
@@ -131,6 +135,7 @@ enum class AppSettingsSubScreen {
     ANDROID_16_SYSTEM,
     CHAT,
     NOTIFICATIONS,
+    CONNECTION_DIAGNOSTICS,
     ABOUT,
 }
 
@@ -166,6 +171,11 @@ fun AppSettingsScreen(
     inboxBindings: InboxHubBindings? = null,
     isDemoModeActive: Boolean = false,
     onExitDemoClick: () -> Unit = {},
+    connectionDiagnosticsState: ConnectionDiagnosticsUiState = ConnectionDiagnosticsUiState(),
+    onOpenConnectionDiagnostics: () -> Unit = {},
+    onSelectDiagnosticMachine: (String) -> Unit = {},
+    onRunConnectionDiagnostics: () -> Unit = {},
+    onSignInAgainForMachine: (MachineEntity) -> Unit = {},
 ) {
     val haptics = rememberHyloHaptics()
     val context = LocalContext.current
@@ -322,6 +332,22 @@ fun AppSettingsScreen(
                     )
                 }
 
+                AppSettingsSubScreen.CONNECTION_DIAGNOSTICS -> {
+                    ConnectionDiagnosticsSubScreen(
+                        state = connectionDiagnosticsState,
+                        onSelectMachine = onSelectDiagnosticMachine,
+                        onRunCheck = onRunConnectionDiagnostics,
+                        onSignInAgain = onSignInAgainForMachine,
+                        onBack = {
+                            haptics(HyloHapticEvent.TICK)
+                            setSubScreen(null)
+                        },
+                        calmerMotion = calmerMotion,
+                        categoryBackEdge = categoryBackEdge,
+                        categoryBackProgress = categoryBackProgress,
+                    )
+                }
+
                 AppSettingsSubScreen.ABOUT -> {
                     AboutHyloSubScreen(
                         openLinksInApp = userPreferences.openLinksInApp,
@@ -431,6 +457,10 @@ fun AppSettingsScreen(
                                         onRefreshNotificationRoutines()
                                         setSubScreen(AppSettingsSubScreen.NOTIFICATIONS)
                                     },
+                                    onOpenConnectionDiagnostics = {
+                                        onOpenConnectionDiagnostics()
+                                        setSubScreen(AppSettingsSubScreen.CONNECTION_DIAGNOSTICS)
+                                    },
                                     onOpenAbout = {
                                         setSubScreen(AppSettingsSubScreen.ABOUT)
                                     },
@@ -507,6 +537,7 @@ internal fun AppSettingsGroup(
     onOpenAndroid16System: () -> Unit,
     onOpenChatSettings: () -> Unit,
     onOpenNotifications: () -> Unit,
+    onOpenConnectionDiagnostics: () -> Unit = {},
     onOpenAbout: () -> Unit,
     onOpenBatteryOptimizationSettings: () -> Unit,
 ) {
@@ -519,7 +550,7 @@ internal fun AppSettingsGroup(
             modifier = Modifier.padding(start = 4.dp),
         )
         HyloSegmentedListGroup {
-            val rowCount = 7
+            val rowCount = 8
             AppSettingsNavigationRow(
                 index = 0,
                 count = rowCount,
@@ -611,6 +642,19 @@ internal fun AppSettingsGroup(
             )
             AppSettingsNavigationRow(
                 index = 6,
+                count = rowCount,
+                categoryKey = "agent",
+                icon = Icons.Rounded.NetworkCheck,
+                title = "Connection Diagnostics",
+                subtitle = "Test reachability, sign-in & live stream",
+                onClick = {
+                    haptics(HyloHapticEvent.TICK)
+                    onOpenConnectionDiagnostics()
+                },
+                modifier = Modifier.testTag(HostControlTestTags.APP_CONNECTION_DIAGNOSTICS_ROW),
+            )
+            AppSettingsNavigationRow(
+                index = 7,
                 count = rowCount,
                 categoryKey = "display",
                 icon = Icons.Rounded.Info,

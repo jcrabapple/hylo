@@ -16,6 +16,7 @@ import app.pixelmark.hylo.core.database.dao.AgentProfileDao
 import app.pixelmark.hylo.core.database.dao.MachineDao
 import app.pixelmark.hylo.core.network.BrowserStreamClientFactory
 import app.pixelmark.hylo.core.network.CleartextEnforcingDns
+import app.pixelmark.hylo.core.network.ConnectionDiagnosticsRunner
 import app.pixelmark.hylo.core.network.GatewaySessionEngine
 import app.pixelmark.hylo.core.network.HermesGatewayRestClient
 import app.pixelmark.hylo.core.network.NousPortalClient
@@ -194,6 +195,37 @@ object NetworkModule {
         endpointSecurityValidator = endpointSecurityValidator,
         credentialVault = credentialVault,
     )
+
+    @Provides
+    @Singleton
+    fun provideConnectionDiagnosticsRunner(
+        okHttpClient: OkHttpClient,
+        restClient: HermesGatewayRestClient,
+        credentialVault: CredentialVault,
+        endpointSecurityValidator: EndpointSecurityValidator,
+        @GatewayEngineScope scope: CoroutineScope,
+        demoModeState: DemoModeState,
+        demoGatewayBackend: DemoGatewayBackend,
+    ): ConnectionDiagnosticsRunner {
+        val isolatedRealClient = okHttpClient.newBuilder()
+            .enforceCleartextEndpointSecurity(endpointSecurityValidator)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+        val demoWsFactory: WebSocket.Factory = DemoAwareWebSocketFactory(
+            realFactory = isolatedRealClient,
+            demoState = demoModeState,
+            demoGatewayBackend = demoGatewayBackend,
+            scope = scope,
+        )
+        return ConnectionDiagnosticsRunner(
+            okHttpClient = isolatedRealClient,
+            restClient = restClient,
+            credentialVault = credentialVault,
+            endpointSecurityValidator = endpointSecurityValidator,
+            webSocketFactory = demoWsFactory,
+        )
+    }
 }
 
 /** The installed Hylo version (`BuildConfig.VERSION_NAME`), bound by `:app`. */

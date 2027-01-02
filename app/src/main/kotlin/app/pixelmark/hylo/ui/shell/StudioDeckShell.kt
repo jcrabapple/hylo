@@ -205,6 +205,9 @@ import app.pixelmark.hylo.ui.host.NotificationSettingsAction
 import app.pixelmark.hylo.ui.host.SystemReliabilityAction
 import app.pixelmark.hylo.ui.inbox.HyloInboxHubHost
 import app.pixelmark.hylo.ui.inbox.InboxHubBindings
+import app.pixelmark.hylo.ui.diagnostics.ConnectionDiagnosticsSheet
+import app.pixelmark.hylo.ui.diagnostics.ConnectionDiagnosticsUiState
+import app.pixelmark.hylo.ui.diagnostics.ConnectionDiagnosticsViewModel
 import app.pixelmark.hylo.ui.navigation.TopLevelDestination
 import app.pixelmark.hylo.ui.routines.RoutinesHubScreen
 import app.pixelmark.hylo.ui.routines.RoutinesHubTab
@@ -263,6 +266,7 @@ fun StudioDeckShell(
     agentsStudioViewModel: AgentsStudioViewModel? = null,
     routinesViewModel: RoutinesViewModel? = null,
     hostControlViewModel: HostControlViewModel? = null,
+    connectionDiagnosticsViewModel: ConnectionDiagnosticsViewModel? = null,
     inboxBindings: InboxHubBindings? = null,
     onLaunchExternalUrl: ((String) -> Unit)? = null,
     onRemoveMachine: ((String) -> Unit)? = null,
@@ -342,6 +346,23 @@ fun StudioDeckShell(
         mutableStateOf(HyloLiveUpdateManager.canPostNotifications(context))
     }
     var permissionPromptDismissedLocally by remember { mutableStateOf(false) }
+    var isConnectionDiagnosticsSheetOpen by remember { mutableStateOf(false) }
+    val observedDiagnosticsState = if (connectionDiagnosticsViewModel != null) {
+        val collected by connectionDiagnosticsViewModel.uiState.collectAsStateWithLifecycle()
+        collected
+    } else {
+        ConnectionDiagnosticsUiState(
+            machines = uiState.machines,
+            selectedMachineId = uiState.primaryMachine?.machineId,
+        )
+    }
+    val openHostConnectionDiagnosticsSheet: () -> Unit = {
+        connectionDiagnosticsViewModel?.openForMachine(
+            machineId = uiState.primaryMachine?.machineId,
+            autoRun = true,
+        )
+        isConnectionDiagnosticsSheetOpen = true
+    }
     var hadNotificationRationaleBeforeLaunch by remember { mutableStateOf(false) }
     val notificationsPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -728,6 +749,23 @@ fun StudioDeckShell(
                             inboxBindings = inboxBindings,
                             isDemoModeActive = uiState.isDemoModeActive,
                             onExitDemoClick = onRequestExitDemo,
+                            connectionDiagnosticsState = observedDiagnosticsState,
+                            onOpenConnectionDiagnostics = {
+                                connectionDiagnosticsViewModel?.openForMachine(
+                                    machineId = uiState.primaryMachine?.machineId,
+                                    autoRun = true,
+                                )
+                            },
+                            onSelectDiagnosticMachine = { machineId ->
+                                connectionDiagnosticsViewModel?.selectMachine(machineId, autoRun = true)
+                            },
+                            onRunConnectionDiagnostics = {
+                                connectionDiagnosticsViewModel?.runCheck()
+                            },
+                            onSignInAgainForMachine = { machine ->
+                                onDismissSettings()
+                                onRequestReauth(machine)
+                            },
                             modifier = Modifier
                                 .widthIn(max = 800.dp)
                                 .weight(1f)
@@ -758,6 +796,7 @@ fun StudioDeckShell(
                         onSelectSettingsSubScreen?.invoke(AppSettingsSubScreen.NOTIFICATIONS)
                     },
                     onOpenModeGuide = { isModeGuideOpen = true },
+                    onOpenConnectionDiagnostics = openHostConnectionDiagnosticsSheet,
                     onReconnect = onReconnect,
                     onRequestReauth = onRequestReauth,
                     onRequestAddMachine = onRequestAddMachine,
@@ -837,6 +876,23 @@ fun StudioDeckShell(
                     inboxBindings = inboxBindings,
                     isDemoModeActive = uiState.isDemoModeActive,
                     onExitDemoClick = onRequestExitDemo,
+                    connectionDiagnosticsState = observedDiagnosticsState,
+                    onOpenConnectionDiagnostics = {
+                        connectionDiagnosticsViewModel?.openForMachine(
+                            machineId = uiState.primaryMachine?.machineId,
+                            autoRun = true,
+                        )
+                    },
+                    onSelectDiagnosticMachine = { machineId ->
+                        connectionDiagnosticsViewModel?.selectMachine(machineId, autoRun = true)
+                    },
+                    onRunConnectionDiagnostics = {
+                        connectionDiagnosticsViewModel?.runCheck()
+                    },
+                    onSignInAgainForMachine = { machine ->
+                        onDismissSettings()
+                        onRequestReauth(machine)
+                    },
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
@@ -1155,6 +1211,7 @@ fun StudioDeckShell(
                         onSelectSettingsSubScreen?.invoke(AppSettingsSubScreen.NOTIFICATIONS)
                     },
                     onOpenModeGuide = { isModeGuideOpen = true },
+                    onOpenConnectionDiagnostics = openHostConnectionDiagnosticsSheet,
                     onReconnect = onReconnect,
                     onRequestReauth = onRequestReauth,
                     onRequestAddMachine = onRequestAddMachine,
@@ -1288,6 +1345,26 @@ fun StudioDeckShell(
         )
     }
 
+    if (isConnectionDiagnosticsSheetOpen) {
+        ConnectionDiagnosticsSheet(
+            state = observedDiagnosticsState,
+            onSelectMachine = { machineId ->
+                connectionDiagnosticsViewModel?.selectMachine(machineId, autoRun = true)
+            },
+            onRunCheck = {
+                connectionDiagnosticsViewModel?.runCheck()
+            },
+            onSignInAgain = { machine ->
+                isConnectionDiagnosticsSheetOpen = false
+                onRequestReauth(machine)
+            },
+            onDismiss = {
+                connectionDiagnosticsViewModel?.cancelActiveRun()
+                isConnectionDiagnosticsSheetOpen = false
+            },
+        )
+    }
+
     if (uiState.isMachineSheetOpen) {
         MachineDiagnosticsSheet(
             machines = uiState.machines,
@@ -1348,6 +1425,7 @@ private fun StudioMainWorkspace(
     onOpenSettings: () -> Unit,
     onOpenNotificationSettings: () -> Unit = onOpenSettings,
     onOpenModeGuide: () -> Unit,
+    onOpenConnectionDiagnostics: () -> Unit = {},
     onReconnect: () -> Unit,
     onRequestReauth: (MachineEntity?) -> Unit,
     onRequestAddMachine: () -> Unit,
@@ -1684,6 +1762,7 @@ private fun StudioMainWorkspace(
                     onNotificationSettingsAction = onNotificationSettingsAction,
                     onReconnect = onReconnect,
                     onSignInAgain = { onRequestReauth(uiState.primaryMachine) },
+                    onOpenConnectionDiagnostics = onOpenConnectionDiagnostics,
                     modifier = Modifier
                         .widthIn(max = 800.dp)
                         .fillMaxSize(),
