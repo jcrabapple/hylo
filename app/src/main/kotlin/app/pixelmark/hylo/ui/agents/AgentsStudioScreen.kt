@@ -85,6 +85,7 @@ import app.pixelmark.hylo.core.database.entity.AgentProfileEntity
 import app.pixelmark.hylo.core.database.entity.MachineEntity
 import app.pixelmark.hylo.core.database.prefs.ChatStyle
 import app.pixelmark.hylo.core.protocol.ApprovalRuleItem
+import app.pixelmark.hylo.core.protocol.ModelOptionProvider
 import app.pixelmark.hylo.core.designsystem.color.HyloColorTokens
 import app.pixelmark.hylo.core.designsystem.component.AgentPolygonAvatar
 import app.pixelmark.hylo.core.designsystem.component.AgentShapeId
@@ -197,6 +198,11 @@ fun AgentsStudioScreen(
                     onDismissGuardrails = viewModel::dismissGuardrails,
                     onExportAgent = viewModel::exportAgent,
                     onImportAgent = viewModel::importAgent,
+                    onEnsureModelsLoaded = {
+                        if (uiState.modelProviders.isEmpty() && !uiState.isLoadingModels) {
+                            viewModel.refreshModelRouting(forceModelRefresh = false)
+                        }
+                    },
                     onOpenBotChat = { profile ->
                         viewModel.openCanonicalBotChat(profile, onOpenBotChat)
                     },
@@ -264,6 +270,7 @@ private fun AgentsProfilesPane(
     onDismissGuardrails: () -> Unit,
     onExportAgent: (String) -> Unit,
     onImportAgent: (String, String?) -> Unit,
+    onEnsureModelsLoaded: () -> Unit,
     onOpenBotChat: (AgentProfileEntity) -> Unit,
     heroLivingBoard: HeroLivingBoardConfig? = null,
     modifier: Modifier = Modifier,
@@ -475,7 +482,7 @@ private fun AgentsProfilesPane(
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                 modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                             ) {
-                                Text("SOUL.md", style = MaterialTheme.typography.labelMediumEmphasized)
+                                Text("Instructions", style = MaterialTheme.typography.labelMediumEmphasized)
                             }
                             OutlinedButton(
                                 onClick = { onOpenBotChat(profile) },
@@ -683,6 +690,9 @@ private fun AgentsProfilesPane(
     if (editDetails != null) {
         EditAgentDetailsDialog(
             profile = editDetails,
+            modelProviders = uiState.modelProviders,
+            isLoadingModels = uiState.isLoadingModels,
+            onRequestModels = onEnsureModelsLoaded,
             onSave = { desc, provider, model ->
                 detailEditProfileName = null
                 if (desc != editDetails.description) {
@@ -861,7 +871,7 @@ private fun ActiveAgentHeroCard(
                 ) {
                     Icon(Icons.Rounded.Description, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("SOUL.md", style = MaterialTheme.typography.labelLargeEmphasized)
+                    Text("Instructions", style = MaterialTheme.typography.labelLargeEmphasized)
                 }
 
                 FilledTonalButton(
@@ -1384,38 +1394,85 @@ private fun RenameAgentDialog(
 @Composable
 private fun EditAgentDetailsDialog(
     profile: AgentProfileEntity,
+    modelProviders: List<ModelOptionProvider>,
+    isLoadingModels: Boolean,
+    onRequestModels: () -> Unit,
     onSave: (description: String, provider: String, model: String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var description by rememberSaveable(profile.profileName) { mutableStateOf(profile.description) }
     var provider by rememberSaveable(profile.profileName) { mutableStateOf(profile.providerName) }
     var model by rememberSaveable(profile.profileName) { mutableStateOf(profile.modelName) }
+    var showModelPicker by rememberSaveable(profile.profileName) { mutableStateOf(false) }
+
+    val modelDisplay = formatModelSlotDisplay(provider, model)
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Edit @${profile.profileName}", style = MaterialTheme.typography.titleLargeEmphasized) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
                     value = description,
                     onValueChange = { description = it },
                     label = { Text("Description") },
                     modifier = Modifier.fillMaxWidth(),
                 )
-                OutlinedTextField(
-                    value = provider,
-                    onValueChange = { provider = it },
-                    label = { Text("Default provider") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = model,
-                    onValueChange = { model = it },
-                    label = { Text("Default model") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Default model",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                            .testTag(AgentsStudioTestTags.AGENT_EDIT_MODEL_PICKER),
+                        shape = HyloShapeTokens.Medium,
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                        onClick = {
+                            if (modelProviders.isEmpty()) {
+                                onRequestModels()
+                            }
+                            showModelPicker = true
+                        },
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = modelDisplay.ifBlank { "Select default model" },
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = if (modelDisplay.isNotBlank()) {
+                                        HyloMonoFontFamily
+                                    } else {
+                                        MaterialTheme.typography.bodySmall.fontFamily
+                                    },
+                                ),
+                                color = if (modelDisplay.isNotBlank()) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = "Change",
+                                style = MaterialTheme.typography.labelLargeEmphasized,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
@@ -1427,6 +1484,20 @@ private fun EditAgentDetailsDialog(
             TextButton(onClick = onDismiss) { Text("Cancel") }
         },
     )
+
+    if (showModelPicker) {
+        RoutingModelPickerSheet(
+            title = "Default Model · @${profile.profileName}",
+            providers = modelProviders,
+            isLoading = isLoadingModels,
+            onSelect = { selectedProvider, selectedModel ->
+                provider = selectedProvider
+                model = selectedModel
+                showModelPicker = false
+            },
+            onDismiss = { showModelPicker = false },
+        )
+    }
 }
 
 @Composable
@@ -1445,10 +1516,15 @@ private fun ImportAgentDialog(
                 OutlinedTextField(
                     value = archivePath,
                     onValueChange = { archivePath = it },
-                    label = { Text("Host .tar.gz path") },
+                    label = { Text("Server archive path (.tar.gz)") },
                     placeholder = { Text("/path/to/agent.tar.gz") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    text = "Enter the path to an archive stored on the connected host server.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 OutlinedTextField(
                     value = targetName,

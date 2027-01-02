@@ -28,6 +28,7 @@ import app.pixelmark.hylo.core.protocol.ModelOptionProvider
 import app.pixelmark.hylo.core.protocol.ProcessEntry
 import app.pixelmark.hylo.core.security.EndpointSecurityValidator
 import app.pixelmark.hylo.core.security.InMemoryCredentialVault
+import app.pixelmark.hylo.ui.agents.AgentsStudioTestTags
 import app.pixelmark.hylo.ui.agents.AgentsStudioUiState
 import app.pixelmark.hylo.ui.agents.AgentsStudioViewModel
 import app.pixelmark.hylo.ui.agents.ModelRoutingStudioPane
@@ -276,12 +277,20 @@ class WaveCHostAndRoutingTest {
             }
 
             composeTestRule.onNodeWithTag("routing_studio_list")
+                .performScrollToNode(hasTestTag(AgentsStudioTestTags.MODELS_ADVANCED_TOGGLE))
+            composeTestRule.onNodeWithTag(AgentsStudioTestTags.MODELS_ADVANCED_TOGGLE).performClick()
+
+            composeTestRule.onNodeWithTag("routing_studio_list")
+                .performScrollToNode(hasTestTag(AgentsStudioTestTags.MODELS_AUX_TOGGLE))
+            composeTestRule.onNodeWithTag(AgentsStudioTestTags.MODELS_AUX_TOGGLE).performClick()
+
+            composeTestRule.onNodeWithTag("routing_studio_list")
                 .performScrollToNode(hasTestTag("routing_aux_reset_vision"))
             composeTestRule.onNodeWithTag("routing_aux_reset_vision").assertIsDisplayed()
 
             composeTestRule.onNodeWithTag("routing_studio_list")
-                .performScrollToNode(hasTestTag("routing_moa_remove_model-2"))
-            composeTestRule.onNodeWithTag("routing_moa_remove_model-2").performClick()
+                .performScrollToNode(hasTestTag("${AgentsStudioTestTags.MODELS_MOA_REF_REMOVE_PREFIX}0"))
+            composeTestRule.onNodeWithTag("${AgentsStudioTestTags.MODELS_MOA_REF_REMOVE_PREFIX}0").performClick()
 
             composeTestRule.onNodeWithTag("routing_studio_list")
                 .performScrollToNode(hasTestTag("routing_moa_validation_error"))
@@ -292,8 +301,8 @@ class WaveCHostAndRoutingTest {
             composeTestRule.onNodeWithTag("models_moa_save_button").assertIsNotEnabled()
 
             composeTestRule.onNodeWithTag("routing_studio_list")
-                .performScrollToNode(hasTestTag("routing_moa_add_ref"))
-            composeTestRule.onNodeWithTag("routing_moa_add_ref").performClick()
+                .performScrollToNode(hasTestTag(AgentsStudioTestTags.MODELS_MOA_ADD_REF_BUTTON))
+            composeTestRule.onNodeWithTag(AgentsStudioTestTags.MODELS_MOA_ADD_REF_BUTTON).performClick()
             composeTestRule.waitForIdle()
             composeTestRule.onNodeWithTag("routing_model_picker_list")
                 .performScrollToNode(hasTestTag("routing_model_opt_openai_model-20"))

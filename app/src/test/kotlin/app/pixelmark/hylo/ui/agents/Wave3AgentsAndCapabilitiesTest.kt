@@ -5,8 +5,11 @@ import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -1008,5 +1011,113 @@ class Wave3AgentsAndCapabilitiesTest {
         assertTrue(warningRings[0].isWarning)
         assertEquals("82.4%", warningRings[0].valueLabel)
         assertEquals("Jan 1", AgentsStudioViewModel.formatQuotaResetLabel("2027-01-01T08:00:00+00:00", java.time.ZoneOffset.UTC))
+    }
+
+    @Test
+    fun modelRoutingStudio_progressiveDisclosureFullMoaEditorAndPlainCopy() {
+        runBlocking { seedMachineAndProfiles() }
+        val vm = mountStudio()
+        awaitCondition("connected and active profile loaded") {
+            sessionEngine.connectionState.value is ConnectionStatus.Connected &&
+                vm.uiState.value.activeProfile != null &&
+                !vm.uiState.value.isLoadingProfiles &&
+                vm.uiState.value.canonicalSessionsByProfile["default"]?.id == "sess-bot-default"
+        }
+
+        // Agents tab: Instructions label replaces SOUL.md
+        composeTestRule.onNodeWithTag(AgentsStudioTestTags.AGENT_SOUL_BUTTON).assertIsDisplayed()
+        composeTestRule.onAllNodesWithText("SOUL.md").assertCountEquals(0)
+        composeTestRule.onAllNodesWithText("Instructions").fetchSemanticsNodes().let {
+            assertTrue("Expected Instructions button on Agents tab", it.isNotEmpty())
+        }
+
+        // Switch to Models tab
+        composeTestRule.onNodeWithTag("${AgentsStudioTestTags.TAB_PREFIX}${AgentsStudioTab.MODELS.name}").performClick()
+        awaitCondition("models and MoA loaded") {
+            vm.uiState.value.modelProviders.isNotEmpty() &&
+                vm.uiState.value.moaConfig != null &&
+                !vm.uiState.value.isLoadingModels
+        }
+
+        // Primary cards visible above the fold; Advanced routing collapsed by default
+        composeTestRule.onNodeWithText("Default model and account usage").assertIsDisplayed()
+        composeTestRule.onNodeWithTag(AgentsStudioTestTags.MODELS_MAIN_PICKER_BUTTON).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(AgentsStudioTestTags.QUOTA_RINGS_CARD).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(AgentsStudioTestTags.MODELS_ADVANCED_TOGGLE)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeTestRule.onAllNodesWithTag(AgentsStudioTestTags.MODELS_MOA_TOGGLE).assertCountEquals(0)
+        composeTestRule.onAllNodesWithTag(AgentsStudioTestTags.MODELS_MOA_SAVE_BUTTON).assertCountEquals(0)
+
+        // Expand Advanced routing and keys
+        composeTestRule.onNodeWithTag(AgentsStudioTestTags.MODELS_ADVANCED_TOGGLE).performClick()
+        composeTestRule.onNodeWithTag(AgentsStudioTestTags.MODELS_AUX_TOGGLE)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeTestRule.onNodeWithTag(AgentsStudioTestTags.MODELS_MOA_TOGGLE)
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        // Plain copy checks: no raw Loud / Silent labels
+        composeTestRule.onAllNodesWithText("Loud").assertCountEquals(0)
+        composeTestRule.onAllNodesWithText("Silent").assertCountEquals(0)
+
+        // Pick new aggregator via RoutingModelPickerSheet
+        composeTestRule.onNodeWithTag(AgentsStudioTestTags.MODELS_MOA_AGGREGATOR_PICKER)
+            .performScrollTo()
+            .performClick()
+        composeTestRule.onNodeWithTag("routing_model_opt_anthropic_claude-sonnet-4-6")
+            .performScrollTo()
+            .performClick()
+
+        // Add a reference model via RoutingModelPickerSheet
+        composeTestRule.onNodeWithTag(AgentsStudioTestTags.MODELS_MOA_ADD_REF_BUTTON)
+            .performScrollTo()
+            .performClick()
+        composeTestRule.onNodeWithTag("routing_model_opt_anthropic_claude-opus-4-6")
+            .performScrollTo()
+            .performClick()
+
+        // Toggle the newly added second reference model off, then remove the first reference model
+        composeTestRule.onNodeWithTag("${AgentsStudioTestTags.MODELS_MOA_REF_TOGGLE_PREFIX}1")
+            .performScrollTo()
+            .performClick()
+        composeTestRule.onNodeWithTag("${AgentsStudioTestTags.MODELS_MOA_REF_REMOVE_PREFIX}0")
+            .performScrollTo()
+            .performClick()
+
+        // Choose plain-language failure policy and enable synthesis; with only a disabled
+        // reference model remaining, validation prevents saving until an enabled model is added
+        composeTestRule.onNodeWithTag("${AgentsStudioTestTags.MODELS_MOA_POLICY_PREFIX}silent")
+            .performScrollTo()
+            .performClick()
+        composeTestRule.onNodeWithTag(AgentsStudioTestTags.MODELS_MOA_TOGGLE)
+            .performScrollTo()
+            .performClick()
+        composeTestRule.onNodeWithTag("routing_moa_validation_error")
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        // Add an enabled reference model so synthesis can be saved while keeping claude-opus-4-6 disabled
+        composeTestRule.onNodeWithTag(AgentsStudioTestTags.MODELS_MOA_ADD_REF_BUTTON)
+            .performScrollTo()
+            .performClick()
+        composeTestRule.onNodeWithTag("routing_model_opt_anthropic_claude-sonnet-4-6")
+            .performScrollTo()
+            .performClick()
+        composeTestRule.onNodeWithTag(AgentsStudioTestTags.MODELS_MOA_SAVE_BUTTON)
+            .performScrollTo()
+            .performClick()
+
+        awaitCondition("PUT /api/model/moa sent with edited aggregator, referenceModels, and policy") {
+            receivedRestRequests.any { (methodPath, body) ->
+                methodPath == "PUT /api/model/moa" &&
+                    body.contains("claude-sonnet-4-6") &&
+                    body.contains("claude-opus-4-6") &&
+                    !body.contains("google/gemini-3-pro") &&
+                    body.contains("\"enabled\":false") &&
+                    body.contains("\"degraded_reference_policy\":\"silent\"")
+            }
+        }
     }
 }
