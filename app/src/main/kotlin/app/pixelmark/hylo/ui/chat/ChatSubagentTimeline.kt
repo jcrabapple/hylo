@@ -358,7 +358,7 @@ internal fun InlineSubagentTimeline(
                                                 IconButton(
                                                     onClick = { onStopSubagent(task.subagentId) },
                                                     modifier = Modifier
-                                                        .size(36.dp)
+                                                        .size(HyloMotion.MinimumTouchTarget)
                                                         .testTag("${ChatTestTags.CHAT_SUBAGENT_STOP_PREFIX}${task.subagentId}"),
                                                 ) {
                                                     Icon(
