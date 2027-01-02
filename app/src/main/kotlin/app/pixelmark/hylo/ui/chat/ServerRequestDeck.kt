@@ -6,10 +6,16 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.os.SystemClock
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -39,9 +45,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.QuestionAnswer
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Terminal
@@ -78,6 +87,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -88,6 +99,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import app.pixelmark.hylo.core.designsystem.component.AgentPolygonAvatar
@@ -95,6 +107,7 @@ import app.pixelmark.hylo.core.designsystem.component.AgentShapeId
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
 import app.pixelmark.hylo.core.designsystem.motion.HyloHapticEvent
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
+import app.pixelmark.hylo.core.designsystem.motion.LocalHyloCalmerMotion
 import app.pixelmark.hylo.core.designsystem.motion.rememberHyloHaptics
 import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
 import app.pixelmark.hylo.core.designsystem.type.HyloMonoFontFamily
@@ -142,56 +155,412 @@ fun ServerRequestDeck(
 ) {
     val totalCount = inlineRequests.size + inlineConnectionOperations.size
     val frontRequest = inlineRequests.firstOrNull()
-    if (frontRequest == null) {
-        val frontConnection = inlineConnectionOperations.firstOrNull() ?: return
-        ConnectionOperationCard(
-            operation = frontConnection,
-            queueIndex = 0,
-            queueTotal = totalCount,
-            onRespond = { answer -> onRespondConnection(frontConnection.opId, answer) },
-            onWakeAndRefresh = { onWakeConnection(frontConnection.opId) },
-            modifier = modifier.semantics { liveRegion = LiveRegionMode.Assertive },
-        )
-        return
+    val frontConnection = if (frontRequest == null) inlineConnectionOperations.firstOrNull() else null
+    if (frontRequest == null && frontConnection == null) return
+
+    val supportedPayload = frontRequest?.payload?.takeIf {
+        it is ServerRequestPayload.Approval ||
+            it is ServerRequestPayload.Clarify ||
+            it is ServerRequestPayload.BrowserHandoff
+    }
+    if (frontRequest != null && supportedPayload == null) return
+
+    val frontRequestKey = if (frontRequest != null) {
+        "req:${frontRequest.id}"
+    } else {
+        "conn:${frontConnection!!.opId}"
     }
 
-    when (val payload = frontRequest.payload) {
-        is ServerRequestPayload.Approval -> {
-            ApprovalCard(
-                requestId = frontRequest.id,
-                params = payload.params,
+    val canMinimize = frontConnection == null || !frontConnection.hasSecretFields
+    var isCollapsed by rememberSaveable(frontRequestKey) { mutableStateOf(false) }
+    val effectiveCollapsed = isCollapsed && canMinimize
+
+    // Hoisted draft state survives minimize/expand transitions for the active request.
+    var clarifyStepIndex by rememberSaveable(frontRequestKey) { mutableIntStateOf(0) }
+    var clarifySelectedByQid by rememberSaveable(frontRequestKey) {
+        mutableStateOf(emptyMap<String, List<String>>())
+    }
+    var clarifyCustomTextByQid by rememberSaveable(frontRequestKey) {
+        mutableStateOf(emptyMap<String, String>())
+    }
+    var approvalDenyReason by rememberSaveable(frontRequestKey) { mutableStateOf("") }
+
+    val liveRegionMode = if (supportedPayload is ServerRequestPayload.Clarify) {
+        LiveRegionMode.Polite
+    } else {
+        LiveRegionMode.Assertive
+    }
+    val haptics = rememberHyloHaptics()
+    val calmerMotion = LocalHyloCalmerMotion.current
+    val spatialDefaultIntSize = HyloMotion.spatialDefault<IntSize>()
+    val effectsFastFloat = HyloMotion.effectsFast<Float>()
+
+    AnimatedContent(
+        targetState = effectiveCollapsed,
+        transitionSpec = {
+            if (calmerMotion) {
+                (fadeIn(animationSpec = effectsFastFloat) togetherWith fadeOut(animationSpec = effectsFastFloat))
+                    .using(SizeTransform(clip = false))
+            } else {
+                (fadeIn(animationSpec = effectsFastFloat) togetherWith fadeOut(animationSpec = effectsFastFloat))
+                    .using(SizeTransform(clip = false) { _, _ -> spatialDefaultIntSize })
+            }
+        },
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics { liveRegion = liveRegionMode },
+        label = "server_request_deck_collapse",
+    ) { collapsed ->
+        if (collapsed) {
+            val pillSpec = rememberCollapsedPillSpec(
+                frontRequest = frontRequest,
+                frontConnection = frontConnection,
+                clarifyStepIndex = clarifyStepIndex,
+            )
+            CollapsedServerRequestPill(
+                icon = pillSpec.icon,
+                title = pillSpec.title,
+                subtitle = pillSpec.subtitle,
+                subtitleMonospace = pillSpec.subtitleMonospace,
                 queueIndex = 0,
                 queueTotal = totalCount,
-                profileName = profileName,
-                onRespond = { result -> onRespondApproval(frontRequest.id, result) },
-                modifier = modifier.semantics { liveRegion = LiveRegionMode.Assertive },
+                isHighRisk = pillSpec.isHighRisk,
+                accentBorder = pillSpec.accentBorder,
+                onExpand = {
+                    haptics(HyloHapticEvent.TAP)
+                    isCollapsed = false
+                },
+            )
+        } else if (frontRequest == null) {
+            val op = frontConnection!!
+            ConnectionOperationCard(
+                operation = op,
+                queueIndex = 0,
+                queueTotal = totalCount,
+                onRespond = { answer -> onRespondConnection(op.opId, answer) },
+                onWakeAndRefresh = { onWakeConnection(op.opId) },
+                onMinimize = if (!op.hasSecretFields) {
+                    {
+                        haptics(HyloHapticEvent.TAP)
+                        isCollapsed = true
+                    }
+                } else {
+                    null
+                },
+            )
+        } else {
+            when (val payload = supportedPayload) {
+                is ServerRequestPayload.Approval -> {
+                    ApprovalCard(
+                        requestId = frontRequest.id,
+                        params = payload.params,
+                        queueIndex = 0,
+                        queueTotal = totalCount,
+                        profileName = profileName,
+                        onRespond = { result -> onRespondApproval(frontRequest.id, result) },
+                        onMinimize = {
+                            haptics(HyloHapticEvent.TAP)
+                            isCollapsed = true
+                        },
+                        denyReason = approvalDenyReason,
+                        onDenyReasonChange = { approvalDenyReason = it },
+                    )
+                }
+
+                is ServerRequestPayload.Clarify -> {
+                    ClarifyCard(
+                        requestId = frontRequest.id,
+                        params = payload.params,
+                        queueIndex = 0,
+                        queueTotal = totalCount,
+                        onRespond = { result -> onRespondClarify(frontRequest.id, result) },
+                        onMinimize = {
+                            haptics(HyloHapticEvent.TAP)
+                            isCollapsed = true
+                        },
+                        stepIndex = clarifyStepIndex,
+                        onStepIndexChange = { clarifyStepIndex = it },
+                        selectedByQid = clarifySelectedByQid,
+                        onSelectedByQidChange = { clarifySelectedByQid = it },
+                        customTextByQid = clarifyCustomTextByQid,
+                        onCustomTextByQidChange = { clarifyCustomTextByQid = it },
+                    )
+                }
+
+                is ServerRequestPayload.BrowserHandoff -> {
+                    BrowserHandoffCard(
+                        requestId = frontRequest.id,
+                        params = payload.params,
+                        queueIndex = 0,
+                        queueTotal = totalCount,
+                        onTakeControl = { onTakeBrowserControl(frontRequest, payload.params) },
+                        onCancel = { onCancelBrowserHandoff(frontRequest.id) },
+                        onMinimize = {
+                            haptics(HyloHapticEvent.TAP)
+                            isCollapsed = true
+                        },
+                    )
+                }
+
+                else -> Unit
+            }
+        }
+    }
+}
+
+private data class CollapsedPillSpec(
+    val icon: ImageVector,
+    val title: String,
+    val subtitle: String,
+    val subtitleMonospace: Boolean,
+    val isHighRisk: Boolean,
+    val accentBorder: Boolean,
+)
+
+private fun rememberCollapsedPillSpec(
+    frontRequest: PendingServerRequest?,
+    frontConnection: PendingConnectionOperation?,
+    clarifyStepIndex: Int,
+): CollapsedPillSpec {
+    if (frontRequest == null && frontConnection != null) {
+        val primaryKind = frontConnection.targets.firstOrNull()?.kind
+        val icon = when (primaryKind) {
+            ConnectionTargetKinds.MCP -> Icons.Rounded.Terminal
+            ConnectionTargetKinds.CONNECTOR -> Icons.Rounded.Link
+            else -> Icons.Rounded.Extension
+        }
+        val title = if (frontConnection.targets.isEmpty() && frontConnection.display != null) {
+            "Connections"
+        } else {
+            "Connection approval"
+        }
+        val subtitle = frontConnection.targets
+            .map { it.name }
+            .filter { it.isNotBlank() }
+            .joinToString(", ")
+            .ifBlank {
+                frontConnection.display?.suggested.orEmpty().joinToString(", ")
+            }
+            .ifBlank { "Review connections" }
+        return CollapsedPillSpec(
+            icon = icon,
+            title = title,
+            subtitle = subtitle,
+            subtitleMonospace = false,
+            isHighRisk = false,
+            accentBorder = true,
+        )
+    }
+
+    return when (val payload = frontRequest?.payload) {
+        is ServerRequestPayload.Approval -> {
+            val params = payload.params
+            val kind = params.kind ?: ApprovalKind.COMMAND
+            val icon = when (kind) {
+                ApprovalKind.COMMAND -> Icons.Rounded.Terminal
+                ApprovalKind.NETWORK -> Icons.Rounded.Language
+                ApprovalKind.ACCESS -> Icons.Rounded.Shield
+            }
+            val summary = when (kind) {
+                ApprovalKind.ACCESS -> {
+                    val mode = if (params.access == ApprovalAccessLevel.READ_WRITE) "read + write" else "read"
+                    "${params.path.orEmpty()} ($mode)"
+                }
+                ApprovalKind.NETWORK -> params.host.orEmpty()
+                ApprovalKind.COMMAND -> params.command.ifBlank { params.description }
+            }
+            CollapsedPillSpec(
+                icon = icon,
+                title = "Approval needed",
+                subtitle = summary,
+                subtitleMonospace = true,
+                isHighRisk = params.isHighRiskApproval(),
+                accentBorder = false,
             )
         }
 
         is ServerRequestPayload.Clarify -> {
-            ClarifyCard(
-                requestId = frontRequest.id,
-                params = payload.params,
-                queueIndex = 0,
-                queueTotal = totalCount,
-                onRespond = { result -> onRespondClarify(frontRequest.id, result) },
-                modifier = modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            val questions = payload.params.questions.take(5)
+            val safeStep = clarifyStepIndex.coerceIn(0, (questions.lastIndex).coerceAtLeast(0))
+            val activeQuestion = questions.getOrNull(safeStep)?.question.orEmpty()
+            CollapsedPillSpec(
+                icon = Icons.Rounded.QuestionAnswer,
+                title = "Agent question",
+                subtitle = activeQuestion.ifBlank { "Additional detail needed" },
+                subtitleMonospace = false,
+                isHighRisk = false,
+                accentBorder = false,
             )
         }
 
         is ServerRequestPayload.BrowserHandoff -> {
-            BrowserHandoffCard(
-                requestId = frontRequest.id,
-                params = payload.params,
-                queueIndex = 0,
-                queueTotal = totalCount,
-                onTakeControl = { onTakeBrowserControl(frontRequest, payload.params) },
-                onCancel = { onCancelBrowserHandoff(frontRequest.id) },
-                modifier = modifier.semantics { liveRegion = LiveRegionMode.Assertive },
+            val params = payload.params
+            CollapsedPillSpec(
+                icon = Icons.Rounded.Language,
+                title = "Browser handoff",
+                subtitle = params.reason.ifBlank { params.category.ifBlank { "Take browser control" } },
+                subtitleMonospace = false,
+                isHighRisk = false,
+                accentBorder = true,
             )
         }
 
-        else -> Unit
+        else -> CollapsedPillSpec(
+            icon = Icons.Rounded.Shield,
+            title = "Request pending",
+            subtitle = "",
+            subtitleMonospace = false,
+            isHighRisk = false,
+            accentBorder = false,
+        )
+    }
+}
+
+@Composable
+private fun CollapsedServerRequestPill(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    subtitleMonospace: Boolean,
+    queueIndex: Int,
+    queueTotal: Int,
+    isHighRisk: Boolean,
+    accentBorder: Boolean,
+    onExpand: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val borderColor = when {
+        isHighRisk -> colorScheme.error.copy(alpha = 0.65f)
+        accentBorder -> colorScheme.primary.copy(alpha = 0.55f)
+        else -> colorScheme.outlineVariant
+    }
+    val iconContainerColor = if (isHighRisk) {
+        colorScheme.errorContainer.copy(alpha = 0.45f)
+    } else {
+        colorScheme.primaryContainer.copy(alpha = 0.45f)
+    }
+    val iconTint = if (isHighRisk) {
+        colorScheme.error
+    } else {
+        colorScheme.primary
+    }
+
+    Surface(
+        onClick = onExpand,
+        modifier = modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 56.dp)
+            .testTag(ChatTestTags.SERVER_REQ_COLLAPSED_PILL),
+        shape = HyloShapeTokens.Full,
+        color = colorScheme.surfaceContainerHigh,
+        contentColor = colorScheme.onSurface,
+        border = BorderStroke(1.dp, borderColor),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Surface(
+                shape = HyloShapeTokens.Full,
+                color = iconContainerColor,
+                modifier = Modifier.size(32.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = iconTint,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelLargeEmphasized,
+                    color = colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (subtitle.isNotBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = if (subtitleMonospace) {
+                            MaterialTheme.typography.bodySmall.copy(fontFamily = HyloMonoFontFamily)
+                        } else {
+                            MaterialTheme.typography.bodySmall
+                        },
+                        color = colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (queueTotal > 1) {
+                    Text(
+                        text = "${queueIndex + 1} / $queueTotal",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
+                        color = colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (isHighRisk) {
+                    Surface(
+                        shape = HyloShapeTokens.Full,
+                        color = colorScheme.errorContainer,
+                        contentColor = colorScheme.onErrorContainer,
+                        border = BorderStroke(1.dp, colorScheme.error.copy(alpha = 0.35f)),
+                    ) {
+                        Text(
+                            text = "HIGH RISK",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
+                            color = colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+                Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowUp,
+                    contentDescription = "Expand request",
+                    tint = colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MinimizeRequestIconButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    IconButton(
+        onClick = onClick,
+        modifier = modifier
+            .defaultMinSize(
+                minWidth = HyloMotion.MinimumTouchTarget,
+                minHeight = HyloMotion.MinimumTouchTarget,
+            )
+            .testTag(ChatTestTags.SERVER_REQ_MINIMIZE_BUTTON),
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.KeyboardArrowDown,
+            contentDescription = "Minimize request",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -208,6 +577,7 @@ fun BrowserHandoffCard(
     modifier: Modifier = Modifier,
     queueIndex: Int = 0,
     queueTotal: Int = 1,
+    onMinimize: (() -> Unit)? = null,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val haptics = rememberHyloHaptics()
@@ -289,6 +659,9 @@ fun BrowserHandoffCard(
                         color = colorScheme.onPrimaryContainer,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                     )
+                }
+                if (onMinimize != null) {
+                    MinimizeRequestIconButton(onClick = onMinimize)
                 }
             }
 
@@ -384,6 +757,9 @@ fun ApprovalCard(
     queueTotal: Int = 1,
     alwaysArmTimeoutMs: Long = DEFAULT_ALWAYS_ARM_TIMEOUT_MS,
     profileName: String = "default",
+    onMinimize: (() -> Unit)? = null,
+    denyReason: String? = null,
+    onDenyReasonChange: ((String) -> Unit)? = null,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val isHighRisk = remember(params) { params.isHighRiskApproval() }
@@ -392,7 +768,15 @@ fun ApprovalCard(
 
     var alwaysArmed by remember(requestId) { mutableStateOf(false) }
     var showFullPayload by remember(requestId) { mutableStateOf(false) }
-    var denyReason by rememberSaveable(requestId) { mutableStateOf("") }
+    var localDenyReason by rememberSaveable(requestId) { mutableStateOf("") }
+    val currentDenyReason = denyReason ?: localDenyReason
+    val updateDenyReason: (String) -> Unit = { next ->
+        if (onDenyReasonChange != null) {
+            onDenyReasonChange(next)
+        } else {
+            localDenyReason = next
+        }
+    }
     // Read at click time: a tap confirming `Always` within ALWAYS_CONFIRM_MIN_INTERVAL_MS of arming is
     // a double-tap, not a deliberate second step.
     var armedAtMs by remember(requestId) { mutableLongStateOf(0L) }
@@ -510,6 +894,14 @@ fun ApprovalCard(
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                     )
                 }
+                if (onMinimize != null) {
+                    MinimizeRequestIconButton(
+                        onClick = {
+                            alwaysArmed = false
+                            onMinimize()
+                        },
+                    )
+                }
             }
 
             val subtitle = params.description.ifBlank {
@@ -557,8 +949,8 @@ fun ApprovalCard(
 
             if (supportsDenyReason) {
                 OutlinedTextField(
-                    value = denyReason,
-                    onValueChange = { denyReason = it },
+                    value = currentDenyReason,
+                    onValueChange = updateDenyReason,
                     singleLine = true,
                     placeholder = { Text("Deny reason (optional)") },
                     shape = HyloShapeTokens.Small,
@@ -673,7 +1065,7 @@ fun ApprovalCard(
                                                     armedAtMs = armClock()
                                                     alwaysArmed = true
                                                 },
-                                                denyReason = denyReason.takeIf { supportsDenyReason },
+                                                denyReason = currentDenyReason.takeIf { supportsDenyReason },
                                                 onRespond = { result ->
                                                     haptics(
                                                         if (result.choice == ApprovalChoice.DENY) {
@@ -712,7 +1104,7 @@ fun ApprovalCard(
                                             armedAtMs = armClock()
                                             alwaysArmed = true
                                         },
-                                        denyReason = denyReason.takeIf { supportsDenyReason },
+                                        denyReason = currentDenyReason.takeIf { supportsDenyReason },
                                         onRespond = { result ->
                                             haptics(
                                                 if (result.choice == ApprovalChoice.DENY) {
@@ -869,20 +1261,40 @@ fun ClarifyCard(
     modifier: Modifier = Modifier,
     queueIndex: Int = 0,
     queueTotal: Int = 1,
+    onMinimize: (() -> Unit)? = null,
+    stepIndex: Int? = null,
+    onStepIndexChange: ((Int) -> Unit)? = null,
+    selectedByQid: Map<String, List<String>>? = null,
+    onSelectedByQidChange: ((Map<String, List<String>>) -> Unit)? = null,
+    customTextByQid: Map<String, String>? = null,
+    onCustomTextByQidChange: ((Map<String, String>) -> Unit)? = null,
 ) {
     val questions = remember(params.questions) {
         params.questions.take(5).ifEmpty {
             listOf(ClarifyQuestion(qid = "q1", question = "Additional detail needed"))
         }
     }
-    var stepIndex by rememberSaveable(requestId) { mutableIntStateOf(0) }
-    var selectedByQid by rememberSaveable(requestId) { mutableStateOf(emptyMap<String, List<String>>()) }
-    var customTextByQid by rememberSaveable(requestId) { mutableStateOf(emptyMap<String, String>()) }
+    var localStepIndex by rememberSaveable(requestId) { mutableIntStateOf(0) }
+    var localSelectedByQid by rememberSaveable(requestId) { mutableStateOf(emptyMap<String, List<String>>()) }
+    var localCustomTextByQid by rememberSaveable(requestId) { mutableStateOf(emptyMap<String, String>()) }
 
-    val safeStep = stepIndex.coerceIn(0, questions.lastIndex)
+    val currentStepIndex = stepIndex ?: localStepIndex
+    val currentSelectedByQid = selectedByQid ?: localSelectedByQid
+    val currentCustomTextByQid = customTextByQid ?: localCustomTextByQid
+    val updateStepIndex: (Int) -> Unit = { next ->
+        if (onStepIndexChange != null) onStepIndexChange(next) else localStepIndex = next
+    }
+    val updateSelectedByQid: (Map<String, List<String>>) -> Unit = { next ->
+        if (onSelectedByQidChange != null) onSelectedByQidChange(next) else localSelectedByQid = next
+    }
+    val updateCustomTextByQid: (Map<String, String>) -> Unit = { next ->
+        if (onCustomTextByQidChange != null) onCustomTextByQidChange(next) else localCustomTextByQid = next
+    }
+
+    val safeStep = currentStepIndex.coerceIn(0, questions.lastIndex)
     val activeQuestion = questions[safeStep]
-    val activeSelected = selectedByQid[activeQuestion.qid].orEmpty().toSet()
-    val activeCustomText = customTextByQid[activeQuestion.qid].orEmpty()
+    val activeSelected = currentSelectedByQid[activeQuestion.qid].orEmpty().toSet()
+    val activeCustomText = currentCustomTextByQid[activeQuestion.qid].orEmpty()
     val colorScheme = MaterialTheme.colorScheme
 
     Surface(
@@ -903,12 +1315,14 @@ fun ClarifyCard(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
                     text = "Agent question",
                     style = MaterialTheme.typography.titleSmallEmphasized,
                     color = colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
                 if (queueTotal > 1) {
@@ -930,6 +1344,9 @@ fun ClarifyCard(
                         .testTag(ChatTestTags.CLARIFY_CANCEL_BUTTON),
                 ) {
                     Text("Cancel", style = MaterialTheme.typography.labelMedium)
+                }
+                if (onMinimize != null) {
+                    MinimizeRequestIconButton(onClick = onMinimize)
                 }
             }
 
@@ -959,7 +1376,7 @@ fun ClarifyCard(
                                 } else {
                                     if (isChecked) emptySet() else setOf(choice)
                                 }
-                                selectedByQid = selectedByQid + (activeQuestion.qid to updated.toList())
+                                updateSelectedByQid(currentSelectedByQid + (activeQuestion.qid to updated.toList()))
                             },
                         )
                     }
@@ -969,7 +1386,7 @@ fun ClarifyCard(
             OutlinedTextField(
                 value = activeCustomText,
                 onValueChange = { next ->
-                    customTextByQid = customTextByQid + (activeQuestion.qid to next)
+                    updateCustomTextByQid(currentCustomTextByQid + (activeQuestion.qid to next))
                 },
                 singleLine = true,
                 placeholder = {
@@ -989,7 +1406,7 @@ fun ClarifyCard(
             ) {
                 if (safeStep > 0) {
                     TextButton(
-                        onClick = { stepIndex = (safeStep - 1).coerceAtLeast(0) },
+                        onClick = { updateStepIndex((safeStep - 1).coerceAtLeast(0)) },
                         modifier = Modifier
                             .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                             .testTag(ChatTestTags.CLARIFY_BACK_BUTTON),
@@ -1004,12 +1421,12 @@ fun ClarifyCard(
                 Button(
                     onClick = {
                         if (!isLastStep) {
-                            stepIndex = safeStep + 1
+                            updateStepIndex(safeStep + 1)
                         } else {
                             val compiledAnswers = LinkedHashMap<String, String?>()
                             for (q in questions) {
-                                val picked = selectedByQid[q.qid].orEmpty().toList()
-                                val custom = customTextByQid[q.qid]?.trim().orEmpty()
+                                val picked = currentSelectedByQid[q.qid].orEmpty().toList()
+                                val custom = currentCustomTextByQid[q.qid]?.trim().orEmpty()
                                 val merged = buildList {
                                     addAll(picked)
                                     if (custom.isNotEmpty()) add(custom)
@@ -1510,6 +1927,7 @@ fun ConnectionOperationCard(
     modifier: Modifier = Modifier,
     queueIndex: Int = 0,
     queueTotal: Int = 1,
+    onMinimize: (() -> Unit)? = null,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val haptics = rememberHyloHaptics()
@@ -1637,6 +2055,9 @@ fun ConnectionOperationCard(
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                         )
                     }
+                }
+                if (onMinimize != null && !operation.hasSecretFields) {
+                    MinimizeRequestIconButton(onClick = onMinimize)
                 }
             }
 
