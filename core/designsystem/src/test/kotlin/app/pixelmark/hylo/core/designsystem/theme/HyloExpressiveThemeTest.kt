@@ -51,6 +51,8 @@ import app.pixelmark.hylo.core.designsystem.component.HyloContainedLoadingIndica
 import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.shape.HyloShapes
+import app.pixelmark.hylo.core.designsystem.spacing.HyloSpacing
+import app.pixelmark.hylo.core.designsystem.spacing.LocalHyloSpacing
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -187,6 +189,43 @@ class HyloExpressiveThemeTest {
         assertEquals(expectedJadeScheme.primary, observedPrimary)
         assertEquals(Color.Black, observedSurface)
         assertEquals(expectedJadeSemantic, observedSemantic)
+    }
+
+    @Test
+    fun expressiveTheme_provides4dpBasedHyloSpacingAndSupportsCustomOverrides() {
+        val defaultSpacing = HyloSpacing.Default
+        assertEquals(4.dp, defaultSpacing.extraSmall)
+        assertEquals(8.dp, defaultSpacing.small)
+        assertEquals(12.dp, defaultSpacing.medium)
+        assertEquals(16.dp, defaultSpacing.large)
+        assertEquals(24.dp, defaultSpacing.extraLarge)
+        assertEquals(32.dp, defaultSpacing.extraExtraLarge)
+        assertEquals(16.dp, defaultSpacing.screenHorizontal)
+        assertEquals(16.dp, defaultSpacing.containerPadding)
+        assertEquals(24.dp, defaultSpacing.sectionGap)
+        assertEquals(8.dp, defaultSpacing.itemGap)
+
+        var spacing by mutableStateOf(HyloSpacing.Default)
+        var observedSpacing: HyloSpacing? = null
+
+        composeTestRule.setContent {
+            HyloExpressiveTheme(
+                spacing = spacing,
+                animatePaletteTransition = false,
+            ) {
+                observedSpacing = LocalHyloSpacing.current
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        assertEquals(HyloSpacing.Default, observedSpacing)
+
+        val compactSpacing = HyloSpacing(screenHorizontal = 12.dp, containerPadding = 12.dp)
+        composeTestRule.runOnIdle {
+            spacing = compactSpacing
+        }
+        composeTestRule.waitForIdle()
+        assertEquals(compactSpacing, observedSpacing)
     }
 
     @OptIn(ExperimentalLayoutApi::class)

@@ -47,11 +47,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.motion.LocalHyloCalmerMotion
 import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
+import app.pixelmark.hylo.core.designsystem.type.HyloMonoFontFamily
 
 enum class HyloStatusBannerTone {
     INFO,
@@ -273,7 +273,7 @@ fun HyloStatusBanner(
                                 Text(
                                     text = cleanDetails,
                                     style = MaterialTheme.typography.bodySmall.copy(
-                                        fontFamily = FontFamily.Monospace,
+                                        fontFamily = HyloMonoFontFamily,
                                     ),
                                 )
                             }

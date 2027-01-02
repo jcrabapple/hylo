@@ -23,11 +23,16 @@ data class HyloSemanticColors(
     val onWarning: Color,
     val warningContainer: Color,
     val onWarningContainer: Color,
+    val error: Color,
+    val onError: Color,
+    val errorContainer: Color,
+    val onErrorContainer: Color,
     val diffAddedContainer: Color,
     val onDiffAddedContainer: Color,
     val diffRemovedContainer: Color,
     val onDiffRemovedContainer: Color,
     val link: Color,
+    val muted: Color,
 )
 
 private val DefaultHyloSemanticColors: HyloSemanticColors by lazy {

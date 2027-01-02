@@ -617,6 +617,39 @@ class GenUiCoreEngineTest {
     }
 
     @Test
+    fun colorPalette_reusesHyloSemanticColorsAcrossLightDarkAndAmoledModes() {
+        val modes = listOf(
+            Triple(false, false, "light"),
+            Triple(true, false, "dark"),
+            Triple(true, true, "amoled"),
+        )
+        for (seed in HyloColorTokens.CuratedAgentSeeds) {
+            for ((dark, amoled, modeLabel) in modes) {
+                val scheme = HyloPaletteEngine.buildColorScheme(
+                    seed = seed,
+                    darkTheme = dark,
+                    amoledBlack = amoled,
+                )
+                val expectedSemantic = HyloPaletteEngine.buildSemanticColors(
+                    colorScheme = scheme,
+                    darkTheme = dark,
+                    amoledBlack = amoled,
+                )
+                val palette = GenUiColorPalette.fromColorScheme(scheme)
+                assertEquals("$modeLabel good", expectedSemantic.success, palette.good)
+                assertEquals("$modeLabel goodContainer", expectedSemantic.successContainer, palette.goodContainer)
+                assertEquals("$modeLabel onGoodContainer", expectedSemantic.onSuccessContainer, palette.onGoodContainer)
+                assertEquals("$modeLabel warn", expectedSemantic.warning, palette.warn)
+                assertEquals("$modeLabel warnContainer", expectedSemantic.warningContainer, palette.warnContainer)
+                assertEquals("$modeLabel onWarnContainer", expectedSemantic.onWarningContainer, palette.onWarnContainer)
+                assertEquals("$modeLabel bad", expectedSemantic.error, palette.bad)
+                assertEquals("$modeLabel badContainer", expectedSemantic.errorContainer, palette.badContainer)
+                assertEquals("$modeLabel onBadContainer", expectedSemantic.onErrorContainer, palette.onBadContainer)
+            }
+        }
+    }
+
+    @Test
     fun repositoryAndLivingRegistry_coalesceDebouncedChecklistStatePutsEnforce20KbCapAndFallbackToMarkdown() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val repoScope = TestScope(dispatcher)
