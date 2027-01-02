@@ -77,6 +77,23 @@ enum class ApprovalKind {
 
     @SerialName("network")
     NETWORK,
+
+    @SerialName("schedule")
+    SCHEDULE,
+
+    @SerialName("schedule_edit")
+    SCHEDULE_EDIT;
+
+    companion object {
+        fun fromWireOrNull(raw: String): ApprovalKind? = when (raw.trim().lowercase()) {
+            "command" -> COMMAND
+            "access" -> ACCESS
+            "network" -> NETWORK
+            "schedule" -> SCHEDULE
+            "schedule_edit" -> SCHEDULE_EDIT
+            else -> null
+        }
+    }
 }
 
 @Serializable
@@ -142,7 +159,7 @@ data class ApprovalRequestParams(
     fun hasRequiredTarget(): Boolean = when (kind) {
         ApprovalKind.ACCESS -> !path.isNullOrBlank()
         ApprovalKind.NETWORK -> !host.isNullOrBlank()
-        ApprovalKind.COMMAND, null -> true
+        ApprovalKind.COMMAND, ApprovalKind.SCHEDULE, ApprovalKind.SCHEDULE_EDIT, null -> true
     }
 
     /**
@@ -168,6 +185,11 @@ data class ApprovalRequestParams(
                 val targetPath = path?.trim()?.takeIf { it.isNotEmpty() }
                     ?: command.trim().ifBlank { description.trim().ifBlank { "*" } }
                 "ACCESS $targetPath ($mode)"
+            }
+            ApprovalKind.SCHEDULE, ApprovalKind.SCHEDULE_EDIT -> {
+                val targetSchedule = label?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: command.trim().ifBlank { description.trim().ifBlank { "schedule" } }
+                "SCHEDULE $targetSchedule"
             }
             ApprovalKind.COMMAND, null -> {
                 val targetCommand = command.trim().ifBlank {

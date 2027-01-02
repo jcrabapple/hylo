@@ -79,6 +79,8 @@ import app.pixelmark.hylo.ui.chat.ChatsHubViewModel
 import app.pixelmark.hylo.ui.chat.LocalChatLinkPreviewFetcher
 import app.pixelmark.hylo.ui.chat.LocalGatewayMediaLoader
 import app.pixelmark.hylo.ui.chat.LocalLinkPreviewImageLoader
+import app.pixelmark.hylo.ui.chat.voice.LocalHyloTtsEngine
+import app.pixelmark.hylo.ui.chat.voice.TtsEngine
 import app.pixelmark.hylo.ui.diagnostics.ConnectionDiagnosticsViewModel
 import app.pixelmark.hylo.ui.host.ConfigSubMode
 import app.pixelmark.hylo.ui.host.HostControlTab
@@ -119,6 +121,9 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var inboxPushTransport: InboxPushTransport
 
+    @Inject
+    lateinit var localTtsEngine: TtsEngine
+
     private val studioDeckViewModel: StudioDeckViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -140,6 +145,7 @@ class MainActivity : ComponentActivity() {
                 LocalChatLinkPreviewFetcher provides chatLinkPreviewRepository,
                 LocalLinkPreviewImageLoader provides chatLinkPreviewRepository.previewImageLoader,
                 LocalGatewayMediaLoader provides gatewayMediaLoader,
+                LocalHyloTtsEngine provides localTtsEngine,
             ) {
                 HyloAppRoot(
                     studioDeckViewModel = studioDeckViewModel,
@@ -269,6 +275,13 @@ fun HyloAppRoot(
                             )
                         }
                     }
+                }
+
+                LaunchedEffect(pendingSystemAction?.eventId, onboardingOverlay?.requestId) {
+                    val event = pendingSystemAction ?: return@LaunchedEffect
+                    val pairAction = event.action as? HyloSystemAction.PairGateway ?: return@LaunchedEffect
+                    onboardingViewModel.onUrlChanged(pairAction.rawUrl)
+                    studioDeckViewModel.consumeSystemAction(event.eventId)
                 }
 
                 val dismissOnboarding = {
@@ -416,8 +429,39 @@ fun HyloAppRoot(
                             ) {
                                 return@LaunchedEffect
                             }
-                            studioDeckViewModel.selectDestination(TopLevelDestination.CHATS)
                             val appContext = context.applicationContext
+                            if (action.appendToActiveChat && !chatThreadViewModel.uiState.value.activeSessionId.isNullOrBlank()) {
+                                studioDeckViewModel.selectDestination(TopLevelDestination.CHATS)
+                                if (!action.initialText.isNullOrBlank()) {
+                                    val currentDraft = chatThreadViewModel.uiState.value.draftText
+                                    val nextDraft = if (currentDraft.isBlank()) {
+                                        action.initialText
+                                    } else {
+                                        "$currentDraft\n\n${action.initialText}"
+                                    }
+                                    chatThreadViewModel.onDraftChanged(nextDraft)
+                                    chatThreadViewModel.flushCurrentDraft()
+                                    if (action.textWasTruncated) {
+                                        Toast.makeText(
+                                            appContext,
+                                            "Selection trimmed to 16 KB",
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
+                                }
+                                action.cachedImagePaths.forEach { path ->
+                                    chatThreadViewModel.attachCameraPhoto(File(path))
+                                }
+                                if (action.sharedImageUris.isNotEmpty()) {
+                                    chatThreadViewModel.attachPhotos(action.sharedImageUris)
+                                }
+                                if (action.sharedFileUris.isNotEmpty()) {
+                                    chatThreadViewModel.attachFiles(action.sharedFileUris)
+                                }
+                                studioDeckViewModel.consumeSystemAction(event.eventId)
+                                return@LaunchedEffect
+                            }
+                            studioDeckViewModel.selectDestination(TopLevelDestination.CHATS)
                             // Flush any unsent draft from the currently open chat before switching.
                             chatThreadViewModel.flushCurrentDraft()
                             chatsHubViewModel.createNewChat(
@@ -448,13 +492,27 @@ fun HyloAppRoot(
                                 if (action.sharedImageUris.isNotEmpty()) {
                                     chatThreadViewModel.attachPhotos(action.sharedImageUris)
                                 }
+                                if (action.sharedFileUris.isNotEmpty()) {
+                                    chatThreadViewModel.attachFiles(action.sharedFileUris)
+                                }
                             }
                             studioDeckViewModel.consumeSystemAction(event.eventId)
                         }
 
+                        is HyloSystemAction.PairGateway -> {
+                            studioDeckViewModel.requestAddMachine()
+                            if (deckState.isDemoModeActive) {
+                                studioDeckViewModel.consumeSystemAction(event.eventId)
+                            }
+                        }
+
                         is HyloSystemAction.OpenHermesInbox -> {
-                            studioDeckViewModel.selectDestination(TopLevelDestination.ROUTINES)
-                            routinesViewModel.selectTab(RoutinesHubTab.INBOX)
+                            if (deckState.preferences.showInboxTabInNav) {
+                                studioDeckViewModel.selectDestination(TopLevelDestination.INBOX)
+                            } else {
+                                studioDeckViewModel.selectDestination(TopLevelDestination.ROUTINES)
+                                routinesViewModel.selectTab(RoutinesHubTab.INBOX)
+                            }
                             hermesInboxViewModel.updateSearchQuery("")
                             hermesInboxViewModel.selectProfile(null)
                             hermesInboxViewModel.selectInboxFilter(InboxFilterChip.ALL)
@@ -478,8 +536,12 @@ fun HyloAppRoot(
                         }
 
                         is HyloSystemAction.PairHermesInbox -> {
-                            studioDeckViewModel.selectDestination(TopLevelDestination.ROUTINES)
-                            routinesViewModel.selectTab(RoutinesHubTab.INBOX)
+                            if (deckState.preferences.showInboxTabInNav) {
+                                studioDeckViewModel.selectDestination(TopLevelDestination.INBOX)
+                            } else {
+                                studioDeckViewModel.selectDestination(TopLevelDestination.ROUTINES)
+                                routinesViewModel.selectTab(RoutinesHubTab.INBOX)
+                            }
                             pendingInboxPairUri = action.rawPairUri
                             studioDeckViewModel.consumeSystemAction(event.eventId)
                         }
@@ -510,17 +572,28 @@ fun HyloAppRoot(
                 }
                 if (shareConfirmationEvent != null) {
                     val shareAction = shareConfirmationEvent.action as HyloSystemAction.StartNewChat
+                    val shareChatState by chatThreadViewModel.uiState.collectAsStateWithLifecycle()
+                    val hasActiveChat = !shareChatState.activeSessionId.isNullOrBlank()
+                    var appendToActive by remember(shareConfirmationEvent.eventId) { mutableStateOf(false) }
+                    var selectedQuickIntent by remember(shareConfirmationEvent.eventId) { mutableStateOf("as_is") }
                     var selectedProfile by remember(shareConfirmationEvent.eventId) {
                         mutableStateOf(
                             shareAction.profileOverride?.takeIf { it.isNotBlank() }
                                 ?: deckState.activeProfileName,
                         )
                     }
-                    val dialogTitle = if (shareAction.source == StartNewChatSource.PROCESS_TEXT) {
-                        "Ask @$selectedProfile"
-                    } else {
-                        "Share to a new chat with @$selectedProfile?"
+                    val dialogTitle = when {
+                        appendToActive -> "Add to active chat?"
+                        shareAction.source == StartNewChatSource.PROCESS_TEXT -> "Ask @$selectedProfile"
+                        else -> "Share to a new chat with @$selectedProfile?"
                     }
+                    val quickIntentOptions = listOf(
+                        Triple("as_is", "As-is", ""),
+                        Triple("summarize", "Summarize", "Summarize this:\n\n"),
+                        Triple("explain", "Explain", "Explain this clearly:\n\n"),
+                        Triple("review", "Review", "Review this for issues and suggestions:\n\n"),
+                        Triple("tasks", "Extract tasks", "Extract action items from this:\n\n"),
+                    )
                     AlertDialog(
                         onDismissRequest = {
                             studioDeckViewModel.consumeSystemAction(shareConfirmationEvent.eventId)
@@ -536,6 +609,23 @@ fun HyloAppRoot(
                                         maxLines = 4,
                                         overflow = TextOverflow.Ellipsis,
                                     )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        quickIntentOptions.forEach { (intentKey, intentLabel, _) ->
+                                            FilterChip(
+                                                selected = selectedQuickIntent == intentKey,
+                                                onClick = { selectedQuickIntent = intentKey },
+                                                label = { Text(intentLabel, maxLines = 1, softWrap = false) },
+                                                modifier = Modifier
+                                                    .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                                    .testTag("incoming_chat_intent_$intentKey"),
+                                            )
+                                        }
+                                    }
                                 }
                                 if (shareAction.textWasTruncated) {
                                     Text(
@@ -544,7 +634,35 @@ fun HyloAppRoot(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
-                                if (deckState.profiles.size > 1) {
+                                if (hasActiveChat) {
+                                    Text(
+                                        text = "Destination",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        FilterChip(
+                                            selected = !appendToActive,
+                                            onClick = { appendToActive = false },
+                                            label = { Text("New chat", maxLines = 1, softWrap = false) },
+                                            modifier = Modifier
+                                                .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                                .testTag("incoming_chat_dest_new"),
+                                        )
+                                        FilterChip(
+                                            selected = appendToActive,
+                                            onClick = { appendToActive = true },
+                                            label = { Text("Active chat", maxLines = 1, softWrap = false) },
+                                            modifier = Modifier
+                                                .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                                .testTag("incoming_chat_dest_active"),
+                                        )
+                                    }
+                                }
+                                if (!appendToActive && deckState.profiles.size > 1) {
                                     Text(
                                         text = "Target agent",
                                         style = MaterialTheme.typography.labelMedium,
@@ -584,6 +702,22 @@ fun HyloAppRoot(
                                         style = MaterialTheme.typography.bodySmall,
                                     )
                                 }
+                                if (shareAction.sharedFileUris.isNotEmpty()) {
+                                    val count = shareAction.sharedFileUris.size
+                                    Text(
+                                        text = if (count == 1) {
+                                            "1 shared file attached"
+                                        } else {
+                                            "$count shared files attached"
+                                        },
+                                    )
+                                }
+                                if (shareAction.droppedFileCount > 0) {
+                                    Text(
+                                        text = "${shareAction.droppedFileCount} additional file(s) skipped (max ${HyloSystemIntents.MAX_SHARED_FILES})",
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
                                 if (deckState.connectionStatus !is ConnectionStatus.Connected) {
                                     Text(
                                         text = "Connecting to host — chat will open automatically once connected.",
@@ -597,6 +731,13 @@ fun HyloAppRoot(
                                 onClick = {
                                     studioDeckViewModel.consumeSystemAction(shareConfirmationEvent.eventId)
                                     val appContext = context.applicationContext
+                                    val prefix = quickIntentOptions
+                                        .firstOrNull { it.first == selectedQuickIntent }
+                                        ?.third
+                                        .orEmpty()
+                                    val resolvedText = shareAction.initialText?.takeIf { it.isNotBlank() }?.let { raw ->
+                                        if (prefix.isNotEmpty()) "$prefix$raw" else raw
+                                    }
                                     coroutineScope.launch {
                                         val (cachedPaths, remainingUris) = if (shareAction.sharedImageUris.isNotEmpty()) {
                                             copySharedImageUrisToCache(
@@ -610,9 +751,11 @@ fun HyloAppRoot(
                                         // immediately if connected or as soon as connection establishes.
                                         studioDeckViewModel.submitSystemAction(
                                             shareAction.copy(
+                                                initialText = resolvedText,
                                                 sharedImageUris = remainingUris,
                                                 cachedImagePaths = cachedPaths,
                                                 profileOverride = selectedProfile,
+                                                appendToActiveChat = appendToActive,
                                                 requiresConfirmation = false,
                                             ),
                                         )
@@ -620,7 +763,7 @@ fun HyloAppRoot(
                                 },
                                 modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                             ) {
-                                Text("Start chat")
+                                Text(if (appendToActive) "Add to chat" else "Start chat")
                             }
                         },
                         dismissButton = {
@@ -653,6 +796,7 @@ fun HyloAppRoot(
                     onCalmerMotionChange = studioDeckViewModel::setCalmerMotion,
                     onLinkPreviewsChange = studioDeckViewModel::setLinkPreviewsEnabled,
                     onCronNotificationsChange = studioDeckViewModel::setCronNotificationsEnabled,
+                    onShowInboxTabInNavChange = studioDeckViewModel::setShowInboxTabInNav,
                     onAppModeChange = studioDeckViewModel::setAppMode,
                     onChatSettingsAction = studioDeckViewModel::applyChatSettingsAction,
                     onNotificationSettingsAction = studioDeckViewModel::applyNotificationSettingsAction,

@@ -82,6 +82,35 @@ class EndpointSecurityValidatorTest {
             (badScheme as EndpointValidationResult.Invalid).reason,
         )
 
+        val jsScheme = literalOnlyValidator.validate(
+            rawUrl = "javascript:alert(1)",
+            allowPrivateCleartext = true,
+        )
+        assertEquals(
+            EndpointRejectionReason.UNSUPPORTED_SCHEME,
+            (jsScheme as EndpointValidationResult.Invalid).reason,
+        )
+
+        val lanHostPort = literalOnlyValidator.validate(
+            rawUrl = "192.168.1.50:9120",
+            allowPrivateCleartext = false,
+        )
+        assertEquals(
+            EndpointRejectionReason.INVALID_SYNTAX,
+            (lanHostPort as EndpointValidationResult.Invalid).reason,
+        )
+        assertTrue(lanHostPort.message.contains("http://"))
+
+        val tsHostPort = literalOnlyValidator.validate(
+            rawUrl = "100.64.1.5:9120",
+            allowPrivateCleartext = false,
+        )
+        assertEquals(
+            EndpointRejectionReason.INVALID_SYNTAX,
+            (tsHostPort as EndpointValidationResult.Invalid).reason,
+        )
+        assertTrue(tsHostPort.message.contains("100.64.1.5:9120"))
+
         val blank = literalOnlyValidator.validate(
             rawUrl = "   ",
             allowPrivateCleartext = false,

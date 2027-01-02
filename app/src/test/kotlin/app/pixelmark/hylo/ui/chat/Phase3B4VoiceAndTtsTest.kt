@@ -442,6 +442,105 @@ class Phase3B4VoiceAndTtsTest {
         }
     }
 
+    @Test
+    fun speechMarkdownSanitizer_summarizesTablesAndHumanizesLatex() {
+        val md = """
+            Intro line.
+            | Region | p99 |
+            | --- | --- |
+            | us-east-1 | 36 ms |
+            | eu-central-1 | 41 ms |
+            Formula: ${'$'}\frac{a}{b} + \sqrt{x} \leq \pi${'$'}.
+        """.trimIndent()
+        val spoken = SpeechMarkdownSanitizer.sanitizeForSpeech(md)
+        assertTrue("Expected table summary in: $spoken", spoken.contains("Table with 2 rows."))
+        assertFalse(spoken.contains("us-east-1"))
+        assertTrue("Expected humanized fraction in: $spoken", spoken.contains("a over b"))
+        assertTrue("Expected humanized sqrt in: $spoken", spoken.contains("square root of x"))
+        assertTrue("Expected humanized inequality in: $spoken", spoken.contains("less than or equal to"))
+        assertTrue("Expected humanized Greek symbol in: $spoken", spoken.contains("pi"))
+    }
+
+    @Test
+    fun localTtsController_supportsChunkPauseResumeSkipAndAudioFocusTransientPause() {
+        val focusCallbacks = mutableListOf<(Int) -> Unit>()
+        var focusRequests = 0
+        var focusAbandons = 0
+        val fakeFocus = object : AudioFocusBackend {
+            override fun requestFocus(onFocusChange: (Int) -> Unit): Boolean {
+                focusRequests++
+                focusCallbacks += onFocusChange
+                return true
+            }
+            override fun abandonFocus() {
+                focusAbandons++
+            }
+        }
+        var progressListener: android.speech.tts.UtteranceProgressListener? = null
+        val spokenUtterances = mutableListOf<Pair<String, String>>()
+        val fakeBackend = object : app.pixelmark.hylo.ui.chat.voice.LocalTtsBackend {
+            override fun setSpeechRate(rate: Float) = Unit
+            override fun selectVoiceByName(voiceName: String) = Unit
+            override fun setLanguage(locale: java.util.Locale) = Unit
+            override fun setListener(listener: android.speech.tts.UtteranceProgressListener) {
+                progressListener = listener
+            }
+            override fun speak(text: String, queueMode: Int, utteranceId: String): Int {
+                spokenUtterances += utteranceId to text
+                return android.speech.tts.TextToSpeech.SUCCESS
+            }
+            override fun stop() = Unit
+            override fun shutdown() = Unit
+        }
+        val controller = app.pixelmark.hylo.ui.chat.voice.HyloLocalTtsController(
+            context = context,
+            audioFocus = fakeFocus,
+            enablePlatformMediaSession = false,
+            backendFactory = { _, onInit ->
+                onInit(android.speech.tts.TextToSpeech.SUCCESS)
+                fakeBackend
+            },
+            runImmediatelyOnCaller = true,
+        )
+        val longText = buildString {
+            repeat(120) { idx ->
+                append("Sentence number $idx has enough words to span multiple speech chunks cleanly. ")
+            }
+        }
+        controller.speakWithTitle("turn-42", longText, title = "Release Summary")
+        assertTrue(controller.state.value.isSpeaking)
+        assertTrue(controller.state.value.totalChunks >= 2)
+        assertEquals(0, controller.state.value.currentChunkIndex)
+        assertEquals(1, focusRequests)
+
+        controller.skipNext()
+        assertEquals(1, controller.state.value.currentChunkIndex)
+
+        controller.pause()
+        assertTrue(controller.state.value.isPaused)
+        assertFalse(controller.state.value.isSpeaking)
+        assertEquals(1, controller.state.value.currentChunkIndex)
+        assertTrue(focusAbandons >= 1)
+
+        controller.resume()
+        assertTrue(controller.state.value.isSpeaking)
+        assertFalse(controller.state.value.isPaused)
+        assertEquals(1, controller.state.value.currentChunkIndex)
+
+        // Transient audio focus loss pauses playback while keeping current chunk.
+        focusCallbacks.last().invoke(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        assertTrue(controller.state.value.isPaused)
+        assertEquals(1, controller.state.value.currentChunkIndex)
+
+        controller.skipPrevious()
+        assertEquals(0, controller.state.value.currentChunkIndex)
+
+        controller.stop()
+        assertFalse(controller.state.value.isSpeaking)
+        assertFalse(controller.state.value.isPaused)
+        assertEquals(null, controller.state.value.activeTurnKey)
+    }
+
     private fun locateAppModuleDir(): File {
         var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
         while (dir != null) {

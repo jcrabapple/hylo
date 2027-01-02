@@ -46,6 +46,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.Notifications
@@ -157,6 +158,7 @@ fun AppSettingsScreen(
     modifier: Modifier = Modifier,
     onLinkPreviewsChange: (Boolean) -> Unit = {},
     onCronNotificationsChange: (Boolean) -> Unit = {},
+    onShowInboxTabInNavChange: (Boolean) -> Unit = {},
     notificationCronJobs: List<CronJobItem> = emptyList(),
     notificationEventTriggers: List<EventTriggerItem> = emptyList(),
     isLoadingNotificationRoutines: Boolean = false,
@@ -466,6 +468,29 @@ fun AppSettingsScreen(
                                         HyloLiveUpdateManager.openBatteryOptimizationSettings(context)
                                     },
                                 )
+                            }
+                            item(key = "navigation_settings_group") {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        text = "NAVIGATION",
+                                        style = MaterialTheme.typography.labelSmallEmphasized,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(start = 4.dp),
+                                    )
+                                    HyloSegmentedListGroup {
+                                        AppSettingsSwitchRow(
+                                            index = 0,
+                                            count = 1,
+                                            categoryKey = "general",
+                                            icon = Icons.Rounded.Inbox,
+                                            title = "Show Inbox in navigation bar",
+                                            subtitle = "Pin Inbox to the bottom bar and rail. When off, find it under Routines.",
+                                            checked = userPreferences.showInboxTabInNav,
+                                            onCheckedChange = onShowInboxTabInNavChange,
+                                            testTag = HostControlTestTags.APP_SHOW_INBOX_NAV_SWITCH,
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

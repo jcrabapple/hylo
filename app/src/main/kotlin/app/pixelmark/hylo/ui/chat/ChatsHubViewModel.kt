@@ -98,6 +98,7 @@ private data class LocalRosterTransientState(
     val searchQuery: String = "",
     val showCronSessions: Boolean = false,
     val showBotSessions: Boolean = false,
+    val showChannelsOnly: Boolean = false,
     val showOtherProfiles: Boolean = false,
     val showArchivedSessions: Boolean = false,
     val isLoading: Boolean = false,
@@ -412,10 +413,13 @@ class ChatsHubViewModel private constructor(
             }
             val cronAllowed = transient.showCronSessions || !SessionCategoryClassifier.isCron(row)
             val isCanonicalTeammate = chatsSessionCompositeKey(row.profileName, row.sessionId) in canonicalSessionKeys
+            val isChannelSession = SessionCategoryClassifier.isExternalChannel(row)
+            val isGroupRoom = row.title.trim().startsWith("Group:", ignoreCase = true)
             val botAllowed = isCanonicalTeammate ||
-                (focusedBot == null && appMode == AppExperienceMode.CLASSIC && transient.showOtherProfiles) ||
-                !SessionCategoryClassifier.isBot(row)
-            profileMatches && cronAllowed && botAllowed && matchesOrganizationFilters(row)
+                isChannelSession ||
+                (!isGroupRoom && !SessionCategoryClassifier.isInternalAutomated(row))
+            val channelsMatch = !transient.showChannelsOnly || isChannelSession
+            profileMatches && cronAllowed && botAllowed && channelsMatch && matchesOrganizationFilters(row)
         }
         val filtered = if (queryTrimmed.isEmpty()) {
             categoryFiltered
@@ -452,11 +456,14 @@ class ChatsHubViewModel private constructor(
                 }
                 val cronAllowed = transient.showCronSessions || !SessionCategoryClassifier.isCron(merged)
                 val isCanonicalTeammate = chatsSessionCompositeKey(merged.profileName, merged.sessionId) in canonicalSessionKeys
+                val isChannelSession = SessionCategoryClassifier.isExternalChannel(merged)
+                val isGroupRoom = merged.title.trim().startsWith("Group:", ignoreCase = true)
                 val botAllowed = isCanonicalTeammate ||
-                    (focusedBot == null && appMode == AppExperienceMode.CLASSIC && transient.showOtherProfiles) ||
-                    !SessionCategoryClassifier.isBot(merged)
+                    isChannelSession ||
+                    (!isGroupRoom && !SessionCategoryClassifier.isInternalAutomated(merged))
+                val channelsMatch = !transient.showChannelsOnly || isChannelSession
                 val archiveMatches = merged.isArchived == transient.showArchivedSessions
-                if (profileMatches && cronAllowed && botAllowed && archiveMatches && matchesOrganizationFilters(merged)) {
+                if (profileMatches && cronAllowed && botAllowed && channelsMatch && archiveMatches && matchesOrganizationFilters(merged)) {
                     merged
                 } else {
                     null
@@ -598,6 +605,7 @@ class ChatsHubViewModel private constructor(
             searchQuery = transient.searchQuery,
             showCronSessions = transient.showCronSessions,
             showBotSessions = transient.showBotSessions,
+            showChannelsOnly = transient.showChannelsOnly,
             showOtherProfiles = transient.showOtherProfiles,
             showArchivedSessions = transient.showArchivedSessions,
             pinnedSessions = filtered.filter { it.isPinned },
@@ -1207,6 +1215,10 @@ class ChatsHubViewModel private constructor(
 
     fun toggleShowBotSessions() {
         transientState.update { it.copy(showBotSessions = !it.showBotSessions) }
+    }
+
+    fun toggleShowChannelsOnly() {
+        transientState.update { it.copy(showChannelsOnly = !it.showChannelsOnly) }
     }
 
     fun toggleShowOtherProfiles() {
@@ -2605,7 +2617,7 @@ class ChatsHubViewModel private constructor(
         }
     }
 
-    private fun mergeRowWithExisting(
+    internal fun mergeRowWithExisting(
         machineId: String,
         profileName: String,
         storedRow: CanonicalSessionListRow?,
@@ -2646,7 +2658,7 @@ class ChatsHubViewModel private constructor(
         )
         val resolvedRunning = (liveRow?.running == true) || (storedRow?.running == true)
         val resolvedPinned = liveRow?.pinned ?: storedRow?.pinned ?: existing?.isPinned ?: false
-        val resolvedArchived = existing?.isArchived == true
+        val resolvedArchived = liveRow?.archived ?: storedRow?.archived ?: existing?.isArchived ?: false
 
         val activeSeconds = listOfNotNull(
             liveRow?.lastActiveAt,

@@ -579,6 +579,41 @@ data class InboxMuteRequest(
 }
 
 @Serializable
+data class InboxDndRequest(
+    val until: Double? = null,
+    val hard: Boolean? = null,
+    val clear: Boolean = false,
+) {
+    fun toJsonObject(): JsonObject = buildJsonObject {
+        if (clear) {
+            put("until", JsonNull)
+        } else {
+            until?.let { put("until", JsonPrimitive(it)) }
+        }
+        hard?.let { put("hard", JsonPrimitive(it)) }
+    }
+}
+
+@Serializable
+data class InboxScheduleUpdateRequest(
+    val enabled: Boolean? = null,
+    @SerialName("start_min") val startMin: Int? = null,
+    @SerialName("end_min") val endMin: Int? = null,
+    val days: Int? = null,
+    val tz: String? = null,
+    val name: String? = null,
+) {
+    fun toJsonObject(): JsonObject = buildJsonObject {
+        enabled?.let { put("enabled", JsonPrimitive(it)) }
+        startMin?.let { put("start_min", JsonPrimitive(it)) }
+        endMin?.let { put("end_min", JsonPrimitive(it)) }
+        days?.let { put("days", JsonPrimitive(it)) }
+        tz?.let { put("tz", JsonPrimitive(it)) }
+        name?.let { put("name", JsonPrimitive(it)) }
+    }
+}
+
+@Serializable
 data class InboxRulesUpdateRequest(
     val enabled: Boolean? = null,
     @SerialName("quiet_breakthrough") val quietBreakthrough: String? = null,

@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -60,6 +61,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -733,14 +735,20 @@ private fun ActiveAgentHeroCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
+                val heroBg = if (profile.seedColorArgb != 0) Color(profile.seedColorArgb) else MaterialTheme.colorScheme.primary
+                val heroFg = if (profile.seedColorArgb != 0) {
+                    if (heroBg.luminance() > 0.35f) Color.Black else Color.White
+                } else {
+                    MaterialTheme.colorScheme.onPrimary
+                }
                 AgentPolygonAvatar(
                     shapeId = AgentShapeId.fromIdOrDefault(profile.shapeId),
                     contentDescription = "$resolvedName avatar",
                     monogram = resolvedName.take(1).uppercase(),
                     active = true,
                     visualSize = 64.dp,
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    containerColor = heroBg,
+                    contentColor = heroFg,
                     onClick = onCustomizeIdentity,
                 )
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -927,8 +935,18 @@ private fun SoulEditorSheet(
     onDismiss: () -> Unit,
 ) {
     val haptics = rememberHyloHaptics()
+    val initialContent = remember(state.profileName, state.isLoading) { state.content }
+    var showDiscardConfirm by remember(state.profileName) { mutableStateOf(false) }
+    val isDirty = !state.isLoading && state.content != initialContent
+    val requestDismiss = {
+        if (isDirty) {
+            showDiscardConfirm = true
+        } else {
+            onDismiss()
+        }
+    }
     HyloBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = requestDismiss,
         sheetState = rememberBottomSheetState(
             initialValue = SheetValue.Hidden,
             enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
@@ -938,53 +956,29 @@ private fun SoulEditorSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(
-                text = "SOUL.md · ${state.displayName}",
-                style = MaterialTheme.typography.headlineSmallEmphasized,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Text(
-                text = "@${state.profileName} system persona & operating instructions",
-                style = MaterialTheme.typography.labelMedium.copy(fontFamily = HyloMonoFontFamily),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            if (state.isLoading) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(160.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    HyloLoadingIndicator(contentDescription = "Loading SOUL.md")
-                }
-            } else {
-                OutlinedTextField(
-                    value = state.content,
-                    onValueChange = onContentChange,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(260.dp)
-                        .testTag(AgentsStudioTestTags.AGENT_SOUL_EDITOR_INPUT),
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = HyloMonoFontFamily),
-                    placeholder = { Text("Write persona instructions for this agent...") },
-                )
-            }
+            // Sticky header row so Save/Cancel stay reachable above the soft keyboard
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 TextButton(
-                    onClick = onDismiss,
+                    onClick = requestDismiss,
                     modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                 ) {
                     Text("Cancel")
                 }
+                Text(
+                    text = "SOUL.md",
+                    style = MaterialTheme.typography.titleMediumEmphasized,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
                 Button(
                     onClick = {
                         haptics(HyloHapticEvent.CONFIRM)
@@ -999,6 +993,69 @@ private fun SoulEditorSheet(
                     Text(
                         text = if (state.isSaving) "Saving..." else "Save SOUL.md",
                         style = MaterialTheme.typography.labelLargeEmphasized,
+                    )
+                }
+            }
+            if (showDiscardConfirm) {
+                Surface(
+                    shape = HyloShapeTokens.Medium,
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "Discard unsaved edits?",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = { showDiscardConfirm = false }) { Text("Keep editing") }
+                        TextButton(onClick = onDismiss) { Text("Discard") }
+                    }
+                }
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "@${state.profileName} · ${state.displayName.ifBlank { state.profileName }} system persona & operating instructions",
+                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = HyloMonoFontFamily),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (state.isLoading) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(160.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        HyloLoadingIndicator(contentDescription = "Loading SOUL.md")
+                    }
+                } else {
+                    OutlinedTextField(
+                        value = state.content,
+                        onValueChange = {
+                            showDiscardConfirm = false
+                            onContentChange(it)
+                        },
+                        minLines = 8,
+                        maxLines = 18,
+                        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag(AgentsStudioTestTags.AGENT_SOUL_EDITOR_INPUT),
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = HyloMonoFontFamily),
+                        placeholder = { Text("Write persona instructions for this agent...") },
                     )
                 }
             }
@@ -1047,7 +1104,7 @@ private fun AgentIdentityPickerSheet(
             AgentPolygonAvatar(
                 shapeId = selectedShape,
                 contentDescription = "Preview badge",
-                monogram = profile.displayName.take(1).uppercase(),
+                monogram = profile.displayLabel().take(1).uppercase(),
                 active = true,
                 visualSize = 76.dp,
                 containerColor = previewBg,
@@ -1138,7 +1195,7 @@ private fun AgentIdentityPickerSheet(
                     AgentPolygonAvatar(
                         shapeId = shape,
                         contentDescription = shape.name,
-                        monogram = if (isSelected) "✓" else profile.displayName.take(1).uppercase(),
+                        monogram = if (isSelected) "✓" else profile.displayLabel().take(1).uppercase(),
                         active = isSelected,
                         visualSize = 44.dp,
                         containerColor = if (isSelected) {

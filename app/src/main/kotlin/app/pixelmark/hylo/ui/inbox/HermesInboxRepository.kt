@@ -20,6 +20,7 @@ import app.pixelmark.hylo.core.network.inbox.HermesInboxSseEvent
 import app.pixelmark.hylo.core.network.inbox.InboxBulkMutationRequest
 import app.pixelmark.hylo.core.network.inbox.InboxDiffDto
 import app.pixelmark.hylo.core.network.inbox.InboxDigestFlushResponse
+import app.pixelmark.hylo.core.network.inbox.InboxDndRequest
 import app.pixelmark.hylo.core.network.inbox.InboxItemDetailDto
 import app.pixelmark.hylo.core.network.inbox.InboxItemListDto
 import app.pixelmark.hylo.core.network.inbox.InboxJobDto
@@ -33,6 +34,7 @@ import app.pixelmark.hylo.core.network.inbox.InboxNotificationsResponse
 import app.pixelmark.hylo.core.network.inbox.InboxRulesResponse
 import app.pixelmark.hylo.core.network.inbox.InboxRulesUpdateRequest
 import app.pixelmark.hylo.core.network.inbox.InboxScheduleDto
+import app.pixelmark.hylo.core.network.inbox.InboxScheduleUpdateRequest
 import app.pixelmark.hylo.core.network.inbox.InboxSecretRedactor
 import app.pixelmark.hylo.core.network.inbox.InboxServerConfig
 import app.pixelmark.hylo.core.network.inbox.InboxSummaryResponse
@@ -50,6 +52,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -942,8 +945,11 @@ class HermesInboxRepository internal constructor(
         )
 
         return try {
-            apiClient.updateRules(
-                request = InboxRulesUpdateRequest(enabled = !enabled),
+            apiClient.setDnd(
+                request = InboxDndRequest(
+                    hard = enabled,
+                    clear = !enabled && server.muteAllUntilEpochSec == null,
+                ),
                 serverConfig = config,
             )
             Result.success(Unit)
@@ -1009,13 +1015,44 @@ class HermesInboxRepository internal constructor(
         machineId: String,
         schedules: List<InboxScheduleEntity>,
     ): Result<Unit> {
+        val previous = dao.observeSchedules(machineId).first()
+        val server = dao.getServer(machineId)
+        val normalized = schedules.map { it.copy(machineId = machineId) }
         return try {
-            val normalized = schedules.map { it.copy(machineId = machineId) }
             dao.replaceSchedules(machineId, normalized)
+            if (server != null) {
+                val config = buildServerConfig(machineId, server)
+                val previousById = previous.associateBy { it.scheduleId }
+                val changed = normalized.filter { candidate ->
+                    val old = previousById[candidate.scheduleId]
+                    old == null ||
+                        old.enabled != candidate.enabled ||
+                        old.startMinute != candidate.startMinute ||
+                        old.endMinute != candidate.endMinute ||
+                        old.weekdayMask != candidate.weekdayMask ||
+                        old.timezone != candidate.timezone ||
+                        old.label != candidate.label
+                }
+                for (schedule in changed) {
+                    apiClient.updateSchedule(
+                        scheduleId = schedule.scheduleId,
+                        request = InboxScheduleUpdateRequest(
+                            enabled = schedule.enabled,
+                            startMin = schedule.startMinute,
+                            endMin = schedule.endMinute,
+                            days = schedule.weekdayMask,
+                            tz = schedule.timezone.ifBlank { null },
+                            name = schedule.label.ifBlank { null },
+                        ),
+                        serverConfig = config,
+                    )
+                }
+            }
             Result.success(Unit)
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (throwable: Throwable) {
+            dao.replaceSchedules(machineId, previous)
             Result.failure(throwable)
         }
     }
@@ -1358,7 +1395,10 @@ class HermesInboxRepository internal constructor(
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (httpError: HermesInboxApiException.HttpError) {
-                    if (isSnoozeAction && (httpError.statusCode == 400 || httpError.statusCode == 422)) {
+                    if (isSnoozeAction &&
+                        (httpError.statusCode == 400 || httpError.statusCode == 422) &&
+                        isUnsupportedBulkSnoozeError(httpError.responseBody)
+                    ) {
                         dao.updateSupportsBulkSnooze(machineId, false)
                         replayBulkSnoozePerItem(request = request, config = config)
                     } else {
@@ -1445,6 +1485,23 @@ class HermesInboxRepository internal constructor(
                 throw httpError
             }
         }
+    }
+
+    private fun isUnsupportedBulkSnoozeError(responseBody: String): Boolean {
+        val lower = responseBody.trim().lowercase(Locale.ROOT)
+        if (lower.isEmpty()) return true
+        val isSnoozeValueError = lower.contains("snoozed_until") ||
+            lower.contains("past") ||
+            lower.contains("expired") ||
+            lower.contains("future") ||
+            lower.contains("timestamp") ||
+            lower.contains("clock")
+        if (isSnoozeValueError) return false
+        return lower.contains("bad action") ||
+            lower.contains("unknown") ||
+            lower.contains("unsupported") ||
+            lower.contains("invalid action") ||
+            lower.contains("invalid_action")
     }
 
     private suspend fun clearPendingMutations(machineId: String) {
