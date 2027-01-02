@@ -168,7 +168,12 @@ object ChatTestTags {
     const val CHAT_LOAD_OLDER_TRANSCRIPT_BUTTON = "chat_load_older_transcript_button"
     const val CHAT_USER_CAPSULE_PREFIX = "chat_user_capsule_"
     const val CHAT_PENDING_CAPSULE_PREFIX = "chat_pending_capsule_"
+    const val CHAT_PENDING_RETRY_PREFIX = "chat_pending_retry_"
     const val CHAT_ASSISTANT_TURN_PREFIX = "chat_assistant_turn_"
+    const val CHAT_TURN_ERROR_CARD_PREFIX = "chat_turn_error_card_"
+    const val CHAT_TURN_ERROR_DETAILS_TOGGLE_PREFIX = "chat_turn_error_details_toggle_"
+    const val CHAT_TURN_ERROR_DETAILS_CONTENT_PREFIX = "chat_turn_error_details_content_"
+    const val CHAT_TURN_ERROR_SWITCH_MODEL_PREFIX = "chat_turn_error_switch_model_"
     const val CHAT_STREAMING_RAIL_PREFIX = "chat_streaming_rail_"
     const val CHAT_WAIT_STATUS_RAIL = "chat_wait_status_rail"
     const val CHAT_STALL_FALLBACK_BUTTON = "chat_stall_fallback_button"
@@ -1415,6 +1420,7 @@ sealed interface TimelineItem {
         val isTurnStreaming: Boolean = false,
         val parts: List<AssistantTurnPart> = emptyList(),
         val turnError: String? = null,
+        val turnErrorDetails: String? = null,
         val memoryUpdateNote: String? = null,
     ) : TimelineItem
 }

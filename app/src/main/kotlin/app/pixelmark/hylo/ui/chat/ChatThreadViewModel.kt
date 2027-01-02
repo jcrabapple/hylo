@@ -5113,7 +5113,10 @@ class ChatThreadViewModel internal constructor(
                 }.takeIf { it >= 0 } ?: state.timeline.lastIndex.takeIf {
                     it >= 0 && state.timeline[it] is TimelineItem.AssistantTurn
                 } ?: -1
-                val baseState = if (targetIdxInitial < 0 && (p.text.isNotBlank() || !p.error.isNullOrBlank())) {
+                val baseState = if (
+                    targetIdxInitial < 0 &&
+                    (p.text.isNotBlank() || !p.error.isNullOrBlank() || !p.failureReason.isNullOrBlank())
+                ) {
                     state.updateActiveStreamingTurn { it }
                 } else {
                     state
@@ -5149,10 +5152,17 @@ class ChatThreadViewModel internal constructor(
                         if (settled.reasoning.isBlank() && !p.reasoning.isNullOrBlank()) {
                             settled = settled.copy(reasoning = p.reasoning!!)
                         }
-                        val errText = p.error?.takeIf { it.isNotBlank() }
+                        val rawErrText = p.error?.takeIf { it.isNotBlank() }
                             ?: p.failureReason?.takeIf { it.isNotBlank() }
-                        if (errText != null) {
-                            settled = settled.copy(turnError = errText)
+                        if (rawErrText != null) {
+                            val mappedError = GatewayErrorMapper.mapRawErrorMessage(
+                                raw = rawErrText,
+                                fallbackMessage = "Couldn't complete this reply. Try again or switch models.",
+                            )
+                            settled = settled.copy(
+                                turnError = mappedError.message,
+                                turnErrorDetails = mappedError.technicalDetails,
+                            )
                         }
                         settled
                     } else if (item is TimelineItem.AssistantTurn && item.isTurnStreaming) {
