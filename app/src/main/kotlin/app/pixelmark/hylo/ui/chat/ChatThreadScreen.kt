@@ -121,6 +121,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PictureAsPdf
@@ -5921,15 +5922,17 @@ private fun FloatingComposerDock(
     val dockHaptics = rememberHyloHaptics()
     val currentDraftText = composerFieldState.text.toString()
     val hasDraftContent = currentDraftText.isNotBlank() || uiState.hasReadyAttachments
+    val canQueueMidTurn = hasDraftContent && !uiState.hasUploadingAttachment
+    val canSteerMidTurn = currentDraftText.isNotBlank() && !uiState.hasUploadingAttachment
     val actionMode = when {
         !uiState.isRunning -> ComposerActionMode.SEND
-        currentDraftText.isBlank() -> ComposerActionMode.STOP
+        !hasDraftContent -> ComposerActionMode.STOP
         else -> ComposerActionMode.STEER
     }
     val leadEnabled = when (actionMode) {
         ComposerActionMode.SEND -> hasDraftContent && !uiState.hasUploadingAttachment && !uiState.isCreatingSession
         ComposerActionMode.STOP -> true
-        ComposerActionMode.STEER -> currentDraftText.isNotBlank() && !uiState.hasUploadingAttachment
+        ComposerActionMode.STEER -> canSteerMidTurn
     }
     val syncDraftBeforeDispatch: () -> Unit = {
         val latest = composerFieldState.text.toString()
@@ -5951,7 +5954,7 @@ private fun FloatingComposerDock(
             isLatchedMultiLine = false
         }
     }
-    val showDedicatedStop = uiState.isRunning && currentDraftText.isNotBlank()
+    val showDedicatedStop = uiState.isRunning && hasDraftContent
     val isTwoRowComposer = isLatchedMultiLine ||
         currentDraftText.contains('\n') ||
         uiState.draftAttachments.isNotEmpty() ||
@@ -5999,21 +6002,39 @@ private fun FloatingComposerDock(
                 ComposerContextUsageHairline(usage = uiState.usageSummary)
 
                 if (uiState.draftAttachments.isNotEmpty()) {
-                    LazyRow(
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 10.dp, start = 12.dp, end = 12.dp),
+                            .padding(
+                                top = 10.dp,
+                                start = 12.dp,
+                                end = if (showDedicatedStop) 4.dp else 12.dp,
+                            ),
+                        verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        itemsIndexed(
-                            items = uiState.draftAttachments,
-                            key = { _, attachment -> attachment.localId },
-                        ) { index, attachment ->
-                            DraftAttachmentThumbnailPill(
-                                attachment = attachment,
-                                sequenceIndex = index + 1,
-                                totalCount = uiState.draftAttachments.size,
-                                onRemove = { onRemoveAttachment(attachment.localId) },
+                        LazyRow(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            itemsIndexed(
+                                items = uiState.draftAttachments,
+                                key = { _, attachment -> attachment.localId },
+                            ) { index, attachment ->
+                                DraftAttachmentThumbnailPill(
+                                    attachment = attachment,
+                                    sequenceIndex = index + 1,
+                                    totalCount = uiState.draftAttachments.size,
+                                    onRemove = { onRemoveAttachment(attachment.localId) },
+                                )
+                            }
+                        }
+                        if (showDedicatedStop) {
+                            DedicatedStopButton(
+                                onClick = {
+                                    dockHaptics(HyloHapticEvent.REJECT)
+                                    onStopTurn()
+                                },
                             )
                         }
                     }
@@ -6090,80 +6111,8 @@ private fun FloatingComposerDock(
                             }
                         }
                     },
-                    inputSlot = {
-                        Box(
-                            modifier = Modifier.fillMaxWidth(),
-                            contentAlignment = Alignment.CenterStart,
-                        ) {
-                            if (currentDraftText.isEmpty()) {
-                                val placeholder = if (uiState.isRunning) {
-                                    "Steer or queue a follow-up..."
-                                } else {
-                                    "Message ${uiState.agentDisplayName.ifBlank { "Default" }}..."
-                                }
-                                Text(
-                                    text = placeholder,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = secondaryMetaInk(colorScheme),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.clearAndSetSemantics {},
-                                )
-                            }
-                            BasicTextField(
-                                state = composerFieldState,
-                                lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 5),
-                                onTextLayout = { getResult ->
-                                    if ((getResult()?.lineCount ?: 0) > 1) {
-                                        isLatchedMultiLine = true
-                                    }
-                                },
-                                textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                    color = colorScheme.onSurface,
-                                ),
-                                cursorBrush = SolidColor(colorScheme.primary),
-                                keyboardOptions = KeyboardOptions(
-                                    capitalization = KeyboardCapitalization.Sentences,
-                                    imeAction = ImeAction.Default,
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .hyloComposerHardwareShortcuts(
-                                        onSend = {
-                                            when (actionMode) {
-                                                ComposerActionMode.SEND -> if (leadEnabled) {
-                                                    dockHaptics(HyloHapticEvent.CONFIRM)
-                                                    syncDraftBeforeDispatch()
-                                                    maybeDismissKeyboard()
-                                                    onSendPrompt(false)
-                                                }
-                                                ComposerActionMode.STEER -> if (leadEnabled) {
-                                                    dockHaptics(HyloHapticEvent.CONFIRM)
-                                                    syncDraftBeforeDispatch()
-                                                    maybeDismissKeyboard()
-                                                    onSteerTurn()
-                                                }
-                                                ComposerActionMode.STOP -> Unit
-                                            }
-                                        },
-                                        onToggleReadingMode = onToggleReadingMode,
-                                    )
-                                    .commitComposingOnEnter(composerFieldState)
-                                    .onFocusChanged { isComposerFocused = it.isFocused }
-                                    .contentReceiver(receiveContentListener)
-                                    .semantics {
-                                        contentDescription = if (uiState.isRunning) {
-                                            "Steer or queue message for ${uiState.agentDisplayName}"
-                                        } else {
-                                            "Message ${uiState.agentDisplayName}"
-                                        }
-                                    }
-                                    .testTag(ChatTestTags.CHAT_COMPOSER_INPUT),
-                            )
-                        }
-                    },
-                    stopSlot = {
-                        if (showDedicatedStop) {
+                    actionsSlot = {
+                        Box {
                             Box(
                                 modifier = Modifier
                                     .defaultMinSize(
@@ -6172,155 +6121,44 @@ private fun FloatingComposerDock(
                                     )
                                     .clip(CircleShape)
                                     .clickable(role = Role.Button) {
-                                        dockHaptics(HyloHapticEvent.REJECT)
-                                        onStopTurn()
+                                        dockHaptics(HyloHapticEvent.TICK)
+                                        splitMenuExpanded = !splitMenuExpanded
                                     }
-                                    .semantics { contentDescription = "Stop turn" }
-                                    .testTag(ChatTestTags.CHAT_DEDICATED_STOP_BUTTON),
+                                    .semantics { contentDescription = "Composer actions" }
+                                    .testTag(ChatTestTags.CHAT_COMPOSER_ACTIONS_BUTTON),
                                 contentAlignment = Alignment.Center,
                             ) {
+                                val actionsBg by animateColorAsState(
+                                    targetValue = if (splitMenuExpanded) {
+                                        colorScheme.primaryContainer
+                                    } else {
+                                        colorScheme.surfaceContainerHighest.copy(alpha = 0.85f)
+                                    },
+                                    animationSpec = HyloMotion.effectsFast(),
+                                    label = "composer_actions_bg",
+                                )
+                                val actionsFg by animateColorAsState(
+                                    targetValue = if (splitMenuExpanded) {
+                                        colorScheme.onPrimaryContainer
+                                    } else {
+                                        controlInk
+                                    },
+                                    animationSpec = HyloMotion.effectsFast(),
+                                    label = "composer_actions_fg",
+                                )
                                 Surface(
-                                    shape = HyloShapeTokens.Full,
-                                    color = colorScheme.errorContainer,
-                                    contentColor = colorScheme.onErrorContainer,
-                                    modifier = Modifier.size(40.dp),
+                                    shape = CircleShape,
+                                    color = actionsBg,
+                                    contentColor = actionsFg,
+                                    border = BorderStroke(1.dp, hairlineBorderColor(colorScheme)),
+                                    modifier = Modifier.size(38.dp),
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
-                                            imageVector = Icons.Rounded.Stop,
+                                            imageVector = Icons.Rounded.MoreHoriz,
                                             contentDescription = null,
                                             modifier = Modifier.size(20.dp),
                                         )
-                                    }
-                                }
-                            }
-                        }
-                    },
-                    sendSlot = {
-                        val actionDescription = when (actionMode) {
-                            ComposerActionMode.SEND -> "Send message"
-                            ComposerActionMode.STEER -> "Steer mid-turn"
-                            ComposerActionMode.STOP -> "Stop turn"
-                        }
-                        val (containerColor, iconTint, iconVector) = when (actionMode) {
-                            ComposerActionMode.STOP -> Triple(
-                                colorScheme.errorContainer,
-                                colorScheme.onErrorContainer,
-                                Icons.Rounded.Stop,
-                            )
-                            ComposerActionMode.SEND, ComposerActionMode.STEER -> if (leadEnabled) {
-                                Triple(colorScheme.primary, colorScheme.onPrimary, Icons.Rounded.ArrowUpward)
-                            } else {
-                                Triple(
-                                    colorScheme.surfaceContainerHighest.copy(alpha = 0.85f),
-                                    controlInk,
-                                    Icons.Rounded.ArrowUpward,
-                                )
-                            }
-                        }
-                        val triggerPrimaryAction: () -> Unit = {
-                            when (actionMode) {
-                                ComposerActionMode.SEND -> {
-                                    dockHaptics(HyloHapticEvent.CONFIRM)
-                                    syncDraftBeforeDispatch()
-                                    maybeDismissKeyboard()
-                                    onSendPrompt(false)
-                                }
-                                ComposerActionMode.STEER -> {
-                                    dockHaptics(HyloHapticEvent.CONFIRM)
-                                    syncDraftBeforeDispatch()
-                                    maybeDismissKeyboard()
-                                    onSteerTurn()
-                                }
-                                ComposerActionMode.STOP -> {
-                                    dockHaptics(HyloHapticEvent.REJECT)
-                                    onStopTurn()
-                                }
-                            }
-                        }
-
-                        Box {
-                            if (!uiState.isRunning && !hasDraftContent && !uiState.isCreatingSession) {
-                                VoiceMicTriggerButton(
-                                    onTapStart = {
-                                        dockHaptics(HyloHapticEvent.TICK)
-                                        onStartDictation(false)
-                                    },
-                                    onHoldStart = {
-                                        dockHaptics(HyloHapticEvent.TICK)
-                                        onStartDictation(false)
-                                    },
-                                    onSlideLock = {
-                                        dockHaptics(HyloHapticEvent.CONFIRM)
-                                        onSlideLockDictation()
-                                    },
-                                    onSlideCancel = {
-                                        dockHaptics(HyloHapticEvent.REJECT)
-                                        onSlideCancelDictation()
-                                    },
-                                    onHoldRelease = onHoldReleaseDictation,
-                                )
-                            } else {
-                                Box(
-                                    modifier = Modifier
-                                        .defaultMinSize(
-                                            minWidth = HyloMotion.MinimumTouchTarget,
-                                            minHeight = HyloMotion.MinimumTouchTarget,
-                                        )
-                                        .clip(CircleShape)
-                                        .combinedClickable(
-                                            enabled = leadEnabled,
-                                            role = Role.Button,
-                                            onClickLabel = actionDescription,
-                                            onLongClickLabel = "Send options",
-                                            onClick = triggerPrimaryAction,
-                                            onLongClick = {
-                                                dockHaptics(HyloHapticEvent.TICK)
-                                                splitMenuExpanded = true
-                                            },
-                                        )
-                                        .semantics {
-                                            contentDescription = actionDescription
-                                            if (!leadEnabled) disabled()
-                                        }
-                                        .testTag(ChatTestTags.CHAT_SPLIT_SEND_BUTTON),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    val animatedSendContainerColor by animateColorAsState(
-                                        targetValue = containerColor,
-                                        animationSpec = HyloMotion.effectsFast(),
-                                        label = "composer_send_bg",
-                                    )
-                                    val animatedSendIconTint by animateColorAsState(
-                                        targetValue = iconTint,
-                                        animationSpec = HyloMotion.effectsFast(),
-                                        label = "composer_send_fg",
-                                    )
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = animatedSendContainerColor,
-                                        contentColor = animatedSendIconTint,
-                                        border = if (!leadEnabled && actionMode != ComposerActionMode.STOP) {
-                                            BorderStroke(1.dp, hairlineBorderColor(colorScheme))
-                                        } else {
-                                            null
-                                        },
-                                        modifier = Modifier.size(38.dp),
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            if (uiState.isCreatingSession && actionMode == ComposerActionMode.SEND) {
-                                                HyloLoadingIndicator(
-                                                    modifier = Modifier.size(18.dp),
-                                                    contentDescription = "Starting session",
-                                                )
-                                            } else {
-                                                Icon(
-                                                    imageVector = iconVector,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(20.dp),
-                                                )
-                                            }
-                                        }
                                     }
                                 }
                             }
@@ -6340,6 +6178,7 @@ private fun FloatingComposerDock(
                                 HyloSegmentedMenuItem(
                                     text = "Quick phrases",
                                     icon = Icons.Rounded.AutoAwesome,
+                                    modifier = Modifier.testTag(ChatTestTags.CHAT_MENU_QUICK_PHRASES),
                                     onClick = {
                                         splitMenuExpanded = false
                                         onOpenQuickPhrases()
@@ -6349,7 +6188,7 @@ private fun FloatingComposerDock(
                                     HyloSegmentedMenuItem(
                                         text = "Queue prompt",
                                         icon = Icons.Rounded.Queue,
-                                        enabled = hasDraftContent && !uiState.hasUploadingAttachment,
+                                        enabled = canQueueMidTurn,
                                         modifier = Modifier.testTag(ChatTestTags.CHAT_MENU_QUEUE),
                                         onClick = {
                                             splitMenuExpanded = false
@@ -6362,7 +6201,7 @@ private fun FloatingComposerDock(
                                     HyloSegmentedMenuItem(
                                         text = "Steer mid-turn",
                                         icon = Icons.Rounded.Bolt,
-                                        enabled = currentDraftText.isNotBlank(),
+                                        enabled = canSteerMidTurn,
                                         modifier = Modifier.testTag(ChatTestTags.CHAT_MENU_STEER),
                                         onClick = {
                                             splitMenuExpanded = false
@@ -6405,6 +6244,274 @@ private fun FloatingComposerDock(
                                         onRequestUndo()
                                     },
                                 )
+                            }
+                        }
+                    },
+                    inputSlot = {
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            if (currentDraftText.isEmpty()) {
+                                val placeholder = if (uiState.isRunning) {
+                                    "Steer or queue a follow-up..."
+                                } else {
+                                    "Message ${uiState.agentDisplayName.ifBlank { "Default" }}..."
+                                }
+                                Text(
+                                    text = placeholder,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = secondaryMetaInk(colorScheme),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.clearAndSetSemantics {},
+                                )
+                            }
+                            BasicTextField(
+                                state = composerFieldState,
+                                lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 5),
+                                onTextLayout = { getResult ->
+                                    if ((getResult()?.lineCount ?: 0) > 1) {
+                                        isLatchedMultiLine = true
+                                    }
+                                },
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                    color = colorScheme.onSurface,
+                                ),
+                                cursorBrush = SolidColor(colorScheme.primary),
+                                keyboardOptions = KeyboardOptions(
+                                    capitalization = KeyboardCapitalization.Sentences,
+                                    imeAction = ImeAction.Default,
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .hyloComposerHardwareShortcuts(
+                                        onSend = {
+                                            when {
+                                                !uiState.isRunning -> if (leadEnabled) {
+                                                    dockHaptics(HyloHapticEvent.CONFIRM)
+                                                    syncDraftBeforeDispatch()
+                                                    maybeDismissKeyboard()
+                                                    onSendPrompt(false)
+                                                }
+                                                canSteerMidTurn -> {
+                                                    dockHaptics(HyloHapticEvent.CONFIRM)
+                                                    syncDraftBeforeDispatch()
+                                                    maybeDismissKeyboard()
+                                                    onSteerTurn()
+                                                }
+                                                canQueueMidTurn -> {
+                                                    dockHaptics(HyloHapticEvent.CONFIRM)
+                                                    syncDraftBeforeDispatch()
+                                                    maybeDismissKeyboard()
+                                                    onSendPrompt(true)
+                                                }
+                                            }
+                                        },
+                                        onToggleReadingMode = onToggleReadingMode,
+                                    )
+                                    .commitComposingOnEnter(composerFieldState)
+                                    .onFocusChanged { isComposerFocused = it.isFocused }
+                                    .contentReceiver(receiveContentListener)
+                                    .semantics {
+                                        contentDescription = if (uiState.isRunning) {
+                                            "Steer or queue message for ${uiState.agentDisplayName}"
+                                        } else {
+                                            "Message ${uiState.agentDisplayName}"
+                                        }
+                                    }
+                                    .testTag(ChatTestTags.CHAT_COMPOSER_INPUT),
+                            )
+                        }
+                    },
+                    stopSlot = {
+                        if (showDedicatedStop && uiState.draftAttachments.isEmpty()) {
+                            DedicatedStopButton(
+                                onClick = {
+                                    dockHaptics(HyloHapticEvent.REJECT)
+                                    onStopTurn()
+                                },
+                            )
+                        }
+                    },
+                    sendSlot = {
+                        when {
+                            uiState.isRunning && hasDraftContent -> {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    ComposerActionPill(
+                                        label = "Queue",
+                                        icon = Icons.Rounded.Queue,
+                                        contentDescription = "Queue prompt",
+                                        enabled = canQueueMidTurn,
+                                        containerColor = if (canQueueMidTurn) {
+                                            colorScheme.secondaryContainer
+                                        } else {
+                                            colorScheme.surfaceContainerHighest.copy(alpha = 0.6f)
+                                        },
+                                        contentColor = if (canQueueMidTurn) {
+                                            colorScheme.onSecondaryContainer
+                                        } else {
+                                            controlInk.copy(alpha = 0.45f)
+                                        },
+                                        borderColor = if (canQueueMidTurn) {
+                                            null
+                                        } else {
+                                            hairlineBorderColor(colorScheme)
+                                        },
+                                        testTag = ChatTestTags.CHAT_QUEUE_PILL_BUTTON,
+                                        onClick = {
+                                            dockHaptics(HyloHapticEvent.CONFIRM)
+                                            syncDraftBeforeDispatch()
+                                            maybeDismissKeyboard()
+                                            onSendPrompt(true)
+                                        },
+                                    )
+                                    ComposerActionPill(
+                                        label = "Steer",
+                                        icon = Icons.Rounded.Bolt,
+                                        contentDescription = "Steer mid-turn",
+                                        enabled = canSteerMidTurn,
+                                        containerColor = if (canSteerMidTurn) {
+                                            colorScheme.primary
+                                        } else {
+                                            colorScheme.surfaceContainerHighest.copy(alpha = 0.6f)
+                                        },
+                                        contentColor = if (canSteerMidTurn) {
+                                            colorScheme.onPrimary
+                                        } else {
+                                            controlInk.copy(alpha = 0.45f)
+                                        },
+                                        borderColor = if (canSteerMidTurn) {
+                                            null
+                                        } else {
+                                            hairlineBorderColor(colorScheme)
+                                        },
+                                        testTag = ChatTestTags.CHAT_STEER_PILL_BUTTON,
+                                        onClick = {
+                                            dockHaptics(HyloHapticEvent.CONFIRM)
+                                            syncDraftBeforeDispatch()
+                                            maybeDismissKeyboard()
+                                            onSteerTurn()
+                                        },
+                                    )
+                                }
+                            }
+                            !uiState.isRunning && !hasDraftContent && !uiState.isCreatingSession -> {
+                                VoiceMicTriggerButton(
+                                    onTapStart = {
+                                        dockHaptics(HyloHapticEvent.TICK)
+                                        onStartDictation(false)
+                                    },
+                                    onHoldStart = {
+                                        dockHaptics(HyloHapticEvent.TICK)
+                                        onStartDictation(false)
+                                    },
+                                    onSlideLock = {
+                                        dockHaptics(HyloHapticEvent.CONFIRM)
+                                        onSlideLockDictation()
+                                    },
+                                    onSlideCancel = {
+                                        dockHaptics(HyloHapticEvent.REJECT)
+                                        onSlideCancelDictation()
+                                    },
+                                    onHoldRelease = onHoldReleaseDictation,
+                                )
+                            }
+                            else -> {
+                                val isStopMode = actionMode == ComposerActionMode.STOP
+                                val actionDescription = if (isStopMode) "Stop turn" else "Send message"
+                                val (containerColor, iconTint, iconVector) = if (isStopMode) {
+                                    Triple(
+                                        colorScheme.errorContainer,
+                                        colorScheme.onErrorContainer,
+                                        Icons.Rounded.Stop,
+                                    )
+                                } else if (leadEnabled) {
+                                    Triple(colorScheme.primary, colorScheme.onPrimary, Icons.Rounded.ArrowUpward)
+                                } else {
+                                    Triple(
+                                        colorScheme.surfaceContainerHighest.copy(alpha = 0.85f),
+                                        controlInk,
+                                        Icons.Rounded.ArrowUpward,
+                                    )
+                                }
+                                val triggerPrimaryAction: () -> Unit = {
+                                    if (isStopMode) {
+                                        dockHaptics(HyloHapticEvent.REJECT)
+                                        onStopTurn()
+                                    } else {
+                                        dockHaptics(HyloHapticEvent.CONFIRM)
+                                        syncDraftBeforeDispatch()
+                                        maybeDismissKeyboard()
+                                        onSendPrompt(false)
+                                    }
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .defaultMinSize(
+                                            minWidth = HyloMotion.MinimumTouchTarget,
+                                            minHeight = HyloMotion.MinimumTouchTarget,
+                                        )
+                                        .clip(CircleShape)
+                                        .combinedClickable(
+                                            enabled = leadEnabled,
+                                            role = Role.Button,
+                                            onClickLabel = actionDescription,
+                                            onLongClickLabel = "Composer actions",
+                                            onClick = triggerPrimaryAction,
+                                            onLongClick = {
+                                                dockHaptics(HyloHapticEvent.TICK)
+                                                splitMenuExpanded = true
+                                            },
+                                        )
+                                        .semantics {
+                                            contentDescription = actionDescription
+                                            if (!leadEnabled) disabled()
+                                        }
+                                        .testTag(ChatTestTags.CHAT_SPLIT_SEND_BUTTON),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    val animatedSendContainerColor by animateColorAsState(
+                                        targetValue = containerColor,
+                                        animationSpec = HyloMotion.effectsFast(),
+                                        label = "composer_send_bg",
+                                    )
+                                    val animatedSendIconTint by animateColorAsState(
+                                        targetValue = iconTint,
+                                        animationSpec = HyloMotion.effectsFast(),
+                                        label = "composer_send_fg",
+                                    )
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = animatedSendContainerColor,
+                                        contentColor = animatedSendIconTint,
+                                        border = if (!leadEnabled && !isStopMode) {
+                                            BorderStroke(1.dp, hairlineBorderColor(colorScheme))
+                                        } else {
+                                            null
+                                        },
+                                        modifier = Modifier.size(38.dp),
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            if (uiState.isCreatingSession && !isStopMode) {
+                                                HyloLoadingIndicator(
+                                                    modifier = Modifier.size(18.dp),
+                                                    contentDescription = "Starting session",
+                                                )
+                                            } else {
+                                                Icon(
+                                                    imageVector = iconVector,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(20.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     },
@@ -6544,10 +6651,118 @@ private fun ContextWarningChip(
 }
 
 @Composable
+private fun DedicatedStopButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Box(
+        modifier = modifier
+            .defaultMinSize(
+                minWidth = HyloMotion.MinimumTouchTarget,
+                minHeight = HyloMotion.MinimumTouchTarget,
+            )
+            .clip(CircleShape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = "Stop turn" }
+            .testTag(ChatTestTags.CHAT_DEDICATED_STOP_BUTTON),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = HyloShapeTokens.Full,
+            color = colorScheme.errorContainer,
+            contentColor = colorScheme.onErrorContainer,
+            border = BorderStroke(1.dp, colorScheme.error.copy(alpha = 0.35f)),
+            modifier = Modifier.size(38.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Rounded.Stop,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ComposerActionPill(
+    label: String,
+    icon: ImageVector,
+    contentDescription: String,
+    enabled: Boolean,
+    containerColor: Color,
+    contentColor: Color,
+    borderColor: Color?,
+    testTag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val animatedContainerColor by animateColorAsState(
+        targetValue = containerColor,
+        animationSpec = HyloMotion.effectsFast(),
+        label = "composer_pill_bg_$label",
+    )
+    val animatedContentColor by animateColorAsState(
+        targetValue = contentColor,
+        animationSpec = HyloMotion.effectsFast(),
+        label = "composer_pill_fg_$label",
+    )
+    Box(
+        modifier = modifier
+            .defaultMinSize(
+                minWidth = HyloMotion.MinimumTouchTarget,
+                minHeight = HyloMotion.MinimumTouchTarget,
+            )
+            .clip(HyloShapeTokens.Full)
+            .clickable(
+                enabled = enabled,
+                role = Role.Button,
+                onClickLabel = contentDescription,
+                onClick = onClick,
+            )
+            .semantics {
+                this.contentDescription = contentDescription
+                if (!enabled) disabled()
+            }
+            .testTag(testTag),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = HyloShapeTokens.Full,
+            color = animatedContainerColor,
+            contentColor = animatedContentColor,
+            border = borderColor?.let { BorderStroke(1.dp, it) },
+            modifier = Modifier.height(38.dp),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLargeEmphasized,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun AutoExpandingComposerLayout(
     expanded: Boolean,
     attachSlot: @Composable () -> Unit,
     slashSlot: @Composable () -> Unit,
+    actionsSlot: @Composable () -> Unit,
     inputSlot: @Composable () -> Unit,
     stopSlot: @Composable () -> Unit,
     sendSlot: @Composable () -> Unit,
@@ -6557,6 +6772,7 @@ private fun AutoExpandingComposerLayout(
         content = {
             Box(modifier = Modifier.layoutId("attach")) { attachSlot() }
             Box(modifier = Modifier.layoutId("slash")) { slashSlot() }
+            Box(modifier = Modifier.layoutId("actions")) { actionsSlot() }
             Box(modifier = Modifier.layoutId("input")) { inputSlot() }
             Box(modifier = Modifier.layoutId("stop")) { stopSlot() }
             Box(modifier = Modifier.layoutId("send")) { sendSlot() }
@@ -6567,6 +6783,8 @@ private fun AutoExpandingComposerLayout(
             .measure(constraints.copy(minWidth = 0, minHeight = 0))
         val slashPlaceable = measurables.first { it.layoutId == "slash" }
             .measure(constraints.copy(minWidth = 0, minHeight = 0))
+        val actionsPlaceable = measurables.first { it.layoutId == "actions" }
+            .measure(constraints.copy(minWidth = 0, minHeight = 0))
         val stopPlaceable = measurables.first { it.layoutId == "stop" }
             .measure(constraints.copy(minWidth = 0, minHeight = 0))
         val sendPlaceable = measurables.first { it.layoutId == "send" }
@@ -6574,18 +6792,20 @@ private fun AutoExpandingComposerLayout(
         val inputMeasurable = measurables.first { it.layoutId == "input" }
 
         val sidePad = 4.dp.roundToPx()
-        val itemGap = 2.dp.roundToPx()
+        val compactGap = 0.dp.roundToPx()
         val stopGap = 12.dp.roundToPx()
         val hasStop = stopPlaceable.width > 0
 
         if (!expanded) {
             val minBarHeight = 56.dp.roundToPx()
             val rightClusterWidth = sendPlaceable.width +
-                itemGap +
+                compactGap +
+                actionsPlaceable.width +
+                compactGap +
                 slashPlaceable.width +
                 if (hasStop) stopGap + stopPlaceable.width else 0
-            val leftClusterWidth = attachPlaceable.width + itemGap
-            val inputHorizontalGap = 6.dp.roundToPx()
+            val leftClusterWidth = attachPlaceable.width
+            val inputHorizontalGap = 4.dp.roundToPx()
             val availableInputWidth = (constraints.maxWidth - sidePad * 2 - leftClusterWidth - rightClusterWidth - inputHorizontalGap * 2)
                 .coerceAtLeast(48.dp.roundToPx())
             val inputPlaceable = inputMeasurable.measure(
@@ -6612,21 +6832,29 @@ private fun AutoExpandingComposerLayout(
                 val sendX = constraints.maxWidth - sidePad - sendPlaceable.width
                 sendPlaceable.placeRelative(sendX, (totalHeight - sendPlaceable.height) / 2)
 
-                val slashAnchorX = if (hasStop) {
+                val actionsAnchorX = if (hasStop) {
                     val stopX = sendX - stopGap - stopPlaceable.width
                     stopPlaceable.placeRelative(stopX, (totalHeight - stopPlaceable.height) / 2)
-                    stopX - itemGap - slashPlaceable.width
+                    stopX - compactGap - actionsPlaceable.width
                 } else {
-                    sendX - itemGap - slashPlaceable.width
+                    sendX - compactGap - actionsPlaceable.width
                 }
-                slashPlaceable.placeRelative(slashAnchorX, (totalHeight - slashPlaceable.height) / 2)
+                actionsPlaceable.placeRelative(actionsAnchorX, (totalHeight - actionsPlaceable.height) / 2)
+
+                val slashX = actionsAnchorX - compactGap - slashPlaceable.width
+                slashPlaceable.placeRelative(slashX, (totalHeight - slashPlaceable.height) / 2)
             }
         } else {
             val inputSidePad = 16.dp.roundToPx()
-            val topPad = 12.dp.roundToPx()
-            val rowGap = 4.dp.roundToPx()
+            val topPad = if (hasStop) 8.dp.roundToPx() else 12.dp.roundToPx()
+            val rowGap = if (hasStop) 12.dp.roundToPx() else 4.dp.roundToPx()
             val bottomPad = 4.dp.roundToPx()
-            val maxInputWidth = (constraints.maxWidth - inputSidePad * 2).coerceAtLeast(48.dp.roundToPx())
+            val maxInputWidth = if (hasStop) {
+                (constraints.maxWidth - inputSidePad - stopGap - stopPlaceable.width - sidePad)
+                    .coerceAtLeast(48.dp.roundToPx())
+            } else {
+                (constraints.maxWidth - inputSidePad * 2).coerceAtLeast(48.dp.roundToPx())
+            }
             val inputPlaceable = inputMeasurable.measure(
                 Constraints(
                     minWidth = maxInputWidth,
@@ -6635,31 +6863,45 @@ private fun AutoExpandingComposerLayout(
                     maxHeight = constraints.maxHeight,
                 ),
             )
+            val topRowHeight = if (hasStop) {
+                maxOf(inputPlaceable.height, stopPlaceable.height)
+            } else {
+                inputPlaceable.height
+            }
             val toolbarHeight = maxOf(
                 attachPlaceable.height,
                 slashPlaceable.height,
-                stopPlaceable.height,
+                actionsPlaceable.height,
                 sendPlaceable.height,
             )
-            val totalHeight = topPad + inputPlaceable.height + rowGap + toolbarHeight + bottomPad
-            val toolbarTop = topPad + inputPlaceable.height + rowGap
+            val totalHeight = topPad + topRowHeight + rowGap + toolbarHeight + bottomPad
+            val toolbarTop = topPad + topRowHeight + rowGap
 
             layout(constraints.maxWidth, totalHeight) {
-                inputPlaceable.placeRelative(inputSidePad, topPad)
+                val inputY = if (hasStop) {
+                    topPad + (topRowHeight - inputPlaceable.height) / 2
+                } else {
+                    topPad
+                }
+                inputPlaceable.placeRelative(inputSidePad, inputY)
+
+                if (hasStop) {
+                    val stopX = constraints.maxWidth - sidePad - stopPlaceable.width
+                    val stopY = topPad + (topRowHeight - stopPlaceable.height) / 2
+                    stopPlaceable.placeRelative(stopX, stopY)
+                }
 
                 val attachX = sidePad
                 attachPlaceable.placeRelative(attachX, toolbarTop + (toolbarHeight - attachPlaceable.height) / 2)
 
-                val slashX = attachX + attachPlaceable.width + itemGap
+                val slashX = attachX + attachPlaceable.width + compactGap
                 slashPlaceable.placeRelative(slashX, toolbarTop + (toolbarHeight - slashPlaceable.height) / 2)
+
+                val actionsX = slashX + slashPlaceable.width + compactGap
+                actionsPlaceable.placeRelative(actionsX, toolbarTop + (toolbarHeight - actionsPlaceable.height) / 2)
 
                 val sendX = constraints.maxWidth - sidePad - sendPlaceable.width
                 sendPlaceable.placeRelative(sendX, toolbarTop + (toolbarHeight - sendPlaceable.height) / 2)
-
-                if (hasStop) {
-                    val stopX = sendX - stopGap - stopPlaceable.width
-                    stopPlaceable.placeRelative(stopX, toolbarTop + (toolbarHeight - stopPlaceable.height) / 2)
-                }
             }
         }
     }
