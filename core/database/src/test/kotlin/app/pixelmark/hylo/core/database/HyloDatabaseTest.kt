@@ -1062,6 +1062,151 @@ class HyloDatabaseTest {
     }
 
     @Test
+    fun sessionSummaryDao_searchRosterIncludingArchivedEscapesLikeWildcardsAndIncludesArchived() = runTest {
+        machineDao.upsert(sampleMachine(id = "machine-search", name = "Search Host", isPrimary = true))
+
+        val activePercent = SessionSummaryEntity.fromCanonicalListRow(
+            machineId = "machine-search",
+            profileName = "default",
+            row = CanonicalSessionListRow(
+                sessionId = "sess-percent",
+                title = "CPU 100% spike",
+                preview = "Investigated cpu_load_avg anomaly",
+                lastReply = "Path C:\\logs\\app.log checked",
+                model = "claude-opus-4-7",
+                messageCount = 4,
+                running = false,
+                pinned = false,
+                lastActiveAt = 2_000.0,
+            ),
+            updatedAtEpochMs = 2_000_000L,
+        )
+        val archivedTailscale = SessionSummaryEntity.fromCanonicalListRow(
+            machineId = "machine-search",
+            profileName = "default",
+            row = CanonicalSessionListRow(
+                sessionId = "sess-archived",
+                title = "Archived Tailscale Audit",
+                preview = "Checked tailscale exit node",
+                lastReply = "All healthy",
+                model = "claude-opus-4-7",
+                messageCount = 2,
+                running = false,
+                pinned = false,
+                lastActiveAt = 1_000.0,
+            ),
+            updatedAtEpochMs = 1_000_000L,
+        ).copy(isArchived = true)
+        val otherProfile = SessionSummaryEntity.fromCanonicalListRow(
+            machineId = "machine-search",
+            profileName = "coder",
+            row = CanonicalSessionListRow(
+                sessionId = "sess-coder",
+                title = "Coder Tailscale Patch",
+                preview = "Updated mesh config",
+                lastReply = "Merged",
+                model = "claude-opus-4-7",
+                messageCount = 3,
+                running = false,
+                pinned = false,
+                lastActiveAt = 3_000.0,
+            ),
+            updatedAtEpochMs = 3_000_000L,
+        )
+        sessionSummaryDao.upsertAll(listOf(activePercent, archivedTailscale, otherProfile))
+
+        // Archived-inclusive search finds archived session even when searchActiveRoster excludes it.
+        sessionSummaryDao.searchRosterIncludingArchived("machine-search", "default", "tailscale").test {
+            assertEquals(listOf("sess-archived"), awaitItem().map { it.sessionId })
+            cancelAndIgnoreRemainingEvents()
+        }
+
+        // Passing null profileName searches across all profiles including archived.
+        sessionSummaryDao.searchRosterIncludingArchived("machine-search", null, "tailscale").test {
+            assertEquals(listOf("sess-coder", "sess-archived"), awaitItem().map { it.sessionId })
+            cancelAndIgnoreRemainingEvents()
+        }
+
+        // LIKE wildcard characters %, _, and \ must be treated as literals, not wildcards.
+        sessionSummaryDao.searchRosterIncludingArchived("machine-search", "default", "100%").test {
+            assertEquals(listOf("sess-percent"), awaitItem().map { it.sessionId })
+            cancelAndIgnoreRemainingEvents()
+        }
+        sessionSummaryDao.searchRosterIncludingArchived("machine-search", "default", "cpu_load").test {
+            assertEquals(listOf("sess-percent"), awaitItem().map { it.sessionId })
+            cancelAndIgnoreRemainingEvents()
+        }
+        sessionSummaryDao.searchRosterIncludingArchived("machine-search", "default", "C:\\logs").test {
+            assertEquals(listOf("sess-percent"), awaitItem().map { it.sessionId })
+            cancelAndIgnoreRemainingEvents()
+        }
+        sessionSummaryDao.searchRosterIncludingArchived("machine-search", "default", "%").test {
+            assertEquals(listOf("sess-percent"), awaitItem().map { it.sessionId })
+            cancelAndIgnoreRemainingEvents()
+        }
+        sessionSummaryDao.searchRosterIncludingArchived("machine-search", "default", "_").test {
+            assertEquals(listOf("sess-percent"), awaitItem().map { it.sessionId })
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun sessionTranscriptCacheDao_searchForMachineFindsCachedRowsAndEscapesWildcards() = runTest {
+        machineDao.upsert(sampleMachine(id = "machine-tc-search", name = "Transcript Host", isPrimary = true))
+
+        val entry1 = SessionTranscriptCacheEntity.fromRows(
+            machineId = "machine-tc-search",
+            profileName = "default",
+            sessionId = "sess-k8s",
+            rows = listOf(
+                app.pixelmark.hylo.core.protocol.StoredTranscriptRow(
+                    role = "user",
+                    text = "Check 50% pod eviction in kube_system namespace",
+                ),
+            ),
+            cachedAtEpochMs = 1_000L,
+            lastAccessedAtEpochMs = 2_000L,
+        )
+        val entry2 = SessionTranscriptCacheEntity.fromRows(
+            machineId = "machine-tc-search",
+            profileName = "coder",
+            sessionId = "sess-rust",
+            rows = listOf(
+                app.pixelmark.hylo.core.protocol.StoredTranscriptRow(
+                    role = "assistant",
+                    text = "Compiled Cargo workspace cleanly",
+                ),
+            ),
+            cachedAtEpochMs = 1_500L,
+            lastAccessedAtEpochMs = 3_000L,
+        )
+        sessionTranscriptCacheDao.upsert(entry1)
+        sessionTranscriptCacheDao.upsert(entry2)
+
+        assertTrue(sessionTranscriptCacheDao.searchForMachine("machine-tc-search", "   ").isEmpty())
+
+        val percentHits = sessionTranscriptCacheDao.searchForMachine("machine-tc-search", "50%")
+        assertEquals(listOf("sess-k8s"), percentHits.map { it.sessionId })
+
+        val underscoreHits = sessionTranscriptCacheDao.searchForMachine("machine-tc-search", "kube_system")
+        assertEquals(listOf("sess-k8s"), underscoreHits.map { it.sessionId })
+
+        val profileFiltered = sessionTranscriptCacheDao.searchForMachine(
+            machineId = "machine-tc-search",
+            query = "Cargo",
+            profileName = "default",
+        )
+        assertTrue(profileFiltered.isEmpty())
+
+        val allProfiles = sessionTranscriptCacheDao.searchForMachine(
+            machineId = "machine-tc-search",
+            query = "Cargo",
+            profileName = null,
+        )
+        assertEquals(listOf("sess-rust"), allProfiles.map { it.sessionId })
+    }
+
+    @Test
     fun pendingSubmissionDao_enforcesIdempotentRetryInvariantWithoutResettingAdmittedTurns() = runTest {
         machineDao.upsert(sampleMachine(id = "machine-a", name = "Aurora Studio", isPrimary = true))
 
