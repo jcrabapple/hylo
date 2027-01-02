@@ -25,11 +25,13 @@ import app.pixelmark.hylo.core.database.dao.MachineDao
 import app.pixelmark.hylo.core.database.dao.SessionSummaryDao
 import app.pixelmark.hylo.core.database.entity.MachineEntity
 import app.pixelmark.hylo.core.database.prefs.HyloPreferencesRepository
-import app.pixelmark.hylo.core.network.demo.DemoModeState
+import app.pixelmark.hylo.core.network.GatewaySessionEngine
 import app.pixelmark.hylo.core.network.di.GatewayEngineScope
 import app.pixelmark.hylo.security.AppLockController
 import app.pixelmark.hylo.system.intent.HyloSystemIntents
+import app.pixelmark.hylo.system.network.HyloNetworkMonitor
 import app.pixelmark.hylo.system.notifications.HyloLiveUpdateManager
+import kotlinx.coroutines.delay
 import app.pixelmark.hylo.system.notifications.InboxNotificationChannels
 import app.pixelmark.hylo.system.sync.HyloBackgroundSyncScheduler
 import app.pixelmark.hylo.system.sync.HyloTeammateKeepAliveService
@@ -60,7 +62,10 @@ class HyloApplication : Application(), SingletonImageLoader.Factory {
     lateinit var preferencesRepositoryProvider: Provider<HyloPreferencesRepository>
 
     @Inject
-    lateinit var demoModeStateProvider: Provider<DemoModeState>
+    lateinit var demoModeStateProvider: Provider<app.pixelmark.hylo.core.network.demo.DemoModeState>
+
+    @Inject
+    lateinit var gatewaySessionEngineProvider: Provider<GatewaySessionEngine>
 
     @Inject
     lateinit var appLockControllerProvider: Provider<AppLockController>
@@ -73,6 +78,9 @@ class HyloApplication : Application(), SingletonImageLoader.Factory {
     private val pairedOriginRef = AtomicReference<HttpUrl?>(null)
     @Volatile
     private var keepAliveReconcileJob: Job? = null
+    @Volatile
+    private var networkReconnectJob: Job? = null
+    private var networkMonitor: HyloNetworkMonitor? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -99,6 +107,18 @@ class HyloApplication : Application(), SingletonImageLoader.Factory {
         }
         if (::engineScope.isInitialized) {
             HyloSystemIntents.warmInternalTokenAsync(this, engineScope)
+            if (::gatewaySessionEngineProvider.isInitialized) {
+                networkMonitor = HyloNetworkMonitor(this) { networkSwitched ->
+                    if (::demoModeStateProvider.isInitialized && demoModeStateProvider.get().isActive) {
+                        return@HyloNetworkMonitor
+                    }
+                    networkReconnectJob?.cancel()
+                    networkReconnectJob = engineScope.launch {
+                        delay(350L)
+                        gatewaySessionEngineProvider.get().onNetworkAvailable(networkSwitched)
+                    }
+                }.also { it.start() }
+            }
         }
         if (::engineScope.isInitialized && ::preferencesRepositoryProvider.isInitialized) {
             if (::appLockControllerProvider.isInitialized) {

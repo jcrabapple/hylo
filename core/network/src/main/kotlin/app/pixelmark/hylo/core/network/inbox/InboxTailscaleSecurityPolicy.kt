@@ -88,7 +88,11 @@ object InboxTailscaleSecurityPolicy {
         }
 
         if (host.contains(':')) {
-            throw InboxSecurityPolicyException("Cleartext HTTP forbidden for non-loopback IPv6 literal '$host'")
+            val addr = parseIpv6Literal(host)
+            if (addr == null || !isPermittedLanAddress(addr)) {
+                throw InboxSecurityPolicyException("Cleartext HTTP forbidden for non-private IPv6 literal '$host'")
+            }
+            return
         }
 
         if (!isLocalOrTailscaleHostname(host)) {
@@ -109,12 +113,12 @@ object InboxTailscaleSecurityPolicy {
 
         val allowed = when (address) {
             is Inet4Address -> isRfc1918(address.address) || isTailscaleCgnat(address.address)
-            is Inet6Address -> false
+            is Inet6Address -> isPermittedIpv6(address)
             else -> false
         }
         if (!allowed) {
             throw InboxSecurityPolicyException(
-                "Cleartext HTTP refused post-DNS: ${address.hostAddress} is outside RFC1918, 100.64.0.0/10, and loopback",
+                "Cleartext HTTP refused post-DNS: ${address.hostAddress} is outside RFC1918, IPv6 ULA (fc00::/7), 100.64.0.0/10, and loopback",
             )
         }
     }
@@ -132,8 +136,38 @@ object InboxTailscaleSecurityPolicy {
         if (address.isLoopbackAddress) return true
         return when (address) {
             is Inet4Address -> isRfc1918(address.address) || isTailscaleCgnat(address.address)
+            is Inet6Address -> isPermittedIpv6(address)
             else -> false
         }
+    }
+
+    private val IPV6_LITERAL_REGEX = Regex("""^[0-9a-fA-F:.]+$""")
+
+    private fun parseIpv6Literal(host: String): InetAddress? {
+        val canonical = host.removeSurrounding("[", "]").trim()
+        if (canonical.isEmpty() || !canonical.contains(':') || !IPV6_LITERAL_REGEX.matches(canonical)) {
+            return null
+        }
+        return runCatching { InetAddress.getByName("[$canonical]") }.getOrNull()
+    }
+
+    private fun isPermittedIpv6(address: Inet6Address): Boolean {
+        val bytes = address.address
+        if (bytes.size != 16) return false
+        if (address.isLoopbackAddress) return true
+
+        // IPv4-mapped IPv6 ::ffff:w.x.y.z
+        val isIpv4Mapped = (0 until 10).all { bytes[it].toInt() == 0 } &&
+            (bytes[10].toInt() and 0xFF) == 0xFF &&
+            (bytes[11].toInt() and 0xFF) == 0xFF
+        if (isIpv4Mapped) {
+            val v4 = bytes.copyOfRange(12, 16)
+            return isLoopbackIpv4(v4) || isRfc1918(v4) || isTailscaleCgnat(v4)
+        }
+
+        // RFC 4193 IPv6 Unique Local Address (ULA): fc00::/7 (covers Tailscale fd7a:115c:a1e0::/48)
+        val b0 = bytes[0].toInt() and 0xFF
+        return (b0 and 0xFE) == 0xFC
     }
 
     internal fun parseIpv4(host: String): ByteArray? {

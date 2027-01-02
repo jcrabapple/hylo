@@ -893,4 +893,24 @@ class Wave2ProtocolSerializationTest {
             respondClarifyJson.keys,
         )
     }
+
+    @Test
+    fun canonicalPendingPrompt_projectsScheduleAndScheduleEditApprovals() {
+        val schedulePrompt = HyloJson.decodeFromString<CanonicalPendingPrompt>(
+            """{"kind":"schedule","prompt_id":"sch-1","execution_generation":2,"label":"Weekday brief","description":"Create 9am digest","choices":["once","deny"]}""",
+        )
+        val projectedSchedule = schedulePrompt.toServerRequestPayload(sessionId = "sess-s") as ServerRequestPayload.Approval
+        assertEquals(ApprovalKind.SCHEDULE, projectedSchedule.params.kind)
+        assertEquals("Weekday brief", projectedSchedule.params.command)
+        assertTrue(projectedSchedule.params.hasRequiredTarget())
+
+        val editSchedulePrompt = HyloJson.decodeFromString<CanonicalPendingPrompt>(
+            """{"kind":"schedule_edit","prompt_id":"sch-2","execution_generation":3,"description":"Move digest to 10am","choices":["once","deny"]}""",
+        )
+        val projectedEdit = editSchedulePrompt.toServerRequestPayload(sessionId = "sess-s") as ServerRequestPayload.Approval
+        assertEquals(ApprovalKind.SCHEDULE_EDIT, projectedEdit.params.kind)
+        assertEquals("Move digest to 10am", projectedEdit.params.command)
+        assertTrue(projectedEdit.params.hasRequiredTarget())
+        assertEquals(4404, JsonRpcErrorCodes.NOT_SHOWN)
+    }
 }

@@ -1,5 +1,6 @@
 package app.pixelmark.hylo.ui.host
 
+import androidx.compose.runtime.Immutable
 import java.text.NumberFormat
 import java.util.Locale
 import kotlinx.serialization.json.JsonObject
@@ -108,6 +109,7 @@ sealed interface ChatSettingsAction {
     data class SetDefaultShowMemoryUpdates(val enabled: Boolean) : ChatSettingsAction
     data class SetOpenLinksInApp(val enabled: Boolean) : ChatSettingsAction
     data class SetShowRoomActivityEmoji(val enabled: Boolean) : ChatSettingsAction
+    data class SetShowConversationMinimap(val enabled: Boolean) : ChatSettingsAction
     data class SetReadingFontFamily(val family: ReadingFontFamily) : ChatSettingsAction
     data class SetReadingTextScalePercent(val percent: Int) : ChatSettingsAction
     data class SetReadingLineSpacing(val spacing: ReadingLineSpacing) : ChatSettingsAction
@@ -137,6 +139,13 @@ internal fun formatHostByteSize(bytes: Long): String = when {
     bytes < 1024L * 1024L * 1024L -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
     else -> String.format(Locale.US, "%.1f GB", bytes / (1024.0 * 1024.0 * 1024.0))
 }
+
+@Immutable
+data class OpenedMemoryFile(
+    val filename: String,
+    val path: String,
+    val content: String,
+)
 
 data class HostControlUiState(
     val machine: MachineEntity? = null,
@@ -179,6 +188,7 @@ data class HostControlUiState(
     val curatorStatus: CuratorStatusResponse? = null,
     val learningSearchQuery: String = "",
     val openedLearningNode: LearningNodeReadResponse? = null,
+    val openedMemoryFile: OpenedMemoryFile? = null,
     // Runtime: Live Browser Sessions
     val browserSessions: List<BrowserSessionDescriptor> = emptyList(),
     val browsersUnavailableReason: String? = null,
@@ -280,6 +290,7 @@ object HostControlTestTags {
     const val APP_MODE_SHEET = "host_app_mode_sheet"
     const val APP_MODE_CLASSIC_CARD = "host_app_mode_classic"
     const val APP_MODE_BOT_CARD = "host_app_mode_bot"
+    const val APP_SHOW_INBOX_NAV_SWITCH = "app_show_inbox_nav_switch"
     const val APP_CHAT_SETTINGS_ROW = "host_app_chat_settings_row"
     const val APP_SECURITY_PRIVACY_ROW = "host_app_security_privacy_row"
     const val SECURITY_PRIVACY_SCREEN = "host_security_privacy_screen"
@@ -311,6 +322,7 @@ object HostControlTestTags {
     const val CHAT_DEFAULT_MEMORY_SWITCH = "host_chat_default_memory_switch"
     const val CHAT_OPEN_LINKS_IN_APP_SWITCH = "host_chat_open_links_in_app_switch"
     const val CHAT_ROOM_ACTIVITY_EMOJI_SWITCH = "host_chat_room_activity_emoji_switch"
+    const val CHAT_MINIMAP_SWITCH = "chat_minimap_switch"
     const val CHAT_READING_PREVIEW_CARD = "host_chat_reading_preview_card"
     const val CHAT_READING_FONT_PREFIX = "host_chat_reading_font_"
     const val CHAT_READING_TEXT_SCALE_SLIDER = "host_chat_reading_text_scale_slider"

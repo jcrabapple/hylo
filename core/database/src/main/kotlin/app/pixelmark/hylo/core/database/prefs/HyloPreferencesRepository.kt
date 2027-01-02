@@ -255,6 +255,8 @@ data class UserPreferences(
     val isDemoModeActive: Boolean = false,
     val inboxGroupByJob: Boolean = true,
     val inboxSortOrder: InboxSortOrder = InboxSortOrder.NEWEST,
+    val showInboxTabInNav: Boolean = true,
+    val showConversationMinimap: Boolean = true,
     val appLockEnabled: Boolean = false,
     val appLockTimeout: AppLockTimeout = AppLockTimeout.ONE_MINUTE,
     val hideFromRecentsEnabled: Boolean = false,
@@ -425,6 +427,8 @@ class HyloPreferencesRepository @Inject constructor(
             val inboxSortOrder = prefs[KEY_INBOX_SORT_ORDER]
                 ?.let { raw -> InboxSortOrder.entries.firstOrNull { it.name == raw } }
                 ?: InboxSortOrder.NEWEST
+            val showInboxTabInNav = prefs[KEY_SHOW_INBOX_TAB_IN_NAV] ?: true
+            val showConversationMinimap = prefs[KEY_SHOW_CONVERSATION_MINIMAP] ?: true
             val appLockEnabled = prefs[KEY_APP_LOCK_ENABLED] ?: false
             val appLockTimeout = prefs[KEY_APP_LOCK_TIMEOUT]
                 ?.let { raw -> AppLockTimeout.entries.firstOrNull { it.name == raw } }
@@ -474,6 +478,8 @@ class HyloPreferencesRepository @Inject constructor(
                 isDemoModeActive = isDemoModeActive,
                 inboxGroupByJob = inboxGroupByJob,
                 inboxSortOrder = inboxSortOrder,
+                showInboxTabInNav = showInboxTabInNav,
+                showConversationMinimap = showConversationMinimap,
                 appLockEnabled = appLockEnabled,
                 appLockTimeout = appLockTimeout,
                 hideFromRecentsEnabled = hideFromRecentsEnabled,
@@ -961,6 +967,18 @@ class HyloPreferencesRepository @Inject constructor(
         }
     }
 
+    suspend fun setShowInboxTabInNav(show: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_SHOW_INBOX_TAB_IN_NAV] = show
+        }
+    }
+
+    suspend fun setShowConversationMinimap(show: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_SHOW_CONVERSATION_MINIMAP] = show
+        }
+    }
+
     suspend fun setAppLockEnabled(enabled: Boolean) {
         dataStore.edit { prefs ->
             prefs[KEY_APP_LOCK_ENABLED] = enabled
@@ -1050,6 +1068,8 @@ class HyloPreferencesRepository @Inject constructor(
         private val KEY_DEMO_MODE_ACTIVE = booleanPreferencesKey("demo_mode_active")
         private val KEY_INBOX_GROUP_BY_JOB = booleanPreferencesKey("inbox_group_by_job")
         private val KEY_INBOX_SORT_ORDER = stringPreferencesKey("inbox_sort_order")
+        private val KEY_SHOW_INBOX_TAB_IN_NAV = booleanPreferencesKey("show_inbox_tab_in_nav")
+        private val KEY_SHOW_CONVERSATION_MINIMAP = booleanPreferencesKey("show_conversation_minimap")
         private val KEY_APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
         private val KEY_APP_LOCK_TIMEOUT = stringPreferencesKey("app_lock_timeout")
         private val KEY_HIDE_FROM_RECENTS_ENABLED = booleanPreferencesKey("hide_from_recents_enabled")

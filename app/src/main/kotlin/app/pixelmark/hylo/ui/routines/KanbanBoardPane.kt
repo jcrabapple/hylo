@@ -59,6 +59,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -146,8 +147,8 @@ internal fun KanbanBoardPane(
     }
 
     Column(modifier = modifier.fillMaxSize()) {
-        // Row 1: Scrollable board selector
-        if (uiState.kanbanBoards.isNotEmpty()) {
+        // Row 1: Scrollable board selector (hidden when there is only a single board to preserve vertical space)
+        if (uiState.kanbanBoards.size > 1) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -241,6 +242,9 @@ internal fun KanbanBoardPane(
                 }
             }
 
+            val activeLaneIndex by remember(laneListState) {
+                derivedStateOf { laneListState.firstVisibleItemIndex }
+            }
             if (uiState.kanbanColumns.size > 1) {
                 Row(
                     modifier = Modifier
@@ -253,7 +257,7 @@ internal fun KanbanBoardPane(
                     uiState.kanbanColumns.forEachIndexed { idx, col ->
                         val colLabel = formatKanbanColumnLabel(col.name, workflowLabels)
                         FilterChip(
-                            selected = laneListState.firstVisibleItemIndex == idx,
+                            selected = activeLaneIndex == idx,
                             onClick = {
                                 coroutineScope.launch { laneListState.animateScrollToItem(idx) }
                             },
@@ -276,7 +280,12 @@ internal fun KanbanBoardPane(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 8.dp,
+                    bottom = 8.dp + LocalHyloFloatingBarInset.current,
+                ),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 itemsIndexed(

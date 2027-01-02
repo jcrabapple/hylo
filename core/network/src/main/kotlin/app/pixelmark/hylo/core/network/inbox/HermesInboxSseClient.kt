@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.isActive
 import app.pixelmark.hylo.core.network.demo.DemoModeConstants
 import app.pixelmark.hylo.core.network.demo.DemoOfflineBlockedException
+import app.pixelmark.hylo.core.network.withCleartextPolicy
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
@@ -138,6 +139,7 @@ class HermesInboxSseClient(
 
         val requestBuilder = Request.Builder()
             .url(url)
+            .withCleartextPolicy(resolved.allowInsecureLanHttp)
             .header("Accept", "text/event-stream")
             .header("Cache-Control", "no-store")
         resolved.bearerToken?.takeIf { it.isNotBlank() }?.let { token ->
@@ -171,7 +173,12 @@ class HermesInboxSseClient(
         try {
             call.execute().use { response ->
                 if (!response.isSuccessful) {
-                    val body = response.body?.string().orEmpty()
+                    val body = runCatching {
+                        val src = response.body?.source() ?: return@runCatching ""
+                        src.request(MAX_SSE_ERROR_BYTES.toLong() + 1L)
+                        val take = minOf(src.buffer.size, MAX_SSE_ERROR_BYTES.toLong())
+                        src.buffer.readUtf8(take)
+                    }.getOrDefault("")
                     val apiException = when (response.code) {
                         401 -> HermesInboxApiException.Unauthorized(
                             responseBody = body,
@@ -201,20 +208,22 @@ class HermesInboxSseClient(
                 var eventType = "message"
                 var eventId: String? = null
                 val dataBuffer = StringBuilder()
+                var skipOversizedFrame = false
 
                 while (currentCoroutineContext().isActive) {
                     val line = source.readUtf8Line() ?: break
                     when {
                         line.isEmpty() -> {
-                            if (dataBuffer.isNotEmpty()) {
+                            if (!skipOversizedFrame && dataBuffer.isNotEmpty()) {
                                 val parsed = parseFrame(
                                     eventType = eventType,
                                     eventId = eventId,
                                     rawData = dataBuffer.toString(),
                                 )
                                 emit(parsed)
-                                dataBuffer.setLength(0)
                             }
+                            dataBuffer.setLength(0)
+                            skipOversizedFrame = false
                             eventType = "message"
                             eventId = null
                         }
@@ -229,8 +238,17 @@ class HermesInboxSseClient(
                             eventId = line.removePrefix("id:").trim()
                         }
                         line.startsWith("data:") -> {
-                            if (dataBuffer.isNotEmpty()) dataBuffer.append('\n')
-                            dataBuffer.append(line.removePrefix("data:").trimStart())
+                            if (!skipOversizedFrame) {
+                                val chunk = line.removePrefix("data:").trimStart()
+                                val extra = if (dataBuffer.isNotEmpty()) 1 else 0
+                                if (dataBuffer.length + extra + chunk.length > MAX_SSE_EVENT_BYTES) {
+                                    dataBuffer.setLength(0)
+                                    skipOversizedFrame = true
+                                } else {
+                                    if (extra > 0) dataBuffer.append('\n')
+                                    dataBuffer.append(chunk)
+                                }
+                            }
                         }
                     }
                 }
@@ -311,5 +329,7 @@ class HermesInboxSseClient(
          * dead half-open TCP connections cleanly.
          */
         const val DEFAULT_SSE_READ_TIMEOUT_MS: Long = 45_000L
+        internal const val MAX_SSE_ERROR_BYTES: Int = 64 * 1024
+        internal const val MAX_SSE_EVENT_BYTES: Int = 256 * 1024
     }
 }
