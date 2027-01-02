@@ -5,6 +5,7 @@ import java.text.NumberFormat
 import java.util.Locale
 import kotlinx.serialization.json.JsonObject
 import app.pixelmark.hylo.core.database.entity.MachineEntity
+import app.pixelmark.hylo.core.database.prefs.AppLockTimeout
 import app.pixelmark.hylo.core.database.prefs.ChatStyle
 import app.pixelmark.hylo.core.database.prefs.ReadingFontFamily
 import app.pixelmark.hylo.core.database.prefs.ReadingLineSpacing
@@ -86,6 +87,12 @@ sealed interface NotificationSettingsAction {
 sealed interface SystemReliabilityAction {
     data class SetKeepTeammateAlertsLive(val enabled: Boolean) : SystemReliabilityAction
     data class SetBackgroundPeriodicSyncEnabled(val enabled: Boolean) : SystemReliabilityAction
+}
+
+sealed interface SecurityPrivacySettingsAction {
+    data class SetAppLockEnabled(val enabled: Boolean) : SecurityPrivacySettingsAction
+    data class SetAppLockTimeout(val timeout: AppLockTimeout) : SecurityPrivacySettingsAction
+    data class SetHideFromRecentsEnabled(val enabled: Boolean) : SecurityPrivacySettingsAction
 }
 
 sealed interface ChatSettingsAction {
@@ -285,6 +292,15 @@ object HostControlTestTags {
     const val APP_MODE_BOT_CARD = "host_app_mode_bot"
     const val APP_SHOW_INBOX_NAV_SWITCH = "app_show_inbox_nav_switch"
     const val APP_CHAT_SETTINGS_ROW = "host_app_chat_settings_row"
+    const val APP_SECURITY_PRIVACY_ROW = "host_app_security_privacy_row"
+    const val SECURITY_PRIVACY_SCREEN = "host_security_privacy_screen"
+    const val SECURITY_APP_LOCK_SWITCH = "host_security_app_lock_switch"
+    const val SECURITY_LOCK_TIMEOUT_PREFIX = "host_security_lock_timeout_"
+    const val SECURITY_HIDE_RECENTS_SWITCH = "host_security_hide_recents_switch"
+    const val SECURITY_LOCK_PREVIEW_CARD = "host_security_lock_preview_card"
+    const val SECURITY_LOCK_PREVIEW_UNLOCK_BUTTON = "host_security_lock_preview_unlock_button"
+    const val APP_LOCK_SHIELD_SCREEN = "app_lock_shield_screen"
+    const val APP_LOCK_UNLOCK_BUTTON = "app_lock_unlock_button"
     const val APP_ABOUT_ROW = "host_app_about_row"
     const val ABOUT_HYLO_SCREEN = "host_about_hylo_screen"
     const val ABOUT_PRIVACY_POLICY_ROW = "host_about_privacy_policy_row"

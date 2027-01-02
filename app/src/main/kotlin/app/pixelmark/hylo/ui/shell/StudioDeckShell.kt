@@ -202,6 +202,7 @@ import app.pixelmark.hylo.ui.host.ChatSettingsAction
 import app.pixelmark.hylo.ui.host.HostControlScreen
 import app.pixelmark.hylo.ui.host.HostControlViewModel
 import app.pixelmark.hylo.ui.host.NotificationSettingsAction
+import app.pixelmark.hylo.ui.host.SecurityPrivacySettingsAction
 import app.pixelmark.hylo.ui.host.SystemReliabilityAction
 import app.pixelmark.hylo.ui.inbox.HyloInboxHubHost
 import app.pixelmark.hylo.ui.inbox.InboxHubBindings
@@ -255,6 +256,8 @@ fun StudioDeckShell(
     onAppModeChange: (AppExperienceMode) -> Unit = {},
     onChatSettingsAction: (ChatSettingsAction) -> Unit = {},
     onNotificationSettingsAction: (NotificationSettingsAction) -> Unit = {},
+    onSecurityPrivacySettingsAction: (SecurityPrivacySettingsAction) -> Unit = {},
+    onAuthPromptActiveChange: (Boolean) -> Unit = {},
     onUpdateChatDisplayOverrides: (String, ChatDisplayOverrides) -> Unit = { _, _ -> },
     onClearChatDisplayOverrides: (String) -> Unit = {},
     onToggleStarModel: (String) -> Unit = {},
@@ -712,6 +715,8 @@ fun StudioDeckShell(
                             onChatSettingsAction = onChatSettingsAction,
                             onNotificationSettingsAction = onNotificationSettingsAction,
                             onSystemReliabilityAction = onSystemReliabilityAction,
+                            onSecurityPrivacySettingsAction = onSecurityPrivacySettingsAction,
+                            onAuthPromptActiveChange = onAuthPromptActiveChange,
                             onLinkPreviewsChange = onLinkPreviewsChange,
                             onCronNotificationsChange = onCronNotificationsChange,
                             onShowInboxTabInNavChange = onShowInboxTabInNavChange,
@@ -821,6 +826,8 @@ fun StudioDeckShell(
                     onChatSettingsAction = onChatSettingsAction,
                     onNotificationSettingsAction = onNotificationSettingsAction,
                     onSystemReliabilityAction = onSystemReliabilityAction,
+                    onSecurityPrivacySettingsAction = onSecurityPrivacySettingsAction,
+                    onAuthPromptActiveChange = onAuthPromptActiveChange,
                     onLinkPreviewsChange = onLinkPreviewsChange,
                     onCronNotificationsChange = onCronNotificationsChange,
                     onShowInboxTabInNavChange = onShowInboxTabInNavChange,
