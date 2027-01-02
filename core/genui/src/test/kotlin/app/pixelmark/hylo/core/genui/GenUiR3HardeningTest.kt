@@ -2,7 +2,9 @@ package app.pixelmark.hylo.core.genui
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.IntSize
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -18,6 +20,7 @@ import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
@@ -36,6 +39,7 @@ import app.pixelmark.hylo.core.genui.state.GenUiGatewayTarget
 import app.pixelmark.hylo.core.genui.state.RestGenUiBoardDataSource
 import app.pixelmark.hylo.core.genui.ui.computeChartNumericExtent
 import app.pixelmark.hylo.core.genui.ui.resolveTappedBucket
+import app.pixelmark.hylo.core.network.GatewayNetworkError
 import app.pixelmark.hylo.core.network.GatewayNetworkException
 import app.pixelmark.hylo.core.network.HermesGatewayRestClient
 import app.pixelmark.hylo.core.network.TokenRefreshCoordinator
@@ -472,6 +476,163 @@ class GenUiR3HardeningTest {
         assertEquals("https://href.example.com/", tiles.items[1].url)
         assertEquals("https://img.example.com/pic.png", tiles.items[1].imageUrl)
         assertNotNull(tiles.items[0].url)
+    }
+
+    @Test
+    fun boardFeedback_emitsIsRetryingOnUnavailableRetryAndHandlesSupersededRequests() = runTest {
+        val firstRetryGate = CompletableDeferred<GenUiBoardResponse>()
+        val secondRetryGate = CompletableDeferred<GenUiBoardResponse>()
+        var attempt = 0
+        val dataSource = object : GenUiBoardDataSource {
+            override suspend fun getBoard(target: GenUiGatewayTarget, blockId: String, version: Int?): GenUiBoardResponse {
+                return when (++attempt) {
+                    1 -> throw GatewayNetworkException(GatewayNetworkError.Timeout("Timed out"))
+                    2 -> firstRetryGate.await()
+                    else -> secondRetryGate.await()
+                }
+            }
+
+            override suspend fun getBoardState(target: GenUiGatewayTarget, blockId: String) = GenUiBoardStatePayload()
+            override suspend fun putBoardState(target: GenUiGatewayTarget, blockId: String, state: JsonObject) = GenUiAckResponse(true)
+            override suspend fun getBoardVersions(target: GenUiGatewayTarget, blockId: String) = GenUiVersionsResponse()
+            override suspend fun getBoardMarkdown(target: GenUiGatewayTarget, blockId: String, version: Int?) = GenUiMarkdownResponse("")
+        }
+
+        val repo = GenUiBoardRepository(dataSource, TestScope(StandardTestDispatcher(testScheduler)))
+        val holder = repo.loadOrRefreshBoard(TARGET, "aa11bb22")
+        val initialUnavailable = holder.loadState.value as GenUiBoardLoadState.Unavailable
+        assertFalse(initialUnavailable.isRetrying)
+        assertEquals("Request timed out. Check your connection and retry.", initialUnavailable.message)
+
+        val firstRetryJob = launch { repo.loadOrRefreshBoard(TARGET, "aa11bb22", forceRefresh = true) }
+        runCurrent()
+        val retryingState = holder.loadState.value as GenUiBoardLoadState.Unavailable
+        assertTrue("Expected isRetrying = true during active retry", retryingState.isRetrying)
+
+        // Supersede with a second retry before the first completes.
+        val secondRetryJob = launch { repo.loadOrRefreshBoard(TARGET, "aa11bb22", forceRefresh = true) }
+        runCurrent()
+        firstRetryGate.completeExceptionally(GatewayNetworkException(GatewayNetworkError.Unreachable("Offline")))
+        firstRetryJob.join()
+        val stillRetrying = holder.loadState.value as GenUiBoardLoadState.Unavailable
+        assertTrue("Superseded retry failure must not clear active isRetrying", stillRetrying.isRetrying)
+
+        secondRetryGate.complete(
+            HyloJson.decodeFromString(
+                GenUiBoardResponse.serializer(),
+                """{"version":1,"blocks":[{"type":"text","text":"Recovered"}]}""",
+            ),
+        )
+        secondRetryJob.join()
+        val ready = holder.loadState.value as GenUiBoardLoadState.Ready
+        assertFalse(ready.isRefreshing)
+    }
+
+    @Test
+    fun boardFeedback_emitsIsRefreshingOnVersionSwitchAndResetsWhenRefreshFails() = runTest {
+        val failGate = CompletableDeferred<GenUiBoardResponse>()
+        val successGate = CompletableDeferred<GenUiBoardResponse>()
+        var v1Calls = 0
+        val dataSource = object : GenUiBoardDataSource {
+            override suspend fun getBoard(target: GenUiGatewayTarget, blockId: String, version: Int?): GenUiBoardResponse {
+                if (version == 1) {
+                    return if (++v1Calls == 1) failGate.await() else successGate.await()
+                }
+                return HyloJson.decodeFromString(
+                    GenUiBoardResponse.serializer(),
+                    """{"version":2,"blocks":[{"type":"heading","text":"Board v2"}]}""",
+                )
+            }
+
+            override suspend fun getBoardState(target: GenUiGatewayTarget, blockId: String) = GenUiBoardStatePayload()
+            override suspend fun putBoardState(target: GenUiGatewayTarget, blockId: String, state: JsonObject) = GenUiAckResponse(true)
+            override suspend fun getBoardVersions(target: GenUiGatewayTarget, blockId: String) = GenUiVersionsResponse()
+            override suspend fun getBoardMarkdown(target: GenUiGatewayTarget, blockId: String, version: Int?) = GenUiMarkdownResponse("")
+        }
+
+        val repo = GenUiBoardRepository(dataSource, TestScope(StandardTestDispatcher(testScheduler)))
+        val holder = repo.loadOrRefreshBoard(TARGET, "cc33dd44")
+        val initialReady = holder.loadState.value as GenUiBoardLoadState.Ready
+        assertFalse(initialReady.isRefreshing)
+
+        val failedSwitchJob = launch {
+            repo.loadOrRefreshBoard(TARGET, "cc33dd44", forceRefresh = true, version = 1)
+        }
+        runCurrent()
+        val refreshingState = holder.loadState.value as GenUiBoardLoadState.Ready
+        assertTrue("Expected isRefreshing = true during version switch", refreshingState.isRefreshing)
+
+        failGate.completeExceptionally(GatewayNetworkException(GatewayNetworkError.Timeout("Timed out")))
+        failedSwitchJob.join()
+        val preservedReady = holder.loadState.value as GenUiBoardLoadState.Ready
+        assertFalse("Failed refresh must reset isRefreshing while preserving Ready board", preservedReady.isRefreshing)
+        assertEquals(2, preservedReady.displayedVersion)
+
+        val successSwitchJob = launch {
+            repo.loadOrRefreshBoard(TARGET, "cc33dd44", forceRefresh = true, version = 1)
+        }
+        runCurrent()
+        assertTrue((holder.loadState.value as GenUiBoardLoadState.Ready).isRefreshing)
+
+        successGate.complete(
+            HyloJson.decodeFromString(
+                GenUiBoardResponse.serializer(),
+                """{"version":1,"blocks":[{"type":"heading","text":"Board v1"}]}""",
+            ),
+        )
+        successSwitchJob.join()
+        val v1Ready = holder.loadState.value as GenUiBoardLoadState.Ready
+        assertFalse(v1Ready.isRefreshing)
+        assertEquals(1, v1Ready.displayedVersion)
+    }
+
+    @Test
+    fun boardFeedback_mapsGatewayNetworkExceptionsAndEmptyBlocksToSpecificMessages() = runTest {
+        val cases: List<Pair<Throwable, String>> = listOf(
+            GatewayNetworkException(GatewayNetworkError.SessionExpired("Expired")) to
+                "Session expired. Sign in again to view this board.",
+            GatewayNetworkException(GatewayNetworkError.Timeout("Timed out")) to
+                "Request timed out. Check your connection and retry.",
+            GatewayNetworkException(GatewayNetworkError.Unreachable("No route")) to
+                "Couldn't reach the gateway. Check your connection and retry.",
+            GatewayNetworkException(GatewayNetworkError.DnsFailure("gw.local", "DNS failed")) to
+                "Couldn't reach the gateway. Check your connection and retry.",
+            GatewayNetworkException(GatewayNetworkError.HttpStatus(404, "Not found")) to
+                "Board not found.",
+            GatewayNetworkException(GatewayNetworkError.HttpStatus(503, "Service unavailable")) to
+                "Gateway error (503). Retry in a moment.",
+            RuntimeException("unexpected") to
+                "Couldn't load board. Retry in a moment.",
+        )
+
+        cases.forEachIndexed { idx, (error, expectedMessage) ->
+            val dataSource = object : GenUiBoardDataSource {
+                override suspend fun getBoard(target: GenUiGatewayTarget, blockId: String, version: Int?): GenUiBoardResponse {
+                    throw error
+                }
+                override suspend fun getBoardState(target: GenUiGatewayTarget, blockId: String) = GenUiBoardStatePayload()
+                override suspend fun putBoardState(target: GenUiGatewayTarget, blockId: String, state: JsonObject) = GenUiAckResponse(true)
+                override suspend fun getBoardVersions(target: GenUiGatewayTarget, blockId: String) = GenUiVersionsResponse()
+                override suspend fun getBoardMarkdown(target: GenUiGatewayTarget, blockId: String, version: Int?) = GenUiMarkdownResponse("")
+            }
+            val repo = GenUiBoardRepository(dataSource, TestScope(StandardTestDispatcher(testScheduler)))
+            val unavailable = repo.loadOrRefreshBoard(TARGET, "e000000$idx").loadState.value as GenUiBoardLoadState.Unavailable
+            assertEquals(expectedMessage, unavailable.message)
+            assertFalse(unavailable.isRetrying)
+        }
+
+        // Empty supported blocks with no markdown fallback explains no supported content.
+        val emptyDataSource = object : GenUiBoardDataSource {
+            override suspend fun getBoard(target: GenUiGatewayTarget, blockId: String, version: Int?) =
+                HyloJson.decodeFromString(GenUiBoardResponse.serializer(), """{"version":1,"blocks":[]}""")
+            override suspend fun getBoardState(target: GenUiGatewayTarget, blockId: String) = GenUiBoardStatePayload()
+            override suspend fun putBoardState(target: GenUiGatewayTarget, blockId: String, state: JsonObject) = GenUiAckResponse(true)
+            override suspend fun getBoardVersions(target: GenUiGatewayTarget, blockId: String) = GenUiVersionsResponse()
+            override suspend fun getBoardMarkdown(target: GenUiGatewayTarget, blockId: String, version: Int?) = GenUiMarkdownResponse("")
+        }
+        val emptyRepo = GenUiBoardRepository(emptyDataSource, TestScope(StandardTestDispatcher(testScheduler)))
+        val emptyUnavailable = emptyRepo.loadOrRefreshBoard(TARGET, "e0000099").loadState.value as GenUiBoardLoadState.Unavailable
+        assertEquals("This board has no supported content.", emptyUnavailable.message)
     }
 
     private companion object {

@@ -40,6 +40,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CloseFullscreen
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -59,6 +60,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -97,6 +99,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator
 import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedDropdownMenu
@@ -267,6 +270,14 @@ fun GenUiBoardHost(
             val isExpandedFullScreen by stateHolder.isExpandedFullScreen.collectAsState()
             val refreshPulse by livingRegistry.observeRefreshPulse(sessionId, blockId).collectAsState()
             val coroutineScope = rememberCoroutineScope()
+            var copyState by remember(blockId) { mutableStateOf(GenUiCopyMarkdownState.Idle) }
+
+            LaunchedEffect(copyState) {
+                if (copyState == GenUiCopyMarkdownState.Copied || copyState == GenUiCopyMarkdownState.Failed) {
+                    delay(GENUI_COPY_FEEDBACK_DURATION_MS)
+                    copyState = GenUiCopyMarkdownState.Idle
+                }
+            }
 
             LaunchedEffect(target, blockId) {
                 repository.loadOrRefreshBoard(
@@ -354,13 +365,19 @@ fun GenUiBoardHost(
                                 }
                             },
                             onRequestCopyMarkdown = { ver ->
-                                coroutineScope.launch {
-                                    val md = repository.fetchMarkdownForExport(target, blockId, ver)
-                                    if (!md.isNullOrBlank()) {
-                                        resolvedCopyMarkdown(md)
+                                if (copyState != GenUiCopyMarkdownState.Copying) {
+                                    copyState = GenUiCopyMarkdownState.Copying
+                                    coroutineScope.launch {
+                                        val md = repository.fetchMarkdownForExport(target, blockId, ver)
+                                        copyState = if (!md.isNullOrBlank() && runCatching { resolvedCopyMarkdown(md) }.isSuccess) {
+                                            GenUiCopyMarkdownState.Copied
+                                        } else {
+                                            GenUiCopyMarkdownState.Failed
+                                        }
                                     }
                                 }
                             },
+                            copyState = copyState,
                             onRequestExpand = { stateHolder.setExpandedFullScreen(true) },
                         )
                     }
@@ -379,6 +396,7 @@ fun GenUiBoardHost(
                     onSendPrompt = onSendPrompt,
                     onPrefillComposer = onPrefillComposer,
                     onOpenUrl = resolvedUrlOpener,
+                    onCopyMarkdown = resolvedCopyMarkdown,
                     onDismiss = { stateHolder.setExpandedFullScreen(false) },
                 )
             }
@@ -437,6 +455,7 @@ private fun GenUiBoardLoadStateBody(
     onRetry: () -> Unit,
     onSelectVersion: (Int?) -> Unit,
     onRequestCopyMarkdown: (Int?) -> Unit,
+    copyState: GenUiCopyMarkdownState,
     onRequestExpand: (() -> Unit)?,
 ) {
     when (loadState) {
@@ -467,7 +486,7 @@ private fun GenUiBoardLoadStateBody(
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
                     text = loadState.message,
@@ -477,18 +496,29 @@ private fun GenUiBoardLoadStateBody(
                 )
                 OutlinedButton(
                     onClick = onRetry,
+                    enabled = !loadState.isRetrying,
                     shape = HyloShapeTokens.Full,
                     modifier = Modifier
                         .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                         .testTag("genui_retry_$blockId"),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Retry", style = MaterialTheme.typography.labelMediumEmphasized)
+                    if (loadState.isRetrying) {
+                        HyloLoadingIndicator(
+                            modifier = Modifier.size(16.dp),
+                            color = LocalContentColor.current,
+                            contentDescription = "Retrying board load",
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Retrying...", style = MaterialTheme.typography.labelMediumEmphasized)
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Retry", style = MaterialTheme.typography.labelMediumEmphasized)
+                    }
                 }
             }
         }
@@ -506,6 +536,8 @@ private fun GenUiBoardLoadStateBody(
                 viewingVersion = loadState.viewingVersion,
                 availableVersionNumbers = loadState.availableVersions.map { it.version },
                 isUpdatedInPlace = loadState.version > 1,
+                isRefreshing = loadState.isRefreshing,
+                copyState = copyState,
                 onSelectVersion = onSelectVersion,
                 onCopyMarkdown = { onRequestCopyMarkdown(loadState.viewingVersion ?: loadState.version) },
                 onExpand = onRequestExpand,
@@ -541,6 +573,8 @@ private fun GenUiBoardLoadStateBody(
                 viewingVersion = loadState.viewingVersion,
                 availableVersionNumbers = versionOptions,
                 isUpdatedInPlace = loadState.isUpdatedInPlace,
+                isRefreshing = loadState.isRefreshing,
+                copyState = copyState,
                 onSelectVersion = onSelectVersion,
                 onCopyMarkdown = { onRequestCopyMarkdown(loadState.displayedVersion) },
                 onExpand = onRequestExpand,
@@ -722,6 +756,15 @@ private fun GenUiBoardLinksRow(
     }
 }
 
+private enum class GenUiCopyMarkdownState {
+    Idle,
+    Copying,
+    Copied,
+    Failed,
+}
+
+private const val GENUI_COPY_FEEDBACK_DURATION_MS: Long = 2_000L
+
 @Composable
 private fun GenUiQuietBoardFooter(
     blockId: String,
@@ -730,6 +773,8 @@ private fun GenUiQuietBoardFooter(
     viewingVersion: Int?,
     availableVersionNumbers: List<Int>,
     isUpdatedInPlace: Boolean,
+    isRefreshing: Boolean = false,
+    copyState: GenUiCopyMarkdownState = GenUiCopyMarkdownState.Idle,
     onSelectVersion: (Int?) -> Unit,
     onCopyMarkdown: () -> Unit,
     onExpand: (() -> Unit)?,
@@ -737,6 +782,11 @@ private fun GenUiQuietBoardFooter(
     overflowSpec: GenUiBoardOverflowSpec? = null,
 ) {
     var versionMenuOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(isRefreshing) {
+        if (isRefreshing) {
+            versionMenuOpen = false
+        }
+    }
     val hasOverflow = overflowSpec?.hasAnyAction == true
     val compact = availableWidth != Dp.Unspecified && availableWidth < GENUI_FOOTER_WIDE_BREAKPOINT
     // P5-D1: on `< 420.dp` fold Copy into the overflow menu so the footer keeps `vN` + `Live` readable.
@@ -758,7 +808,7 @@ private fun GenUiQuietBoardFooter(
                     Box(
                         modifier = Modifier
                             .defaultMinSize(minWidth = HyloMotion.MinimumTouchTarget, minHeight = HyloMotion.MinimumTouchTarget)
-                            .clickable(role = Role.Button) { versionMenuOpen = true }
+                            .clickable(enabled = !isRefreshing, role = Role.Button) { versionMenuOpen = true }
                             .testTag("genui_version_badge_$blockId"),
                         contentAlignment = Alignment.CenterStart,
                     ) {
@@ -778,14 +828,18 @@ private fun GenUiQuietBoardFooter(
                                         "v$displayedVersion"
                                     },
                                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = if (isRefreshing) {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
                                 )
                             }
                         }
                     }
 
                     HyloSegmentedDropdownMenu(
-                        expanded = versionMenuOpen,
+                        expanded = versionMenuOpen && !isRefreshing,
                         onDismissRequest = { versionMenuOpen = false },
                     ) {
                         HyloSegmentedMenuItem(
@@ -810,6 +864,15 @@ private fun GenUiQuietBoardFooter(
                 }
             }
 
+            if (isRefreshing) {
+                HyloLoadingIndicator(
+                    modifier = Modifier
+                        .size(14.dp)
+                        .testTag("genui_refreshing_$blockId"),
+                    contentDescription = "Refreshing board",
+                )
+            }
+
             if (isUpdatedInPlace) {
                 Row(
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
@@ -831,19 +894,80 @@ private fun GenUiQuietBoardFooter(
             }
         }
 
-        if (copyInline) {
-            IconButton(
-                onClick = onCopyMarkdown,
-                modifier = Modifier
-                    .size(HyloMotion.MinimumTouchTarget)
-                    .testTag("genui_copy_markdown_$blockId"),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.ContentCopy,
-                    contentDescription = "Copy board as Markdown",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp),
-                )
+        when (copyState) {
+            GenUiCopyMarkdownState.Copied -> {
+                Row(
+                    modifier = Modifier
+                        .padding(horizontal = 6.dp)
+                        .testTag("genui_copy_status_$blockId")
+                        .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Text(
+                        text = "Copied",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+
+            GenUiCopyMarkdownState.Failed -> {
+                Row(
+                    modifier = Modifier
+                        .padding(horizontal = 6.dp)
+                        .testTag("genui_copy_status_$blockId")
+                        .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Copy failed",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.error,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+
+            GenUiCopyMarkdownState.Copying -> {
+                Box(
+                    modifier = Modifier
+                        .size(if (copyInline) HyloMotion.MinimumTouchTarget else 24.dp)
+                        .testTag("genui_copy_status_$blockId"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    HyloLoadingIndicator(
+                        modifier = Modifier.size(16.dp),
+                        contentDescription = "Copying Markdown",
+                    )
+                }
+            }
+
+            GenUiCopyMarkdownState.Idle -> {
+                if (copyInline) {
+                    IconButton(
+                        onClick = onCopyMarkdown,
+                        modifier = Modifier
+                            .size(HyloMotion.MinimumTouchTarget)
+                            .testTag("genui_copy_markdown_$blockId"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ContentCopy,
+                            contentDescription = "Copy board as Markdown",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
             }
         }
 
@@ -1134,10 +1258,32 @@ private fun GenUiFullScreenExpandDialog(
     onSendPrompt: (String) -> Unit,
     onPrefillComposer: ((String) -> Unit)?,
     onOpenUrl: ((String) -> Unit)?,
+    onCopyMarkdown: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val coroutineScope = rememberCoroutineScope()
-    val context = LocalContext.current
+    var copyState by remember(blockId) { mutableStateOf(GenUiCopyMarkdownState.Idle) }
+
+    LaunchedEffect(copyState) {
+        if (copyState == GenUiCopyMarkdownState.Copied || copyState == GenUiCopyMarkdownState.Failed) {
+            delay(GENUI_COPY_FEEDBACK_DURATION_MS)
+            copyState = GenUiCopyMarkdownState.Idle
+        }
+    }
+
+    val requestCopyMarkdown: (Int?) -> Unit = { ver ->
+        if (copyState != GenUiCopyMarkdownState.Copying) {
+            copyState = GenUiCopyMarkdownState.Copying
+            coroutineScope.launch {
+                val md = repository.fetchMarkdownForExport(target, blockId, ver)
+                copyState = if (!md.isNullOrBlank() && runCatching { onCopyMarkdown(md) }.isSuccess) {
+                    GenUiCopyMarkdownState.Copied
+                } else {
+                    GenUiCopyMarkdownState.Failed
+                }
+            }
+        }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -1182,13 +1328,12 @@ private fun GenUiFullScreenExpandDialog(
                                 spec = overflowSpec,
                                 includeCopy = true,
                                 onCopyMarkdown = {
-                                    val version = (loadState as? GenUiBoardLoadState.Ready)?.displayedVersion
-                                    coroutineScope.launch {
-                                        val md = repository.fetchMarkdownForExport(target, blockId, version)
-                                        if (!md.isNullOrBlank()) {
-                                            copyTextToClipboard(context, "GenUI Board Markdown", md)
-                                        }
+                                    val version = when (loadState) {
+                                        is GenUiBoardLoadState.Ready -> loadState.displayedVersion
+                                        is GenUiBoardLoadState.MarkdownFallback -> loadState.viewingVersion ?: loadState.version
+                                        else -> null
                                     }
+                                    requestCopyMarkdown(version)
                                 },
                             )
                         }
@@ -1247,14 +1392,8 @@ private fun GenUiFullScreenExpandDialog(
                                     repository.loadOrRefreshBoard(target, blockId, forceRefresh = true, version = ver)
                                 }
                             },
-                            onRequestCopyMarkdown = { ver ->
-                                coroutineScope.launch {
-                                    val md = repository.fetchMarkdownForExport(target, blockId, ver)
-                                    if (!md.isNullOrBlank()) {
-                                        copyTextToClipboard(context, "GenUI Board Markdown", md)
-                                    }
-                                }
-                            },
+                            onRequestCopyMarkdown = requestCopyMarkdown,
+                            copyState = copyState,
                             onRequestExpand = null,
                         )
                     }
