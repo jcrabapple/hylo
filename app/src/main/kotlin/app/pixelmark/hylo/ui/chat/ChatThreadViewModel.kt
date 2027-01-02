@@ -217,7 +217,7 @@ private data class ActiveThreadWorkingState(
     val rollbackState: RollbackListResult? = null,
     val isLoadingCheckpoints: Boolean = false,
     val isRestoringCheckpoint: Boolean = false,
-    val exportedMarkdownEvent: SessionExportResult? = null,
+    val exportedTranscriptEvent: ExportedTranscriptEvent? = null,
     val routineDeliveries: List<InboxItem> = emptyList(),
     val unreadRoutineCount: Int = 0,
     val sessionCwd: String? = null,
@@ -713,7 +713,7 @@ class ChatThreadViewModel internal constructor(
             rollbackState = work.rollbackState,
             isLoadingCheckpoints = work.isLoadingCheckpoints,
             isRestoringCheckpoint = work.isRestoringCheckpoint,
-            exportedMarkdownEvent = work.exportedMarkdownEvent,
+            exportedTranscriptEvent = work.exportedTranscriptEvent,
             isCanonicalTeammateThread = isCanonicalTeammateThread,
             routineDeliveries = if (isCanonicalTeammateThread) work.routineDeliveries else emptyList(),
             unreadRoutineCount = if (isCanonicalTeammateThread) work.unreadRoutineCount else 0,
@@ -6649,36 +6649,136 @@ class ChatThreadViewModel internal constructor(
         }
     }
 
-    fun exportSessionMarkdown() {
+    fun exportSession(
+        format: ChatExportFormat = ChatExportFormat.MARKDOWN,
+        delivery: ChatExportDelivery = ChatExportDelivery.SHARE,
+        preferServerExport: Boolean = false,
+    ) {
         val cur = workingState.value
-        val sid = cur.activeSessionId?.takeIf { it.isNotBlank() } ?: return
-        val machineId = cur.machineId.takeIf { it.isNotBlank() } ?: return
+        val currentUi = uiState.value
+        val activeSessionId = cur.activeSessionId?.takeIf { it.isNotBlank() }
+        val storedSessionId = cur.storedSessionId?.takeIf { it.isNotBlank() }
+        val machineId = cur.machineId.takeIf { it.isNotBlank() }
+        val profileName = cur.profileName
+        val isConnected = currentUi.connectionStatus is ConnectionStatus.Connected
+        val baseMetadata = ChatExportMetadata(
+            sessionId = storedSessionId ?: activeSessionId,
+            title = cur.sessionTitle,
+            model = cur.modelLabel,
+            profileName = profileName,
+            agentDisplayName = currentUi.agentDisplayName,
+            exportedAtEpochMs = clockMs(),
+        )
 
         sessionScope.launch {
-            try {
-                val exported = gatewaySessionEngine.sendRpc<SessionExportParams, SessionExportResult>(
-                    machineId = machineId,
-                    method = GatewayMethods.SESSION_EXPORT,
-                    params = SessionExportParams(
-                        sessionId = sid,
-                        profile = cur.profileName,
-                        format = "markdown",
-                    ),
-                )
-                workingState.update { state ->
-                    if (state.activeSessionId != sid) return@update state
-                    state.copy(exportedMarkdownEvent = exported)
+            var exported: ExportedTranscriptEvent? = null
+
+            // Optional online enhancement for full server-side history when connected and explicitly requested.
+            if (
+                preferServerExport &&
+                format == ChatExportFormat.MARKDOWN &&
+                isConnected &&
+                machineId != null &&
+                activeSessionId != null
+            ) {
+                exported = try {
+                    val serverExport = gatewaySessionEngine.sendRpc<SessionExportParams, SessionExportResult>(
+                        machineId = machineId,
+                        method = GatewayMethods.SESSION_EXPORT,
+                        params = SessionExportParams(
+                            sessionId = activeSessionId,
+                            profile = profileName,
+                            format = format.wireFormat,
+                        ),
+                    )
+                    serverExport.content.takeIf { it.isNotBlank() }?.let { content ->
+                        ExportedTranscriptEvent(
+                            format = format,
+                            delivery = delivery,
+                            filename = serverExport.filename.ifBlank {
+                                ChatTranscriptExporter.sanitizeFilename(cur.sessionTitle, format)
+                            },
+                            mimeType = format.mimeType,
+                            content = content,
+                        )
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    null
                 }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (err: Throwable) {
-                workingState.update { state ->
-                    if (!state.matchesSession(machineId, sid)) return@update state
+            }
+
+            // Prefer in-memory timeline first so offline/loaded chats export immediately.
+            if (exported == null && cur.timeline.isNotEmpty()) {
+                exported = withContext(defaultDispatcher) {
+                    ChatTranscriptExporter.exportFromTimeline(
+                        timeline = cur.timeline,
+                        format = format,
+                        metadata = baseMetadata,
+                        delivery = delivery,
+                    )
+                }
+            }
+
+            // Fall back to Room session_transcript_cache when timeline is empty.
+            if (exported == null && machineId != null) {
+                val cacheDao = sessionTranscriptCacheDao
+                val candidateIds = listOfNotNull(storedSessionId, activeSessionId).distinct()
+                if (cacheDao != null && candidateIds.isNotEmpty()) {
+                    val cachedEntry = withContext(ioDispatcher) {
+                        candidateIds.firstNotNullOfOrNull { candidateId ->
+                            try {
+                                cacheDao.get(
+                                    machineId = machineId,
+                                    profileName = profileName,
+                                    sessionId = candidateId,
+                                )
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Throwable) {
+                                null
+                            }
+                        }
+                    }
+                    if (cachedEntry != null) {
+                        exported = withContext(defaultDispatcher) {
+                            val cachedRows = cachedEntry.decodeRows()
+                            if (cachedRows.isEmpty()) return@withContext null
+                            val resolvedTitle = when {
+                                baseMetadata.title.isBlank() || baseMetadata.title == "New chat" ->
+                                    cachedEntry.sessionTitle?.takeIf { it.isNotBlank() } ?: baseMetadata.title
+                                else -> baseMetadata.title
+                            }
+                            val resolvedModel = baseMetadata.model.ifBlank {
+                                cachedEntry.modelLabel.orEmpty()
+                            }
+                            ChatTranscriptExporter.exportFromStoredRows(
+                                rows = cachedRows,
+                                format = format,
+                                metadata = baseMetadata.copy(
+                                    sessionId = cachedEntry.sessionId,
+                                    title = resolvedTitle,
+                                    model = resolvedModel,
+                                ),
+                                delivery = delivery,
+                            )
+                        }
+                    }
+                }
+            }
+
+            workingState.update { state ->
+                val sameSession = state.machineId == cur.machineId &&
+                    state.activeSessionId == cur.activeSessionId &&
+                    state.storedSessionId == cur.storedSessionId
+                if (!sameSession) return@update state
+                if (exported != null) {
+                    state.copy(exportedTranscriptEvent = exported)
+                } else {
                     state.copy(
-                        notice = GatewayErrorMapper.map(
-                            throwable = err,
-                            fallbackMessage = "Unable to export conversation. Please try again.",
-                            retryAction = { exportSessionMarkdown() },
+                        notice = HubNotice.info(
+                            "Nothing to export yet. Send a message or open a cached chat first.",
                         ),
                     )
                 }
@@ -6686,8 +6786,8 @@ class ChatThreadViewModel internal constructor(
         }
     }
 
-    fun consumeExportedMarkdown() {
-        workingState.update { it.copy(exportedMarkdownEvent = null) }
+    fun consumeExportedTranscript() {
+        workingState.update { it.copy(exportedTranscriptEvent = null) }
     }
 
     private fun parseSideAgentCommand(promptText: String): Pair<String, String>? {
