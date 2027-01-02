@@ -1500,4 +1500,84 @@ class StudioDeckShellTest {
         composeTestRule.onNodeWithTag(StudioDeckTestTags.PERMISSION_PROMPT_BATTERY_BUTTON).assertIsDisplayed()
         composeTestRule.onNodeWithTag(StudioDeckTestTags.PERMISSION_PROMPT_DISMISS_BUTTON).assertIsDisplayed()
     }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w320dp-h700dp")
+    fun ultraCompact320dp_fiveTabBottomBarNeverOverlapsAndPreserves48dpTargetsAndInboxNav() {
+        val machine = runBlocking { seedPrimaryMachineAndAgents() }
+        val connectionFlow = MutableStateFlow<ConnectionStatus>(
+            ConnectionStatus.Connected(machineId = machine.machineId),
+        )
+        val attentionFlow = MutableStateFlow(2)
+        val viewModel = StudioDeckViewModel(
+            machineDao = database.machineDao(),
+            agentProfileDao = database.agentProfileDao(),
+            preferencesRepository = preferencesRepository,
+            connectionStateFlow = connectionFlow,
+            connectAction = {},
+            reconnectAction = {},
+            pendingAttentionCountFlow = attentionFlow,
+        )
+
+        composeTestRule.setContent {
+            val state by viewModel.uiState.collectAsStateWithLifecycle()
+            HyloExpressiveTheme(animatePaletteTransition = false) {
+                StudioDeckShell(
+                    uiState = state,
+                    onSelectDestination = viewModel::selectDestination,
+                    onSelectAgentProfile = viewModel::selectAgentProfile,
+                    onOpenAgentSwitcher = viewModel::openAgentSwitcher,
+                    onDismissAgentSwitcher = viewModel::dismissAgentSwitcher,
+                    onOpenAppearanceSheet = viewModel::openAppearanceSheet,
+                    onDismissAppearanceSheet = viewModel::dismissAppearanceSheet,
+                    onOpenMachineSheet = viewModel::openMachineDiagnosticsSheet,
+                    onDismissMachineSheet = viewModel::dismissMachineDiagnosticsSheet,
+                    onSelectPrimaryMachine = viewModel::switchPrimaryMachine,
+                    onThemeModeChange = viewModel::setThemeMode,
+                    onPaletteSourceChange = viewModel::setPaletteSource,
+                    onAmoledDarkChange = viewModel::setAmoledDark,
+                    onCalmerMotionChange = viewModel::setCalmerMotion,
+                    onLinkPreviewsChange = viewModel::setLinkPreviewsEnabled,
+                    onReconnect = viewModel::reconnect,
+                    onRequestReauth = {},
+                    onRequestAddMachine = {},
+                )
+            }
+        }
+
+        awaitMainLooper { viewModel.uiState.value.primaryMachine != null && viewModel.uiState.value.pendingAttentionCount == 2 }
+        assertEquals(
+            listOf(
+                TopLevelDestination.CHATS,
+                TopLevelDestination.INBOX,
+                TopLevelDestination.AGENTS,
+                TopLevelDestination.ROUTINES,
+                TopLevelDestination.HOST,
+            ),
+            viewModel.uiState.value.visibleDestinations,
+        )
+
+        val navBounds = TopLevelDestination.entries.map { dest ->
+            dest to composeTestRule
+                .onNodeWithTag("${StudioDeckTestTags.NAV_ITEM_PREFIX}${dest.name}")
+                .assertIsDisplayed()
+                .assertWidthIsAtLeast(48.dp)
+                .assertHeightIsAtLeast(48.dp)
+                .fetchSemanticsNode()
+                .boundsInRoot
+        }
+        for (i in 0 until navBounds.lastIndex) {
+            val (leftDest, leftBox) = navBounds[i]
+            val (rightDest, rightBox) = navBounds[i + 1]
+            assertTrue(
+                "Expected $leftDest (${leftBox.right}) not to overlap $rightDest (${rightBox.left})",
+                leftBox.right <= rightBox.left + 0.5f,
+            )
+        }
+
+        composeTestRule.onNodeWithTag("${StudioDeckTestTags.NAV_ITEM_PREFIX}${TopLevelDestination.INBOX.name}")
+            .performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(TopLevelDestination.INBOX, viewModel.uiState.value.currentDestination)
+    }
 }

@@ -327,6 +327,83 @@ class AppSettingsScreenTest {
         )
     }
 
+    @Test
+    fun showInboxInNavSwitch_hidesInboxTabAndFallsBackFromInboxToRoutinesWithoutClosingSettings() {
+        val viewModel = StudioDeckViewModel(
+            machineDao = database.machineDao(),
+            agentProfileDao = database.agentProfileDao(),
+            preferencesRepository = preferencesRepository,
+            connectionStateFlow = MutableStateFlow<ConnectionStatus>(ConnectionStatus.Disconnected),
+            connectAction = {},
+            reconnectAction = {},
+            appContext = context,
+        ).also { mountedViewModels += it }
+
+        composeTestRule.setContent {
+            val state by viewModel.uiState.collectAsStateWithLifecycle()
+            HyloExpressiveTheme(
+                darkTheme = false,
+                paletteSource = state.resolvedPaletteSource,
+                amoledBlack = state.preferences.amoledDark,
+                calmerMotion = state.preferences.calmerMotion,
+            ) {
+                StudioDeckShell(
+                    uiState = state,
+                    onSelectDestination = viewModel::selectDestination,
+                    onSelectAgentProfile = viewModel::selectAgentProfile,
+                    onOpenAgentSwitcher = viewModel::openAgentSwitcher,
+                    onDismissAgentSwitcher = viewModel::dismissAgentSwitcher,
+                    onOpenAppearanceSheet = viewModel::openAppearanceSheet,
+                    onDismissAppearanceSheet = viewModel::dismissAppearanceSheet,
+                    onOpenMachineSheet = viewModel::openMachineDiagnosticsSheet,
+                    onDismissMachineSheet = viewModel::dismissMachineDiagnosticsSheet,
+                    onOpenSettings = viewModel::openSettings,
+                    onSelectSettingsSubScreen = viewModel::selectSettingsSubScreen,
+                    onDismissSettings = viewModel::dismissSettings,
+                    onShowInboxTabInNavChange = viewModel::setShowInboxTabInNav,
+                    onSelectPrimaryMachine = viewModel::switchPrimaryMachine,
+                    onThemeModeChange = viewModel::setThemeMode,
+                    onPaletteSourceChange = viewModel::setPaletteSource,
+                    onAmoledDarkChange = viewModel::setAmoledDark,
+                    onCalmerMotionChange = viewModel::setCalmerMotion,
+                    onAppModeChange = viewModel::setAppMode,
+                    onReconnect = viewModel::reconnect,
+                    onRequestReauth = {},
+                    onRequestAddMachine = {},
+                )
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        assertEquals(5, viewModel.uiState.value.visibleDestinations.size)
+        assertTrue(TopLevelDestination.INBOX in viewModel.uiState.value.visibleDestinations)
+
+        composeTestRule
+            .onNodeWithTag("${StudioDeckTestTags.NAV_ITEM_PREFIX}${TopLevelDestination.INBOX.name}")
+            .assertIsDisplayed()
+            .performClick()
+        waitUntil { viewModel.uiState.value.currentDestination == TopLevelDestination.INBOX }
+
+        composeTestRule.onNodeWithTag(StudioDeckTestTags.TOP_BAR_SETTINGS_BUTTON).performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag(AppSettingsTestTags.MENU_LIST)
+            .performScrollToNode(hasTestTag(HostControlTestTags.APP_SHOW_INBOX_NAV_SWITCH))
+        composeTestRule.onNodeWithTag(HostControlTestTags.APP_SHOW_INBOX_NAV_SWITCH).performClick()
+
+        waitUntil {
+            !viewModel.uiState.value.preferences.showInboxTabInNav &&
+                viewModel.uiState.value.currentDestination == TopLevelDestination.ROUTINES
+        }
+        assertTrue(viewModel.uiState.value.isSettingsOpen)
+        assertFalse(TopLevelDestination.INBOX in viewModel.uiState.value.visibleDestinations)
+
+        composeTestRule.onNodeWithTag(AppSettingsTestTags.BACK_BUTTON).performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule
+            .onNodeWithTag("${StudioDeckTestTags.NAV_ITEM_PREFIX}${TopLevelDestination.INBOX.name}")
+            .assertDoesNotExist()
+    }
+
     private fun waitUntil(timeoutMs: Long = 5_000L, condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {

@@ -16,12 +16,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import app.pixelmark.hylo.core.database.HyloDatabase
 import app.pixelmark.hylo.core.security.InMemoryCredentialVault
 import app.pixelmark.hylo.system.notifications.InboxNotificationChannels
 import app.pixelmark.hylo.system.notifications.InboxPushTransport
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -68,6 +70,7 @@ class InboxBindingsRememberTest {
 
     @After
     fun tearDown() {
+        viewModel.viewModelScope.cancel()
         database.close()
     }
 

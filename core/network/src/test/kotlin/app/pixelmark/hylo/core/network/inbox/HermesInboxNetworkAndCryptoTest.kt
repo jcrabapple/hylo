@@ -1,5 +1,7 @@
 package app.pixelmark.hylo.core.network.inbox
 
+import app.pixelmark.hylo.core.network.di.NetworkModule
+import app.pixelmark.hylo.core.security.EndpointSecurityValidator
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonNull
@@ -832,6 +834,109 @@ class HermesInboxNetworkAndCryptoTest {
         assertEquals(1798000100.0, syncResp.items.first().wokeAt ?: 0.0, 0.001)
         assertNull(syncResp.items.first().readAt)
         assertEquals(1, syncResp.items.first().autoArchiveExempt)
+    }
+
+    @Test
+    fun sharedNetworkModuleOkHttpClient_allowsOptedInLanHttpAndFailsClosedWithoutOptIn() = runTest {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"views":{"inbox":0,"results":0,"activity":0,"attention":0,"attention_total":0,"starred":0,"snoozed":0,"archive":0}}""",
+            ),
+        )
+        val sharedClient = NetworkModule.provideOkHttpClient(EndpointSecurityValidator())
+        val baseUrl = serverBaseUrl()
+
+        val optedIn = HermesInboxApiClient(
+            config = InboxServerConfig(
+                baseUrl = baseUrl,
+                bearerToken = "hi_dev1_secret",
+                allowInsecureLanHttp = true,
+            ),
+            baseOkHttpClient = sharedClient,
+        )
+        val summary = optedIn.getSummary()
+        assertEquals(0, summary.views.inbox)
+
+        val strict = HermesInboxApiClient(
+            config = InboxServerConfig(
+                baseUrl = baseUrl,
+                bearerToken = "hi_dev1_secret",
+                allowInsecureLanHttp = false,
+            ),
+            baseOkHttpClient = sharedClient,
+        )
+        try {
+            strict.getSummary()
+            fail("Expected strict Inbox client to fail closed on HTTP")
+        } catch (_: HermesInboxApiException.SecurityBlocked) {
+            // expected
+        }
+    }
+
+    @Test
+    fun securityPolicyAllowsTailscaleIpv6UlaAndDualStackWhileBlockingPublicAndLinkLocal() = runTest {
+        InboxTailscaleSecurityPolicy.validateUrl("http://[fd7a:115c:a1e0::1]:8941", allowInsecureLanHttp = true)
+        InboxTailscaleSecurityPolicy.validateResolvedAddress(
+            address = InetAddress.getByName("fd7a:115c:a1e0::1"),
+            allowInsecureLanHttp = true,
+        )
+        assertThrowsSecurityPolicy("Link-local IPv6 fe80::1 must stay blocked") {
+            InboxTailscaleSecurityPolicy.validateUrl("http://[fe80::1]:8941", allowInsecureLanHttp = true)
+        }
+        assertThrowsSecurityPolicy("Public IPv6 must stay blocked") {
+            InboxTailscaleSecurityPolicy.validateResolvedAddress(
+                address = InetAddress.getByName("2001:4860:4860::8888"),
+                allowInsecureLanHttp = true,
+            )
+        }
+
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"views":{"inbox":1,"results":0,"activity":0,"attention":0,"attention_total":0,"starred":0,"snoozed":0,"archive":0}}""",
+            ),
+        )
+        val dualStackDns = object : Dns {
+            override fun lookup(hostname: String): List<InetAddress> = listOf(
+                InetAddress.getByName("fd7a:115c:a1e0::1"),
+                InetAddress.getByName("100.64.10.2"),
+            )
+        }
+        // Validate directly through InboxTailscaleDns + server loopback
+        val tsDns = InboxTailscaleDns(delegate = dualStackDns, allowInsecureLanHttp = true)
+        val resolved = tsDns.lookup("box.tail1234.ts.net")
+        assertEquals(2, resolved.size)
+
+        val mixedPublicDns = InboxTailscaleDns(
+            delegate = object : Dns {
+                override fun lookup(hostname: String): List<InetAddress> = listOf(
+                    InetAddress.getByName("fd7a:115c:a1e0::1"),
+                    InetAddress.getByName("93.184.216.34"),
+                )
+            },
+            allowInsecureLanHttp = true,
+        )
+        try {
+            mixedPublicDns.lookup("box.tail1234.ts.net")
+            fail("Expected dual-stack resolution with public IPv4 to fail closed")
+        } catch (_: java.net.UnknownHostException) {
+            // expected
+        }
+    }
+
+    @Test
+    fun inboxServerConfigToString_redactsSecrets() {
+        val cfg = InboxServerConfig(
+            baseUrl = "https://inbox.example.com",
+            bearerToken = "hi_dev_supersecret",
+            cfAccessClientId = "cf-client-id",
+            cfAccessClientSecret = "cf-super-secret",
+            allowInsecureLanHttp = false,
+        )
+        val text = cfg.toString()
+        assertFalse(text.contains("hi_dev_supersecret"))
+        assertFalse(text.contains("cf-super-secret"))
+        assertTrue(text.contains("<redacted>"))
+        assertTrue(text.contains("cf-client-id"))
     }
 
     private inline fun assertThrowsSecurityPolicy(message: String, block: () -> Unit) {

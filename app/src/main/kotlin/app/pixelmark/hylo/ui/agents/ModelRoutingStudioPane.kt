@@ -17,11 +17,13 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -29,6 +31,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Refresh
@@ -126,9 +129,12 @@ fun ModelRoutingStudioPane(
         moa?.aggregator?.model,
         moa?.degradedReferencePolicy,
     ) { mutableStateOf(moa?.degradedReferencePolicy ?: "loud") }
+    var moaRefs by remember(moa) { mutableStateOf(moa?.referenceModels.orEmpty()) }
 
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("routing_studio_list"),
         contentPadding = PaddingValues(
             start = 16.dp,
             top = 12.dp,
@@ -369,6 +375,17 @@ fun ModelRoutingStudioPane(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
+                                if (isCustomized) {
+                                    TextButton(
+                                        onClick = { viewModel.resetAuxiliaryModel(slot.task) },
+                                        enabled = !uiState.isSavingModels,
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                            .testTag("routing_aux_reset_${slot.task}"),
+                                    ) {
+                                        Text("Reset")
+                                    }
+                                }
                                 TextButton(
                                     onClick = {
                                         pickerTargetScopeName = "auxiliary"
@@ -452,13 +469,31 @@ fun ModelRoutingStudioPane(
                         }
                     }
 
-                    val referenceModels = moa?.referenceModels.orEmpty()
-                    Text(
-                        text = "Reference models (${referenceModels.size})",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (referenceModels.isEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "Reference models (${moaRefs.size})",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        TextButton(
+                            onClick = {
+                                pickerTargetScopeName = "moa_ref"
+                                pickerTargetTask = ""
+                            },
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                .testTag("routing_moa_add_ref"),
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Add model")
+                        }
+                    }
+                    if (moaRefs.isEmpty()) {
                         Text(
                             text = "No reference models configured.",
                             style = MaterialTheme.typography.bodySmall,
@@ -469,13 +504,22 @@ fun ModelRoutingStudioPane(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            referenceModels.forEach { ref ->
+                            moaRefs.forEach { ref ->
                                 val modelLabel = when {
                                     ref.provider.isBlank() -> ref.model
                                     ref.model.startsWith("${ref.provider}/", ignoreCase = true) -> ref.model
                                     else -> "${ref.provider} / ${ref.model}"
                                 }
                                 Surface(
+                                    onClick = {
+                                        moaRefs = moaRefs.map { entry ->
+                                            if (entry.provider == ref.provider && entry.model == ref.model) {
+                                                entry.copy(enabled = !entry.enabled)
+                                            } else {
+                                                entry
+                                            }
+                                        }
+                                    },
                                     shape = HyloShapeTokens.ExtraSmall,
                                     color = if (ref.enabled) {
                                         MaterialTheme.colorScheme.secondaryContainer
@@ -487,24 +531,56 @@ fun ModelRoutingStudioPane(
                                     } else {
                                         MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
                                     },
+                                    modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                                 ) {
-                                    Text(
-                                        text = if (ref.enabled) modelLabel else "$modelLabel (off)",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(start = 8.dp, end = 2.dp),
+                                    ) {
+                                        Text(
+                                            text = if (ref.enabled) modelLabel else "$modelLabel (off)",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(vertical = 4.dp),
+                                        )
+                                        IconButton(
+                                            onClick = {
+                                                moaRefs = moaRefs.filterNot {
+                                                    it.provider == ref.provider && it.model == ref.model
+                                                }
+                                            },
+                                            modifier = Modifier
+                                                .size(HyloMotion.MinimumTouchTarget)
+                                                .testTag("routing_moa_remove_${ref.model}"),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = "Remove $modelLabel",
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
+                    }
+
+                    val moaMissingEnabledRef = moaEnabled && moaRefs.none { it.enabled }
+                    if (moaMissingEnabledRef) {
+                        Text(
+                            text = "Add at least one enabled reference model before enabling MoA.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.testTag("routing_moa_validation_error"),
+                        )
                     }
 
                     Button(
                         onClick = {
                             viewModel.saveMoaConfig(
                                 enabled = moaEnabled,
-                                referenceModels = moa?.referenceModels.orEmpty(),
+                                referenceModels = moaRefs,
                                 aggregator = MoaModelSlot(
                                     provider = moaAggProvider.trim(),
                                     model = moaAggModel.trim(),
@@ -513,7 +589,7 @@ fun ModelRoutingStudioPane(
                                 degradedPolicy = moaDegradedPolicy,
                             )
                         },
-                        enabled = !uiState.isSavingModels,
+                        enabled = !uiState.isSavingModels && !moaMissingEnabledRef,
                         shape = HyloShapeTokens.Full,
                         modifier = Modifier
                             .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
@@ -754,17 +830,27 @@ fun ModelRoutingStudioPane(
     val target = pickerTargetScope
     if (target != null) {
         RoutingModelPickerSheet(
-            title = if (target.first == "main") "Profile Default Model" else "Auxiliary: ${target.second}",
+            title = when (target.first) {
+                "main" -> "Profile Default Model"
+                "moa_ref" -> "Add MoA Reference Model"
+                else -> "Auxiliary: ${target.second}"
+            },
             providers = uiState.modelProviders,
             onSelect = { provider, model ->
                 pickerTargetScopeName = null
                 pickerTargetTask = ""
-                viewModel.assignModel(
-                    scope = target.first,
-                    provider = provider,
-                    model = model,
-                    task = target.second,
-                )
+                if (target.first == "moa_ref") {
+                    if (moaRefs.none { it.provider.equals(provider, ignoreCase = true) && it.model == model }) {
+                        moaRefs = moaRefs + MoaModelSlot(provider = provider, model = model, enabled = true)
+                    }
+                } else {
+                    viewModel.assignModel(
+                        scope = target.first,
+                        provider = provider,
+                        model = model,
+                        task = target.second,
+                    )
+                }
             },
             onDismiss = {
                 pickerTargetScopeName = null
@@ -961,9 +1047,8 @@ private fun RoutingModelPickerSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
+                .padding(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
@@ -980,34 +1065,63 @@ private fun RoutingModelPickerSheet(
                 modifier = Modifier.fillMaxWidth(),
             )
             val needle = query.trim().lowercase()
-            providers.forEach { provider ->
-                val allModels = (provider.featuredModels.orEmpty() + provider.models).distinct()
-                    .filter { needle.isEmpty() || it.lowercase().contains(needle) || provider.name.lowercase().contains(needle) }
-                if (allModels.isNotEmpty()) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = provider.name.ifBlank { provider.slug },
-                            style = MaterialTheme.typography.labelLargeEmphasized,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        if (provider.slug.equals("nous", ignoreCase = true)) {
-                            Surface(
-                                shape = HyloShapeTokens.ExtraSmall,
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            ) {
-                                Text(
-                                    text = "Subscription",
-                                    style = MaterialTheme.typography.labelSmallEmphasized,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                )
+            val filteredSections = remember(providers, needle) {
+                providers.mapNotNull { provider ->
+                    val allModels = (provider.featuredModels.orEmpty() + provider.models).distinct()
+                        .filter {
+                            needle.isEmpty() ||
+                                it.lowercase().contains(needle) ||
+                                provider.name.lowercase().contains(needle) ||
+                                provider.slug.lowercase().contains(needle)
+                        }
+                    if (allModels.isEmpty()) null else provider to allModels
+                }
+            }
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 460.dp)
+                    .testTag("routing_model_picker_list"),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                filteredSections.forEach { (provider, allModels) ->
+                    item(key = "hdr_${provider.slug}") {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp),
+                        ) {
+                            Text(
+                                text = provider.name.ifBlank { provider.slug },
+                                style = MaterialTheme.typography.labelLargeEmphasized,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Text(
+                                text = "(${allModels.size})",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (provider.slug.equals("nous", ignoreCase = true)) {
+                                Surface(
+                                    shape = HyloShapeTokens.ExtraSmall,
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                ) {
+                                    Text(
+                                        text = "Subscription",
+                                        style = MaterialTheme.typography.labelSmallEmphasized,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    )
+                                }
                             }
                         }
                     }
-                    allModels.take(12).forEach { modelId ->
+                    items(
+                        items = allModels,
+                        key = { modelId -> "opt_${provider.slug}_$modelId" },
+                    ) { modelId ->
                         OutlinedButton(
                             onClick = {
                                 haptics(HyloHapticEvent.TICK)
