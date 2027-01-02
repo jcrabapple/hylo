@@ -568,8 +568,21 @@ internal fun ChatSettingsSubScreen(
                                 onAction(ChatSettingsAction.SetShowWorkspaceLocationInHeader(next))
                             },
                             index = 0,
-                            count = 1,
+                            count = 2,
                             testTag = HostControlTestTags.CHAT_WORKSPACE_LOCATION_SWITCH,
+                        )
+                        ChatSettingsSwitchRow(
+                            icon = Icons.Rounded.History,
+                            title = "Conversation minimap",
+                            subtitle = "Show a drag-to-scrub jump rail on long chats (10+ turns).",
+                            checked = preferences.showConversationMinimap,
+                            onCheckedChange = { next ->
+                                haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
+                                onAction(ChatSettingsAction.SetShowConversationMinimap(next))
+                            },
+                            index = 1,
+                            count = 2,
+                            testTag = HostControlTestTags.CHAT_MINIMAP_SWITCH,
                         )
                     }
                 }
@@ -1027,9 +1040,6 @@ private fun ChatSettingsSwitchRow(
                 count = count,
                 minHeight = 60.dp,
             )
-            .semantics {
-                contentDescription = title
-            }
             .testTag(testTag),
     ) {
         Text(

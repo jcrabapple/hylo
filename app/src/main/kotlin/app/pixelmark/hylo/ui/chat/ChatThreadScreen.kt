@@ -122,6 +122,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -131,6 +132,8 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
@@ -318,6 +321,7 @@ import app.pixelmark.hylo.core.protocol.CanonicalPendingAdmission
 import app.pixelmark.hylo.core.protocol.ClarifyResult
 import app.pixelmark.hylo.core.protocol.ConnectionAnswer
 import app.pixelmark.hylo.core.protocol.InboxItem
+import app.pixelmark.hylo.core.protocol.RollbackDiffResult
 import app.pixelmark.hylo.core.protocol.RollbackListResult
 import app.pixelmark.hylo.core.protocol.ServerRequestPayload
 import app.pixelmark.hylo.core.protocol.SessionContextBreakdownResult
@@ -332,7 +336,9 @@ import app.pixelmark.hylo.core.database.prefs.StarredMessageRecord
 import app.pixelmark.hylo.ui.chat.voice.DictationEngine
 import app.pixelmark.hylo.ui.chat.voice.HyloLocalTtsController
 import app.pixelmark.hylo.ui.chat.voice.HyloVoiceInputController
+import app.pixelmark.hylo.ui.chat.voice.LocalHyloTtsEngine
 import app.pixelmark.hylo.ui.chat.voice.TtsEngine
+import app.pixelmark.hylo.ui.chat.voice.TtsUiState
 import app.pixelmark.hylo.ui.chat.voice.VoiceDictationBar
 import app.pixelmark.hylo.ui.chat.voice.VoiceMicTriggerButton
 import app.pixelmark.hylo.ui.routines.SaveTaskAsRoutineSheet
@@ -381,6 +387,7 @@ fun ChatThreadScreen(
     onRespondSecret: (String, ValueResult) -> Unit,
     onRejectSecret: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onDeclineUnsupportedRequest: (String) -> Unit = {},
     onLoadModelOptions: () -> Unit = {},
     onRefreshModelOptions: () -> Unit = {},
     onSelectSessionModel: (modelId: String, providerSlug: String?) -> Unit = { _, _ -> },
@@ -392,6 +399,8 @@ fun ChatThreadScreen(
     onToggleStarModel: (String) -> Unit = {},
     onLoadSubagentTail: (suspend (String) -> SubagentTailResult?)? = null,
     onStopSubagent: ((String) -> Unit)? = null,
+    onSteerSubagent: ((String, String) -> Unit)? = null,
+    onOpenChildSession: ((String, String) -> Unit)? = null,
     onLoadFullToolOutput: ((ToolCallItem) -> Unit)? = null,
     onApplySlashSuggestion: (SlashCompletionItem) -> Unit = {},
     onRewindToUserMessage: (rowId: Long, prefillText: String?) -> Unit = { _, _ -> },
@@ -399,7 +408,9 @@ fun ChatThreadScreen(
     onLoadContextBreakdown: () -> Unit = {},
     onCompactContext: (String?) -> Unit = {},
     onBranchSession: () -> Unit = {},
+    onBranchFromMessage: ((rowId: Long, promptText: String) -> Unit)? = null,
     onLoadCheckpoints: () -> Unit = {},
+    onLoadCheckpointDiff: (suspend (String) -> RollbackDiffResult?)? = null,
     onRestoreCheckpoint: (hash: String, includeUserEdits: Boolean) -> Unit = { _, _ -> },
     onExportMarkdown: () -> Unit = {},
     onConsumeExportedMarkdown: () -> Unit = {},
@@ -424,6 +435,7 @@ fun ChatThreadScreen(
     dismissKeyboardOnSend: Boolean = true,
     showWorkspaceLocationInHeader: Boolean = true,
     streamReplies: Boolean = true,
+    showConversationMinimap: Boolean = true,
     displaySettings: EffectiveChatDisplaySettings? = null,
     currentDisplayOverrides: ChatDisplayOverrides = ChatDisplayOverrides(),
     onUpdateDisplayOverrides: (ChatDisplayOverrides) -> Unit = {},
@@ -462,8 +474,10 @@ fun ChatThreadScreen(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
-    val ttsEngine = remember(ttsEngineOverride, context) {
-        ttsEngineOverride ?: HyloLocalTtsController(context)
+    val localAppTts = LocalHyloTtsEngine.current
+    val ownsLocalTts = ttsEngineOverride == null && localAppTts == null
+    val ttsEngine = remember(ttsEngineOverride, localAppTts, context) {
+        ttsEngineOverride ?: localAppTts ?: HyloLocalTtsController(context)
     }
     val latestAutoStopOnDictation by rememberUpdatedState(ttsAutoStopOnDictation)
     val latestTtsEngine by rememberUpdatedState(ttsEngine)
@@ -502,7 +516,7 @@ fun ChatThreadScreen(
             audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
-    DisposableEffect(lifecycleOwner, ttsEngine, dictationEngine, ttsEngineOverride, dictationEngineOverride) {
+    DisposableEffect(lifecycleOwner, ttsEngine, dictationEngine, ttsEngineOverride, localAppTts, dictationEngineOverride) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 latestConnectionOps
@@ -515,7 +529,6 @@ fun ChatThreadScreen(
                 latestOnFlushDraft()
             }
             if (event == Lifecycle.Event.ON_STOP) {
-                ttsEngine.stop()
                 if (dictationEngine.state.value.isListening) {
                     dictationEngine.pause()
                 }
@@ -524,7 +537,7 @@ fun ChatThreadScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            if (ttsEngineOverride == null) ttsEngine.release()
+            if (ownsLocalTts) ttsEngine.release()
             if (dictationEngineOverride == null) dictationEngine.release()
         }
     }
@@ -1549,6 +1562,8 @@ fun ChatThreadScreen(
                                                         activeSubagents = uiState.activeSubagents,
                                                         onLoadSubagentTail = onLoadSubagentTail,
                                                         onStopSubagent = onStopSubagent,
+                                                        onSteerSubagent = onSteerSubagent,
+                                                        onOpenChildSession = onOpenChildSession,
                                                         onLoadFullToolOutput = onLoadFullToolOutput,
                                                         agentDisplayName = uiState.agentDisplayName,
                                                         agentShapeId = uiState.agentShapeId,
@@ -1573,18 +1588,19 @@ fun ChatThreadScreen(
                                                         },
                                                         onToggleStar = { onToggleStarMessage(item.itemKey) },
                                                         isSpeakingThisTurn = ttsState.activeTurnKey == item.itemKey &&
-                                                            (ttsState.isSpeaking || ttsState.isInitializing),
+                                                            (ttsState.isSpeaking || ttsState.isPaused || ttsState.isInitializing),
                                                         onToggleReadAloud = { text ->
                                                             val active = ttsState.activeTurnKey == item.itemKey &&
-                                                                (ttsState.isSpeaking || ttsState.isInitializing)
+                                                                (ttsState.isSpeaking || ttsState.isPaused || ttsState.isInitializing)
                                                             if (active) {
                                                                 ttsEngine.stop()
                                                             } else {
-                                                                ttsEngine.speak(
+                                                                ttsEngine.speakWithTitle(
                                                                     turnKey = item.itemKey,
                                                                     rawMarkdown = text,
                                                                     speechRate = ttsSpeechRate,
                                                                     voiceName = ttsVoiceName,
+                                                                    title = uiState.sessionTitle.ifBlank { uiState.agentDisplayName },
                                                                 )
                                                             }
                                                         },
@@ -1651,7 +1667,7 @@ fun ChatThreadScreen(
                                 messageIdsByItemKey = uiState.messageIdsByItemKey,
                             )
                         }
-                        if (minimapMarkers.isNotEmpty()) {
+                        if (showConversationMinimap && minimapMarkers.isNotEmpty()) {
                             ConversationMinimapRail(
                                 markers = minimapMarkers,
                                 listState = listState,
@@ -2016,6 +2032,25 @@ fun ChatThreadScreen(
                             )
                         }
 
+                        uiState.statusCaption?.takeIf { it.isNotBlank() }?.let { caption ->
+                            Surface(
+                                shape = HyloShapeTokens.Full,
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .testTag("chat_status_caption_pill")
+                                    .semantics { liveRegion = LiveRegionMode.Polite },
+                            ) {
+                                Text(
+                                    text = caption,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+
                         ServerRequestDeck(
                             inlineRequests = uiState.inlineServerRequests,
                             inlineConnectionOperations = uiState.inlineConnectionOperations,
@@ -2033,6 +2068,7 @@ fun ChatThreadScreen(
                                     BrowserHandoffResult(outcome = BrowserHandoffResult.OUTCOME_CANCELLED),
                                 )
                             },
+                            onDeclineUnsupported = onDeclineUnsupportedRequest,
                         )
 
                         AnimatedVisibility(
@@ -2132,6 +2168,18 @@ fun ChatThreadScreen(
                             )
                         }
 
+                        if (ttsState.activeTurnKey != null && (ttsState.isSpeaking || ttsState.isPaused || ttsState.isInitializing)) {
+                            ReadAloudTransportPill(
+                                state = ttsState,
+                                onTogglePauseResume = {
+                                    if (ttsState.isPaused) ttsEngine.resume() else ttsEngine.pause()
+                                },
+                                onPrevious = ttsEngine::skipPrevious,
+                                onNext = ttsEngine::skipNext,
+                                onStop = ttsEngine::stop,
+                            )
+                        }
+
                         uiState.armedInstruction?.let { armed ->
                             ArmedInstructionPill(
                                 phrase = armed,
@@ -2221,7 +2269,8 @@ fun ChatThreadScreen(
                         bottom = if (isReadingMode) {
                             76.dp
                         } else {
-                            with(density) { dockHeightPx.toDp() + 12.dp }.coerceAtLeast(96.dp)
+                            val jumpClearance = if (showJumpToBottom || hasNewReplyBelow) 56.dp else 0.dp
+                            with(density) { dockHeightPx.toDp() + 12.dp }.coerceAtLeast(96.dp) + jumpClearance
                         },
                     )
                     .testTag(ChatTestTags.CHAT_SNACKBAR_HOST),
@@ -2435,7 +2484,7 @@ fun ChatThreadScreen(
             isLoading = uiState.isLoadingContextBreakdown,
             isCompacting = uiState.isCompactingContext,
             isRunning = uiState.isRunning,
-            onCompactContext = { onCompactContext(null) },
+            onCompactContext = onCompactContext,
             onDismiss = { showUsageSheet = false },
         )
     }
@@ -2446,6 +2495,7 @@ fun ChatThreadScreen(
             isLoading = uiState.isLoadingCheckpoints,
             isRestoring = uiState.isRestoringCheckpoint,
             isRunning = uiState.isRunning,
+            onLoadCheckpointDiff = onLoadCheckpointDiff,
             onRestoreCheckpoint = onRestoreCheckpoint,
             onDismiss = { showCheckpointsSheet = false },
         )
@@ -2533,7 +2583,12 @@ fun ChatThreadScreen(
                     FilledTonalButton(
                         onClick = {
                             pendingRewindConfirmation = null
-                            onBranchSession()
+                            val branchAtRow = onBranchFromMessage
+                            if (branchAtRow != null) {
+                                branchAtRow(pendingRewind.rowId, pendingRewind.promptText)
+                            } else {
+                                onBranchSession()
+                            }
                         },
                         enabled = !uiState.isRunning,
                         shape = HyloShapeTokens.Full,
@@ -4531,6 +4586,8 @@ internal fun AssistantTurnBlock(
     activeSubagents: List<SubagentSnapshot> = emptyList(),
     onLoadSubagentTail: (suspend (String) -> SubagentTailResult?)? = null,
     onStopSubagent: ((String) -> Unit)? = null,
+    onSteerSubagent: ((String, String) -> Unit)? = null,
+    onOpenChildSession: ((String, String) -> Unit)? = null,
     onLoadFullToolOutput: ((ToolCallItem) -> Unit)? = null,
     agentDisplayName: String = "",
     agentShapeId: AgentShapeId = AgentShapeId.DEFAULT,
@@ -4848,6 +4905,8 @@ internal fun AssistantTurnBlock(
                                         liveSubagents = activeSubagents,
                                         onLoadSubagentTail = onLoadSubagentTail,
                                         onStopSubagent = onStopSubagent,
+                                        onSteerSubagent = onSteerSubagent,
+                                        onOpenChildSession = onOpenChildSession,
                                     )
                                 }
                                 is ToolGroupChunk.Regular -> Unit
@@ -5827,6 +5886,128 @@ private fun ArmedInstructionPill(
                     imageVector = Icons.Rounded.Close,
                     contentDescription = "Remove instruction ${phrase.title}",
                     modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReadAloudTransportPill(
+    state: TtsUiState,
+    onTogglePauseResume: () -> Unit,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onStop: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Surface(
+        shape = HyloShapeTokens.Full,
+        color = colorScheme.secondaryContainer,
+        contentColor = colorScheme.onSecondaryContainer,
+        border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.55f)),
+        tonalElevation = 2.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag(ChatTestTags.CHAT_TTS_CONTROLS_BAR),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = when {
+                    state.isInitializing -> "Starting read aloud…"
+                    state.isPaused -> "Paused"
+                    else -> "Reading aloud"
+                } + if (state.totalChunks > 1) {
+                    " · ${state.currentChunkIndex + 1} / ${state.totalChunks}"
+                } else {
+                    ""
+                },
+                style = MaterialTheme.typography.labelMediumEmphasized.copy(
+                    fontFeatureSettings = "tnum",
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 4.dp),
+            )
+            if (state.totalChunks > 1) {
+                IconButton(
+                    onClick = onPrevious,
+                    enabled = state.currentChunkIndex > 0,
+                    modifier = Modifier
+                        .defaultMinSize(
+                            minWidth = HyloMotion.MinimumTouchTarget,
+                            minHeight = HyloMotion.MinimumTouchTarget,
+                        )
+                        .testTag(ChatTestTags.CHAT_TTS_PREV_BUTTON),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SkipPrevious,
+                        contentDescription = "Previous section",
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+            IconButton(
+                onClick = onTogglePauseResume,
+                enabled = !state.isInitializing,
+                modifier = Modifier
+                    .defaultMinSize(
+                        minWidth = HyloMotion.MinimumTouchTarget,
+                        minHeight = HyloMotion.MinimumTouchTarget,
+                    )
+                    .testTag(ChatTestTags.CHAT_TTS_PAUSE_RESUME_BUTTON),
+            ) {
+                Icon(
+                    imageVector = if (state.isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                    contentDescription = if (state.isPaused) "Resume read aloud" else "Pause read aloud",
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            if (state.totalChunks > 1) {
+                IconButton(
+                    onClick = onNext,
+                    enabled = state.currentChunkIndex < state.totalChunks - 1,
+                    modifier = Modifier
+                        .defaultMinSize(
+                            minWidth = HyloMotion.MinimumTouchTarget,
+                            minHeight = HyloMotion.MinimumTouchTarget,
+                        )
+                        .testTag(ChatTestTags.CHAT_TTS_NEXT_BUTTON),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SkipNext,
+                        contentDescription = "Next section",
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+            IconButton(
+                onClick = onStop,
+                modifier = Modifier
+                    .defaultMinSize(
+                        minWidth = HyloMotion.MinimumTouchTarget,
+                        minHeight = HyloMotion.MinimumTouchTarget,
+                    )
+                    .testTag(ChatTestTags.CHAT_TTS_STOP_BUTTON),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Stop,
+                    contentDescription = "Stop read aloud",
+                    modifier = Modifier.size(20.dp),
                 )
             }
         }
@@ -6916,13 +7097,13 @@ private fun SlashAutocompleteCard(
 }
 
 @Composable
-private fun ContextBreakdownSheet(
+internal fun ContextBreakdownSheet(
     usage: ContextUsageSummary,
     breakdown: SessionContextBreakdownResult?,
     isLoading: Boolean,
     isCompacting: Boolean,
     isRunning: Boolean,
-    onCompactContext: () -> Unit,
+    onCompactContext: (String?) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberBottomSheetState(
@@ -6930,6 +7111,7 @@ private fun ContextBreakdownSheet(
         enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
     )
     var showCompactConfirm by rememberSaveable { mutableStateOf(false) }
+    var focusInstruction by rememberSaveable { mutableStateOf("") }
 
     HyloBottomSheet(
         onDismissRequest = onDismiss,
@@ -7068,6 +7250,17 @@ private fun ContextBreakdownSheet(
                 }
             }
 
+            OutlinedTextField(
+                value = focusInstruction,
+                onValueChange = { focusInstruction = it },
+                label = { Text("Focus instruction (optional)") },
+                placeholder = { Text("e.g. keep API decisions and open bugs") },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("chat_compact_focus_input"),
+            )
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -7121,7 +7314,7 @@ private fun ContextBreakdownSheet(
                 Button(
                     onClick = {
                         showCompactConfirm = false
-                        onCompactContext()
+                        onCompactContext(focusInstruction.trim().takeIf { it.isNotEmpty() })
                     },
                     shape = HyloShapeTokens.Full,
                     modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
@@ -7142,13 +7335,14 @@ private fun ContextBreakdownSheet(
 }
 
 @Composable
-private fun CheckpointsSheet(
+internal fun CheckpointsSheet(
     rollbackState: RollbackListResult?,
     isLoading: Boolean,
     isRestoring: Boolean,
     isRunning: Boolean,
     onRestoreCheckpoint: (hash: String, includeUserEdits: Boolean) -> Unit,
     onDismiss: () -> Unit,
+    onLoadCheckpointDiff: (suspend (String) -> RollbackDiffResult?)? = null,
 ) {
     val sheetState = rememberBottomSheetState(
         initialValue = SheetValue.Hidden,
@@ -7254,6 +7448,18 @@ private fun CheckpointsSheet(
 
     val confirmHash = pendingRestoreHash
     if (confirmHash != null) {
+        var includeUserEdits by rememberSaveable(confirmHash) { mutableStateOf(false) }
+        var diffResult by remember(confirmHash) { mutableStateOf<RollbackDiffResult?>(null) }
+        var isLoadingDiff by remember(confirmHash) { mutableStateOf(onLoadCheckpointDiff != null) }
+        val latestDiffLoader by rememberUpdatedState(onLoadCheckpointDiff)
+
+        LaunchedEffect(confirmHash) {
+            val loader = latestDiffLoader ?: return@LaunchedEffect
+            isLoadingDiff = true
+            diffResult = loader(confirmHash)
+            isLoadingDiff = false
+        }
+
         AlertDialog(
             onDismissRequest = { pendingRestoreHash = null },
             title = {
@@ -7263,19 +7469,105 @@ private fun CheckpointsSheet(
                 )
             },
             text = {
-                Text(
-                    text = "Working tree files will roll back to checkpoint ${confirmHash.take(8)} while preserving manual edits outside the turn.",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = if (includeUserEdits) {
+                            "Working tree files will roll back to checkpoint ${confirmHash.take(8)}, including manual edits."
+                        } else {
+                            "Working tree files will roll back to checkpoint ${confirmHash.take(8)} while preserving manual edits outside the turn."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    if (isLoadingDiff) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            HyloLoadingIndicator(
+                                modifier = Modifier.size(16.dp),
+                                contentDescription = "Loading checkpoint diff",
+                            )
+                            Text(
+                                text = "Loading diff preview…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    } else if (diffResult != null && (diffResult!!.stat.isNotBlank() || diffResult!!.diff.isNotBlank())) {
+                        val loaded = diffResult!!
+                        val semanticColors = LocalHyloSemanticColors.current
+                        Surface(
+                            shape = HyloShapeTokens.Medium,
+                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("chat_checkpoint_diff_preview"),
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 180.dp)
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                if (loaded.stat.isNotBlank()) {
+                                    Text(
+                                        text = loaded.stat,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (loaded.diff.isNotBlank()) {
+                                    loaded.diff.lineSequence().take(80).forEach { line ->
+                                        val tint = when {
+                                            line.startsWith("+") && !line.startsWith("+++") -> semanticColors.success
+                                            line.startsWith("-") && !line.startsWith("---") -> MaterialTheme.colorScheme.error
+                                            else -> MaterialTheme.colorScheme.onSurface
+                                        }
+                                        Text(
+                                            text = line,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
+                                            color = tint,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                            .clip(HyloShapeTokens.Small)
+                            .clickable(role = Role.Checkbox) { includeUserEdits = !includeUserEdits }
+                            .padding(horizontal = 4.dp)
+                            .testTag("chat_checkpoint_include_user_edits"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        androidx.compose.material3.Checkbox(
+                            checked = includeUserEdits,
+                            onCheckedChange = null,
+                        )
+                        Text(
+                            text = "Include manual user edits",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
             },
             confirmButton = {
                 Button(
                     onClick = {
                         pendingRestoreHash = null
-                        onRestoreCheckpoint(confirmHash, false)
+                        onRestoreCheckpoint(confirmHash, includeUserEdits)
                     },
                     shape = HyloShapeTokens.Full,
-                    modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                        .testTag("chat_checkpoint_confirm_restore"),
                 ) {
                     Text("Restore")
                 }

@@ -23,7 +23,7 @@
 3. **16 KB Page Size Alignment (Android 15+ Play requirement):**
    - Verify with `zipalign -c -P 16 -v 4` on **both** `app/build/outputs/apk/play/release/app-play-release.apk` and `app/build/outputs/apk/foss/release/app-foss-release.apk`; all 64-bit native `.so` libraries bundled (`libandroidx.graphics.path.so`, `libdatastore_shared_counter.so`, `libsqliteJni.so` for `arm64-v8a` and `x86_64`) must report `0x4000` (16 KB) `PT_LOAD` ELF alignment.
 4. **Update Screenshots (`docs/screenshots/`):**
-   - Capture fresh `>= 1080px` portrait phone screenshots (2+ required, 4–8 recommended) showing the `v1.8.2` Minimalist Editorial chat screen, Bot Mode / Chats Hub, Reading & Typography settings, Agents Studio, and Routines/Kanban before uploading.
+   - Capture fresh `>= 1080px` portrait phone screenshots (2+ required, 4–8 recommended) showing the `v1.23.0` onboarding `"Try demo"` flow, Chats Hub / Bot Mode, Unified Inbox, Agents Studio, Routines/Kanban, and Host tabs before uploading.
 
 ---
 
@@ -98,7 +98,7 @@ Hylo includes a built-in, zero-network Offline Demo Mode accessible directly fro
 No account, server, or network connection is required to review Hylo.
 
 1. Launch Hylo. On the "Link your gateway" screen, tap "Try demo".
-2. Explore all hubs offline: Chats (Markdown, code, LaTeX, interactive GenUI board), Agents, Routines/Kanban, Unified Inbox, and Host tabs.
+2. Explore all 5 tabs offline: Chats (Markdown, code, LaTeX, GenUI board), Inbox, Agents, Routines (Cron & Kanban), and Host.
 3. Send any chat message to test simulated streaming replies.
 4. Tap "Exit demo" in the demo banner to clear all demo data and return to setup.
 ```
@@ -119,9 +119,9 @@ No account, server, or network connection is required to review Hylo.
 The `foss` flavor retains the strictly opt-in keep-alive foreground service (`app/src/foss/AndroidManifest.xml` declares `FOREGROUND_SERVICE_REMOTE_MESSAGING` and `HyloTeammateKeepAliveService` with `foregroundServiceType="remoteMessaging"`). If distributing `foss` through a store that requires an FGS declaration, use:
 
 - **Use-case explanation:**
-  > Hylo includes an opt-in "Keep teammate alerts live" setting (disabled by default in Host > Config > Settings > Android 16 System) that lets users maintain a persistent WebSocket to their self-hosted or cloud Hermes AI agent gateway so real-time interactive tool approval prompts, browser takeover requests, and scheduled routine notifications arrive promptly while the app is backgrounded. Users control it with a dedicated switch and can stop the service directly from the ongoing notification's "Turn off" action.
+  > Hylo includes an opt-in "Keep teammate alerts live" setting (disabled by default in Settings > Android 16 System) that lets users maintain a persistent WebSocket to their self-hosted or cloud Hermes AI agent gateway so real-time interactive tool approval prompts, browser takeover requests, and scheduled routine notifications arrive promptly while the app is backgrounded. Users control it with a dedicated switch and can stop the service directly from the ongoing notification's "Turn off" action.
 - **Demo video steps (<= 20 seconds):**
-  1. Open Hylo -> **Host > Config > Settings > Android 16 System**.
+  1. Open Hylo -> **Settings > Android 16 System**.
   2. Toggle **"Keep teammate alerts live"** on.
   3. Pull down the notification shade to show the low-priority ongoing notification with its **"Turn off"** button.
   4. Tap **"Turn off"** (or toggle the switch off) to show the foreground service stopping cleanly.

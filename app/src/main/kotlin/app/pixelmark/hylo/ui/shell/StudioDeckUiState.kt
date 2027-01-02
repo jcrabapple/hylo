@@ -74,6 +74,7 @@ data class StudioDeckUiState(
     val preferences: UserPreferences = UserPreferences(),
     val connectionStatus: ConnectionStatus = ConnectionStatus.Disconnected,
     val currentDestination: TopLevelDestination = TopLevelDestination.CHATS,
+    val pendingAttentionCount: Int = 0,
     val isAgentSwitcherOpen: Boolean = false,
     val isAppearanceSheetOpen: Boolean = false,
     val isSettingsOpen: Boolean = false,
@@ -88,6 +89,13 @@ data class StudioDeckUiState(
 ) {
     val hasPairedMachine: Boolean
         get() = machines.isNotEmpty()
+
+    val visibleDestinations: List<TopLevelDestination>
+        get() = if (preferences.showInboxTabInNav) {
+            TopLevelDestination.entries
+        } else {
+            TopLevelDestination.entries.filter { it != TopLevelDestination.INBOX }
+        }
 
     val isDemoModeActive: Boolean
         get() = DemoModeConstants.isDemoMachineId(primaryMachine?.machineId) || preferences.isDemoModeActive

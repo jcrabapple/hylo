@@ -227,6 +227,8 @@ class ChatSettingsPhase2Test {
                                     preferencesRepository.setDefaultFoldFinishedTurns(action.enabled)
                                 is ChatSettingsAction.SetDefaultLinkPreviews ->
                                     preferencesRepository.setLinkPreviewsEnabled(action.enabled)
+                                is ChatSettingsAction.SetShowConversationMinimap ->
+                                    preferencesRepository.setShowConversationMinimap(action.enabled)
                                 is ChatSettingsAction.SetDefaultShowMemoryUpdates ->
                                     preferencesRepository.setDefaultShowMemoryUpdates(action.enabled)
                                 is ChatSettingsAction.SetOpenLinksInApp ->
