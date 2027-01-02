@@ -90,8 +90,10 @@ import app.pixelmark.hylo.core.designsystem.component.AgentPolygonAvatar
 import app.pixelmark.hylo.core.designsystem.component.AgentShapeId
 import app.pixelmark.hylo.core.designsystem.component.HyloConnectedButtonGroup
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
+import app.pixelmark.hylo.core.designsystem.component.HyloHeroActionBar
 import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator
 import app.pixelmark.hylo.core.designsystem.component.LocalHyloFloatingBarInset
+import app.pixelmark.hylo.core.designsystem.component.LocalHyloFloatingChromeInsets
 import app.pixelmark.hylo.core.designsystem.motion.HyloHapticEvent
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.motion.rememberHyloHaptics
@@ -288,6 +290,9 @@ private fun AgentsProfilesPane(
     }
 
     val activeProfile = uiState.activeProfile
+    val chromeInsets = LocalHyloFloatingChromeInsets.current
+    val bottomClearance = chromeInsets.containerBottomPadding.takeIf { it > 0.dp }
+        ?: LocalHyloFloatingBarInset.current
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -295,7 +300,7 @@ private fun AgentsProfilesPane(
             start = 16.dp,
             top = 12.dp,
             end = 16.dp,
-            bottom = 12.dp + LocalHyloFloatingBarInset.current,
+            bottom = 12.dp + bottomClearance,
         ),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -700,7 +705,7 @@ private fun AgentsProfilesPane(
 }
 
 @Composable
-private fun ActiveAgentHeroCard(
+internal fun ActiveAgentHeroCard(
     profile: AgentProfileEntity,
     hasBotChat: Boolean,
     isBusy: Boolean,
@@ -830,85 +835,117 @@ private fun ActiveAgentHeroCard(
                 width = 1.dp,
                 color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.35f),
             )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Button(
-                    onClick = onOpenBotChat,
-                    enabled = !isBusy,
-                    shape = HyloShapeTokens.Full,
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
-                        .testTag(AgentsStudioTestTags.AGENT_BOT_CHAT_BUTTON),
-                ) {
-                    Icon(Icons.Rounded.Forum, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = if (hasBotChat) "Open Bot Chat" else "Bot Chat",
-                        style = MaterialTheme.typography.labelLargeEmphasized,
-                    )
-                }
-
-                FilledTonalButton(
-                    onClick = onOpenSoul,
-                    enabled = !isBusy,
-                    shape = HyloShapeTokens.Full,
-                    border = heroSecondaryBorder,
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
-                        .testTag(AgentsStudioTestTags.AGENT_SOUL_BUTTON),
-                ) {
-                    Icon(Icons.Rounded.Description, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("SOUL.md", style = MaterialTheme.typography.labelLargeEmphasized)
-                }
-
-                FilledTonalButton(
-                    onClick = onOpenGuardrails,
-                    enabled = !isBusy,
-                    shape = HyloShapeTokens.Full,
-                    border = heroSecondaryBorder,
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
-                        .testTag(AgentsStudioTestTags.AGENT_GUARDRAILS_BUTTON),
-                ) {
-                    Icon(Icons.Rounded.Shield, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Guardrails", style = MaterialTheme.typography.labelLargeEmphasized)
-                }
-
-                FilledTonalButton(
-                    onClick = onCustomizeIdentity,
-                    enabled = !isBusy,
-                    shape = HyloShapeTokens.Full,
-                    border = heroSecondaryBorder,
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
-                        .testTag(AgentsStudioTestTags.AGENT_IDENTITY_BUTTON),
-                ) {
-                    Icon(Icons.Rounded.Palette, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Identity", style = MaterialTheme.typography.labelLargeEmphasized)
-                }
-
-                OutlinedButton(
-                    onClick = onExport,
-                    enabled = !isBusy,
-                    shape = HyloShapeTokens.Full,
-                    border = heroSecondaryBorder,
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    ),
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
-                        .testTag(AgentsStudioTestTags.AGENT_EXPORT_BUTTON),
-                ) {
-                    Icon(Icons.Rounded.Archive, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Export", style = MaterialTheme.typography.labelLargeEmphasized)
-                }
-            }
+            val heroSecondaryContentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+            HyloHeroActionBar(
+                primaryAction = { actionModifier ->
+                    Button(
+                        onClick = onOpenBotChat,
+                        enabled = !isBusy,
+                        shape = HyloShapeTokens.Full,
+                        modifier = actionModifier
+                            .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                            .testTag(AgentsStudioTestTags.AGENT_BOT_CHAT_BUTTON),
+                    ) {
+                        Icon(Icons.Rounded.Forum, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (hasBotChat) "Open Bot Chat" else "Bot Chat",
+                            style = MaterialTheme.typography.labelLargeEmphasized,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                },
+                secondaryActions = listOf(
+                    { actionModifier ->
+                        FilledTonalButton(
+                            onClick = onOpenSoul,
+                            enabled = !isBusy,
+                            shape = HyloShapeTokens.Full,
+                            border = heroSecondaryBorder,
+                            contentPadding = heroSecondaryContentPadding,
+                            modifier = actionModifier
+                                .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                .testTag(AgentsStudioTestTags.AGENT_SOUL_BUTTON),
+                        ) {
+                            Icon(Icons.Rounded.Description, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "SOUL.md",
+                                style = MaterialTheme.typography.labelLargeEmphasized,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    },
+                    { actionModifier ->
+                        FilledTonalButton(
+                            onClick = onOpenGuardrails,
+                            enabled = !isBusy,
+                            shape = HyloShapeTokens.Full,
+                            border = heroSecondaryBorder,
+                            contentPadding = heroSecondaryContentPadding,
+                            modifier = actionModifier
+                                .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                .testTag(AgentsStudioTestTags.AGENT_GUARDRAILS_BUTTON),
+                        ) {
+                            Icon(Icons.Rounded.Shield, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Guardrails",
+                                style = MaterialTheme.typography.labelLargeEmphasized,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    },
+                    { actionModifier ->
+                        FilledTonalButton(
+                            onClick = onCustomizeIdentity,
+                            enabled = !isBusy,
+                            shape = HyloShapeTokens.Full,
+                            border = heroSecondaryBorder,
+                            contentPadding = heroSecondaryContentPadding,
+                            modifier = actionModifier
+                                .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                .testTag(AgentsStudioTestTags.AGENT_IDENTITY_BUTTON),
+                        ) {
+                            Icon(Icons.Rounded.Palette, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Identity",
+                                style = MaterialTheme.typography.labelLargeEmphasized,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    },
+                    { actionModifier ->
+                        OutlinedButton(
+                            onClick = onExport,
+                            enabled = !isBusy,
+                            shape = HyloShapeTokens.Full,
+                            border = heroSecondaryBorder,
+                            contentPadding = heroSecondaryContentPadding,
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            ),
+                            modifier = actionModifier
+                                .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                .testTag(AgentsStudioTestTags.AGENT_EXPORT_BUTTON),
+                        ) {
+                            Icon(Icons.Rounded.Archive, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Export",
+                                style = MaterialTheme.typography.labelLargeEmphasized,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    },
+                ),
+            )
             if (livingBoard != null) {
                 AgentLivingBoardDrawer(
                     profileName = profile.profileName,

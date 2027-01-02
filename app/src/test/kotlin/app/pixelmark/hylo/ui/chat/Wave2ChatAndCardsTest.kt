@@ -667,7 +667,7 @@ class Wave2ChatAndCardsTest {
             chatsHubVm.uiState.value.sessions.size == 4
         }
 
-        // Single primary FAB starts a new chat directly passing source="gui" + client=webapp/hylo (W2-D2);
+        // Top-bar New Chat pill starts a new chat directly passing source="gui" + client=webapp/hylo (W2-D2);
         // redundant secondary bots FAB is removed in favor of the Teammates strip & Agent Switcher.
         composeTestRule
             .onNodeWithTag(ChatTestTags.CHATS_FAB_NEW_CHAT_AGENT)
@@ -676,7 +676,7 @@ class Wave2ChatAndCardsTest {
         composeTestRule
             .onNodeWithTag(ChatTestTags.CHATS_FAB_NEW_CHAT)
             .assertWidthIsAtLeast(56.dp)
-            .assertHeightIsAtLeast(56.dp)
+            .assertHeightIsAtLeast(48.dp)
             .performClick()
 
         awaitCondition("new GUI session created and opened in Active Chat") {

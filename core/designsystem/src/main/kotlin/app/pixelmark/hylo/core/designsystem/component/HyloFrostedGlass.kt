@@ -3,6 +3,7 @@ package app.pixelmark.hylo.core.designsystem.component
 import android.os.Build
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.Stable
@@ -54,6 +55,37 @@ import kotlin.math.ceil
  * the floating capsule bottom navigation bar without trapping their final items underneath it.
  */
 val LocalHyloFloatingBarInset: ProvidableCompositionLocal<Dp> = compositionLocalOf { 0.dp }
+
+/**
+ * Structured bottom-chrome clearance contract provided by shells that host floating navigation
+ * chrome (such as [HyloFloatingBottomBar]).
+ *
+ * - [barHeight]: Measured height of the floating navigation bar excluding the top scrim fade.
+ * - [scrimClearance]: Vertical feather height painted by [HyloFloatingChromeScrim] above the bar.
+ * - [containerBottomPadding]: Total bottom clearance for bounded containers (such as bordered
+ *   Kanban columns) so their borders terminate cleanly above the floating chrome.
+ */
+@Immutable
+data class HyloFloatingChromeInsets(
+    val barHeight: Dp = 0.dp,
+    val scrimClearance: Dp = 0.dp,
+    val containerBottomPadding: Dp = barHeight + scrimClearance,
+) {
+    companion object {
+        val Zero = HyloFloatingChromeInsets(
+            barHeight = 0.dp,
+            scrimClearance = 0.dp,
+            containerBottomPadding = 0.dp,
+        )
+    }
+}
+
+/**
+ * CompositionLocal providing structured [HyloFloatingChromeInsets] alongside the legacy
+ * [LocalHyloFloatingBarInset] for backwards compatibility.
+ */
+val LocalHyloFloatingChromeInsets: ProvidableCompositionLocal<HyloFloatingChromeInsets> =
+    compositionLocalOf { HyloFloatingChromeInsets.Zero }
 
 /**
  * Coordinates a backdrop [GraphicsLayer] recorded by [hyloBackdropSource] with one or more sibling

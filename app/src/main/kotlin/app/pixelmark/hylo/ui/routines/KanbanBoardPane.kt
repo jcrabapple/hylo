@@ -80,6 +80,7 @@ import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator
 import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedDropdownMenu
 import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedMenuItem
 import app.pixelmark.hylo.core.designsystem.component.LocalHyloFloatingBarInset
+import app.pixelmark.hylo.core.designsystem.component.LocalHyloFloatingChromeInsets
 import app.pixelmark.hylo.core.designsystem.motion.HyloHapticEvent
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.motion.rememberHyloHaptics
@@ -280,12 +281,7 @@ internal fun KanbanBoardPane(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
-                contentPadding = PaddingValues(
-                    start = 16.dp,
-                    end = 16.dp,
-                    top = 8.dp,
-                    bottom = 8.dp + LocalHyloFloatingBarInset.current,
-                ),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 itemsIndexed(
@@ -375,7 +371,7 @@ internal fun KanbanBoardPane(
 }
 
 @Composable
-private fun KanbanColumnLane(
+internal fun KanbanColumnLane(
     column: KanbanColumnSnapshot,
     displayLabel: String,
     workflowLabels: Map<String, String>,
@@ -383,13 +379,18 @@ private fun KanbanColumnLane(
     onOpenTask: (KanbanTaskCard) -> Unit,
     onMoveTask: (KanbanTaskCard, String) -> Unit,
 ) {
+    val chromeInsets = LocalHyloFloatingChromeInsets.current
+    val containerBottomClearance = chromeInsets.containerBottomPadding.takeIf { it > 0.dp }
+        ?: LocalHyloFloatingBarInset.current
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier
             .width(304.dp)
-            .fillMaxHeight(),
+            .fillMaxHeight()
+            .padding(bottom = containerBottomClearance)
+            .testTag("kanban_column_lane_${column.name}"),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             Row(
@@ -436,12 +437,7 @@ private fun KanbanColumnLane(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
-                    contentPadding = PaddingValues(
-                        start = 10.dp,
-                        top = 10.dp,
-                        end = 10.dp,
-                        bottom = 10.dp + LocalHyloFloatingBarInset.current,
-                    ),
+                    contentPadding = PaddingValues(10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     itemsIndexed(

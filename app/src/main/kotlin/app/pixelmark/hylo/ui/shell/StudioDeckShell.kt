@@ -156,10 +156,12 @@ import app.pixelmark.hylo.core.database.prefs.ThemeMode
 import app.pixelmark.hylo.core.designsystem.component.AgentPolygonAvatar
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
 import app.pixelmark.hylo.core.designsystem.component.HyloFloatingBottomBar
+import app.pixelmark.hylo.core.designsystem.component.HyloFloatingChromeInsets
 import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator
 import app.pixelmark.hylo.core.designsystem.component.HyloNavBarItem
 import app.pixelmark.hylo.core.designsystem.component.HyloSpotlightMenuState
 import app.pixelmark.hylo.core.designsystem.component.LocalHyloFloatingBarInset
+import app.pixelmark.hylo.core.designsystem.component.LocalHyloFloatingChromeInsets
 import app.pixelmark.hylo.core.designsystem.component.LocalHyloSpotlightMenuState
 import app.pixelmark.hylo.core.designsystem.component.hyloBackdropSource
 import app.pixelmark.hylo.core.designsystem.component.rememberHyloBackdropState
@@ -1084,13 +1086,24 @@ fun StudioDeckShell(
         val density = LocalDensity.current
         val shellBackdropState = rememberHyloBackdropState()
         var floatingBarHeightPx by remember { mutableIntStateOf(0) }
-        val floatingBarInset = if (compactInActiveRoom) {
+        val scrimClearance = if (compactInActiveRoom) 0.dp else 12.dp
+        val measuredChromeHeight = if (compactInActiveRoom) {
             0.dp
         } else if (floatingBarHeightPx > 0) {
             with(density) { floatingBarHeightPx.toDp() }
         } else {
             88.dp
         }
+        val floatingChromeInsets = if (compactInActiveRoom) {
+            HyloFloatingChromeInsets.Zero
+        } else {
+            HyloFloatingChromeInsets(
+                barHeight = (measuredChromeHeight - scrimClearance).coerceAtLeast(0.dp),
+                scrimClearance = scrimClearance,
+                containerBottomPadding = measuredChromeHeight,
+            )
+        }
+        val floatingBarInset = floatingChromeInsets.containerBottomPadding
 
         Surface(
             modifier = modifier.fillMaxSize(),
@@ -1099,38 +1112,41 @@ fun StudioDeckShell(
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
             val visibleDestinations = uiState.visibleDestinations
-    val shellRoutinesInboxSnapshot = if (routinesViewModel != null) {
-        val observed by routinesViewModel.uiState.collectAsStateWithLifecycle()
-        observed
-    } else {
-        null
-    }
-    val shellUnreadInboxCount = if (inboxBindings?.isPaired == true) {
-        inboxBindings.totalUnreadCount
-    } else {
-        shellRoutinesInboxSnapshot?.unreadInboxCount ?: 0
-    }
-    val shellInboxHasAttention = if (inboxBindings?.isPaired == true) {
-        inboxBindings.latestUnreadExplicitItem?.attention == true
-    } else {
-        false
-    }
-    val navBadgeFor: (TopLevelDestination) -> Pair<Int, Boolean> = { dest ->
-        when (dest) {
-            TopLevelDestination.CHATS -> uiState.pendingAttentionCount to (uiState.pendingAttentionCount > 0)
-            TopLevelDestination.INBOX -> shellUnreadInboxCount to shellInboxHasAttention
-            TopLevelDestination.ROUTINES -> if (!uiState.preferences.showInboxTabInNav) {
-                shellUnreadInboxCount to shellInboxHasAttention
+            val shellRoutinesInboxSnapshot = if (routinesViewModel != null) {
+                val observed by routinesViewModel.uiState.collectAsStateWithLifecycle()
+                observed
             } else {
-                0 to false
+                null
             }
-            TopLevelDestination.AGENTS,
-            TopLevelDestination.HOST,
-            -> 0 to false
-        }
-    }
+            val shellUnreadInboxCount = if (inboxBindings?.isPaired == true) {
+                inboxBindings.totalUnreadCount
+            } else {
+                shellRoutinesInboxSnapshot?.unreadInboxCount ?: 0
+            }
+            val shellInboxHasAttention = if (inboxBindings?.isPaired == true) {
+                inboxBindings.latestUnreadExplicitItem?.attention == true
+            } else {
+                false
+            }
+            val navBadgeFor: (TopLevelDestination) -> Pair<Int, Boolean> = { dest ->
+                when (dest) {
+                    TopLevelDestination.CHATS -> uiState.pendingAttentionCount to (uiState.pendingAttentionCount > 0)
+                    TopLevelDestination.INBOX -> shellUnreadInboxCount to shellInboxHasAttention
+                    TopLevelDestination.ROUTINES -> if (!uiState.preferences.showInboxTabInNav) {
+                        shellUnreadInboxCount to shellInboxHasAttention
+                    } else {
+                        0 to false
+                    }
+                    TopLevelDestination.AGENTS,
+                    TopLevelDestination.HOST,
+                    -> 0 to false
+                }
+            }
 
-    CompositionLocalProvider(LocalHyloFloatingBarInset provides floatingBarInset) {
+            CompositionLocalProvider(
+                LocalHyloFloatingBarInset provides floatingBarInset,
+                LocalHyloFloatingChromeInsets provides floatingChromeInsets,
+            ) {
                 StudioMainWorkspace(
                     uiState = uiState,
                     useWideRail = false,
