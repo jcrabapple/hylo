@@ -285,24 +285,9 @@ class GatewaySessionEngine(
         val sessionId: String,
     )
 
-    private val inFlightReloadKeys = ConcurrentHashMap.newKeySet<ReloadKey>()
+    private val inFlightReloadKeys = ConcurrentHashMap<ReloadKey, Long>()
     private val _snapshotReloadRequired = MutableSharedFlow<SessionReloadSignal>(extraBufferCapacity = 32)
-    @OptIn(ExperimentalForInheritanceCoroutinesApi::class)
-    val snapshotReloadRequired: SharedFlow<SessionReloadSignal> = object : SharedFlow<SessionReloadSignal> {
-        override val replayCache: List<SessionReloadSignal>
-            get() = _snapshotReloadRequired.replayCache
-
-        override suspend fun collect(collector: FlowCollector<SessionReloadSignal>): Nothing {
-            _snapshotReloadRequired.collect { signal ->
-                val key = ReloadKey(signal.machineId, signal.sessionId)
-                try {
-                    collector.emit(signal)
-                } finally {
-                    inFlightReloadKeys.remove(key)
-                }
-            }
-        }
-    }
+    val snapshotReloadRequired: SharedFlow<SessionReloadSignal> = _snapshotReloadRequired.asSharedFlow()
 
     private val controlOverflowChannel = Channel<GatewayEventEnvelope>(capacity = DEFAULT_CONTROL_EVENT_BUFFER_CAPACITY)
     private val controlOverflowDrainStarted = AtomicBoolean(false)
@@ -1003,6 +988,19 @@ class GatewaySessionEngine(
         }
     }
 
+    /**
+     * Triggers an immediate reconnect when the OS reports a validated network recovery or
+     * interface handoff (Wi-Fi <-> 5G / Tailscale), skipping offline demo sessions.
+     */
+    fun onNetworkAvailable(networkSwitched: Boolean) {
+        val targetMachineId = synchronized(stateLock) { _activeMachineId.value } ?: return
+        if (targetMachineId.isBlank() || targetMachineId == DemoModeConstants.DEMO_MACHINE_ID) return
+        val status = _connectionState.value
+        if (networkSwitched || status !is ConnectionStatus.Connected) {
+            reconnect()
+        }
+    }
+
     fun disconnect() {
         synchronized(stateLock) {
             activeEpoch = connectionEpoch.incrementAndGet()
@@ -1424,12 +1422,13 @@ class GatewaySessionEngine(
             }
             if (!usedClientHello) {
                 pruneLegacyServerRequestsForMachine(machine.machineId)
-                sendClientCapabilitiesWithFallback(
+                val capResult = sendClientCapabilitiesWithFallback(
                     machineId = machine.machineId,
                     webSocket = webSocket,
                     socketContext = socketContext,
                     capabilities = capabilities,
                 )
+                socketContext.declinesNotShown = capResult.declinesNotShown
                 replayTrackedSessionsFallback(
                     machineId = machine.machineId,
                     webSocket = webSocket,
@@ -1439,12 +1438,13 @@ class GatewaySessionEngine(
             }
         } else {
             pruneLegacyServerRequestsForMachine(machine.machineId)
-            sendClientCapabilitiesWithFallback(
+            val capResult = sendClientCapabilitiesWithFallback(
                 machineId = machine.machineId,
                 webSocket = webSocket,
                 socketContext = socketContext,
                 capabilities = capabilities,
             )
+            socketContext.declinesNotShown = capResult.declinesNotShown
             replayTrackedSessionsFallback(
                 machineId = machine.machineId,
                 webSocket = webSocket,
@@ -1539,7 +1539,7 @@ class GatewaySessionEngine(
         webSocket: WebSocket,
         socketContext: ActiveSocketContext,
         capabilities: ClientCapabilitiesParams,
-    ) {
+    ): ClientCapabilitiesResult {
         val firstResp = sendRawRpc(
             webSocket = webSocket,
             socketContext = socketContext,
@@ -1548,7 +1548,7 @@ class GatewaySessionEngine(
             paramsSerializer = ClientCapabilitiesParams.serializer(),
         )
         val err = firstResp.error
-        if (err != null) {
+        return if (err != null) {
             if (capabilities.client != null && (err.code == JsonRpcErrorCodes.INVALID_PARAMS || err.code == 4000 || err.code == 4001)) {
                 sendTypedRpc(
                     machineId = machineId,
@@ -1844,6 +1844,7 @@ class GatewaySessionEngine(
         webSocket: WebSocket,
         socketContext: ActiveSocketContext,
     ) {
+        socketContext.declinesNotShown = resumed.capabilitiesResult.declinesNotShown
         val activeOpenIds = resumed.openRequests.map { it.id }.toSet()
         _pendingServerRequests.update { existing ->
             existing.filter { req ->
@@ -2139,21 +2140,22 @@ class GatewaySessionEngine(
 
     private fun requestSnapshotReload(machineId: String, sessionId: String, reason: String) {
         if (machineId.isBlank() || sessionId.isBlank()) return
-        val key = ReloadKey(machineId = machineId, sessionId = sessionId)
-        if (!inFlightReloadKeys.add(key)) {
-            return
-        }
-        val signal = SessionReloadSignal(machineId = machineId, sessionId = sessionId, reason = reason)
         if (_snapshotReloadRequired.subscriptionCount.value == 0) {
-            inFlightReloadKeys.remove(key)
             return
         }
+        val key = ReloadKey(machineId = machineId, sessionId = sessionId)
+        val nowMs = clockEpochMs()
+        val prevMs = inFlightReloadKeys[key]
+        if (prevMs != null && nowMs - prevMs < RELOAD_DEBOUNCE_MS) {
+            return
+        }
+        inFlightReloadKeys[key] = nowMs
+        val signal = SessionReloadSignal(machineId = machineId, sessionId = sessionId, reason = reason)
         if (!_snapshotReloadRequired.tryEmit(signal)) {
             scope.launch {
-                try {
-                    _snapshotReloadRequired.emit(signal)
-                } finally {
-                    inFlightReloadKeys.remove(key)
+                val emitted = runCatching { _snapshotReloadRequired.emit(signal); true }.getOrDefault(false)
+                if (!emitted) {
+                    inFlightReloadKeys.remove(key, nowMs)
                 }
             }
         }
@@ -2183,12 +2185,22 @@ class GatewaySessionEngine(
         )
         when (payload) {
             is ServerRequestPayload.Unsupported -> {
+                val errorCode = if (socketContext.declinesNotShown) {
+                    JsonRpcErrorCodes.NOT_SHOWN
+                } else {
+                    JsonRpcErrorCodes.METHOD_NOT_FOUND
+                }
+                val errorMessage = if (socketContext.declinesNotShown) {
+                    "not shown"
+                } else {
+                    "not implemented yet"
+                }
                 socketContext.replyErrorOnce(
                     webSocket = webSocket,
                     idString = id,
                     rawId = rawId,
-                    code = JsonRpcErrorCodes.METHOD_NOT_FOUND,
-                    message = "not implemented yet",
+                    code = errorCode,
+                    message = errorMessage,
                 )
             }
 
@@ -2906,6 +2918,8 @@ class GatewaySessionEngine(
         private val machineId: String,
         private val epoch: Long,
     ) {
+        @Volatile
+        var declinesNotShown: Boolean = false
         val readyDeferred = CompletableDeferred<GatewayReadyPayload>()
         val disconnectDeferred = CompletableDeferred<SocketDisconnect>()
         private val pendingRpc = ConcurrentHashMap<String, CompletableDeferred<IncomingRpcFrame.Response>>()
@@ -3061,9 +3075,11 @@ class GatewaySessionEngine(
             disconnectDeferred.complete(effective)
             val closedEx = SocketClosedException(effective)
             readyDeferred.completeExceptionally(closedEx)
-            val ids = pendingRpc.keys.toList()
-            for (id in ids) {
-                pendingRpc.remove(id)?.completeExceptionally(closedEx)
+            val iterator = pendingRpc.entries.iterator()
+            while (iterator.hasNext()) {
+                val entry = iterator.next()
+                iterator.remove()
+                entry.value.completeExceptionally(closedEx)
             }
         }
 
@@ -3221,6 +3237,8 @@ class GatewaySessionEngine(
             val jittered = (baseDelay * (1.0 + clampedJitter)).toLong()
             return jittered.coerceAtLeast(100L)
         }
+
+        private const val RELOAD_DEBOUNCE_MS: Long = 750L
     }
 }
 

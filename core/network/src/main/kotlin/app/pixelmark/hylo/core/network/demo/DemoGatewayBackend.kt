@@ -433,6 +433,23 @@ class DemoGatewayBackend(
 
         workspaceFiles.clear()
         workspaceFiles.putAll(DemoGatewaySeedData.buildWorkspaceFiles())
+        val memDir = "${DemoModeConstants.DEMO_WORKSPACE_ROOT}/memories"
+        workspaceFiles["$memDir/MEMORY.md"] = DemoWorkspaceFile(
+            path = "$memDir/MEMORY.md",
+            name = "MEMORY.md",
+            isDirectory = false,
+            language = "markdown",
+            mimeType = "text/markdown",
+            content = "# Demo Memory\n\n- 25% canary gate criteria: 30-min soak <= 42 ms p99.\n- Keep KPI tiles in two columns at 320dp.\n",
+        )
+        workspaceFiles["$memDir/USER.md"] = DemoWorkspaceFile(
+            path = "$memDir/USER.md",
+            name = "USER.md",
+            isDirectory = false,
+            language = "markdown",
+            mimeType = "text/markdown",
+            content = "# User Preferences\n\n- Prefer concise summaries and clickable file links.\n",
+        )
 
         envVars.clear()
         envVars.putAll(DemoGatewaySeedData.buildEnvVars())
@@ -2517,6 +2534,17 @@ class DemoGatewayBackend(
                     result = HyloJson.encodeToJsonElement(RollbackListResult.serializer(), RollbackListResult(enabled = false)),
                 )
 
+                GatewayMethods.ROLLBACK_DIFF -> buildJsonRpcSuccessResponse(
+                    id = idElem,
+                    result = HyloJson.encodeToJsonElement(
+                        app.pixelmark.hylo.core.protocol.RollbackDiffResult.serializer(),
+                        app.pixelmark.hylo.core.protocol.RollbackDiffResult(
+                            stat = "1 file changed, 3 insertions(+), 1 deletion(-)",
+                            diff = "--- a/src/Main.kt\n+++ b/src/Main.kt\n@@ -1,3 +1,5 @@\n-val mode = \"old\"\n+val mode = \"demo\"\n+val verified = true",
+                        ),
+                    ),
+                )
+
                 GatewayMethods.APPROVAL_RESPOND,
                 GatewayMethods.CLARIFY_RESPOND,
                 GatewayMethods.CONNECTION_RESPOND,
@@ -3100,7 +3128,6 @@ class DemoGatewayBackend(
             GatewayMethods.MCP_SERVERS_OAUTH_POLL,
             GatewayMethods.MCP_SERVERS_OAUTH_CANCEL,
             GatewayMethods.CRON_MANAGE,
-            GatewayMethods.ROLLBACK_DIFF,
         )
     }
 }

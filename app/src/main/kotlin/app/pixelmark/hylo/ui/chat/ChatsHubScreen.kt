@@ -60,6 +60,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -182,6 +183,7 @@ fun ChatsHubScreen(
     modifier: Modifier = Modifier,
     onToggleShowCronSessions: () -> Unit = {},
     onToggleShowBotSessions: () -> Unit = {},
+    onToggleShowChannelsOnly: () -> Unit = {},
     onToggleShowOtherProfiles: () -> Unit = {},
     onToggleShowArchivedSessions: () -> Unit = {},
     onUnarchiveSession: (SessionSummaryEntity) -> Unit = {},
@@ -332,6 +334,7 @@ fun ChatsHubScreen(
                 onToggleBotCollapsed = onToggleBotCollapsed,
                 onToggleShowHiddenBots = onToggleShowHiddenBots,
                 onToggleShowCronSessions = onToggleShowCronSessions,
+                onToggleShowChannelsOnly = onToggleShowChannelsOnly,
                 onToggleShowArchivedSessions = onToggleShowArchivedSessions,
                 onToggleShowAttentionOnly = onToggleShowAttentionOnly,
                 onFocusBotSessions = onFocusBotSessions,
@@ -411,6 +414,7 @@ fun ChatsHubScreen(
                     todayLiveDot = uiState.todayBoardRefreshedThisSession,
                     onOpenToday = onOpenTodaySheet,
                     showCronSessions = uiState.showCronSessions,
+                    showChannelsOnly = uiState.showChannelsOnly,
                     showOtherProfiles = uiState.showOtherProfiles,
                     showOtherProfilesChip = !isBotDrillDown,
                     showArchivedSessions = uiState.showArchivedSessions,
@@ -420,6 +424,7 @@ fun ChatsHubScreen(
                         0
                     },
                     onToggleCron = onToggleShowCronSessions,
+                    onToggleChannelsOnly = onToggleShowChannelsOnly,
                     onToggleOtherProfiles = onToggleShowOtherProfiles,
                     onToggleArchived = onToggleShowArchivedSessions,
                     onRequestPruneEmpty = { showPruneEmptyConfirm = true },
@@ -687,7 +692,11 @@ fun ChatsHubScreen(
                 hostState = snackbarHostState,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(start = 16.dp, end = 16.dp, bottom = 16.dp + floatingBarInset),
+                    .padding(
+                        start = 16.dp,
+                        end = 16.dp,
+                        bottom = (if (uiState.isSelectionMode) 88.dp else 16.dp) + floatingBarInset,
+                    ),
             )
         }
         }
@@ -1208,10 +1217,12 @@ private fun ChatsFilterChipRow(
     todayLiveDot: Boolean,
     onOpenToday: () -> Unit,
     showCronSessions: Boolean,
+    showChannelsOnly: Boolean = false,
     showOtherProfiles: Boolean,
     showArchivedSessions: Boolean,
     emptySessionsCount: Int,
     onToggleCron: () -> Unit,
+    onToggleChannelsOnly: () -> Unit = {},
     onToggleOtherProfiles: () -> Unit,
     onToggleArchived: () -> Unit,
     onRequestPruneEmpty: () -> Unit,
@@ -1262,6 +1273,10 @@ private fun ChatsFilterChipRow(
             )
         }
         buildList {
+            add(
+                Triple("Channels", showChannelsOnly, Icons.Rounded.Forum) to
+                    (onToggleChannelsOnly to ChatTestTags.CHATS_FILTER_CHANNELS),
+            )
             add(
                 Triple("Cron", showCronSessions, Icons.Rounded.Schedule) to
                     (onToggleCron to ChatTestTags.CHATS_FILTER_CRON),
@@ -2446,6 +2461,25 @@ private fun UnsegmentedSessionRowContent(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    val channelLabel = SessionCategoryClassifier.externalChannelLabel(
+                        source = session.source,
+                        sessionId = session.sessionId,
+                    )
+                    if (channelLabel != null) {
+                        Surface(
+                            shape = HyloShapeTokens.ExtraSmall,
+                            color = colorScheme.secondaryContainer,
+                            contentColor = colorScheme.onSecondaryContainer,
+                            modifier = Modifier.testTag("${ChatTestTags.CHATS_CHANNEL_BADGE_PREFIX}${session.sessionId}"),
+                        ) {
+                            Text(
+                                text = channelLabel,
+                                style = MaterialTheme.typography.labelSmallEmphasized,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                            )
+                        }
+                    }
                     Text(
                         text = "@${session.profileName}",
                         style = MaterialTheme.typography.labelSmall.copy(

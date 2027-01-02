@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import org.junit.Assert.assertEquals
@@ -80,7 +81,11 @@ class MarkdownMathAndAutoTitleTest {
 
         composeTestRule.onNodeWithText("Let α", substring = true).assertIsDisplayed()
         composeTestRule.onNodeWithText("$5 and $10", substring = true).assertIsDisplayed()
-        composeTestRule.onNodeWithText("∫", substring = true).assertIsDisplayed()
+        // HyloMathBlockCard clears fragmented descendant glyph semantics so TalkBack reads only the formula description.
+        composeTestRule.onNodeWithContentDescription(
+            """Math formula: \int_0^\infty e^{-x^2}\,dx = \frac{\sqrt{\pi}}{2}""",
+        ).assertIsDisplayed()
+        composeTestRule.onNodeWithText("∫", substring = true).assertDoesNotExist()
         composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_MATH_COPY_PREFIX}tmath_1").assertIsDisplayed()
         composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_MATH_COPY_PREFIX}tmath_2").assertIsDisplayed()
     }

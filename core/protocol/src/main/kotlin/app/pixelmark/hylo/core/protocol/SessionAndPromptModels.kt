@@ -204,16 +204,25 @@ data class CanonicalPendingPrompt(
                 )
             }
 
-            "approval", "command", "access", "network" -> {
+            "approval", "command", "access", "network", "schedule", "schedule_edit" -> {
                 val parsedChoices = choices.mapNotNull { ApprovalChoice.fromWireOrNull(it) }.toSet()
                 val orderedChoices = ApprovalChoice.DISPLAY_ORDER.filter { it in parsedChoices }
                 val mappedKind = when (normalizedKind) {
                     "access" -> ApprovalKind.ACCESS
                     "network" -> ApprovalKind.NETWORK
+                    "schedule" -> ApprovalKind.SCHEDULE
+                    "schedule_edit" -> ApprovalKind.SCHEDULE_EDIT
                     else -> ApprovalKind.COMMAND
                 }
                 val resolvedCommand = command?.takeIf { it.isNotBlank() }
-                    ?: summarizeEditApproval(edit).orEmpty()
+                    ?: summarizeEditApproval(edit)
+                    ?: if (mappedKind == ApprovalKind.SCHEDULE || mappedKind == ApprovalKind.SCHEDULE_EDIT) {
+                        label?.takeIf { it.isNotBlank() }
+                            ?: description?.takeIf { it.isNotBlank() }
+                            ?: "Schedule approval"
+                    } else {
+                        ""
+                    }
                 val resolvedToolName = toolName?.takeIf { it.isNotBlank() }
                     ?: (edit?.get("tool_name") as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
                 ServerRequestPayload.Approval(
@@ -364,6 +373,7 @@ data class CanonicalSessionListRow(
     val workspace: String? = null,
     @SerialName("last_active_at") val lastActiveAt: Double? = null,
     val pinned: Boolean? = null,
+    val archived: Boolean? = null,
 ) {
     val effectiveSessionId: String
         get() = sessionId.ifBlank { id }

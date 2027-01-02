@@ -41,6 +41,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -76,6 +77,14 @@ fun VoiceMicTriggerButton(
                 minHeight = HyloMotion.MinimumTouchTarget,
             )
             .clip(CircleShape)
+            .semantics {
+                role = Role.Button
+                contentDescription = "Voice dictation"
+                onClick(label = "Start voice dictation") {
+                    onTapStart()
+                    true
+                }
+            }
             .pointerInput(Unit) {
                 detectTapGestures(
                     onTap = { onTapStart() },

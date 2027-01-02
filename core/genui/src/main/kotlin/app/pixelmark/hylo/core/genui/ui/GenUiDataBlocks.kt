@@ -47,6 +47,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
@@ -1004,14 +1006,24 @@ internal fun GenUiHeatmapBlockView(
                             modifier = Modifier.width(72.dp),
                         )
                         val rowVals = heatmap.values.getOrNull(rIdx).orEmpty()
+                        val heatmapSurfaceBase = MaterialTheme.colorScheme.surfaceContainerLow
+                        val heatmapPrimaryFill = MaterialTheme.colorScheme.primary
+                        val heatmapOnSurface = MaterialTheme.colorScheme.onSurface
+                        val heatmapOnPrimary = MaterialTheme.colorScheme.onPrimary
                         heatmap.colLabels.indices.forEach { cIdx ->
                             val cellVal = rowVals.getOrNull(cIdx)
                             val intensity = cellVal?.let { ((it - minV) / span).toFloat().coerceIn(0.12f, 0.85f) } ?: 0f
-                            val bg = when {
-                                cellVal == null -> MaterialTheme.colorScheme.surfaceContainerHighest
-                                cellVal < 0.0 && minV < 0.0 -> palette.warn.copy(alpha = intensity)
-                                else -> MaterialTheme.colorScheme.primary.copy(alpha = intensity)
-                            }
+                            val (bg, fg) = resolveHeatmapCellColors(
+                                intensity = intensity,
+                                isNegative = cellVal != null && cellVal < 0.0 && minV < 0.0,
+                                isMissing = cellVal == null,
+                                surfaceBase = heatmapSurfaceBase,
+                                missingFill = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                primaryFill = heatmapPrimaryFill,
+                                warnFill = palette.warn,
+                                onSurface = heatmapOnSurface,
+                                onPrimary = heatmapOnPrimary,
+                            )
                             Box(
                                 modifier = Modifier
                                     .size(width = 64.dp, height = 34.dp)
@@ -1022,7 +1034,7 @@ internal fun GenUiHeatmapBlockView(
                                 Text(
                                     text = cellVal?.let(GenUiNumberFormatter::formatNumber) ?: "–",
                                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
-                                    color = MaterialTheme.colorScheme.onSurface,
+                                    color = fg,
                                 )
                             }
                         }
@@ -1252,4 +1264,46 @@ internal fun GenUiStreakBlockView(
             }
         }
     }
+}
+
+internal fun resolveHeatmapCellColors(
+    intensity: Float,
+    isNegative: Boolean,
+    isMissing: Boolean,
+    surfaceBase: Color,
+    missingFill: Color,
+    primaryFill: Color,
+    warnFill: Color,
+    onSurface: Color,
+    onPrimary: Color,
+): Pair<Color, Color> {
+    if (isMissing) {
+        return missingFill to pickAccessibleForeground(missingFill, onSurface, onPrimary)
+    }
+    val rawFill = if (isNegative) warnFill.copy(alpha = intensity) else primaryFill.copy(alpha = intensity)
+    val effectiveBg = rawFill.compositeOver(surfaceBase)
+    val fg = pickAccessibleForeground(effectiveBg, onSurface, onPrimary)
+    return effectiveBg to fg
+}
+
+private fun pickAccessibleForeground(
+    background: Color,
+    onSurface: Color,
+    onPrimary: Color,
+): Color {
+    val onSurfaceRatio = wcagContrastRatio(background, onSurface)
+    if (onSurfaceRatio >= 4.5f) return onSurface
+    val onPrimaryRatio = wcagContrastRatio(background, onPrimary)
+    if (onPrimaryRatio >= 4.5f) return onPrimary
+    return listOf(onSurface, onPrimary, Color.White, Color.Black)
+        .maxByOrNull { wcagContrastRatio(background, it) }
+        ?: onSurface
+}
+
+internal fun wcagContrastRatio(a: Color, b: Color): Float {
+    val l1 = a.luminance()
+    val l2 = b.luminance()
+    val lighter = maxOf(l1, l2)
+    val darker = minOf(l1, l2)
+    return (lighter + 0.05f) / (darker + 0.05f)
 }

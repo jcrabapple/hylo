@@ -67,6 +67,8 @@ import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -203,6 +205,7 @@ import app.pixelmark.hylo.ui.host.HostControlScreen
 import app.pixelmark.hylo.ui.host.HostControlViewModel
 import app.pixelmark.hylo.ui.host.NotificationSettingsAction
 import app.pixelmark.hylo.ui.host.SystemReliabilityAction
+import app.pixelmark.hylo.ui.inbox.HyloInboxHubHost
 import app.pixelmark.hylo.ui.inbox.InboxHubBindings
 import app.pixelmark.hylo.ui.navigation.TopLevelDestination
 import app.pixelmark.hylo.ui.routines.RoutinesHubScreen
@@ -250,6 +253,7 @@ fun StudioDeckShell(
     onDismissExitDemoDialog: () -> Unit = {},
     onLinkPreviewsChange: (Boolean) -> Unit = {},
     onCronNotificationsChange: (Boolean) -> Unit = {},
+    onShowInboxTabInNavChange: (Boolean) -> Unit = {},
     onAppModeChange: (AppExperienceMode) -> Unit = {},
     onChatSettingsAction: (ChatSettingsAction) -> Unit = {},
     onNotificationSettingsAction: (NotificationSettingsAction) -> Unit = {},
@@ -459,6 +463,38 @@ fun StudioDeckShell(
         BackHandler(onBack = { agentsStudioViewModel.closeRoom() })
     }
 
+    val visibleDestinations = uiState.visibleDestinations
+    val shellRoutinesInboxSnapshot = if (routinesViewModel != null) {
+        val observed by routinesViewModel.uiState.collectAsStateWithLifecycle()
+        observed
+    } else {
+        null
+    }
+    val shellUnreadInboxCount = if (inboxBindings?.isPaired == true) {
+        inboxBindings.totalUnreadCount
+    } else {
+        shellRoutinesInboxSnapshot?.unreadInboxCount ?: 0
+    }
+    val shellInboxHasAttention = if (inboxBindings?.isPaired == true) {
+        inboxBindings.latestUnreadExplicitItem?.attention == true
+    } else {
+        false
+    }
+    val navBadgeFor: (TopLevelDestination) -> Pair<Int, Boolean> = { dest ->
+        when (dest) {
+            TopLevelDestination.CHATS -> uiState.pendingAttentionCount to (uiState.pendingAttentionCount > 0)
+            TopLevelDestination.INBOX -> shellUnreadInboxCount to shellInboxHasAttention
+            TopLevelDestination.ROUTINES -> if (!uiState.preferences.showInboxTabInNav) {
+                shellUnreadInboxCount to shellInboxHasAttention
+            } else {
+                0 to false
+            }
+            TopLevelDestination.AGENTS,
+            TopLevelDestination.HOST,
+            -> 0 to false
+        }
+    }
+
     CompositionLocalProvider(
         LocalHyloSpotlightMenuState provides spotlightMenuState,
         LocalHyloUrlOpener provides effectiveLaunchUrl,
@@ -542,8 +578,9 @@ fun StudioDeckShell(
                         }
                     },
                 ) {
-                    TopLevelDestination.entries.forEach { destination ->
+                    visibleDestinations.forEach { destination ->
                         val selected = !uiState.isSettingsOpen && uiState.currentDestination == destination
+                        val (badgeCount, hasAttention) = navBadgeFor(destination)
                         WideNavigationRailItem(
                             selected = selected,
                             onClick = {
@@ -551,14 +588,50 @@ fun StudioDeckShell(
                                 onSelectDestination(destination)
                             },
                             icon = {
-                                Icon(
-                                    imageVector = if (selected) {
-                                        destination.selectedIcon
-                                    } else {
-                                        destination.unselectedIcon
-                                    },
-                                    contentDescription = destination.label,
-                                )
+                                val iconVector = if (selected) {
+                                    destination.selectedIcon
+                                } else {
+                                    destination.unselectedIcon
+                                }
+                                if (badgeCount > 0 || hasAttention) {
+                                    BadgedBox(
+                                        badge = {
+                                            val badgeContainerColor = if (hasAttention) {
+                                                MaterialTheme.colorScheme.error
+                                            } else {
+                                                MaterialTheme.colorScheme.primary
+                                            }
+                                            val badgeContentColor = if (hasAttention) {
+                                                MaterialTheme.colorScheme.onError
+                                            } else {
+                                                MaterialTheme.colorScheme.onPrimary
+                                            }
+                                            if (badgeCount > 0) {
+                                                Badge(
+                                                    containerColor = badgeContainerColor,
+                                                    contentColor = badgeContentColor,
+                                                ) {
+                                                    Text(
+                                                        text = if (badgeCount > 99) "99+" else badgeCount.toString(),
+                                                        maxLines = 1,
+                                                    )
+                                                }
+                                            } else {
+                                                Badge(containerColor = badgeContainerColor)
+                                            }
+                                        },
+                                    ) {
+                                        Icon(
+                                            imageVector = iconVector,
+                                            contentDescription = null,
+                                        )
+                                    }
+                                } else {
+                                    Icon(
+                                        imageVector = iconVector,
+                                        contentDescription = null,
+                                    )
+                                }
                             },
                             label = {
                                 Text(
@@ -592,7 +665,7 @@ fun StudioDeckShell(
                                 } else {
                                     Icons.Outlined.Settings
                                 },
-                                contentDescription = "Settings",
+                                contentDescription = null,
                             )
                         },
                         label = {
@@ -643,6 +716,7 @@ fun StudioDeckShell(
                             onSystemReliabilityAction = onSystemReliabilityAction,
                             onLinkPreviewsChange = onLinkPreviewsChange,
                             onCronNotificationsChange = onCronNotificationsChange,
+                            onShowInboxTabInNavChange = onShowInboxTabInNavChange,
                             notificationCronJobs = hostSettingsState?.notificationCronJobs.orEmpty(),
                             notificationEventTriggers = hostSettingsState?.notificationEventTriggers.orEmpty(),
                             isLoadingNotificationRoutines = hostSettingsState?.isLoadingNotificationRoutines ?: false,
@@ -751,6 +825,7 @@ fun StudioDeckShell(
                     onSystemReliabilityAction = onSystemReliabilityAction,
                     onLinkPreviewsChange = onLinkPreviewsChange,
                     onCronNotificationsChange = onCronNotificationsChange,
+                    onShowInboxTabInNavChange = onShowInboxTabInNavChange,
                     notificationCronJobs = hostSettingsState?.notificationCronJobs.orEmpty(),
                     notificationEventTriggers = hostSettingsState?.notificationEventTriggers.orEmpty(),
                     isLoadingNotificationRoutines = hostSettingsState?.isLoadingNotificationRoutines ?: false,
@@ -809,6 +884,7 @@ fun StudioDeckShell(
                 dismissKeyboardOnSend = compactPrefs.dismissKeyboardOnSend,
                 showWorkspaceLocationInHeader = compactPrefs.showWorkspaceLocationInHeader,
                 streamReplies = compactPrefs.streamReplies,
+                showConversationMinimap = compactPrefs.showConversationMinimap,
                 displaySettings = compactDisplaySettings,
                 currentDisplayOverrides = compactDisplayOverrides,
                 onUpdateDisplayOverrides = { overrides ->
@@ -924,6 +1000,19 @@ fun StudioDeckShell(
                 onToggleStarModel = onToggleStarModel,
                 onLoadSubagentTail = compactThreadVm::loadSubagentTail,
                 onStopSubagent = compactThreadVm::interruptSubagent,
+                onSteerSubagent = compactThreadVm::steerSubagent,
+                onOpenChildSession = { childId, title ->
+                    val machineId = uiState.primaryMachine?.machineId.orEmpty()
+                    if (machineId.isNotBlank()) {
+                        compactThreadVm.openExistingSession(
+                            machineId = machineId,
+                            profileName = chatThreadState.profileName,
+                            sessionId = childId,
+                            fallbackTitle = title,
+                            fallbackModel = "",
+                        )
+                    }
+                },
                 onApplySlashSuggestion = compactThreadVm::applySlashSuggestion,
                 onRewindToUserMessage = { rowId, prefill ->
                     compactThreadVm.rewindToUserMessage(rowId = rowId, prefillText = prefill)
@@ -932,7 +1021,11 @@ fun StudioDeckShell(
                 onLoadContextBreakdown = compactThreadVm::loadContextBreakdown,
                 onCompactContext = compactThreadVm::compressSession,
                 onBranchSession = { compactThreadVm.branchSession() },
+                onBranchFromMessage = { rowId, promptText ->
+                    compactThreadVm.branchSession(fromRowId = rowId, prefillText = promptText)
+                },
                 onLoadCheckpoints = compactThreadVm::loadCheckpoints,
+                onLoadCheckpointDiff = compactThreadVm::loadCheckpointDiff,
                 onRestoreCheckpoint = compactThreadVm::restoreCheckpoint,
                 onExportMarkdown = compactThreadVm::exportSessionMarkdown,
                 onConsumeExportedMarkdown = compactThreadVm::consumeExportedMarkdown,
@@ -944,6 +1037,7 @@ fun StudioDeckShell(
                 onDismissExpensiveModelSwitch = compactThreadVm::dismissPendingExpensiveModelSwitch,
                 onRespondApproval = compactThreadVm::respondApproval,
                 onRespondClarify = compactThreadVm::respondClarify,
+                onDeclineUnsupportedRequest = compactThreadVm::declineUnsupportedServerRequest,
                 onRespondSecret = compactThreadVm::respondSecretValue,
                 onRejectSecret = compactThreadVm::rejectSecretRequest,
                 onRespondBrowserHandoff = compactThreadVm::respondBrowserHandoff,
@@ -1017,6 +1111,38 @@ fun StudioDeckShell(
             contentColor = MaterialTheme.colorScheme.onSurface,
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
+            val visibleDestinations = uiState.visibleDestinations
+            val shellRoutinesInboxSnapshot = if (routinesViewModel != null) {
+                val observed by routinesViewModel.uiState.collectAsStateWithLifecycle()
+                observed
+            } else {
+                null
+            }
+            val shellUnreadInboxCount = if (inboxBindings?.isPaired == true) {
+                inboxBindings.totalUnreadCount
+            } else {
+                shellRoutinesInboxSnapshot?.unreadInboxCount ?: 0
+            }
+            val shellInboxHasAttention = if (inboxBindings?.isPaired == true) {
+                inboxBindings.latestUnreadExplicitItem?.attention == true
+            } else {
+                false
+            }
+            val navBadgeFor: (TopLevelDestination) -> Pair<Int, Boolean> = { dest ->
+                when (dest) {
+                    TopLevelDestination.CHATS -> uiState.pendingAttentionCount to (uiState.pendingAttentionCount > 0)
+                    TopLevelDestination.INBOX -> shellUnreadInboxCount to shellInboxHasAttention
+                    TopLevelDestination.ROUTINES -> if (!uiState.preferences.showInboxTabInNav) {
+                        shellUnreadInboxCount to shellInboxHasAttention
+                    } else {
+                        0 to false
+                    }
+                    TopLevelDestination.AGENTS,
+                    TopLevelDestination.HOST,
+                    -> 0 to false
+                }
+            }
+
             CompositionLocalProvider(
                 LocalHyloFloatingBarInset provides floatingBarInset,
                 LocalHyloFloatingChromeInsets provides floatingChromeInsets,
@@ -1079,14 +1205,23 @@ fun StudioDeckShell(
             }
 
             if (!compactInActiveRoom) {
-                val navItems = remember {
-                    TopLevelDestination.entries.map { dest ->
+                val navItems = remember(
+                    visibleDestinations,
+                    uiState.pendingAttentionCount,
+                    shellUnreadInboxCount,
+                    shellInboxHasAttention,
+                    uiState.preferences.showInboxTabInNav,
+                ) {
+                    visibleDestinations.map { dest ->
+                        val (badgeCount, hasAttention) = navBadgeFor(dest)
                         HyloNavBarItem(
                             key = dest.name,
                             label = dest.label,
                             selectedIcon = dest.selectedIcon,
                             unselectedIcon = dest.unselectedIcon,
                             testTag = "${StudioDeckTestTags.NAV_ITEM_PREFIX}${dest.name}",
+                            badgeCount = badgeCount,
+                            hasAttention = hasAttention,
                         )
                     }
                 }
@@ -1097,10 +1232,10 @@ fun StudioDeckShell(
                 ) {
                     HyloFloatingBottomBar(
                         items = navItems,
-                        selectedIndex = TopLevelDestination.entries.indexOf(uiState.currentDestination)
+                        selectedIndex = visibleDestinations.indexOf(uiState.currentDestination)
                             .coerceAtLeast(0),
                         onSelectIndex = { idx ->
-                            TopLevelDestination.entries.getOrNull(idx)?.let(onSelectDestination)
+                            visibleDestinations.getOrNull(idx)?.let(onSelectDestination)
                         },
                         modifier = Modifier.testTag(StudioDeckTestTags.SHORT_NAV),
                         backdropState = shellBackdropState,
@@ -1350,6 +1485,34 @@ private fun StudioMainWorkspace(
             )
         }
 
+        val launchTemplatePrompt: (String, String, Boolean) -> Unit = { profileName, prompt, sendImmediately ->
+            val hub = chatsHubViewModel
+            if (hub != null) {
+                val targetMachineId = uiState.primaryMachine?.machineId.orEmpty()
+                if (targetMachineId.isNotBlank()) {
+                    chatThreadViewModel?.openPendingNewSession(
+                        machineId = targetMachineId,
+                        profileName = profileName,
+                    )
+                }
+                onSelectDestination(TopLevelDestination.CHATS)
+                hub.createNewChat(
+                    profileOverride = profileName,
+                    onError = { chatThreadViewModel?.cancelPendingNewSession() },
+                ) { machineId, resolvedProfile, snapshot ->
+                    chatThreadViewModel?.openCreatedSession(
+                        machineId = machineId,
+                        profileName = resolvedProfile,
+                        snapshot = snapshot,
+                        draftTextOverride = if (sendImmediately) "" else prompt,
+                    )
+                    if (sendImmediately) {
+                        chatThreadViewModel?.sendPrompt(textOverride = prompt)
+                    }
+                }
+            }
+        }
+
         if (uiState.currentDestination == TopLevelDestination.CHATS) {
             val chatsHubState = if (chatsHubViewModel != null) {
                 val observed by chatsHubViewModel.uiState.collectAsStateWithLifecycle()
@@ -1385,8 +1548,12 @@ private fun StudioMainWorkspace(
                 routinesViewModel = routinesViewModel,
                 inboxBindings = inboxBindings,
                 onOpenInbox = {
-                    routinesViewModel?.selectTab(RoutinesHubTab.INBOX)
-                    onSelectDestination(TopLevelDestination.ROUTINES)
+                    if (uiState.preferences.showInboxTabInNav) {
+                        onSelectDestination(TopLevelDestination.INBOX)
+                    } else {
+                        routinesViewModel?.selectTab(RoutinesHubTab.INBOX)
+                        onSelectDestination(TopLevelDestination.ROUTINES)
+                    }
                 },
                 onOpenAgentSwitcher = onOpenAgentSwitcher,
                 onSelectDestination = onSelectDestination,
@@ -1405,6 +1572,35 @@ private fun StudioMainWorkspace(
                     .weight(1f)
                     .fillMaxWidth(),
             )
+        } else if (uiState.currentDestination == TopLevelDestination.INBOX && routinesViewModel != null) {
+            val routinesState by routinesViewModel.uiState.collectAsStateWithLifecycle()
+            LaunchedEffect(routinesViewModel, inboxBindings?.isPaired) {
+                if (inboxBindings?.isPaired != true) {
+                    routinesViewModel.requestInboxRefresh()
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+            ) {
+                HyloInboxHubHost(
+                    routinesUiState = routinesState,
+                    routinesViewModel = routinesViewModel,
+                    onOpenSession = onOpenBotChat,
+                    onLaunchTemplatePrompt = launchTemplatePrompt,
+                    inboxBindings = inboxBindings,
+                    onOpenNotificationSettings = onOpenNotificationSettings,
+                    onOpenKanbanTask = { boardSlug, taskId ->
+                        onSelectDestination(TopLevelDestination.ROUTINES)
+                        routinesViewModel.openKanbanCardFromInbox(
+                            boardSlug = boardSlug,
+                            taskId = taskId,
+                        )
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         } else if (uiState.currentDestination == TopLevelDestination.AGENTS && agentsStudioViewModel != null) {
             val agentsStudioState by agentsStudioViewModel.uiState.collectAsStateWithLifecycle()
             Box(
@@ -1453,37 +1649,12 @@ private fun StudioMainWorkspace(
                     uiState = routinesState,
                     viewModel = routinesViewModel,
                     onOpenSession = onOpenBotChat,
-                    onLaunchTemplatePrompt = { profileName, prompt, sendImmediately ->
-                        val hub = chatsHubViewModel
-                        if (hub != null) {
-                            val targetMachineId = uiState.primaryMachine?.machineId.orEmpty()
-                            if (targetMachineId.isNotBlank()) {
-                                chatThreadViewModel?.openPendingNewSession(
-                                    machineId = targetMachineId,
-                                    profileName = profileName,
-                                )
-                            }
-                            onSelectDestination(TopLevelDestination.CHATS)
-                            hub.createNewChat(
-                                profileOverride = profileName,
-                                onError = { chatThreadViewModel?.cancelPendingNewSession() },
-                            ) { machineId, resolvedProfile, snapshot ->
-                                chatThreadViewModel?.openCreatedSession(
-                                    machineId = machineId,
-                                    profileName = resolvedProfile,
-                                    snapshot = snapshot,
-                                    draftTextOverride = if (sendImmediately) "" else prompt,
-                                )
-                                if (sendImmediately) {
-                                    chatThreadViewModel?.sendPrompt(textOverride = prompt)
-                                }
-                            }
-                        }
-                    },
+                    onLaunchTemplatePrompt = launchTemplatePrompt,
                     onReconnect = onReconnect,
                     onSignInAgain = { onRequestReauth(uiState.primaryMachine) },
                     inboxBindings = inboxBindings,
                     onOpenNotificationSettings = onOpenNotificationSettings,
+                    showInboxTab = !uiState.preferences.showInboxTabInNav,
                     modifier = Modifier
                         .then(
                             if (
@@ -1714,7 +1885,7 @@ private fun StudioChatsHubWorkspace(
         chatsHubViewModel?.archiveSession(session) { archivedId ->
             val currentThread = chatThreadViewModel?.uiState?.value
             if (currentThread?.activeSessionId == archivedId || currentThread?.storedSessionId == archivedId) {
-                chatThreadViewModel?.closeActiveSession()
+                chatThreadViewModel.closeActiveSession()
             }
         }
     }
@@ -1722,14 +1893,14 @@ private fun StudioChatsHubWorkspace(
         chatsHubViewModel?.renameSession(sessionId, profileName, newTitle)
         val currentThread = chatThreadViewModel?.uiState?.value
         if (currentThread?.activeSessionId == sessionId || currentThread?.storedSessionId == sessionId) {
-            chatThreadViewModel?.updateLocalTitle(newTitle)
+            chatThreadViewModel.updateLocalTitle(newTitle)
         }
     }
     val onDeleteFromRoster: (String, String) -> Unit = { sessionId, profileName ->
         chatsHubViewModel?.deleteSession(sessionId, profileName) { deletedId ->
             val currentThread = chatThreadViewModel?.uiState?.value
             if (currentThread?.activeSessionId == deletedId || currentThread?.storedSessionId == deletedId) {
-                chatThreadViewModel?.closeActiveSession()
+                chatThreadViewModel.closeActiveSession()
             }
         }
     }
@@ -1802,6 +1973,7 @@ private fun StudioChatsHubWorkspace(
                         onClearSearchQuery = { chatsHubViewModel?.clearSearchQuery() },
                         onToggleShowCronSessions = { chatsHubViewModel?.toggleShowCronSessions() },
                         onToggleShowBotSessions = { chatsHubViewModel?.toggleShowBotSessions() },
+                        onToggleShowChannelsOnly = { chatsHubViewModel?.toggleShowChannelsOnly() },
                         onToggleShowOtherProfiles = { chatsHubViewModel?.toggleShowOtherProfiles() },
                         onToggleShowArchivedSessions = { chatsHubViewModel?.toggleShowArchivedSessions() },
                         onOpenSession = onOpenSession,
@@ -1947,6 +2119,7 @@ private fun StudioChatsHubWorkspace(
             onClearSearchQuery = { chatsHubViewModel?.clearSearchQuery() },
             onToggleShowCronSessions = { chatsHubViewModel?.toggleShowCronSessions() },
             onToggleShowBotSessions = { chatsHubViewModel?.toggleShowBotSessions() },
+            onToggleShowChannelsOnly = { chatsHubViewModel?.toggleShowChannelsOnly() },
             onToggleShowOtherProfiles = { chatsHubViewModel?.toggleShowOtherProfiles() },
             onToggleShowArchivedSessions = { chatsHubViewModel?.toggleShowArchivedSessions() },
             onOpenSession = onOpenSession,
@@ -2084,6 +2257,7 @@ private fun StudioWideChatThreadPane(
         dismissKeyboardOnSend = preferences.dismissKeyboardOnSend,
         showWorkspaceLocationInHeader = preferences.showWorkspaceLocationInHeader,
         streamReplies = preferences.streamReplies,
+        showConversationMinimap = preferences.showConversationMinimap,
         displaySettings = wideDisplaySettings,
         currentDisplayOverrides = wideDisplayOverrides,
         onUpdateDisplayOverrides = { overrides ->
@@ -2199,6 +2373,19 @@ private fun StudioWideChatThreadPane(
         onToggleStarModel = onToggleStarModel,
         onLoadSubagentTail = chatThreadViewModel::loadSubagentTail,
         onStopSubagent = chatThreadViewModel::interruptSubagent,
+        onSteerSubagent = chatThreadViewModel::steerSubagent,
+        onOpenChildSession = { childId, title ->
+            val machineId = chatThreadState.machineId
+            if (machineId.isNotBlank()) {
+                chatThreadViewModel.openExistingSession(
+                    machineId = machineId,
+                    profileName = chatThreadState.profileName,
+                    sessionId = childId,
+                    fallbackTitle = title,
+                    fallbackModel = "",
+                )
+            }
+        },
         onApplySlashSuggestion = chatThreadViewModel::applySlashSuggestion,
         onRewindToUserMessage = { rowId, prefill ->
             chatThreadViewModel.rewindToUserMessage(rowId = rowId, prefillText = prefill)
@@ -2207,7 +2394,11 @@ private fun StudioWideChatThreadPane(
         onLoadContextBreakdown = chatThreadViewModel::loadContextBreakdown,
         onCompactContext = chatThreadViewModel::compressSession,
         onBranchSession = { chatThreadViewModel.branchSession() },
+        onBranchFromMessage = { rowId, promptText ->
+            chatThreadViewModel.branchSession(fromRowId = rowId, prefillText = promptText)
+        },
         onLoadCheckpoints = chatThreadViewModel::loadCheckpoints,
+        onLoadCheckpointDiff = chatThreadViewModel::loadCheckpointDiff,
         onRestoreCheckpoint = chatThreadViewModel::restoreCheckpoint,
         onExportMarkdown = chatThreadViewModel::exportSessionMarkdown,
         onConsumeExportedMarkdown = chatThreadViewModel::consumeExportedMarkdown,
@@ -2219,6 +2410,7 @@ private fun StudioWideChatThreadPane(
         onDismissExpensiveModelSwitch = chatThreadViewModel::dismissPendingExpensiveModelSwitch,
         onRespondApproval = chatThreadViewModel::respondApproval,
         onRespondClarify = chatThreadViewModel::respondClarify,
+        onDeclineUnsupportedRequest = chatThreadViewModel::declineUnsupportedServerRequest,
         onRespondSecret = chatThreadViewModel::respondSecretValue,
         onRejectSecret = chatThreadViewModel::rejectSecretRequest,
         onRespondBrowserHandoff = chatThreadViewModel::respondBrowserHandoff,
@@ -2983,6 +3175,20 @@ private fun StudioHubEmptyStage(
 
         when (destination) {
             TopLevelDestination.CHATS -> Unit
+
+            TopLevelDestination.INBOX -> {
+                Text(
+                    text = "Inbox is all caught up",
+                    style = MaterialTheme.typography.headlineSmallEmphasized,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    text = "Routine deliveries, briefings, and digests from $machineName appear here once connected.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+            }
 
             TopLevelDestination.AGENTS -> {
                 val syncedCount = uiState.profiles.size
