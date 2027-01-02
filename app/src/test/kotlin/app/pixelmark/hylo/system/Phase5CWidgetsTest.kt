@@ -7,7 +7,15 @@ import android.content.Context
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.TextView
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.room.Room
+import androidx.room.RoomDatabase
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -20,14 +28,28 @@ import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import org.xmlpull.v1.XmlPullParser
 import app.pixelmark.hylo.R
+import app.pixelmark.hylo.core.database.HyloDatabase
+import app.pixelmark.hylo.core.database.dao.AgentProfileDao
+import app.pixelmark.hylo.core.database.dao.MachineDao
+import app.pixelmark.hylo.core.database.dao.SessionSummaryDao
 import app.pixelmark.hylo.core.database.entity.AgentProfileEntity
+import app.pixelmark.hylo.core.database.entity.MachineEntity
+import app.pixelmark.hylo.core.database.entity.SessionSummaryEntity
+import app.pixelmark.hylo.core.database.prefs.HyloPreferencesRepository
 import app.pixelmark.hylo.core.genui.state.LivingBriefKpiSnapshot
 import app.pixelmark.hylo.core.genui.state.LivingBriefLineSnapshot
 import app.pixelmark.hylo.core.genui.state.LivingBriefWidgetSnapshot
+import app.pixelmark.hylo.core.network.GatewaySessionEngine
+import app.pixelmark.hylo.core.protocol.AuthKind
 import app.pixelmark.hylo.system.intent.HyloSystemIntents
+import app.pixelmark.hylo.system.widget.HyloWidgetEntryPoint
 import app.pixelmark.hylo.system.widget.HyloWidgetUpdater
 import app.pixelmark.hylo.system.widget.WidgetSnapshot
 import android.widget.RemoteViews
+import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicBoolean
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -374,6 +396,130 @@ class Phase5CWidgetsTest {
         val briefInfo = readProviderAttr(R.xml.widget_hylo_living_brief_info)
         assertTrue((parseDp(briefInfo["minHeight"]) ?: 0) >= 210)
         assertTrue((parseDp(briefInfo["minResizeHeight"]) ?: 0) >= 180)
+    }
+
+    @Test
+    fun loadSnapshot_executesSingleSessionSummariesQueryAndReturnsExpectedRecentsAndRunningProfiles() = runBlocking {
+        val recording = AtomicBoolean(false)
+        val recordedSql = CopyOnWriteArrayList<String>()
+        val countingDb = Room.inMemoryDatabaseBuilder(context, HyloDatabase::class.java)
+            .addMigrations(
+                HyloDatabase.MIGRATION_1_2,
+                HyloDatabase.MIGRATION_2_3,
+                HyloDatabase.MIGRATION_3_4,
+                HyloDatabase.MIGRATION_4_5,
+                HyloDatabase.MIGRATION_5_6,
+                HyloDatabase.MIGRATION_6_7,
+                HyloDatabase.MIGRATION_7_8,
+                HyloDatabase.MIGRATION_8_9,
+            )
+            .setQueryCallback(
+                RoomDatabase.QueryCallback { sqlQuery, _ ->
+                    if (recording.get()) {
+                        recordedSql.add(sqlQuery)
+                    }
+                },
+                Executor { it.run() },
+            )
+            .allowMainThreadQueries()
+            .build()
+        val prefsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val prefsFile = File(context.cacheDir, "widget-snapshot-test-${System.nanoTime()}.preferences_pb")
+        val prefsRepo = HyloPreferencesRepository(
+            PreferenceDataStoreFactory.create(scope = prefsScope) { prefsFile },
+        )
+        try {
+            countingDb.machineDao().upsertAsPrimary(
+                MachineEntity(
+                    machineId = "m-widget",
+                    displayName = "Widget Host",
+                    baseUrl = "https://widget.example.test",
+                    authKind = AuthKind.SESSION_TOKEN,
+                    authProviderName = "token",
+                    allowPrivateCleartext = false,
+                    activeProfileName = "default",
+                    isPrimary = true,
+                    createdAtEpochMs = 1_000L,
+                ),
+            )
+            countingDb.agentProfileDao().upsertAll(
+                listOf(
+                    profile("default", "Default", pinned = true, canonical = "canon-default").copy(machineId = "m-widget"),
+                    profile("ops", "Ops", canonical = "canon-ops").copy(machineId = "m-widget"),
+                    profile("radar", "Radar", canonical = "shared-canon-running").copy(machineId = "m-widget"),
+                ),
+            )
+            fun session(
+                profileName: String,
+                id: String,
+                source: String? = "webapp",
+                isPinned: Boolean = false,
+                isRunning: Boolean = false,
+                isArchived: Boolean = false,
+                lastActiveAt: Long,
+            ) = SessionSummaryEntity(
+                machineId = "m-widget",
+                profileName = profileName,
+                sessionId = id,
+                title = "Title $id",
+                preview = "",
+                lastReply = "",
+                model = "model",
+                source = source,
+                messageCount = 1,
+                isRunning = isRunning,
+                isPinned = isPinned,
+                isArchived = isArchived,
+                lastActiveAtEpochMs = lastActiveAt,
+                updatedAtEpochMs = lastActiveAt,
+            )
+            countingDb.sessionSummaryDao().upsertAllRaw(
+                listOf(
+                    session("default", "s-pinned", isPinned = true, lastActiveAt = 100L),
+                    session("default", "s-running", isRunning = true, lastActiveAt = 200L),
+                    session("default", "s-cron", source = "CRON", isPinned = true, lastActiveAt = 900L),
+                    session("default", "s-cron-out", source = "Cron_Output", isRunning = true, lastActiveAt = 850L),
+                    session("default", "s-archived", isPinned = true, isArchived = true, lastActiveAt = 999L),
+                    session("default", "s-newest", lastActiveAt = 500L),
+                    session("default", "s-older", lastActiveAt = 400L),
+                    session("ops", "s-ops-running", isRunning = true, lastActiveAt = 600L),
+                    session("ops", "shared-canon-running", isRunning = true, lastActiveAt = 550L),
+                ),
+            )
+
+            val entryPoint = object : HyloWidgetEntryPoint {
+                override fun machineDao(): MachineDao = countingDb.machineDao()
+                override fun sessionSummaryDao(): SessionSummaryDao = countingDb.sessionSummaryDao()
+                override fun agentProfileDao(): AgentProfileDao = countingDb.agentProfileDao()
+                override fun preferencesRepository(): HyloPreferencesRepository = prefsRepo
+                override fun gatewaySessionEngine(): GatewaySessionEngine =
+                    error("gatewaySessionEngine not needed for DB snapshot test")
+            }
+
+            recordedSql.clear()
+            recording.set(true)
+            val snapshot = HyloWidgetUpdater.loadSnapshot(context, entryPoint)
+            recording.set(false)
+
+            val sessionSelects = recordedSql.count { sql ->
+                sql.trimStart().startsWith("SELECT", ignoreCase = true) &&
+                    sql.contains("session_summaries", ignoreCase = true)
+            }
+            println("WIDGET_LOAD_SNAPSHOT_BENCHMARK: sessionSummariesSelects=$sessionSelects (before=2, after=1)")
+            assertEquals("Expected exactly 1 SELECT on session_summaries in loadSnapshot", 1, sessionSelects)
+
+            assertEquals("Widget Host", snapshot.hostDisplayName)
+            assertEquals("default", snapshot.activeProfileName)
+            assertEquals(
+                listOf("s-pinned", "s-running", "s-newest"),
+                snapshot.recentSessions.map { it.sessionId },
+            )
+            assertEquals(setOf("default", "ops", "radar"), snapshot.runningProfiles)
+        } finally {
+            prefsScope.cancel()
+            prefsFile.delete()
+            countingDb.close()
+        }
     }
 
     private fun readProviderAttr(xmlResId: Int): Map<String, String> {
