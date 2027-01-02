@@ -640,10 +640,13 @@ class InChatFindBarTest {
             }
         }
 
-        // Open overflow menu and tap "Find in chat"
+        // Tap top-bar Find in chat button directly (single tap, >= 48dp touch target)
         composeTestRule.onNodeWithTag(ChatTestTags.CHAT_FIND_BAR).assertDoesNotExist()
-        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_AGENT_OVERFLOW_AVATAR).performClick()
-        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_MENU_FIND_IN_CHAT).assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_TOPBAR_FIND_BUTTON)
+            .assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
 
         // Docked find bar is visible with counter, navigation buttons, and Load older matches pill
         composeTestRule.onNodeWithTag(ChatTestTags.CHAT_FIND_BAR).assertIsDisplayed()

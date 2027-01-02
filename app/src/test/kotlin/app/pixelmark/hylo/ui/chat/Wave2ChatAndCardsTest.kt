@@ -2136,7 +2136,9 @@ class Wave2ChatAndCardsTest {
                 chatThreadVm.uiState.value.sessionTitle == "New chat"
         }
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_TOPBAR_PROVIDER_BUTTON, useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_MODEL_PICKER_BUTTON, useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_PROVIDER_BADGE, useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_TOPBAR_FIND_BUTTON, useUnmergedTree = true).assertIsDisplayed()
         composeTestRule.onNodeWithText("New chat").assertIsDisplayed()
 
         chatThreadVm.onDraftChanged("Explain quantum Fourier transform clearly")
@@ -2627,25 +2629,29 @@ class Wave2ChatAndCardsTest {
         }
         composeTestRule.onNodeWithTag(ChatTestTags.CHATS_FILTER_ARCHIVED).performClick()
 
-        // C3: ActiveChatTopBar separates Title (Rename) from Model/Thinking pill (Model Picker)
+        // C3: ActiveChatTopBar uses header identity area as single Model/Thinking trigger and exposes direct Find in chat button
         composeTestRule.onNodeWithTag(ChatTestTags.CHATS_FAB_NEW_CHAT).performClick()
         awaitCondition("new chat open") {
             chatThreadVm.uiState.value.activeSessionId == "sess-new-gui-1"
         }
-        val providerBtnNode = composeTestRule
-            .onNodeWithTag(ChatTestTags.CHAT_TOPBAR_PROVIDER_BUTTON, useUnmergedTree = true)
+        val modelPickerNode = composeTestRule
+            .onNodeWithTag(ChatTestTags.CHAT_MODEL_PICKER_BUTTON, useUnmergedTree = true)
             .assertIsDisplayed()
             .fetchSemanticsNode()
         assertEquals(
-            "Model and thinking",
-            providerBtnNode.config[androidx.compose.ui.semantics.SemanticsActions.OnClick].label,
+            "Bot info, model, and context",
+            modelPickerNode.config[androidx.compose.ui.semantics.SemanticsActions.OnClick].label,
         )
         composeTestRule.onNodeWithTag(ChatTestTags.CHAT_TITLE_BUTTON).assertDoesNotExist()
         composeTestRule
-            .onNodeWithTag(ChatTestTags.CHAT_TOPBAR_PROVIDER_BUTTON)
+            .onNodeWithTag(ChatTestTags.CHAT_TOPBAR_FIND_BUTTON)
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+        composeTestRule
+            .onNodeWithTag(ChatTestTags.CHAT_MODEL_PICKER_BUTTON)
             .assertHeightIsAtLeast(48.dp)
             .performClick()
-        awaitCondition("model picker opened from provider button") {
+        awaitCondition("model picker opened from header identity button") {
             composeTestRule.onAllNodesWithText("Model for this chat").fetchSemanticsNodes().isNotEmpty()
         }
     }

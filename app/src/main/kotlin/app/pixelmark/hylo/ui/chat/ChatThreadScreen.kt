@@ -148,6 +148,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.LocalContentColor
@@ -290,6 +291,7 @@ import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedListGroup
 import app.pixelmark.hylo.core.designsystem.component.hyloSegmentedListItem
 import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedDropdownMenu
 import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedMenuItem
+import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedMenuSection
 import app.pixelmark.hylo.core.designsystem.component.HyloWavyProgressBar
 import app.pixelmark.hylo.core.designsystem.component.hyloBackdropSource
 import app.pixelmark.hylo.core.designsystem.component.hyloFrostedGlass
@@ -3240,41 +3242,27 @@ private fun ActiveChatTopBar(
             }
         }
 
-        val isDarkTopBar = colorScheme.surface.luminance() < 0.5f
-        Box(
+        IconButton(
+            onClick = onOpenFindInChat,
             modifier = Modifier
                 .size(HyloMotion.MinimumTouchTarget)
-                .clip(HyloShapeTokens.Medium)
-                .clickable(
-                    role = Role.Button,
-                    onClickLabel = "Model and thinking",
-                    onClick = onOpenModelPicker,
-                )
-                .semantics {
-                    contentDescription = "${providerBrand.displayName} model and thinking"
-                }
-                .testTag(ChatTestTags.CHAT_TOPBAR_PROVIDER_BUTTON),
-            contentAlignment = Alignment.Center,
+                .testTag(ChatTestTags.CHAT_TOPBAR_FIND_BUTTON),
         ) {
-            Surface(
-                shape = CircleShape,
-                color = colorScheme.surfaceContainerHigh,
-                border = BorderStroke(1.dp, hairlineBorderColor(colorScheme)),
-                modifier = Modifier.size(32.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    ProviderLogoGlyph(
-                        brand = providerBrand,
-                        tint = providerBrand.accentColor(isDark = isDarkTopBar),
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-            }
+            Icon(
+                imageVector = Icons.Rounded.Search,
+                contentDescription = "Find in chat",
+                tint = metaInk,
+                modifier = Modifier.size(22.dp),
+            )
         }
 
         Box {
             IconButton(
                 onClick = { actionsMenuOpen = true },
+                colors = IconButtonDefaults.iconButtonColors(
+                    containerColor = if (actionsMenuOpen) colorScheme.surfaceContainerHigh else Color.Transparent,
+                    contentColor = if (actionsMenuOpen) colorScheme.onSurface else metaInk,
+                ),
                 modifier = Modifier
                     .size(HyloMotion.MinimumTouchTarget)
                     .testTag(ChatTestTags.CHAT_AGENT_OVERFLOW_AVATAR),
@@ -3282,7 +3270,6 @@ private fun ActiveChatTopBar(
                 Icon(
                     imageVector = Icons.Rounded.MoreVert,
                     contentDescription = "Session actions for ${uiState.agentDisplayName}",
-                    tint = metaInk,
                     modifier = Modifier.size(20.dp),
                 )
             }
@@ -3291,150 +3278,161 @@ private fun ActiveChatTopBar(
                 expanded = actionsMenuOpen,
                 onDismissRequest = { actionsMenuOpen = false },
             ) {
-                HyloSegmentedMenuItem(
-                    text = "Model & thinking",
-                    icon = Icons.Rounded.Tune,
-                    onClick = {
-                        actionsMenuOpen = false
-                        onOpenModelPicker()
-                    },
-                )
-                HyloSegmentedMenuItem(
-                    text = "Chat display",
-                    icon = Icons.Rounded.Visibility,
-                    modifier = Modifier.testTag(ChatTestTags.CHAT_MENU_DISPLAY_SETTINGS),
-                    onClick = {
-                        actionsMenuOpen = false
-                        onOpenDisplaySettings()
-                    },
-                )
-                HyloSegmentedMenuItem(
-                    text = "Reading mode",
-                    icon = Icons.AutoMirrored.Rounded.MenuBook,
-                    modifier = Modifier.testTag(ChatErgonomicsTestTags.CHAT_MENU_READING_MODE),
-                    onClick = {
-                        actionsMenuOpen = false
-                        onToggleReadingMode()
-                    },
-                )
-                if (canOpenAsBubble) {
+                HyloSegmentedMenuSection(
+                    title = "View",
+                    showTopDivider = false,
+                    headerTestTag = ChatTestTags.CHAT_MENU_SECTION_VIEW,
+                ) {
                     HyloSegmentedMenuItem(
-                        text = "Open as bubble",
-                        icon = Icons.Rounded.ChatBubbleOutline,
-                        enabled = !(uiState.storedSessionId ?: uiState.activeSessionId).isNullOrBlank(),
-                        modifier = Modifier.testTag(ChatTestTags.CHAT_MENU_OPEN_AS_BUBBLE),
+                        text = "Reading mode",
+                        icon = Icons.AutoMirrored.Rounded.MenuBook,
+                        modifier = Modifier.testTag(ChatErgonomicsTestTags.CHAT_MENU_READING_MODE),
                         onClick = {
                             actionsMenuOpen = false
-                            onOpenAsBubble()
+                            onToggleReadingMode()
+                        },
+                    )
+                    HyloSegmentedMenuItem(
+                        text = "Chat display",
+                        icon = Icons.Rounded.Visibility,
+                        modifier = Modifier.testTag(ChatTestTags.CHAT_MENU_DISPLAY_SETTINGS),
+                        onClick = {
+                            actionsMenuOpen = false
+                            onOpenDisplaySettings()
+                        },
+                    )
+                    HyloSegmentedMenuItem(
+                        text = "Starred in chat",
+                        icon = Icons.Rounded.StarOutline,
+                        trailingBadge = starredCount.takeIf { it > 0 }?.toString(),
+                        modifier = Modifier.testTag(ChatTestTags.CHAT_MENU_STARRED_MESSAGES),
+                        onClick = {
+                            actionsMenuOpen = false
+                            onOpenStarredMessages()
+                        },
+                    )
+                    if (canOpenAsBubble) {
+                        HyloSegmentedMenuItem(
+                            text = "Open as bubble",
+                            icon = Icons.Rounded.ChatBubbleOutline,
+                            enabled = !(uiState.storedSessionId ?: uiState.activeSessionId).isNullOrBlank(),
+                            modifier = Modifier.testTag(ChatTestTags.CHAT_MENU_OPEN_AS_BUBBLE),
+                            onClick = {
+                                actionsMenuOpen = false
+                                onOpenAsBubble()
+                            },
+                        )
+                    }
+                }
+
+                HyloSegmentedMenuSection(
+                    title = "Agent & context",
+                    showTopDivider = true,
+                    headerTestTag = ChatTestTags.CHAT_MENU_SECTION_AGENT_CONTEXT,
+                ) {
+                    HyloSegmentedMenuItem(
+                        text = "Switch agent",
+                        icon = Icons.Rounded.SmartToy,
+                        onClick = {
+                            actionsMenuOpen = false
+                            onOpenAgentSwitcher()
+                        },
+                    )
+                    HyloSegmentedMenuItem(
+                        text = "Context breakdown",
+                        icon = Icons.Rounded.DataUsage,
+                        onClick = {
+                            actionsMenuOpen = false
+                            onOpenUsageDetails()
+                        },
+                    )
+                    HyloSegmentedMenuItem(
+                        text = "Checkpoints",
+                        icon = Icons.Rounded.History,
+                        onClick = {
+                            actionsMenuOpen = false
+                            onOpenCheckpoints()
                         },
                     )
                 }
-                if (canSaveAsRoutine) {
+
+                HyloSegmentedMenuSection(
+                    title = "Session",
+                    showTopDivider = true,
+                    headerTestTag = ChatTestTags.CHAT_MENU_SECTION_SESSION,
+                ) {
                     HyloSegmentedMenuItem(
-                        text = "Save as routine",
-                        icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
-                        enabled = uiState.timeline.any { it is TimelineItem.UserMessage && it.text.isNotBlank() },
-                        modifier = Modifier.testTag(ChatTestTags.CHAT_MENU_SAVE_AS_ROUTINE),
+                        text = "Rename session",
+                        icon = Icons.Rounded.Edit,
                         onClick = {
                             actionsMenuOpen = false
-                            onSaveAsRoutine()
+                            onOpenRename()
+                        },
+                    )
+                    HyloSegmentedMenuItem(
+                        text = "Branch chat",
+                        icon = Icons.AutoMirrored.Rounded.CallSplit,
+                        enabled = uiState.timeline.isNotEmpty(),
+                        onClick = {
+                            actionsMenuOpen = false
+                            onBranchSession()
+                        },
+                    )
+                    if (canSaveAsRoutine) {
+                        HyloSegmentedMenuItem(
+                            text = "Save as routine",
+                            icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                            enabled = uiState.timeline.any { it is TimelineItem.UserMessage && it.text.isNotBlank() },
+                            modifier = Modifier.testTag(ChatTestTags.CHAT_MENU_SAVE_AS_ROUTINE),
+                            onClick = {
+                                actionsMenuOpen = false
+                                onSaveAsRoutine()
+                            },
+                        )
+                    }
+                    HyloSegmentedMenuItem(
+                        text = "Export Markdown",
+                        icon = Icons.Rounded.Share,
+                        enabled = uiState.timeline.isNotEmpty(),
+                        onClick = {
+                            actionsMenuOpen = false
+                            onExportMarkdown()
                         },
                     )
                 }
-                HyloSegmentedMenuItem(
-                    text = "Find in chat",
-                    icon = Icons.Rounded.Search,
-                    modifier = Modifier.testTag(ChatTestTags.CHAT_MENU_FIND_IN_CHAT),
-                    onClick = {
-                        actionsMenuOpen = false
-                        onOpenFindInChat()
-                    },
-                )
-                HyloSegmentedMenuItem(
-                    text = if (starredCount > 0) "Starred in chat ($starredCount)" else "Starred in chat",
-                    icon = Icons.Rounded.StarOutline,
-                    modifier = Modifier.testTag(ChatTestTags.CHAT_MENU_STARRED_MESSAGES),
-                    onClick = {
-                        actionsMenuOpen = false
-                        onOpenStarredMessages()
-                    },
-                )
-                HyloSegmentedMenuItem(
-                    text = "Context breakdown",
-                    icon = Icons.Rounded.DataUsage,
-                    onClick = {
-                        actionsMenuOpen = false
-                        onOpenUsageDetails()
-                    },
-                )
-                HyloSegmentedMenuItem(
-                    text = "Checkpoints",
-                    icon = Icons.Rounded.History,
-                    onClick = {
-                        actionsMenuOpen = false
-                        onOpenCheckpoints()
-                    },
-                )
-                HyloSegmentedMenuItem(
-                    text = "Branch chat",
-                    icon = Icons.AutoMirrored.Rounded.CallSplit,
-                    enabled = uiState.timeline.isNotEmpty(),
-                    onClick = {
-                        actionsMenuOpen = false
-                        onBranchSession()
-                    },
-                )
-                HyloSegmentedMenuItem(
-                    text = "Export Markdown",
-                    icon = Icons.Rounded.Share,
-                    enabled = uiState.timeline.isNotEmpty(),
-                    onClick = {
-                        actionsMenuOpen = false
-                        onExportMarkdown()
-                    },
-                )
-                HyloSegmentedMenuItem(
-                    text = "Switch agent",
-                    icon = Icons.Rounded.SmartToy,
-                    onClick = {
-                        actionsMenuOpen = false
-                        onOpenAgentSwitcher()
-                    },
-                )
-                HyloSegmentedMenuItem(
-                    text = "Rename session",
-                    icon = Icons.Rounded.Edit,
-                    onClick = {
-                        actionsMenuOpen = false
-                        onOpenRename()
-                    },
-                )
-                HyloSegmentedMenuItem(
-                    text = "Undo last turn",
-                    icon = Icons.AutoMirrored.Rounded.Undo,
-                    enabled = !uiState.isRunning && uiState.timeline.isNotEmpty(),
-                    onClick = {
-                        actionsMenuOpen = false
-                        onRequestUndo()
-                    },
-                )
-                HyloSegmentedMenuItem(
-                    text = "Archive",
-                    icon = Icons.Rounded.Archive,
-                    onClick = {
-                        actionsMenuOpen = false
-                        onArchiveSession()
-                    },
-                )
-                HyloSegmentedMenuItem(
-                    text = "Delete",
-                    icon = Icons.Rounded.DeleteOutline,
-                    isDestructive = true,
-                    onClick = {
-                        actionsMenuOpen = false
-                        onRequestDelete()
-                    },
-                )
+
+                HyloSegmentedMenuSection(
+                    title = "Danger",
+                    showTopDivider = true,
+                    headerTestTag = ChatTestTags.CHAT_MENU_SECTION_DANGER,
+                ) {
+                    HyloSegmentedMenuItem(
+                        text = "Undo last turn",
+                        icon = Icons.AutoMirrored.Rounded.Undo,
+                        enabled = !uiState.isRunning && uiState.timeline.isNotEmpty(),
+                        onClick = {
+                            actionsMenuOpen = false
+                            onRequestUndo()
+                        },
+                    )
+                    HyloSegmentedMenuItem(
+                        text = "Archive",
+                        icon = Icons.Rounded.Archive,
+                        onClick = {
+                            actionsMenuOpen = false
+                            onArchiveSession()
+                        },
+                    )
+                    HyloSegmentedMenuItem(
+                        text = "Delete",
+                        icon = Icons.Rounded.DeleteOutline,
+                        isDestructive = true,
+                        onClick = {
+                            actionsMenuOpen = false
+                            onRequestDelete()
+                        },
+                    )
+                }
             }
         }
     }
