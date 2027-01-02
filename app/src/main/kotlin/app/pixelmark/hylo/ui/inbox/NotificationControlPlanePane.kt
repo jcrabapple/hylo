@@ -71,6 +71,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -78,6 +80,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.pixelmark.hylo.R
 import app.pixelmark.hylo.core.database.entity.InboxNotificationEventEntity
 import app.pixelmark.hylo.core.database.entity.InboxScheduleEntity
 import app.pixelmark.hylo.core.database.entity.InboxServerEntity
@@ -267,7 +270,7 @@ fun NotificationControlPlanePane(
                             .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                             .testTag(NotificationControlPlaneTestTags.ERROR_DISMISS_BUTTON),
                     ) {
-                        Text("Dismiss", style = MaterialTheme.typography.labelLargeEmphasized)
+                        Text(stringResource(R.string.inbox_action_dismiss), style = MaterialTheme.typography.labelLargeEmphasized)
                     }
                 }
             }
@@ -313,7 +316,7 @@ fun NotificationControlPlanePane(
                             .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                             .testTag(NotificationControlPlaneTestTags.STATUS_DISMISS_BUTTON),
                     ) {
-                        Text("Dismiss", style = MaterialTheme.typography.labelLargeEmphasized)
+                        Text(stringResource(R.string.inbox_action_dismiss), style = MaterialTheme.typography.labelLargeEmphasized)
                     }
                 }
             }
@@ -403,20 +406,25 @@ fun OsChannelBlockedBanner(
                     modifier = Modifier.size(20.dp),
                 )
                 Text(
-                    text = if (allBlocked) {
-                        "Android notifications are turned off"
-                    } else {
-                        "Notification channel muted in Android Settings"
-                    },
+                    text = stringResource(
+                        if (allBlocked) {
+                            R.string.inbox_os_blocked_all_title
+                        } else {
+                            R.string.inbox_os_blocked_channel_title
+                        },
+                    ),
                     style = MaterialTheme.typography.titleSmallEmphasized,
                     color = scheme.onErrorContainer,
                 )
             }
             Text(
                 text = if (allBlocked) {
-                    "Enable Hylo notifications in system settings so routine failures and inbox alerts can arrive."
+                    stringResource(R.string.inbox_os_blocked_all_body)
                 } else {
-                    "Muted by OS: ${blockedChannels.joinToString(", ") { it.name }}"
+                    stringResource(
+                        R.string.inbox_os_blocked_channel_body,
+                        blockedChannels.joinToString(", ") { it.name },
+                    )
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = scheme.onErrorContainer,
@@ -437,7 +445,13 @@ fun OsChannelBlockedBanner(
                 ),
             ) {
                 Text(
-                    text = if (allBlocked) "Open Notification Settings" else "Open OS Channel Settings",
+                    text = stringResource(
+                        if (allBlocked) {
+                            R.string.inbox_os_blocked_all_button
+                        } else {
+                            R.string.inbox_os_blocked_channel_button
+                        },
+                    ),
                     style = MaterialTheme.typography.labelLargeEmphasized,
                 )
             }
@@ -482,15 +496,18 @@ fun GlobalQuickMuteCard(
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Text(
-                            text = "Quick Mute",
+                            text = stringResource(R.string.inbox_quick_mute_title),
                             style = MaterialTheme.typography.titleMediumEmphasized,
                             color = scheme.onSurface,
                         )
                         Text(
                             text = if (isMuted) {
-                                "Muted until ${formatEpochShort(muteAllUntilEpochSec, nowEpochSec, zoneId)}"
+                                stringResource(
+                                    R.string.inbox_quick_mute_active,
+                                    formatEpochShort(muteAllUntilEpochSec, nowEpochSec, zoneId),
+                                )
                             } else {
-                                "Pause all routine & inbox alerts temporarily"
+                                stringResource(R.string.inbox_quick_mute_idle)
                             },
                             style = if (isMuted) {
                                 MaterialTheme.typography.bodySmall.copy(fontFamily = HyloMonoFontFamily)
@@ -520,7 +537,7 @@ fun GlobalQuickMuteCard(
                             )
                             .testTag(NotificationControlPlaneTestTags.QUICK_MUTE_1H),
                     ) {
-                        Text("1h", style = MaterialTheme.typography.labelLargeEmphasized)
+                        Text(stringResource(R.string.inbox_mute_1h), style = MaterialTheme.typography.labelLargeEmphasized)
                     }
                     OutlinedButton(
                         onClick = {
@@ -535,7 +552,7 @@ fun GlobalQuickMuteCard(
                             )
                             .testTag(NotificationControlPlaneTestTags.QUICK_MUTE_4H),
                     ) {
-                        Text("4h", style = MaterialTheme.typography.labelLargeEmphasized)
+                        Text(stringResource(R.string.inbox_mute_4h), style = MaterialTheme.typography.labelLargeEmphasized)
                     }
                     OutlinedButton(
                         onClick = {
@@ -550,7 +567,7 @@ fun GlobalQuickMuteCard(
                             )
                             .testTag(NotificationControlPlaneTestTags.QUICK_MUTE_8AM),
                     ) {
-                        Text("Until 8 AM", style = MaterialTheme.typography.labelLargeEmphasized)
+                        Text(stringResource(R.string.inbox_mute_until_8am), style = MaterialTheme.typography.labelLargeEmphasized)
                     }
                 }
 
@@ -583,7 +600,7 @@ fun GlobalQuickMuteCard(
                             )
                             .testTag(NotificationControlPlaneTestTags.QUICK_MUTE_RESUME),
                     ) {
-                        Text("Resume Alerts", style = MaterialTheme.typography.labelLargeEmphasized)
+                        Text(stringResource(R.string.inbox_quick_mute_resume), style = MaterialTheme.typography.labelLargeEmphasized)
                     }
                 }
             }
@@ -677,13 +694,13 @@ fun QuietHoursVisualCard(
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Text(
-                            text = "Quiet Hours & Schedule",
+                            text = stringResource(R.string.inbox_quiet_hours_title),
                             style = MaterialTheme.typography.titleMediumEmphasized,
                             color = scheme.onSurface,
                         )
                         Text(
                             text = if (quietSchedules.isEmpty()) {
-                                "No quiet window enabled"
+                                stringResource(R.string.inbox_quiet_hours_none)
                             } else {
                                 quietSchedules.joinToString(" · ") { q ->
                                     "${formatMinutes24h(q.startMinute)}–${formatMinutes24h(q.endMinute ?: 0)} ${formatWeekdayMask(q.weekdayMask)}"
@@ -714,7 +731,7 @@ fun QuietHoursVisualCard(
                                 modifier = Modifier.size(16.dp),
                             )
                             Spacer(modifier = Modifier.size(6.dp))
-                            Text("Edit", style = MaterialTheme.typography.labelLargeEmphasized)
+                            Text(stringResource(R.string.inbox_action_edit), style = MaterialTheme.typography.labelLargeEmphasized)
                         }
                     }
                 }
@@ -806,7 +823,7 @@ fun QuietHoursVisualCard(
                 // Breakthrough policy selector chips
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "Quiet Breakthrough",
+                        text = stringResource(R.string.inbox_quiet_breakthrough_title),
                         style = MaterialTheme.typography.labelLargeEmphasized,
                         color = scheme.onSurface,
                     )
@@ -816,9 +833,9 @@ fun QuietHoursVisualCard(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         listOf(
-                            "critical" to "Critical",
-                            "failures" to "Failures",
-                            "none" to "None",
+                            "critical" to stringResource(R.string.inbox_quiet_breakthrough_critical),
+                            "failures" to stringResource(R.string.inbox_quiet_breakthrough_failures),
+                            "none" to stringResource(R.string.inbox_quiet_breakthrough_none),
                         ).forEach { (key, label) ->
                             val selected = normalizedBreakthrough == key
                             FilterChip(
@@ -888,12 +905,12 @@ fun QuietHoursVisualCard(
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
-                        text = "Hard Do Not Disturb",
+                        text = stringResource(R.string.inbox_hard_dnd_title),
                         style = MaterialTheme.typography.titleSmallEmphasized,
                         color = scheme.onSurface,
                     )
                     Text(
-                        text = "Block every alert including critical breakthroughs",
+                        text = stringResource(R.string.inbox_hard_dnd_subtitle),
                         style = MaterialTheme.typography.bodySmall,
                         color = scheme.onSurfaceVariant,
                     )
@@ -955,7 +972,7 @@ private fun QuietWindowEditorSheet(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = "Quiet Hours Window",
+                    text = stringResource(R.string.inbox_quiet_editor_title),
                     style = MaterialTheme.typography.titleLargeEmphasized,
                     color = scheme.onSurface,
                 )
@@ -985,7 +1002,7 @@ private fun QuietWindowEditorSheet(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            text = "Enable quiet hours",
+                            text = stringResource(R.string.inbox_quiet_editor_enable),
                             style = MaterialTheme.typography.titleSmallEmphasized,
                             color = scheme.onSurface,
                         )
@@ -996,7 +1013,7 @@ private fun QuietWindowEditorSheet(
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = "Schedule Presets",
+                    text = stringResource(R.string.inbox_quiet_editor_presets),
                     style = MaterialTheme.typography.labelLargeEmphasized,
                     color = scheme.onSurface,
                 )
@@ -1032,7 +1049,7 @@ private fun QuietWindowEditorSheet(
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = "Active Days",
+                    text = stringResource(R.string.inbox_quiet_editor_active_days),
                     style = MaterialTheme.typography.labelLargeEmphasized,
                     color = scheme.onSurface,
                 )
@@ -1079,7 +1096,7 @@ private fun QuietWindowEditorSheet(
                         .weight(1f)
                         .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                 ) {
-                    Text("Cancel", style = MaterialTheme.typography.labelLargeEmphasized)
+                    Text(stringResource(R.string.inbox_action_cancel), style = MaterialTheme.typography.labelLargeEmphasized)
                 }
                 Button(
                     onClick = {
@@ -1098,7 +1115,7 @@ private fun QuietWindowEditorSheet(
                         .weight(1f)
                         .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                 ) {
-                    Text("Save Window", style = MaterialTheme.typography.labelLargeEmphasized)
+                    Text(stringResource(R.string.inbox_quiet_editor_save), style = MaterialTheme.typography.labelLargeEmphasized)
                 }
             }
 
@@ -1147,22 +1164,23 @@ fun DigestWindowsCard(
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Text(
-                            text = "Digest Windows",
+                            text = stringResource(R.string.inbox_digest_windows_title),
                             style = MaterialTheme.typography.titleMediumEmphasized,
                             color = scheme.onSurface,
                         )
-                        val queueText = buildString {
-                            append(
-                                if (heldDigestCount == 1) {
-                                    "1 item held"
-                                } else {
-                                    "$heldDigestCount items held"
-                                },
+                        val heldText = pluralStringResource(
+                            R.plurals.inbox_digest_items_held,
+                            heldDigestCount,
+                            heldDigestCount,
+                        )
+                        val queueText = if (nextDigestAtEpochSec != null && nextDigestAtEpochSec > 0.0) {
+                            stringResource(
+                                R.string.inbox_digest_next_suffix,
+                                heldText,
+                                formatEpochShort(nextDigestAtEpochSec, nowEpochSec, zoneId),
                             )
-                            if (nextDigestAtEpochSec != null && nextDigestAtEpochSec > 0.0) {
-                                append(" · Next ")
-                                append(formatEpochShort(nextDigestAtEpochSec, nowEpochSec, zoneId))
-                            }
+                        } else {
+                            heldText
                         }
                         Text(
                             text = queueText,
@@ -1174,7 +1192,7 @@ fun DigestWindowsCard(
 
                 if (digestSchedules.isEmpty()) {
                     Text(
-                        text = "No scheduled digest windows configured yet.",
+                        text = stringResource(R.string.inbox_digest_none_configured),
                         style = MaterialTheme.typography.bodySmall,
                         color = scheme.onSurfaceVariant,
                     )
@@ -1196,7 +1214,9 @@ fun DigestWindowsCard(
                         .testTag(NotificationControlPlaneTestTags.DELIVER_DIGEST_NOW),
                 ) {
                     Text(
-                        text = if (isBusy) "Delivering Digest…" else "Deliver Digest Now",
+                        text = stringResource(
+                            if (isBusy) R.string.inbox_digest_delivering else R.string.inbox_digest_deliver_now,
+                        ),
                         style = MaterialTheme.typography.labelLargeEmphasized,
                     )
                 }
@@ -1227,7 +1247,9 @@ fun DigestWindowsCard(
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Text(
-                            text = schedule.label.ifBlank { "Digest ${formatMinutes24h(slotMin)}" },
+                            text = schedule.label.ifBlank {
+                                stringResource(R.string.inbox_digest_default_label, formatMinutes24h(slotMin))
+                            },
                             style = MaterialTheme.typography.titleSmallEmphasized,
                             color = scheme.onSurface,
                             maxLines = 1,
@@ -1284,12 +1306,12 @@ fun DeliveryAuditLogCard(
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
-                        text = "Delivery Audit Log",
+                        text = stringResource(R.string.inbox_audit_log_title),
                         style = MaterialTheme.typography.titleMediumEmphasized,
                         color = scheme.onSurface,
                     )
                     Text(
-                        text = "Why recent routine and inbox alerts fired or were held",
+                        text = stringResource(R.string.inbox_audit_log_subtitle),
                         style = MaterialTheme.typography.bodySmall,
                         color = scheme.onSurfaceVariant,
                     )
@@ -1306,7 +1328,7 @@ fun DeliveryAuditLogCard(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "No notification decisions recorded yet.",
+                        text = stringResource(R.string.inbox_audit_log_empty),
                         style = MaterialTheme.typography.bodySmall,
                         color = scheme.onSurfaceVariant,
                     )
@@ -1339,7 +1361,9 @@ fun DeliveryAuditLogCard(
                                 )
                             }
                             Text(
-                                text = event.title.ifBlank { event.jobLabel.ifBlank { "Notification event" } },
+                                text = event.title.ifBlank {
+                                    event.jobLabel.ifBlank { stringResource(R.string.inbox_audit_event_fallback) }
+                                },
                                 style = MaterialTheme.typography.titleSmallEmphasized,
                                 color = scheme.onSurface,
                                 maxLines = 1,
@@ -1417,7 +1441,13 @@ fun InboxConnectionAndPushCard(
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Text(
-                            text = if (server != null) "Hermes Inbox Connected" else "Hermes Inbox",
+                            text = stringResource(
+                                if (server != null) {
+                                    R.string.inbox_connection_connected_title
+                                } else {
+                                    R.string.inbox_connection_disconnected_title
+                                },
+                            ),
                             style = MaterialTheme.typography.titleMediumEmphasized,
                             color = scheme.onSurface,
                         )
@@ -1425,7 +1455,7 @@ fun InboxConnectionAndPushCard(
                             text = if (server != null) {
                                 server.serverUrl
                             } else {
-                                "Using built-in Hermes Agent inbox. Optionally pair a self-hosted Hermes Inbox server for cross-device digests, quiet hours & encrypted push."
+                                stringResource(R.string.inbox_connection_disconnected_body)
                             },
                             style = if (server != null) {
                                 MaterialTheme.typography.bodySmall.copy(fontFamily = HyloMonoFontFamily)
@@ -1460,7 +1490,7 @@ fun InboxConnectionAndPushCard(
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(modifier = Modifier.size(8.dp))
-                        Text("Pair Hermes Inbox", style = MaterialTheme.typography.labelLargeEmphasized)
+                        Text(stringResource(R.string.inbox_connection_pair_button), style = MaterialTheme.typography.labelLargeEmphasized)
                     }
                 } else {
                     val statusMeta = buildString {
@@ -1481,7 +1511,7 @@ fun InboxConnectionAndPushCard(
 
                     if (!server.lastSyncError.isNullOrBlank()) {
                         Text(
-                            text = "Last sync warning: ${server.lastSyncError}",
+                            text = stringResource(R.string.inbox_connection_last_sync_warning, server.lastSyncError.orEmpty()),
                             style = MaterialTheme.typography.bodySmall,
                             color = scheme.error,
                         )
@@ -1491,13 +1521,13 @@ fun InboxConnectionAndPushCard(
                         HorizontalDivider(color = scheme.outlineVariant)
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
-                                text = "UnifiedPush Distributor",
+                                text = stringResource(R.string.inbox_connection_up_title),
                                 style = MaterialTheme.typography.labelLargeEmphasized,
                                 color = scheme.onSurface,
                             )
                             if (installedDistributors.isEmpty()) {
                                 Text(
-                                    text = "No UnifiedPush distributor installed. Install ntfy for Doze-safe encrypted push (background sync stays active).",
+                                    text = stringResource(R.string.inbox_connection_up_empty),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = scheme.onSurfaceVariant,
                                 )
@@ -1567,7 +1597,7 @@ fun InboxConnectionAndPushCard(
                                     minHeight = HyloMotion.MinimumTouchTarget,
                                 ),
                             ) {
-                                Text("Disable Push", style = MaterialTheme.typography.labelLargeEmphasized)
+                                Text(stringResource(R.string.inbox_connection_disable_push), style = MaterialTheme.typography.labelLargeEmphasized)
                             }
                         }
                         TextButton(
@@ -1583,7 +1613,7 @@ fun InboxConnectionAndPushCard(
                                 )
                                 .testTag(NotificationControlPlaneTestTags.UNPAIR_INBOX_BUTTON),
                         ) {
-                            Text("Unpair Inbox", style = MaterialTheme.typography.labelLargeEmphasized)
+                            Text(stringResource(R.string.inbox_connection_unpair_button), style = MaterialTheme.typography.labelLargeEmphasized)
                         }
                     }
 
@@ -1593,13 +1623,13 @@ fun InboxConnectionAndPushCard(
                             modifier = Modifier.testTag(NotificationControlPlaneTestTags.UNPAIR_CONFIRM_DIALOG),
                             title = {
                                 Text(
-                                    text = "Unpair Hermes Inbox?",
+                                    text = stringResource(R.string.inbox_unpair_dialog_title),
                                     style = MaterialTheme.typography.titleLargeEmphasized,
                                 )
                             },
                             text = {
                                 Text(
-                                    text = "Unpairing removes the server link to ${server.serverUrl} and unregisters push delivery on this device. You can pair again at any time.",
+                                    text = stringResource(R.string.inbox_unpair_dialog_body, server.serverUrl),
                                     style = MaterialTheme.typography.bodyMedium,
                                 )
                             },
@@ -1618,7 +1648,7 @@ fun InboxConnectionAndPushCard(
                                         .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                                         .testTag(NotificationControlPlaneTestTags.UNPAIR_CONFIRM_BUTTON),
                                 ) {
-                                    Text("Unpair", style = MaterialTheme.typography.labelLargeEmphasized)
+                                    Text(stringResource(R.string.inbox_unpair_dialog_confirm), style = MaterialTheme.typography.labelLargeEmphasized)
                                 }
                             },
                             dismissButton = {
@@ -1628,7 +1658,7 @@ fun InboxConnectionAndPushCard(
                                         .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                                         .testTag(NotificationControlPlaneTestTags.UNPAIR_CANCEL_BUTTON),
                                 ) {
-                                    Text("Cancel", style = MaterialTheme.typography.labelLargeEmphasized)
+                                    Text(stringResource(R.string.inbox_action_cancel), style = MaterialTheme.typography.labelLargeEmphasized)
                                 }
                             },
                         )
@@ -1650,41 +1680,42 @@ private fun decisionBadgeSpec(decision: String): DecisionBadgeSpec {
     val scheme = MaterialTheme.colorScheme
     return when (decision.trim().lowercase(Locale.US)) {
         InboxNotificationEventEntity.DECISION_PUSHED -> DecisionBadgeSpec(
-            label = "Pushed",
+            label = stringResource(R.string.inbox_decision_pushed),
             containerColor = scheme.primaryContainer,
             contentColor = scheme.onPrimaryContainer,
         )
         InboxNotificationEventEntity.DECISION_HELD_DIGEST -> DecisionBadgeSpec(
-            label = "Digest",
+            label = stringResource(R.string.inbox_decision_digest),
             containerColor = scheme.tertiaryContainer,
             contentColor = scheme.onTertiaryContainer,
         )
         InboxNotificationEventEntity.DECISION_HELD_QUIET -> DecisionBadgeSpec(
-            label = "Quiet",
+            label = stringResource(R.string.inbox_decision_quiet),
             containerColor = scheme.secondaryContainer,
             contentColor = scheme.onSecondaryContainer,
         )
         InboxNotificationEventEntity.DECISION_MUTED_JOB,
         InboxNotificationEventEntity.DECISION_MUTED_GLOBAL,
         -> DecisionBadgeSpec(
-            label = "Muted",
+            label = stringResource(R.string.inbox_decision_muted),
             containerColor = scheme.surfaceContainerHighest,
             contentColor = scheme.onSurfaceVariant,
         )
         InboxNotificationEventEntity.DECISION_DEDUP_STREAK,
         InboxNotificationEventEntity.DECISION_RATE_LIMITED,
         -> DecisionBadgeSpec(
-            label = "Dedup",
+            label = stringResource(R.string.inbox_decision_dedup),
             containerColor = scheme.errorContainer,
             contentColor = scheme.onErrorContainer,
         )
         InboxNotificationEventEntity.DECISION_SUPPRESSED_NOISE -> DecisionBadgeSpec(
-            label = "Noise",
+            label = stringResource(R.string.inbox_decision_noise),
             containerColor = scheme.surfaceContainerHighest,
             contentColor = scheme.onSurfaceVariant,
         )
         else -> DecisionBadgeSpec(
-            label = decision.replace('_', ' ').replaceFirstChar { it.titlecase(Locale.US) }.ifBlank { "Event" },
+            label = decision.replace('_', ' ').replaceFirstChar { it.titlecase(Locale.US) }
+                .ifBlank { stringResource(R.string.inbox_decision_event) },
             containerColor = scheme.surfaceContainerHighest,
             contentColor = scheme.onSurfaceVariant,
         )

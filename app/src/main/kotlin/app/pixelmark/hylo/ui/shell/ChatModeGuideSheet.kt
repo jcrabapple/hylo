@@ -46,7 +46,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.annotation.StringRes
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import app.pixelmark.hylo.R
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -65,53 +68,53 @@ import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
 
 private data class ModeGuideTip(
     val icon: ImageVector,
-    val title: String,
-    val description: String,
+    @param:StringRes val titleRes: Int,
+    @param:StringRes val descriptionRes: Int,
 )
 
 private val CLASSIC_MODE_TIPS = listOf(
     ModeGuideTip(
         icon = Icons.Rounded.Groups,
-        title = "Teammates chips",
-        description = "Tap any teammate chip at the top to jump straight into their persistent DM thread. Long-press a chip to start a brand-new chat with that teammate.",
+        titleRes = R.string.shell_tip_classic_teammates_title,
+        descriptionRes = R.string.shell_tip_classic_teammates_desc,
     ),
     ModeGuideTip(
         icon = Icons.Rounded.SwitchAccount,
-        title = "Agent switcher",
-        description = "Tap the polygon avatar in the top-right to switch your active agent profile, update the chat list and theme accent, or access quick Appearance settings.",
+        titleRes = R.string.shell_tip_classic_switcher_title,
+        descriptionRes = R.string.shell_tip_classic_switcher_desc,
     ),
     ModeGuideTip(
         icon = Icons.Rounded.FilterList,
-        title = "Cross-profile & history filters",
-        description = "Use the filter chips under search to include Other profiles, Cron runs, or Archived sessions without switching your active agent.",
+        titleRes = R.string.shell_tip_classic_filters_title,
+        descriptionRes = R.string.shell_tip_classic_filters_desc,
     ),
     ModeGuideTip(
         icon = Icons.Rounded.TouchApp,
-        title = "Manage chats quickly",
-        description = "Long-press any conversation to pin, rename, archive, delete, or select multiple sessions for bulk cleanup.",
+        titleRes = R.string.shell_tip_classic_manage_title,
+        descriptionRes = R.string.shell_tip_classic_manage_desc,
     ),
 )
 
 private val BOT_MODE_TIPS = listOf(
     ModeGuideTip(
         icon = Icons.Rounded.SmartToy,
-        title = "All bots in one dashboard",
-        description = "Every bot appears in one unified list with its latest sessions. Tap a bot's header to open its main DM, or tap a session underneath to resume it.",
+        titleRes = R.string.shell_tip_bot_dashboard_title,
+        descriptionRes = R.string.shell_tip_bot_dashboard_desc,
     ),
     ModeGuideTip(
         icon = Icons.Rounded.PushPin,
-        title = "Pin, hide & inspect bots",
-        description = "Long-press a bot header (or tap its menu) to pin favorites to the top, hide bots you rarely use, browse all sessions, or jump to that bot's routines.",
+        titleRes = R.string.shell_tip_bot_pin_title,
+        descriptionRes = R.string.shell_tip_bot_pin_desc,
     ),
     ModeGuideTip(
         icon = Icons.Rounded.UnfoldLess,
-        title = "Collapse & focus",
-        description = "Tap the chevron on any bot card to collapse its recent sessions for a compact overview when running many bots.",
+        titleRes = R.string.shell_tip_bot_collapse_title,
+        descriptionRes = R.string.shell_tip_bot_collapse_desc,
     ),
     ModeGuideTip(
         icon = Icons.Rounded.Tune,
-        title = "View filters & Appearance",
-        description = "Use the filter button next to search for Unread & attention only, hidden bots, cron, or archived threads—and tap the top-right palette button for theme & motion.",
+        titleRes = R.string.shell_tip_bot_filters_title,
+        descriptionRes = R.string.shell_tip_bot_filters_desc,
     ),
 )
 
@@ -173,31 +176,35 @@ internal fun ChatModeGuideSheet(
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
-                        text = "How Chat Modes Work",
+                        text = stringResource(R.string.shell_mode_guide_title),
                         style = MaterialTheme.typography.titleLargeEmphasized,
                         color = colorScheme.onSurface,
                         modifier = Modifier.semantics { heading() },
                     )
                     Text(
-                        text = if (activeMode == AppExperienceMode.BOT_FIRST) {
-                            "Currently using Bot Mode"
-                        } else {
-                            "Currently using Classic Mode"
-                        },
+                        text = stringResource(
+                            if (activeMode == AppExperienceMode.BOT_FIRST) {
+                                R.string.shell_mode_guide_using_bot
+                            } else {
+                                R.string.shell_mode_guide_using_classic
+                            },
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = colorScheme.primary,
                     )
                 }
             }
 
+            val classicModeLabel = stringResource(R.string.shell_mode_classic)
+            val botModeLabel = stringResource(R.string.shell_mode_bot)
             HyloConnectedButtonGroup(
                 items = listOf(AppExperienceMode.CLASSIC, AppExperienceMode.BOT_FIRST),
                 selectedItem = inspectedMode,
                 onSelect = { inspectedMode = it },
                 labelProvider = { mode ->
                     when (mode) {
-                        AppExperienceMode.CLASSIC -> "Classic Mode"
-                        AppExperienceMode.BOT_FIRST -> "Bot Mode"
+                        AppExperienceMode.CLASSIC -> classicModeLabel
+                        AppExperienceMode.BOT_FIRST -> botModeLabel
                     }
                 },
                 itemTestTag = { "${StudioDeckTestTags.MODE_GUIDE_TAB_PREFIX}${it.name}" },
@@ -206,11 +213,13 @@ internal fun ChatModeGuideSheet(
             )
 
             Text(
-                text = if (inspectedMode == AppExperienceMode.BOT_FIRST) {
-                    "Designed for multi-bot workflows: see all of your bots and their recent conversations together at a glance."
-                } else {
-                    "Focused around one active agent's chat list, with quick-access Teammates chips and an agent switcher in the header."
-                },
+                text = stringResource(
+                    if (inspectedMode == AppExperienceMode.BOT_FIRST) {
+                        R.string.shell_mode_guide_bot_summary
+                    } else {
+                        R.string.shell_mode_guide_classic_summary
+                    },
+                ),
                 style = MaterialTheme.typography.bodyMedium,
                 color = colorScheme.onSurfaceVariant,
             )
@@ -241,7 +250,7 @@ internal fun ChatModeGuideSheet(
                         },
                         supportingContent = {
                             Text(
-                                text = tip.description,
+                                text = stringResource(tip.descriptionRes),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colorScheme.onSurfaceVariant,
                             )
@@ -252,7 +261,7 @@ internal fun ChatModeGuideSheet(
                         ),
                     ) {
                         Text(
-                            text = tip.title,
+                            text = stringResource(tip.titleRes),
                             style = MaterialTheme.typography.titleSmallEmphasized,
                             color = colorScheme.onSurface,
                             maxLines = 1,
@@ -286,11 +295,13 @@ internal fun ChatModeGuideSheet(
                             .testTag(StudioDeckTestTags.MODE_GUIDE_SWITCH_BUTTON),
                     ) {
                         Text(
-                            text = if (otherMode == AppExperienceMode.BOT_FIRST) {
-                                "Switch to Bot Mode"
-                            } else {
-                                "Switch to Classic Mode"
-                            },
+                            text = stringResource(
+                                if (otherMode == AppExperienceMode.BOT_FIRST) {
+                                    R.string.shell_mode_guide_switch_to_bot
+                                } else {
+                                    R.string.shell_mode_guide_switch_to_classic
+                                },
+                            ),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -303,7 +314,7 @@ internal fun ChatModeGuideSheet(
                         shape = HyloShapeTokens.Full,
                         modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                     ) {
-                        Text("Got it")
+                        Text(stringResource(R.string.shell_action_got_it))
                     }
                 } else {
                     OutlinedButton(
@@ -314,7 +325,7 @@ internal fun ChatModeGuideSheet(
                         shape = HyloShapeTokens.Full,
                         modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                     ) {
-                        Text("Close")
+                        Text(stringResource(R.string.shell_action_close))
                     }
                     Button(
                         onClick = {
@@ -329,11 +340,13 @@ internal fun ChatModeGuideSheet(
                             .testTag(StudioDeckTestTags.MODE_GUIDE_SWITCH_BUTTON),
                     ) {
                         Text(
-                            text = if (inspectedMode == AppExperienceMode.BOT_FIRST) {
-                                "Switch to Bot Mode"
-                            } else {
-                                "Switch to Classic Mode"
-                            },
+                            text = stringResource(
+                                if (inspectedMode == AppExperienceMode.BOT_FIRST) {
+                                    R.string.shell_mode_guide_switch_to_bot
+                                } else {
+                                    R.string.shell_mode_guide_switch_to_classic
+                                },
+                            ),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )

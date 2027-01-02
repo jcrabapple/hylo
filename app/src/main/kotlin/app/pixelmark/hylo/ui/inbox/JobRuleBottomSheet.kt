@@ -48,9 +48,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.pixelmark.hylo.R
 import app.pixelmark.hylo.core.database.entity.InboxJobRuleEntity
 import app.pixelmark.hylo.core.protocol.CronJobItem
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
@@ -292,7 +294,7 @@ internal fun JobRuleSheetContent(
             }
 
             Text(
-                text = "Controls Hylo & Hermes Inbox notifications only — external delivery targets are unchanged.",
+                text = stringResource(R.string.inbox_job_rule_scope_note),
                 style = MaterialTheme.typography.bodySmall,
                 color = scheme.onSurfaceVariant,
             )
@@ -301,7 +303,7 @@ internal fun JobRuleSheetContent(
         // Optional Class Override (Auto / Explicit / Silent)
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
-                text = "Classification Override",
+                text = stringResource(R.string.inbox_job_rule_class_override_title),
                 style = MaterialTheme.typography.labelLargeEmphasized,
                 color = scheme.onSurface,
             )
@@ -316,7 +318,7 @@ internal fun JobRuleSheetContent(
         // Mode selector
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
-                text = "Notification Mode",
+                text = stringResource(R.string.inbox_job_rule_mode_title),
                 style = MaterialTheme.typography.labelLargeEmphasized,
                 color = scheme.onSurface,
             )
@@ -396,7 +398,7 @@ internal fun JobRuleSheetContent(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "Mute Job Temporarily",
+                    text = stringResource(R.string.inbox_job_rule_temp_mute_title),
                     style = MaterialTheme.typography.labelLargeEmphasized,
                     color = scheme.onSurface,
                 )
@@ -417,7 +419,10 @@ internal fun JobRuleSheetContent(
                                 modifier = Modifier.size(13.dp),
                             )
                             Text(
-                                text = "Until ${formatEpochShort(mutedUntilEpochSec, nowEpochSec, zoneId)}",
+                                text = stringResource(
+                                    R.string.inbox_job_rule_muted_until,
+                                    formatEpochShort(mutedUntilEpochSec, nowEpochSec, zoneId),
+                                ),
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
                             )
                         }
@@ -443,7 +448,7 @@ internal fun JobRuleSheetContent(
                         )
                         .testTag(JobRuleSheetTestTags.TEMP_MUTE_4H),
                 ) {
-                    Text("4h", style = MaterialTheme.typography.labelLargeEmphasized)
+                    Text(stringResource(R.string.inbox_mute_4h), style = MaterialTheme.typography.labelLargeEmphasized)
                 }
                 OutlinedButton(
                     onClick = {
@@ -458,7 +463,7 @@ internal fun JobRuleSheetContent(
                         )
                         .testTag(JobRuleSheetTestTags.TEMP_MUTE_8AM),
                 ) {
-                    Text("Until 8 AM", style = MaterialTheme.typography.labelLargeEmphasized)
+                    Text(stringResource(R.string.inbox_mute_until_8am), style = MaterialTheme.typography.labelLargeEmphasized)
                 }
                 OutlinedButton(
                     onClick = {
@@ -473,7 +478,7 @@ internal fun JobRuleSheetContent(
                         )
                         .testTag(JobRuleSheetTestTags.TEMP_MUTE_7D),
                 ) {
-                    Text("7d", style = MaterialTheme.typography.labelLargeEmphasized)
+                    Text(stringResource(R.string.inbox_mute_7d), style = MaterialTheme.typography.labelLargeEmphasized)
                 }
                 if (isMuted) {
                     TextButton(
@@ -488,7 +493,7 @@ internal fun JobRuleSheetContent(
                             )
                             .testTag(JobRuleSheetTestTags.TEMP_MUTE_CLEAR),
                     ) {
-                        Text("Unmute", style = MaterialTheme.typography.labelLargeEmphasized)
+                        Text(stringResource(R.string.inbox_action_unmute), style = MaterialTheme.typography.labelLargeEmphasized)
                     }
                 }
             }
@@ -498,8 +503,8 @@ internal fun JobRuleSheetContent(
         HyloSegmentedCardGroup {
             HyloSegmentedCardItem {
                 JobRuleToggleRow(
-                    title = "Always push failures",
-                    subtitle = "Escalate failed runs immediately even when mode is Digest or Inbox only",
+                    title = stringResource(R.string.inbox_job_rule_always_push_title),
+                    subtitle = stringResource(R.string.inbox_job_rule_always_push_subtitle),
                     checked = alwaysPushFailures,
                     onCheckedChange = { alwaysPushFailures = it },
                     testTag = JobRuleSheetTestTags.ALWAYS_PUSH_FAILURES_SWITCH,
@@ -507,8 +512,8 @@ internal fun JobRuleSheetContent(
             }
             HyloSegmentedCardItem {
                 JobRuleToggleRow(
-                    title = "Collapse repeat alerts",
-                    subtitle = "Throttle identical consecutive failure streaks instead of spamming",
+                    title = stringResource(R.string.inbox_job_rule_collapse_title),
+                    subtitle = stringResource(R.string.inbox_job_rule_collapse_subtitle),
                     checked = collapseRepeats,
                     onCheckedChange = { collapseRepeats = it },
                     testTag = JobRuleSheetTestTags.COLLAPSE_REPEATS_SWITCH,
@@ -516,8 +521,8 @@ internal fun JobRuleSheetContent(
             }
             HyloSegmentedCardItem {
                 JobRuleToggleRow(
-                    title = "Exclude skipped & unchanged",
-                    subtitle = "Suppress no-op and skipped runs from triggering inbox alerts",
+                    title = stringResource(R.string.inbox_job_rule_exclude_noise_title),
+                    subtitle = stringResource(R.string.inbox_job_rule_exclude_noise_subtitle),
                     checked = excludeNoise,
                     onCheckedChange = { excludeNoise = it },
                     testTag = JobRuleSheetTestTags.EXCLUDE_NOISE_SWITCH,
@@ -542,7 +547,7 @@ internal fun JobRuleSheetContent(
                         minHeight = HyloMotion.MinimumTouchTarget,
                     ),
             ) {
-                Text("Cancel", style = MaterialTheme.typography.labelLargeEmphasized)
+                Text(stringResource(R.string.inbox_action_cancel), style = MaterialTheme.typography.labelLargeEmphasized)
             }
             Button(
                 onClick = {
@@ -569,7 +574,7 @@ internal fun JobRuleSheetContent(
                     )
                     .testTag(JobRuleSheetTestTags.SAVE_BUTTON),
             ) {
-                Text("Save", style = MaterialTheme.typography.labelLargeEmphasized)
+                Text(stringResource(R.string.inbox_action_save), style = MaterialTheme.typography.labelLargeEmphasized)
             }
         }
 

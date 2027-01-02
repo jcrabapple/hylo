@@ -36,8 +36,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import app.pixelmark.hylo.R
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
 import app.pixelmark.hylo.core.genui.safety.GenUiSafetyFilter
@@ -524,7 +526,7 @@ fun SandboxedHtmlWebView(
                     modifier = Modifier.size(18.dp),
                 )
                 Text(
-                    text = "HTML preview renderer stopped",
+                    text = stringResource(R.string.inbox_html_renderer_stopped),
                     style = MaterialTheme.typography.bodySmall,
                     color = colorScheme.onErrorContainer,
                     modifier = Modifier.weight(1f),
@@ -552,7 +554,7 @@ fun SandboxedHtmlWebView(
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = "Reload",
+                        text = stringResource(R.string.inbox_html_reload),
                         style = MaterialTheme.typography.labelMedium,
                     )
                 }

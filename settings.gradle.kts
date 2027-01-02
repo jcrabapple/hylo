@@ -24,6 +24,7 @@ rootProject.name = "Hylo"
 
 include(
     ":app",
+    ":lint",
     ":core:protocol",
     ":core:designsystem",
     ":core:security",

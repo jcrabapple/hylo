@@ -34,9 +34,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import app.pixelmark.hylo.R
 import kotlinx.coroutines.delay
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.motion.LocalHyloCalmerMotion
@@ -526,7 +528,12 @@ internal fun ConversationMinimapRail(
                     .testTag(ChatTestTags.CHAT_MINIMAP_SCRUB_PILL),
             ) {
                 Text(
-                    text = "Turn ${scrubMarker.turnNumber} / ${markers.size} · \"${scrubMarker.previewLabel}\"",
+                    text = stringResource(
+                        R.string.chat_minimap_turn_preview,
+                        scrubMarker.turnNumber,
+                        markers.size,
+                        scrubMarker.previewLabel,
+                    ),
                     style = MaterialTheme.typography.labelMedium.copy(
                         fontFeatureSettings = "tnum",
                     ),

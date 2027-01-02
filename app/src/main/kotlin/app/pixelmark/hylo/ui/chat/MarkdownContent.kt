@@ -71,6 +71,8 @@ import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.customActions
@@ -93,6 +95,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import app.pixelmark.hylo.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -2099,7 +2102,7 @@ private fun MarkdownFencedCodeCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = language.ifBlank { "code" },
+                    text = language.ifBlank { stringResource(R.string.chat_markdown_code_fallback) },
                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
                     color = colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -2118,7 +2121,13 @@ private fun MarkdownFencedCodeCard(
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.WrapText,
-                            contentDescription = if (wrapLines) "Disable line wrap" else "Wrap long code lines",
+                            contentDescription = stringResource(
+                                if (wrapLines) {
+                                    R.string.chat_markdown_disable_wrap_cd
+                                } else {
+                                    R.string.chat_markdown_enable_wrap_cd
+                                },
+                            ),
                             tint = if (wrapLines) colorScheme.primary else colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp),
                         )
@@ -2148,7 +2157,9 @@ private fun MarkdownFencedCodeCard(
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = if (copied) "Copied" else "Copy",
+                            text = stringResource(
+                                if (copied) R.string.chat_markdown_copied else R.string.chat_markdown_copy,
+                            ),
                             style = MaterialTheme.typography.labelMedium,
                         )
                     }
@@ -2292,9 +2303,13 @@ private fun MarkdownGfmTableCard(
             ) {
                 Text(
                     text = if (table.rows.isNotEmpty()) {
-                        "${table.rows.size} ${if (table.rows.size == 1) "row" else "rows"}"
+                        pluralStringResource(
+                            R.plurals.chat_markdown_table_rows,
+                            table.rows.size,
+                            table.rows.size,
+                        )
                     } else {
-                        "Table"
+                        stringResource(R.string.chat_markdown_table_label)
                     },
                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
                     color = colorScheme.onSurfaceVariant,
@@ -2305,6 +2320,13 @@ private fun MarkdownGfmTableCard(
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     if (table.rows.isNotEmpty()) {
+                        val tableLayoutToggleLabel = stringResource(
+                            if (stackedView) {
+                                R.string.chat_markdown_switch_table_view
+                            } else {
+                                R.string.chat_markdown_switch_stacked_view
+                            },
+                        )
                         Box(
                             modifier = Modifier
                                 .defaultMinSize(
@@ -2314,11 +2336,7 @@ private fun MarkdownGfmTableCard(
                                 .clip(HyloShapeTokens.Full)
                                 .clickable(
                                     role = Role.Button,
-                                    onClickLabel = if (stackedView) {
-                                        "Switch to table view"
-                                    } else {
-                                        "Switch to stacked cards"
-                                    },
+                                    onClickLabel = tableLayoutToggleLabel,
                                 ) {
                                     val next = !stackedView
                                     haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
@@ -2355,7 +2373,13 @@ private fun MarkdownGfmTableCard(
                                         modifier = Modifier.size(15.dp),
                                     )
                                     Text(
-                                        text = if (stackedView) "Table" else "Stacked",
+                                        text = stringResource(
+                                            if (stackedView) {
+                                                R.string.chat_markdown_table_label
+                                            } else {
+                                                R.string.chat_markdown_table_stacked
+                                            },
+                                        ),
                                         style = MaterialTheme.typography.labelMedium,
                                     )
                                 }
@@ -2390,7 +2414,9 @@ private fun MarkdownGfmTableCard(
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = if (copied) "Copied" else "Copy",
+                            text = stringResource(
+                                if (copied) R.string.chat_markdown_copied else R.string.chat_markdown_copy,
+                            ),
                             style = MaterialTheme.typography.labelMedium,
                         )
                     }

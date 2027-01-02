@@ -101,6 +101,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -109,6 +111,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import app.pixelmark.hylo.R
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -352,7 +355,7 @@ fun LiveBrowserSheet(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Close live browser",
+                                    contentDescription = stringResource(R.string.chat_browser_close_cd),
                                 )
                             }
 
@@ -374,7 +377,13 @@ fun LiveBrowserSheet(
                                 ) {
                                     Icon(
                                         imageVector = if (isTlsSecure) Icons.Rounded.Lock else Icons.Rounded.Warning,
-                                        contentDescription = if (isTlsSecure) "Secure HTTPS" else "Insecure HTTP",
+                                        contentDescription = stringResource(
+                                            if (isTlsSecure) {
+                                                R.string.chat_browser_secure_https_cd
+                                            } else {
+                                                R.string.chat_browser_insecure_http_cd
+                                            },
+                                        ),
                                         tint = if (isTlsSecure) colorScheme.primary else colorScheme.error,
                                         modifier = Modifier.size(16.dp),
                                     )
@@ -422,7 +431,13 @@ fun LiveBrowserSheet(
                                     } else {
                                         Icons.Rounded.Keyboard
                                     },
-                                    contentDescription = if (keyboardVisible) "Hide input bar" else "Show input bar",
+                                    contentDescription = stringResource(
+                                        if (keyboardVisible) {
+                                            R.string.chat_browser_hide_input_bar_cd
+                                        } else {
+                                            R.string.chat_browser_show_input_bar_cd
+                                        },
+                                    ),
                                 )
                             }
                         }
@@ -449,7 +464,7 @@ fun LiveBrowserSheet(
                                 ) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                        contentDescription = "Browser back",
+                                        contentDescription = stringResource(R.string.chat_browser_back_cd),
                                         modifier = Modifier.size(20.dp),
                                     )
                                 }
@@ -463,7 +478,7 @@ fun LiveBrowserSheet(
                                 ) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                                        contentDescription = "Browser forward",
+                                        contentDescription = stringResource(R.string.chat_browser_forward_cd),
                                         modifier = Modifier.size(20.dp),
                                     )
                                 }
@@ -477,7 +492,7 @@ fun LiveBrowserSheet(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Refresh,
-                                        contentDescription = "Reload page",
+                                        contentDescription = stringResource(R.string.chat_browser_reload_cd),
                                         modifier = Modifier.size(20.dp),
                                     )
                                 }
@@ -496,13 +511,23 @@ fun LiveBrowserSheet(
                                         modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                                     ) {
                                         Text(
-                                            text = "Reset ${String.format(Locale.US, "%.1fx", zoom)}",
+                                            text = stringResource(
+                                                R.string.chat_browser_reset_zoom,
+                                                String.format(Locale.US, "%.1fx", zoom),
+                                            ),
                                             style = MaterialTheme.typography.labelMediumEmphasized,
                                         )
                                     }
                                 }
                                 if (onStopAndDraftSkill != null && streamState.recordingSupported) {
                                     val isRec = streamState.isRecording
+                                    val recStateDesc = stringResource(
+                                        if (isRec) {
+                                            R.string.chat_browser_recording_active
+                                        } else {
+                                            R.string.chat_browser_recording_off
+                                        },
+                                    )
                                     FilledTonalButton(
                                         onClick = {
                                             haptics(HyloHapticEvent.TICK)
@@ -529,7 +554,7 @@ fun LiveBrowserSheet(
                                             .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                                             .semantics {
                                                 role = Role.Switch
-                                                stateDescription = if (isRec) "Recording active" else "Recording off"
+                                                stateDescription = recStateDesc
                                             }
                                             .testTag(ChatTestTags.LIVE_BROWSER_RECORD_TOGGLE),
                                     ) {
@@ -541,7 +566,9 @@ fun LiveBrowserSheet(
                                         )
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Text(
-                                            text = if (isRec) "Recording" else "Record",
+                                            text = stringResource(
+                                                if (isRec) R.string.chat_browser_recording else R.string.chat_browser_record,
+                                            ),
                                             style = MaterialTheme.typography.labelMediumEmphasized,
                                         )
                                     }
@@ -573,7 +600,13 @@ fun LiveBrowserSheet(
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = if (mobileViewport) "Mobile" else "Fit",
+                                        text = stringResource(
+                                            if (mobileViewport) {
+                                                R.string.chat_browser_viewport_mobile
+                                            } else {
+                                                R.string.chat_browser_viewport_fit
+                                            },
+                                        ),
                                         style = MaterialTheme.typography.labelMediumEmphasized,
                                     )
                                 }
@@ -610,7 +643,7 @@ fun LiveBrowserSheet(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(
-                            text = "This Hermes Gateway host does not expose browser_record_v1 step recording or the hylo-browser plugin.",
+                            text = stringResource(R.string.chat_browser_recording_unsupported),
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                         )
@@ -651,11 +684,15 @@ fun LiveBrowserSheet(
                                     modifier = Modifier.size(16.dp),
                                 )
                                 Text(
-                                    text = if (streamState.isRecordingPaused) {
-                                        "Recording paused · $capturedCount steps"
-                                    } else {
-                                        "Recording workflow · $capturedCount steps"
-                                    },
+                                    text = pluralStringResource(
+                                        if (streamState.isRecordingPaused) {
+                                            R.plurals.chat_browser_recording_paused_steps
+                                        } else {
+                                            R.plurals.chat_browser_recording_workflow_steps
+                                        },
+                                        capturedCount,
+                                        capturedCount,
+                                    ),
                                     style = MaterialTheme.typography.labelLargeEmphasized,
                                     modifier = Modifier.weight(1f),
                                     maxLines = 1,
@@ -679,7 +716,7 @@ fun LiveBrowserSheet(
                                                 tint = colorScheme.primary,
                                             )
                                             Text(
-                                                text = "$redactedCount scrubbed",
+                                                text = stringResource(R.string.chat_browser_scrubbed_count, redactedCount),
                                                 style = MaterialTheme.typography.labelSmall,
                                             )
                                         }
@@ -715,7 +752,13 @@ fun LiveBrowserSheet(
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = if (streamState.isRecordingPaused) "Resume" else "Pause",
+                                        text = stringResource(
+                                            if (streamState.isRecordingPaused) {
+                                                R.string.chat_browser_resume
+                                            } else {
+                                                R.string.chat_browser_pause
+                                            },
+                                        ),
                                         style = MaterialTheme.typography.labelMediumEmphasized,
                                     )
                                 }
@@ -745,7 +788,7 @@ fun LiveBrowserSheet(
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = "Stop & Draft Skill",
+                                        text = stringResource(R.string.chat_browser_stop_draft_skill),
                                         style = MaterialTheme.typography.labelMediumEmphasized,
                                     )
                                 }
@@ -778,7 +821,7 @@ fun LiveBrowserSheet(
                             .semantics { liveRegion = LiveRegionMode.Polite },
                     ) {
                         Text(
-                            text = "Controlled by another device",
+                            text = stringResource(R.string.chat_browser_controlled_other_device),
                             style = MaterialTheme.typography.labelMediumEmphasized,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                         )
@@ -797,7 +840,7 @@ fun LiveBrowserSheet(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
-                                text = "Watching live (read-only)",
+                                text = stringResource(R.string.chat_browser_watching_readonly),
                                 style = MaterialTheme.typography.labelMediumEmphasized,
                                 modifier = Modifier.weight(1f),
                             )
@@ -815,7 +858,7 @@ fun LiveBrowserSheet(
                                     modifier = Modifier.size(16.dp),
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Take Control", style = MaterialTheme.typography.labelMediumEmphasized)
+                                Text(stringResource(R.string.chat_browser_take_control), style = MaterialTheme.typography.labelMediumEmphasized)
                             }
                         }
                     }
@@ -854,7 +897,7 @@ fun LiveBrowserSheet(
                                 },
                                 modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                             ) {
-                                Text("Retry", style = MaterialTheme.typography.labelMediumEmphasized)
+                                Text(stringResource(R.string.chat_browser_retry), style = MaterialTheme.typography.labelMediumEmphasized)
                             }
                         }
                     }
@@ -945,7 +988,7 @@ fun LiveBrowserSheet(
                     if (bmp != null) {
                         Image(
                             bitmap = bmp,
-                            contentDescription = "Remote browser screen for $displayUrl",
+                            contentDescription = stringResource(R.string.chat_browser_remote_screen_cd, displayUrl),
                             contentScale = ContentScale.Fit,
                             modifier = Modifier
                                 .fillMaxSize()
@@ -967,16 +1010,18 @@ fun LiveBrowserSheet(
                             ) {
                                 HyloLoadingIndicator(
                                     modifier = Modifier.size(36.dp),
-                                    contentDescription = "Connecting to remote browser",
+                                    contentDescription = stringResource(R.string.chat_browser_connecting_cd),
                                 )
                             }
                             Text(
-                                text = when (streamState.connectionState) {
-                                    is BrowserStreamConnectionState.Connected -> "Waiting for browser frame…"
-                                    is BrowserStreamConnectionState.Error -> "Stream unavailable"
-                                    is BrowserStreamConnectionState.Closed -> "Stream closed"
-                                    else -> "Connecting to remote browser…"
-                                },
+                                text = stringResource(
+                                    when (streamState.connectionState) {
+                                        is BrowserStreamConnectionState.Connected -> R.string.chat_browser_waiting_frame
+                                        is BrowserStreamConnectionState.Error -> R.string.chat_browser_stream_unavailable
+                                        is BrowserStreamConnectionState.Closed -> R.string.chat_browser_stream_closed
+                                        else -> R.string.chat_browser_connecting
+                                    },
+                                ),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = Color.White.copy(alpha = 0.84f),
                             )
@@ -1034,7 +1079,11 @@ fun LiveBrowserSheet(
                                         modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                                     ) {
                                         Text(
-                                            text = if (keyName == "Escape") "Esc" else keyName,
+                                            text = if (keyName == "Escape") {
+                                                stringResource(R.string.chat_browser_key_esc)
+                                            } else {
+                                                keyName
+                                            },
                                             style = MaterialTheme.typography.labelMedium,
                                         )
                                     }
@@ -1062,7 +1111,7 @@ fun LiveBrowserSheet(
                                         modifier = Modifier.size(16.dp),
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Paste", style = MaterialTheme.typography.labelMedium)
+                                    Text(stringResource(R.string.chat_browser_paste), style = MaterialTheme.typography.labelMedium)
                                 }
                             }
 
@@ -1074,7 +1123,7 @@ fun LiveBrowserSheet(
                                 if (isPasswordFocus) {
                                     OutlinedSecureTextField(
                                         state = passwordFieldState,
-                                        label = { Text("Password / secret input") },
+                                        label = { Text(stringResource(R.string.chat_browser_password_label)) },
                                         textObfuscationMode = TextObfuscationMode.Hidden,
                                         keyboardOptions = KeyboardOptions(
                                             capitalization = KeyboardCapitalization.None,
@@ -1094,7 +1143,7 @@ fun LiveBrowserSheet(
                                         value = plainTextInput,
                                         onValueChange = { plainTextInput = it },
                                         singleLine = true,
-                                        label = { Text("Type into remote browser") },
+                                        label = { Text(stringResource(R.string.chat_browser_type_label)) },
                                         keyboardOptions = KeyboardOptions(
                                             capitalization = KeyboardCapitalization.None,
                                             autoCorrectEnabled = false,
@@ -1127,7 +1176,7 @@ fun LiveBrowserSheet(
                                 ) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Rounded.Send,
-                                        contentDescription = "Send text to browser",
+                                        contentDescription = stringResource(R.string.chat_browser_send_text_cd),
                                         modifier = Modifier.size(18.dp),
                                     )
                                 }
@@ -1164,7 +1213,7 @@ fun LiveBrowserSheet(
                                     .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                                     .testTag(ChatTestTags.LIVE_BROWSER_CANCEL_BUTTON),
                             ) {
-                                Text("Cancel", style = MaterialTheme.typography.labelLargeEmphasized)
+                                Text(stringResource(R.string.chat_browser_cancel), style = MaterialTheme.typography.labelLargeEmphasized)
                             }
                             if (onHandBackToBot != null) {
                                 Button(
@@ -1178,7 +1227,7 @@ fun LiveBrowserSheet(
                                         .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                                         .testTag(ChatTestTags.LIVE_BROWSER_HAND_BACK_BUTTON),
                                 ) {
-                                    Text("Hand Back to Bot", style = MaterialTheme.typography.labelLargeEmphasized)
+                                    Text(stringResource(R.string.chat_browser_hand_back_to_bot), style = MaterialTheme.typography.labelLargeEmphasized)
                                 }
                             }
                         }
@@ -1193,13 +1242,13 @@ fun LiveBrowserSheet(
             onDismissRequest = { showHandBackConfirm = false },
             title = {
                 Text(
-                    text = "Hand back control to bot?",
+                    text = stringResource(R.string.chat_browser_hand_back_title),
                     style = MaterialTheme.typography.headlineSmallEmphasized,
                 )
             },
             text = {
                 Text(
-                    text = "Your teammate will resume automating this browser session with its current signed-in state.",
+                    text = stringResource(R.string.chat_browser_hand_back_body),
                     style = MaterialTheme.typography.bodyMedium,
                 )
             },
@@ -1215,7 +1264,7 @@ fun LiveBrowserSheet(
                         .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                         .testTag(ChatTestTags.LIVE_BROWSER_HAND_BACK_CONFIRM_BUTTON),
                 ) {
-                    Text("Hand back", style = MaterialTheme.typography.labelLargeEmphasized)
+                    Text(stringResource(R.string.chat_browser_hand_back_confirm), style = MaterialTheme.typography.labelLargeEmphasized)
                 }
             },
             dismissButton = {
@@ -1223,7 +1272,7 @@ fun LiveBrowserSheet(
                     onClick = { showHandBackConfirm = false },
                     modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                 ) {
-                    Text("Keep control")
+                    Text(stringResource(R.string.chat_browser_keep_control))
                 }
             },
         )

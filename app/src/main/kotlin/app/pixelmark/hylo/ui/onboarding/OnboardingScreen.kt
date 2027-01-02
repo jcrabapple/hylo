@@ -89,6 +89,8 @@ import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import app.pixelmark.hylo.R
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.error
@@ -188,11 +190,12 @@ fun OnboardingScreen(
         }
     }
 
+    val retryActionLabel = stringResource(R.string.onboarding_action_retry)
     LaunchedEffect(uiState.statusNotice) {
         val notice = uiState.statusNotice ?: return@LaunchedEffect
         val result = snackbarHostState.showSnackbar(
             message = notice.message,
-            actionLabel = if (notice.isRetryable) "Retry" else null,
+            actionLabel = if (notice.isRetryable) retryActionLabel else null,
             duration = SnackbarDuration.Short,
         )
         viewModel.dismissStatusNotice()
@@ -304,11 +307,13 @@ internal fun OnboardingContent(
                 CenterAlignedTopAppBar(
                     title = {
                         Text(
-                            text = if (uiState.reauthMachineId != null) {
-                                "Reconnect gateway"
-                            } else {
-                                "Add machine"
-                            },
+                            text = stringResource(
+                                if (uiState.reauthMachineId != null) {
+                                    R.string.onboarding_title_reconnect_gateway
+                                } else {
+                                    R.string.onboarding_title_add_machine
+                                },
+                            ),
                             style = MaterialTheme.typography.titleLargeEmphasized,
                         )
                     },
@@ -322,7 +327,7 @@ internal fun OnboardingContent(
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Back to Studio Deck",
+                                contentDescription = stringResource(R.string.onboarding_cd_back_to_studio_deck),
                             )
                         }
                     },
@@ -442,7 +447,7 @@ internal fun OnboardingContent(
                         .testTag(OnboardingTestTags.PRIVACY_POLICY_LINK),
                 ) {
                     Text(
-                        text = "Privacy Policy",
+                        text = stringResource(R.string.onboarding_privacy_policy),
                         style = MaterialTheme.typography.labelLarge,
                     )
                 }
@@ -493,8 +498,9 @@ private fun OnboardingDemoDock(
                     .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
+                val openingOfflineDemoCd = stringResource(R.string.onboarding_cd_opening_offline_demo)
                 Text(
-                    text = "Explore a sample workspace offline. No account or gateway required.",
+                    text = stringResource(R.string.onboarding_demo_supporting),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -513,7 +519,7 @@ private fun OnboardingDemoDock(
                         .semantics {
                             if (isEnteringDemo) {
                                 liveRegion = LiveRegionMode.Polite
-                                contentDescription = "Opening offline demo"
+                                contentDescription = openingOfflineDemoCd
                             }
                         }
                         .testTag(OnboardingTestTags.TRY_DEMO_BUTTON),
@@ -522,17 +528,17 @@ private fun OnboardingDemoDock(
                         HyloLoadingIndicator(
                             modifier = Modifier.size(18.dp),
                             color = MaterialTheme.colorScheme.primary,
-                            contentDescription = "Opening offline demo",
+                            contentDescription = openingOfflineDemoCd,
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Opening demo...",
+                            text = stringResource(R.string.onboarding_action_opening_demo),
                             style = MaterialTheme.typography.labelLargeEmphasized,
                             maxLines = 1,
                         )
                     } else {
                         Text(
-                            text = "Try demo",
+                            text = stringResource(R.string.onboarding_action_try_demo),
                             style = MaterialTheme.typography.labelLargeEmphasized,
                             maxLines = 1,
                         )
@@ -567,12 +573,12 @@ private fun OnboardingHeroCard(
                         .testTag(OnboardingTestTags.HERO_LOADER),
                     containerColor = MaterialTheme.colorScheme.primary,
                     indicatorColor = MaterialTheme.colorScheme.onPrimary,
-                    contentDescription = "Probing gateway host",
+                    contentDescription = stringResource(R.string.onboarding_cd_probing_gateway_host),
                 )
             } else {
                 AgentPolygonAvatar(
                     shapeId = AgentShapeId.COOKIE_9,
-                    contentDescription = "Hylo gateway emblem",
+                    contentDescription = stringResource(R.string.onboarding_cd_hylo_gateway_emblem),
                     monogram = "H",
                     active = false,
                     visualSize = 64.dp,
@@ -582,7 +588,7 @@ private fun OnboardingHeroCard(
             }
 
             Text(
-                text = "Link your gateway",
+                text = stringResource(R.string.onboarding_hero_title),
                 style = MaterialTheme.typography.headlineLargeEmphasized,
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                 maxLines = 2,
@@ -595,7 +601,7 @@ private fun OnboardingHeroCard(
             )
 
             Text(
-                text = "Connect Hylo to a Hermes Gateway Webapp host on your LAN, Tailscale, or HTTPS tunnel.",
+                text = stringResource(R.string.onboarding_hero_body),
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
             )
@@ -637,10 +643,10 @@ private fun GatewayEndpointFormCard(
                     }
                     .testTag(OnboardingTestTags.URL_INPUT),
                 enabled = !uiState.isProbing && !uiState.isAuthenticating,
-                label = { Text("Gateway URL") },
+                label = { Text(stringResource(R.string.onboarding_gateway_url_label)) },
                 placeholder = {
                     Text(
-                        text = "https://hermes.example.com",
+                        text = stringResource(R.string.onboarding_gateway_url_placeholder),
                         fontFamily = HyloMonoFontFamily,
                     )
                 },
@@ -687,7 +693,7 @@ private fun GatewayEndpointFormCard(
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "Advanced network options",
+                    text = stringResource(R.string.onboarding_advanced_network_options),
                     style = MaterialTheme.typography.labelLargeEmphasized,
                 )
             }
@@ -701,8 +707,8 @@ private fun GatewayEndpointFormCard(
                         .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                         .testTag(OnboardingTestTags.DISPLAY_NAME_INPUT),
                     enabled = !uiState.isProbing && !uiState.isAuthenticating,
-                    label = { Text("Machine label (optional)") },
-                    placeholder = { Text("Studio workstation") },
+                    label = { Text(stringResource(R.string.onboarding_machine_label_optional)) },
+                    placeholder = { Text(stringResource(R.string.onboarding_machine_label_placeholder)) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     shape = MaterialTheme.shapes.small,
@@ -725,7 +731,7 @@ private fun GatewayEndpointFormCard(
                     ),
                     supportingContent = {
                         Text(
-                            text = "Permits cleartext http:// only on loopback, RFC1918, ULA, or 100.64.0.0/10.",
+                            text = stringResource(R.string.onboarding_allow_cleartext_supporting),
                             style = MaterialTheme.typography.bodySmall,
                         )
                     },
@@ -738,7 +744,7 @@ private fun GatewayEndpointFormCard(
                     },
                     content = {
                         Text(
-                            text = "Allow private LAN or Tailscale HTTP",
+                            text = stringResource(R.string.onboarding_allow_cleartext_title),
                             style = MaterialTheme.typography.titleSmallEmphasized,
                         )
                     },
@@ -761,16 +767,16 @@ private fun GatewayEndpointFormCard(
                     HyloLoadingIndicator(
                         modifier = Modifier.size(20.dp),
                         color = MaterialTheme.colorScheme.onPrimary,
-                        contentDescription = "Checking host",
+                        contentDescription = stringResource(R.string.onboarding_cd_checking_host),
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Checking...",
+                        text = stringResource(R.string.onboarding_action_checking),
                         style = MaterialTheme.typography.labelLargeEmphasized,
                     )
                 } else {
                     Text(
-                        text = "Check host",
+                        text = stringResource(R.string.onboarding_action_check_host),
                         style = MaterialTheme.typography.labelLargeEmphasized,
                     )
                 }
@@ -799,11 +805,13 @@ private fun ProbedAuthSection(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = if (probedHost.providers.isNotEmpty()) {
-                    "Sign-in methods"
-                } else {
-                    "Deployment Session Token"
-                },
+                text = stringResource(
+                    if (probedHost.providers.isNotEmpty()) {
+                        R.string.onboarding_sign_in_methods
+                    } else {
+                        R.string.onboarding_deployment_session_token
+                    },
+                ),
                 style = MaterialTheme.typography.titleMediumEmphasized,
             )
 
@@ -869,7 +877,7 @@ private fun ProbedAuthSection(
                             if (isThisProviderActive) {
                                 HyloLoadingIndicator(
                                     modifier = Modifier.size(24.dp),
-                                    contentDescription = "Awaiting browser callback",
+                                    contentDescription = stringResource(R.string.onboarding_cd_awaiting_browser_callback),
                                 )
                             } else {
                                 Icon(
@@ -900,7 +908,7 @@ private fun ProbedAuthSection(
                         .testTag(OnboardingTestTags.CANCEL_PKCE_BUTTON),
                 ) {
                     Text(
-                        text = "Cancel sign-in",
+                        text = stringResource(R.string.onboarding_action_cancel_sign_in),
                         style = MaterialTheme.typography.labelLargeEmphasized,
                     )
                 }
@@ -929,7 +937,7 @@ private fun ProbedAuthSection(
                 },
                 supportingContent = {
                     Text(
-                        text = "Paste HERMES_DASHBOARD_SESSION_TOKEN inside a screenshot-protected sheet.",
+                        text = stringResource(R.string.onboarding_token_supporting),
                         style = MaterialTheme.typography.bodySmall,
                     )
                 },
@@ -940,7 +948,7 @@ private fun ProbedAuthSection(
                         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                     ) {
                         Text(
-                            text = "Enter token",
+                            text = stringResource(R.string.onboarding_action_enter_token),
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                             style = MaterialTheme.typography.labelLargeEmphasized,
                         )
@@ -948,7 +956,7 @@ private fun ProbedAuthSection(
                 },
                 content = {
                     Text(
-                        text = "Verify & connect with token",
+                        text = stringResource(R.string.onboarding_action_verify_connect_token),
                         style = MaterialTheme.typography.titleMediumEmphasized,
                     )
                 },
@@ -1000,7 +1008,7 @@ private fun SessionTokenSecureSheet(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(
-                text = "Deployment Session Token",
+                text = stringResource(R.string.onboarding_deployment_session_token),
                 style = MaterialTheme.typography.headlineSmallEmphasized,
             )
 
@@ -1025,10 +1033,10 @@ private fun SessionTokenSecureSheet(
                     .testTag(OnboardingTestTags.SESSION_TOKEN_INPUT),
                 enabled = !isVerifying,
                 textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = HyloMonoFontFamily),
-                label = { Text("Session token") },
+                label = { Text(stringResource(R.string.onboarding_session_token_label)) },
                 placeholder = {
                     Text(
-                        text = "HERMES_DASHBOARD_SESSION_TOKEN",
+                        text = stringResource(R.string.onboarding_session_token_placeholder),
                         fontFamily = HyloMonoFontFamily,
                     )
                 },
@@ -1046,7 +1054,9 @@ private fun SessionTokenSecureSheet(
                             } else {
                                 Icons.Default.Visibility
                             },
-                            contentDescription = if (tokenVisible) "Hide token" else "Show token",
+                            contentDescription = stringResource(
+                                if (tokenVisible) R.string.onboarding_cd_hide_token else R.string.onboarding_cd_show_token,
+                            ),
                         )
                     }
                 },
@@ -1087,7 +1097,7 @@ private fun SessionTokenSecureSheet(
                         .testTag(OnboardingTestTags.DISMISS_SESSION_TOKEN_SHEET_BUTTON),
                 ) {
                     Text(
-                        text = "Cancel",
+                        text = stringResource(R.string.onboarding_action_cancel),
                         style = MaterialTheme.typography.labelLargeEmphasized,
                     )
                 }
@@ -1107,12 +1117,12 @@ private fun SessionTokenSecureSheet(
                         HyloLoadingIndicator(
                             modifier = Modifier.size(18.dp),
                             color = MaterialTheme.colorScheme.onPrimary,
-                            contentDescription = "Verifying token",
+                            contentDescription = stringResource(R.string.onboarding_cd_verifying_token),
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                     }
                     Text(
-                        text = "Verify & connect",
+                        text = stringResource(R.string.onboarding_action_verify_connect),
                         style = MaterialTheme.typography.labelLargeEmphasized,
                     )
                 }
@@ -1171,20 +1181,18 @@ private fun NousPortalCard(
                     )
                     Column {
                         Text(
-                            text = "Nous Portal & Hermes Cloud",
+                            text = stringResource(R.string.onboarding_nous_portal_title),
                             style = MaterialTheme.typography.titleMediumEmphasized,
                         )
                         Text(
                             text = if (state.isSignedIn) {
-                                buildString {
-                                    append("Signed in")
-                                    if (state.accountLabel.isNotBlank()) {
-                                        append(" · ")
-                                        append(state.accountLabel)
-                                    }
+                                if (state.accountLabel.isNotBlank()) {
+                                    stringResource(R.string.onboarding_nous_portal_signed_in_account, state.accountLabel)
+                                } else {
+                                    stringResource(R.string.onboarding_nous_portal_signed_in)
                                 }
                             } else {
-                                "Sign in with Nous Portal to discover and 1-tap connect Hermes Cloud agents"
+                                stringResource(R.string.onboarding_nous_portal_signed_out_subtitle)
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1206,7 +1214,7 @@ private fun NousPortalCard(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Refresh,
-                                contentDescription = "Refresh cloud agents",
+                                contentDescription = stringResource(R.string.onboarding_cd_refresh_cloud_agents),
                             )
                         }
                         TextButton(
@@ -1220,7 +1228,7 @@ private fun NousPortalCard(
                                 .testTag(OnboardingTestTags.NOUS_PORTAL_SIGN_OUT_BUTTON),
                         ) {
                             Text(
-                                text = "Sign out",
+                                text = stringResource(R.string.onboarding_action_sign_out),
                                 style = MaterialTheme.typography.labelLargeEmphasized,
                             )
                         }
@@ -1248,10 +1256,10 @@ private fun NousPortalCard(
             if (deviceCode != null) {
                 NousDeviceCodeCard(
                     userCode = deviceCode.userCode,
-                    title = "Approve sign-in in Nous Portal",
-                    subtitle = "Enter this verification code at Nous Portal, or open the link directly:",
+                    title = stringResource(R.string.onboarding_nous_approve_title),
+                    subtitle = stringResource(R.string.onboarding_nous_approve_subtitle),
                     showLoadingIndicator = state.isStartingLogin,
-                    loadingContentDescription = "Waiting for approval in Nous Portal",
+                    loadingContentDescription = stringResource(R.string.onboarding_cd_waiting_nous_approval),
                     onOpenBrowser = onOpenBrowser,
                     onCancel = onCancelSignIn,
                     onCodeCopied = onCopyDeviceCode,
@@ -1280,11 +1288,11 @@ private fun NousPortalCard(
                     if (state.isStartingLogin) {
                         HyloLoadingIndicator(
                             modifier = Modifier.size(18.dp),
-                            contentDescription = "Starting Nous Portal sign-in",
+                            contentDescription = stringResource(R.string.onboarding_cd_starting_nous_sign_in),
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Requesting code...",
+                            text = stringResource(R.string.onboarding_action_requesting_code),
                             style = MaterialTheme.typography.labelLargeEmphasized,
                         )
                     } else {
@@ -1295,7 +1303,7 @@ private fun NousPortalCard(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Sign in with Nous Portal",
+                            text = stringResource(R.string.onboarding_action_sign_in_nous_portal),
                             style = MaterialTheme.typography.labelLargeEmphasized,
                         )
                     }
@@ -1304,11 +1312,13 @@ private fun NousPortalCard(
                 if (state.availableOrgs.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = if (state.needsOrgSelection) {
-                                "Choose a workspace"
-                            } else {
-                                "Workspace"
-                            },
+                            text = stringResource(
+                                if (state.needsOrgSelection) {
+                                    R.string.onboarding_choose_workspace
+                                } else {
+                                    R.string.onboarding_workspace_label
+                                },
+                            ),
                             style = MaterialTheme.typography.labelMediumEmphasized,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1339,7 +1349,7 @@ private fun NousPortalCard(
                     }
                 } else if (!state.selectedOrgName.isNullOrBlank()) {
                     Text(
-                        text = "Workspace: ${state.selectedOrgName}",
+                        text = stringResource(R.string.onboarding_workspace_named, state.selectedOrgName),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1357,21 +1367,23 @@ private fun NousPortalCard(
                     ) {
                         HyloLoadingIndicator(
                             modifier = Modifier.size(20.dp),
-                            contentDescription = "Loading cloud agents",
+                            contentDescription = stringResource(R.string.onboarding_cd_loading_cloud_agents),
                         )
                         Text(
-                            text = "Loading Hermes Cloud agents...",
+                            text = stringResource(R.string.onboarding_loading_cloud_agents),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 } else if (state.cloudAgents.isEmpty()) {
                     Text(
-                        text = if (state.needsOrgSelection) {
-                            "Select an organization above to list Hermes Cloud agents."
-                        } else {
-                            "No Hermes Cloud agents found in this workspace. If you use a self-hosted Hermes server, add it below — you can authorize Nous models on that host in Agents > Models."
-                        },
+                        text = stringResource(
+                            if (state.needsOrgSelection) {
+                                R.string.onboarding_select_org_prompt
+                            } else {
+                                R.string.onboarding_no_cloud_agents
+                            },
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1431,16 +1443,25 @@ private fun NousPortalCard(
                                         if (isConnecting) {
                                             HyloLoadingIndicator(
                                                 modifier = Modifier.size(16.dp),
-                                                contentDescription = "Connecting to ${agent.displayName}",
+                                                contentDescription = stringResource(
+                                                    R.string.onboarding_cd_connecting_to_agent,
+                                                    agent.displayName,
+                                                ),
                                             )
                                             Spacer(modifier = Modifier.width(6.dp))
                                             Text(
-                                                text = "Connecting...",
+                                                text = stringResource(R.string.onboarding_action_connecting),
                                                 style = MaterialTheme.typography.labelMediumEmphasized,
                                             )
                                         } else {
                                             Text(
-                                                text = if (agent.isAsleep) "Wake & Connect" else "Connect",
+                                                text = stringResource(
+                                                    if (agent.isAsleep) {
+                                                        R.string.onboarding_action_wake_connect
+                                                    } else {
+                                                        R.string.onboarding_action_connect
+                                                    },
+                                                ),
                                                 style = MaterialTheme.typography.labelMediumEmphasized,
                                             )
                                         }

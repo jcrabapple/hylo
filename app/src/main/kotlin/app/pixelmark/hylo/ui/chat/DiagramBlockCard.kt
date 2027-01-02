@@ -75,6 +75,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
@@ -83,6 +84,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
+import app.pixelmark.hylo.R
 import app.pixelmark.hylo.core.designsystem.color.HyloSyntaxPalette
 import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator
 import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedDropdownMenu
@@ -483,7 +485,13 @@ internal fun DiagramBlockCard(
                         ) {
                             Icon(
                                 imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                                contentDescription = if (copied) "Copied diagram source" else "Copy diagram source",
+                                contentDescription = stringResource(
+                                    if (copied) {
+                                        R.string.chat_diagram_copied_source_cd
+                                    } else {
+                                        R.string.chat_diagram_copy_source_cd
+                                    },
+                                ),
                                 tint = if (copied) colorScheme.tertiary else colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(18.dp),
                             )
@@ -522,10 +530,16 @@ internal fun DiagramBlockCard(
                                         HyloLoadingIndicator(
                                             modifier = Modifier.size(18.dp),
                                             color = colorScheme.primary,
-                                            contentDescription = "Rendering ${language.fenceTag} diagram",
+                                            contentDescription = stringResource(
+                                                R.string.chat_diagram_rendering_cd,
+                                                language.fenceTag,
+                                            ),
                                         )
                                         Text(
-                                            text = "Rendering ${language.fenceTag}…",
+                                            text = stringResource(
+                                                R.string.chat_diagram_rendering,
+                                                language.fenceTag,
+                                            ),
                                             style = MaterialTheme.typography.labelMedium.copy(
                                                 fontFamily = HyloMonoFontFamily,
                                             ),
@@ -541,7 +555,7 @@ internal fun DiagramBlockCard(
                                         .fillMaxWidth()
                                         .background(colorScheme.surfaceContainerHigh.copy(alpha = 0.5f))
                                         .clickable(
-                                            onClickLabel = "Expand diagram",
+                                            onClickLabel = stringResource(R.string.chat_diagram_expand_cd),
                                             onClick = { showLightbox = true },
                                         )
                                         .padding(horizontal = 16.dp, vertical = 20.dp)
@@ -550,7 +564,10 @@ internal fun DiagramBlockCard(
                                 ) {
                                     Image(
                                         bitmap = state.rendered.bitmap,
-                                        contentDescription = "Rendered ${language.fenceTag} diagram",
+                                        contentDescription = stringResource(
+                                            R.string.chat_diagram_rendered_cd,
+                                            language.fenceTag,
+                                        ),
                                         contentScale = ContentScale.Fit,
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -599,7 +616,7 @@ internal fun DiagramBlockCard(
                                             )
                                             Spacer(modifier = Modifier.width(4.dp))
                                             Text(
-                                                text = "Retry",
+                                                text = stringResource(R.string.chat_diagram_retry),
                                                 style = MaterialTheme.typography.labelMedium,
                                             )
                                         }
@@ -627,10 +644,10 @@ internal fun DiagramBlockCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     val footerHint = when {
-                        mode == DiagramCardMode.CODE -> "Source code"
-                        readyDiagram != null -> "Tap to zoom"
-                        uiState is DiagramUiState.Failed -> "Render failed"
-                        else -> "Preparing preview"
+                        mode == DiagramCardMode.CODE -> stringResource(R.string.chat_diagram_footer_source)
+                        readyDiagram != null -> stringResource(R.string.chat_diagram_footer_zoom)
+                        uiState is DiagramUiState.Failed -> stringResource(R.string.chat_diagram_footer_failed)
+                        else -> stringResource(R.string.chat_diagram_footer_preparing)
                     }
                     Text(
                         text = footerHint,
@@ -653,7 +670,7 @@ internal fun DiagramBlockCard(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.OpenInFull,
-                                contentDescription = "Expand diagram",
+                                contentDescription = stringResource(R.string.chat_diagram_expand_cd),
                                 tint = if (readyDiagram != null) {
                                     colorScheme.onSurfaceVariant
                                 } else {
@@ -676,7 +693,7 @@ internal fun DiagramBlockCard(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Share,
-                                    contentDescription = "Save or share diagram",
+                                    contentDescription = stringResource(R.string.chat_diagram_share_cd),
                                     tint = if (readyDiagram != null) {
                                         colorScheme.onSurfaceVariant
                                     } else {
@@ -690,7 +707,7 @@ internal fun DiagramBlockCard(
                                 onDismissRequest = { showExportMenu = false },
                             ) {
                                 HyloSegmentedMenuItem(
-                                    text = "Share PNG",
+                                    text = stringResource(R.string.chat_diagram_share_png),
                                     icon = Icons.Rounded.Image,
                                     onClick = {
                                         showExportMenu = false
@@ -705,7 +722,7 @@ internal fun DiagramBlockCard(
                                     },
                                 )
                                 HyloSegmentedMenuItem(
-                                    text = "Share SVG",
+                                    text = stringResource(R.string.chat_diagram_share_svg),
                                     icon = Icons.Rounded.Code,
                                     onClick = {
                                         showExportMenu = false
@@ -720,7 +737,7 @@ internal fun DiagramBlockCard(
                                     },
                                 )
                                 HyloSegmentedMenuItem(
-                                    text = "Save PNG to Photos",
+                                    text = stringResource(R.string.chat_diagram_save_png_photos),
                                     icon = Icons.Rounded.Download,
                                     onClick = {
                                         showExportMenu = false
@@ -827,7 +844,7 @@ internal fun DiagramLightboxDialog(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    text = title.ifBlank { "diagram" },
+                    text = title.ifBlank { stringResource(R.string.chat_diagram_fallback_title) },
                     style = MaterialTheme.typography.titleSmall.copy(fontFamily = HyloMonoFontFamily),
                     color = colorScheme.onSurface,
                     maxLines = 1,
@@ -835,7 +852,7 @@ internal fun DiagramLightboxDialog(
                     modifier = Modifier.weight(1f),
                 )
                 Text(
-                    text = "${(scale * 100f).roundToInt()}%",
+                    text = stringResource(R.string.chat_diagram_zoom_percent, (scale * 100f).roundToInt()),
                     style = MaterialTheme.typography.labelMedium.copy(fontFamily = HyloMonoFontFamily),
                     color = colorScheme.onSurfaceVariant,
                 )
@@ -854,7 +871,7 @@ internal fun DiagramLightboxDialog(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.RestartAlt,
-                        contentDescription = "Reset view",
+                        contentDescription = stringResource(R.string.chat_diagram_reset_view_cd),
                     )
                 }
                 IconButton(
@@ -869,7 +886,7 @@ internal fun DiagramLightboxDialog(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = "Close diagram viewer",
+                        contentDescription = stringResource(R.string.chat_diagram_close_viewer_cd),
                     )
                 }
             }
@@ -906,7 +923,7 @@ internal fun DiagramLightboxDialog(
             ) {
                 Image(
                     bitmap = diagram.bitmap,
-                    contentDescription = "Fullscreen $title diagram",
+                    contentDescription = stringResource(R.string.chat_diagram_fullscreen_cd, title),
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxSize()
@@ -958,7 +975,9 @@ internal fun DiagramLightboxDialog(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (savedRecently) "Saved" else "Save PNG",
+                        text = stringResource(
+                            if (savedRecently) R.string.chat_diagram_saved else R.string.chat_diagram_save_png,
+                        ),
                         style = MaterialTheme.typography.labelMedium,
                     )
                 }
@@ -988,7 +1007,7 @@ internal fun DiagramLightboxDialog(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "PNG",
+                        text = stringResource(R.string.chat_diagram_png_label),
                         style = MaterialTheme.typography.labelMedium,
                     )
                 }
@@ -1018,7 +1037,7 @@ internal fun DiagramLightboxDialog(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "SVG",
+                        text = stringResource(R.string.chat_diagram_svg_label),
                         style = MaterialTheme.typography.labelMedium,
                     )
                 }

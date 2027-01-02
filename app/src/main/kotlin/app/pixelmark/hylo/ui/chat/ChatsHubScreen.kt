@@ -115,6 +115,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -122,6 +124,7 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import app.pixelmark.hylo.R
 import app.pixelmark.hylo.ui.common.HubNoticeBanner
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -435,7 +438,7 @@ fun ChatsHubScreen(
                         onReconnect = onReconnect,
                         onSignInAgain = onSignInAgain,
                         onRetryFallback = onRefresh,
-                        dismissContentDescription = "Dismiss status notice",
+                        dismissContentDescription = stringResource(R.string.chat_dismiss_status_notice_cd),
                         modifier = Modifier
                             .padding(horizontal = 16.dp, vertical = 4.dp)
                             .testTag(ChatTestTags.CHATS_STATUS_BANNER),
@@ -456,7 +459,7 @@ fun ChatsHubScreen(
                         ) {
                             HyloLoadingIndicator(
                                 modifier = Modifier.size(36.dp),
-                                contentDescription = "Loading sessions",
+                                contentDescription = stringResource(R.string.chat_hub_loading_sessions_cd),
                             )
                         }
                     } else if (uiState.sessions.isEmpty()) {
@@ -525,7 +528,7 @@ fun ChatsHubScreen(
                                         .padding(top = 4.dp, bottom = 8.dp),
                                 ) {
                                     Text(
-                                        text = "PINNED",
+                                        text = stringResource(R.string.chat_hub_pinned_heading),
                                         style = MaterialTheme.typography.labelSmallEmphasized,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
@@ -630,12 +633,12 @@ fun ChatsHubScreen(
                                         if (uiState.isLoadingOlder) {
                                             HyloLoadingIndicator(
                                                 modifier = Modifier.size(18.dp),
-                                                contentDescription = "Loading older sessions",
+                                                contentDescription = stringResource(R.string.chat_hub_loading_older_cd),
                                             )
                                             Spacer(modifier = Modifier.size(8.dp))
                                         }
                                         Text(
-                                            text = "Load older",
+                                            text = stringResource(R.string.chat_hub_load_older),
                                             style = MaterialTheme.typography.labelLargeEmphasized,
                                         )
                                     }
@@ -679,12 +682,12 @@ fun ChatsHubScreen(
                     if (uiState.isCreatingSession) {
                         HyloLoadingIndicator(
                             modifier = Modifier.size(22.dp),
-                            contentDescription = "Starting new chat",
+                            contentDescription = stringResource(R.string.chat_hub_starting_new_chat_cd),
                         )
                     } else {
                         Icon(
                             imageVector = Icons.Rounded.AddComment,
-                            contentDescription = "New chat",
+                            contentDescription = stringResource(R.string.chat_hub_new_chat_cd),
                             modifier = Modifier.size(24.dp),
                         )
                     }
@@ -847,13 +850,13 @@ fun ChatsHubScreen(
             onDismissRequest = { showBulkDeleteConfirm = false },
             title = {
                 Text(
-                    text = "Delete $count selected chats?",
+                    text = pluralStringResource(R.plurals.chat_hub_bulk_delete_title, count, count),
                     style = MaterialTheme.typography.headlineSmallEmphasized,
                 )
             },
             text = {
                 Text(
-                    text = "Permanently removes the selected transcripts from the gateway host. Active running sessions are kept.",
+                    text = stringResource(R.string.chat_hub_bulk_delete_body),
                     style = MaterialTheme.typography.bodyMedium,
                 )
             },
@@ -872,7 +875,7 @@ fun ChatsHubScreen(
                         .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                         .testTag(ChatTestTags.CHATS_DELETE_CONFIRM_BUTTON),
                 ) {
-                    Text("Delete", style = MaterialTheme.typography.labelLargeEmphasized)
+                    Text(stringResource(R.string.chat_hub_delete), style = MaterialTheme.typography.labelLargeEmphasized)
                 }
             },
             dismissButton = {
@@ -880,7 +883,7 @@ fun ChatsHubScreen(
                     onClick = { showBulkDeleteConfirm = false },
                     modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                 ) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.chat_hub_cancel))
                 }
             },
         )
@@ -891,13 +894,17 @@ fun ChatsHubScreen(
             onDismissRequest = { showPruneEmptyConfirm = false },
             title = {
                 Text(
-                    text = "Clean up ${uiState.emptySessionsCount} empty chats?",
+                    text = pluralStringResource(
+                        R.plurals.chat_hub_prune_empty_title,
+                        uiState.emptySessionsCount,
+                        uiState.emptySessionsCount,
+                    ),
                     style = MaterialTheme.typography.headlineSmallEmphasized,
                 )
             },
             text = {
                 Text(
-                    text = "Deletes ended, unarchived sessions that have zero messages.",
+                    text = stringResource(R.string.chat_hub_prune_empty_body),
                     style = MaterialTheme.typography.bodyMedium,
                 )
             },
@@ -910,7 +917,7 @@ fun ChatsHubScreen(
                     shape = HyloShapeTokens.Full,
                     modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                 ) {
-                    Text("Clean up", style = MaterialTheme.typography.labelLargeEmphasized)
+                    Text(stringResource(R.string.chat_hub_clean_up), style = MaterialTheme.typography.labelLargeEmphasized)
                 }
             },
             dismissButton = {
@@ -918,7 +925,7 @@ fun ChatsHubScreen(
                     onClick = { showPruneEmptyConfirm = false },
                     modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                 ) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.chat_hub_cancel))
                 }
             },
         )
@@ -953,20 +960,20 @@ fun TwoPaneEmptyChatStage(
             ) {
                 AgentPolygonAvatar(
                     shapeId = activeAgentShapeId,
-                    contentDescription = "$activeAgentDisplayName emblem",
+                    contentDescription = stringResource(R.string.chat_hub_agent_emblem_cd, activeAgentDisplayName),
                     monogram = activeAgentDisplayName.take(1).uppercase(),
                     visualSize = 64.dp,
                     active = false,
                     morphOnActive = false,
                 )
                 Text(
-                    text = "Select a thread",
+                    text = stringResource(R.string.chat_hub_select_thread_title),
                     style = MaterialTheme.typography.headlineSmallEmphasized,
                     color = MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.Center,
                 )
                 Text(
-                    text = "Pick a session from the bench or start a new chat.",
+                    text = stringResource(R.string.chat_hub_select_thread_subtitle),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -1022,7 +1029,7 @@ internal fun ChatsUnreadInboxStrip(
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = if (unreadCount == 1) "1 unread in Inbox" else "$unreadCount unread in Inbox",
+                    text = pluralStringResource(R.plurals.chat_hub_unread_inbox, unreadCount, unreadCount),
                     style = MaterialTheme.typography.labelLargeEmphasized,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1038,7 +1045,7 @@ internal fun ChatsUnreadInboxStrip(
                 }
             }
             Text(
-                text = "Open",
+                text = stringResource(R.string.chat_hub_open),
                 style = MaterialTheme.typography.labelMediumEmphasized,
             )
         }
@@ -1101,7 +1108,7 @@ internal fun ChatsSearchPill(
             if (isSearchingRemote) {
                 HyloLoadingIndicator(
                     modifier = Modifier.size(20.dp),
-                    contentDescription = "Searching host history",
+                    contentDescription = stringResource(R.string.chat_hub_searching_history_cd),
                 )
             } else {
                 Icon(
@@ -1117,9 +1124,10 @@ internal fun ChatsSearchPill(
                     .padding(vertical = 10.dp),
                 contentAlignment = Alignment.CenterStart,
             ) {
+                val searchPlaceholder = stringResource(R.string.chat_hub_search_placeholder)
                 if (query.isEmpty()) {
                     Text(
-                        text = "Search sessions, branches, or replies",
+                        text = searchPlaceholder,
                         style = MaterialTheme.typography.bodyMedium,
                         color = colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -1137,7 +1145,7 @@ internal fun ChatsSearchPill(
                     modifier = Modifier
                         .fillMaxWidth()
                         .semantics {
-                            contentDescription = "Search sessions, branches, or replies"
+                            contentDescription = searchPlaceholder
                         }
                         .testTag(ChatTestTags.CHATS_SEARCH_INPUT),
                 )
@@ -1151,7 +1159,7 @@ internal fun ChatsSearchPill(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = "Clear search",
+                        contentDescription = stringResource(R.string.chat_hub_clear_search_cd),
                         tint = colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp),
                     )
@@ -1286,7 +1294,7 @@ private fun ChatsFilterChipRow(
             ),
             label = {
                 Text(
-                    text = "Folders",
+                    text = stringResource(R.string.chat_hub_folders),
                     style = MaterialTheme.typography.labelMediumEmphasized,
                 )
             },
@@ -1317,7 +1325,7 @@ private fun ChatsFilterChipRow(
                 ),
                 label = {
                     Text(
-                        text = "Clear filters",
+                        text = stringResource(R.string.chat_hub_clear_filters),
                         style = MaterialTheme.typography.labelMediumEmphasized,
                     )
                 },
@@ -1383,7 +1391,7 @@ private fun ChatsFilterChipRow(
                 ),
                 label = {
                     Text(
-                        text = "#${tag.name}",
+                        text = stringResource(R.string.chat_hub_tag_chip, tag.name),
                         style = MaterialTheme.typography.labelMediumEmphasized,
                     )
                 },
@@ -1448,7 +1456,7 @@ private fun ChatsFilterChipRow(
                 ),
                 label = {
                     Text(
-                        text = "Clean ($emptySessionsCount)",
+                        text = stringResource(R.string.chat_hub_clean_count, emptySessionsCount),
                         style = MaterialTheme.typography.labelMediumEmphasized,
                     )
                 },
@@ -1504,7 +1512,7 @@ internal fun ChatsAttentionStrip(
                     modifier = Modifier.size(16.dp),
                 )
                 Text(
-                    text = "NEEDS ATTENTION (${items.size})",
+                    text = stringResource(R.string.chat_hub_needs_attention_count, items.size),
                     style = MaterialTheme.typography.labelSmallEmphasized,
                     modifier = Modifier.weight(1f),
                 )
@@ -1587,7 +1595,7 @@ private fun ChatsSelectionHeaderBar(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
-                text = "$selectedCount selected",
+                text = stringResource(R.string.chat_hub_selected_count, selectedCount),
                 style = MaterialTheme.typography.titleSmallEmphasized,
                 modifier = Modifier.weight(1f),
             )
@@ -1601,7 +1609,7 @@ private fun ChatsSelectionHeaderBar(
                     modifier = Modifier.size(18.dp),
                 )
                 Spacer(modifier = Modifier.size(4.dp))
-                Text("All", style = MaterialTheme.typography.labelLargeEmphasized)
+                Text(stringResource(R.string.chat_hub_all), style = MaterialTheme.typography.labelLargeEmphasized)
             }
             IconButton(
                 onClick = onExitSelectionMode,
@@ -1614,7 +1622,7 @@ private fun ChatsSelectionHeaderBar(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
-                    contentDescription = "Cancel multi-select",
+                    contentDescription = stringResource(R.string.chat_hub_cancel_multi_select_cd),
                 )
             }
         }
@@ -1658,7 +1666,7 @@ private fun ChatsBatchSelectionBar(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.FolderOpen,
-                    contentDescription = "Organize selected chats",
+                    contentDescription = stringResource(R.string.chat_hub_organize_selected_cd),
                     modifier = Modifier.size(18.dp),
                 )
             }
@@ -1678,7 +1686,10 @@ private fun ChatsBatchSelectionBar(
                 )
                 Spacer(modifier = Modifier.size(6.dp))
                 Text(
-                    text = if (showArchivedSessions) "Restore ($selectedCount)" else "Archive ($selectedCount)",
+                    text = stringResource(
+                        if (showArchivedSessions) R.string.chat_hub_restore_count else R.string.chat_hub_archive_count,
+                        selectedCount,
+                    ),
                     style = MaterialTheme.typography.labelLargeEmphasized,
                 )
             }
@@ -1702,7 +1713,7 @@ private fun ChatsBatchSelectionBar(
                 )
                 Spacer(modifier = Modifier.size(6.dp))
                 Text(
-                    text = "Delete ($selectedCount)",
+                    text = stringResource(R.string.chat_hub_delete_count, selectedCount),
                     style = MaterialTheme.typography.labelLargeEmphasized,
                 )
             }
@@ -1728,7 +1739,7 @@ private fun TeammatesQuickStrip(
 
     Column(modifier = modifier.fillMaxWidth()) {
         Text(
-            text = "TEAMMATES",
+            text = stringResource(R.string.chat_hub_teammates_heading),
             style = MaterialTheme.typography.labelSmallEmphasized,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier
@@ -1870,7 +1881,7 @@ private fun TeammateQuickChip(
             if (isOpening) {
                 HyloLoadingIndicator(
                     modifier = Modifier.size(16.dp),
-                    contentDescription = "Opening $profileDisplayName",
+                    contentDescription = stringResource(R.string.chat_hub_opening_teammate_cd, profileDisplayName),
                 )
             } else if (teammate.totalBadgeCount > 0) {
                 val badgeBg = if (teammate.pendingAttentionCount > 0) {
@@ -1889,7 +1900,11 @@ private fun TeammateQuickChip(
                     contentColor = badgeFg,
                 ) {
                     Text(
-                        text = if (teammate.totalBadgeCount > 9) "9+" else teammate.totalBadgeCount.toString(),
+                        text = if (teammate.totalBadgeCount > 9) {
+                            stringResource(R.string.chat_hub_badge_overflow)
+                        } else {
+                            teammate.totalBadgeCount.toString()
+                        },
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
                         color = badgeFg,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
@@ -2063,7 +2078,9 @@ private fun SwipeableUnsegmentedSessionRow(
                                     modifier = Modifier.size(16.dp),
                                 )
                                 Text(
-                                    text = if (session.isPinned) "Unpin" else "Pin",
+                                    text = stringResource(
+                                        if (session.isPinned) R.string.chat_hub_unpin else R.string.chat_hub_pin,
+                                    ),
                                     style = MaterialTheme.typography.labelMediumEmphasized,
                                 )
                             }
@@ -2085,7 +2102,9 @@ private fun SwipeableUnsegmentedSessionRow(
                                     modifier = Modifier.size(16.dp),
                                 )
                                 Text(
-                                    text = if (session.isArchived) "Unarchive" else "Archive",
+                                    text = stringResource(
+                                        if (session.isArchived) R.string.chat_hub_unarchive else R.string.chat_hub_archive,
+                                    ),
                                     style = MaterialTheme.typography.labelMediumEmphasized,
                                 )
                             }
@@ -2124,9 +2143,16 @@ private fun SwipeableUnsegmentedSessionRow(
 
         val menuTitle = session.title.ifBlank { "New chat" }
         val menuSubtitle = buildString {
-            append("@${session.profileName}")
+            append(stringResource(R.string.chat_hub_profile_handle, session.profileName))
             if (session.messageCount > 0) {
-                append(" · ${session.messageCount} ${if (session.messageCount == 1) "msg" else "msgs"}")
+                append(" · ")
+                append(
+                    pluralStringResource(
+                        R.plurals.chat_hub_message_count,
+                        session.messageCount,
+                        session.messageCount,
+                    ),
+                )
             }
         }
         HyloCenteredSegmentedMenu(
@@ -2340,8 +2366,9 @@ private fun UnsegmentedSessionRowContent(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    val newChatFallback = stringResource(R.string.chat_hub_new_chat_fallback)
                     Text(
-                        text = session.title.ifBlank { "New chat" },
+                        text = session.title.ifBlank { newChatFallback },
                         style = if (session.isRunning || isSelected) {
                             MaterialTheme.typography.titleMediumEmphasized
                         } else {
@@ -2360,7 +2387,7 @@ private fun UnsegmentedSessionRowContent(
                             contentColor = colorScheme.onTertiaryContainer,
                         ) {
                             Text(
-                                text = "LIVE",
+                                text = stringResource(R.string.chat_hub_live_badge),
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontFamily = HyloMonoFontFamily,
                                 ),
@@ -2380,7 +2407,7 @@ private fun UnsegmentedSessionRowContent(
 
                 if (!searchSnippet.isNullOrBlank()) {
                     Text(
-                        text = "Match: $searchSnippet",
+                        text = stringResource(R.string.chat_hub_match_snippet, searchSnippet),
                         style = MaterialTheme.typography.bodySmall,
                         color = colorScheme.primary,
                         maxLines = 2,
@@ -2388,9 +2415,10 @@ private fun UnsegmentedSessionRowContent(
                         modifier = Modifier.testTag("${ChatTestTags.CHATS_SEARCH_SNIPPET_PREFIX}${session.sessionId}"),
                     )
                 } else {
+                    val noMessagesYet = stringResource(R.string.chat_hub_no_messages_yet)
                     val previewLine = session.preview
                         .ifBlank { session.lastReply }
-                        .ifBlank { "No messages yet" }
+                        .ifBlank { noMessagesYet }
                     Text(
                         text = previewLine,
                         style = MaterialTheme.typography.bodyMedium,
@@ -2406,14 +2434,18 @@ private fun UnsegmentedSessionRowContent(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "@${session.profileName}",
+                        text = stringResource(R.string.chat_hub_profile_handle, session.profileName),
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontFamily = HyloMonoFontFamily,
                         ),
                         color = colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        text = "${session.messageCount} msgs",
+                        text = pluralStringResource(
+                            R.plurals.chat_hub_message_count,
+                            session.messageCount,
+                            session.messageCount,
+                        ),
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontFamily = HyloMonoFontFamily,
                         ),
@@ -2479,7 +2511,7 @@ private fun ChatsEmptyRosterStage(
         ) {
             AgentPolygonAvatar(
                 shapeId = uiState.activeAgentShapeId,
-                contentDescription = "${uiState.activeAgentDisplayName} emblem",
+                contentDescription = stringResource(R.string.chat_hub_agent_emblem_cd, uiState.activeAgentDisplayName),
                 visualSize = 68.dp,
                 active = false,
                 morphOnActive = false,
@@ -2490,12 +2522,12 @@ private fun ChatsEmptyRosterStage(
 
             if (uiState.searchQuery.isNotBlank()) {
                 Text(
-                    text = "No matching sessions",
+                    text = stringResource(R.string.chat_hub_no_matching_sessions_title),
                     style = MaterialTheme.typography.headlineSmallEmphasized,
                     textAlign = TextAlign.Center,
                 )
                 Text(
-                    text = "Try a different session title, git branch, or reply keyword.",
+                    text = stringResource(R.string.chat_hub_no_matching_sessions_body),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -2503,24 +2535,29 @@ private fun ChatsEmptyRosterStage(
             } else if (isBotDrillDown) {
                 val botLabel = uiState.focusedBotDisplayName ?: uiState.focusedBotProfile.orEmpty()
                 Text(
-                    text = "No sessions with $botLabel",
+                    text = stringResource(R.string.chat_hub_no_sessions_with_bot_title, botLabel),
                     style = MaterialTheme.typography.headlineSmallEmphasized,
                     textAlign = TextAlign.Center,
                 )
                 Text(
-                    text = "Tap the compose button below to start a new chat with $botLabel.",
+                    text = stringResource(R.string.chat_hub_no_sessions_with_bot_body, botLabel),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                 )
             } else {
                 Text(
-                    text = "Ready when you are",
+                    text = stringResource(R.string.chat_hub_ready_title),
                     style = MaterialTheme.typography.headlineSmallEmphasized,
                     textAlign = TextAlign.Center,
                 )
                 Text(
-                    text = "Connected as ${uiState.activeAgentDisplayName} (@${uiState.activeProfileName}) on ${uiState.machineDisplayName}. Start a new chat from the action button below.",
+                    text = stringResource(
+                        R.string.chat_hub_ready_body,
+                        uiState.activeAgentDisplayName,
+                        uiState.activeProfileName,
+                        uiState.machineDisplayName,
+                    ),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -2534,7 +2571,7 @@ private fun ChatsEmptyRosterStage(
                     shape = HyloShapeTokens.Full,
                 ) {
                     Text(
-                        text = "Switch agent",
+                        text = stringResource(R.string.chat_hub_switch_agent),
                         style = MaterialTheme.typography.labelLargeEmphasized,
                     )
                 }
@@ -2555,7 +2592,7 @@ internal fun RenameSessionDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = "Rename thread",
+                text = stringResource(R.string.chat_hub_rename_thread_title),
                 style = MaterialTheme.typography.headlineSmallEmphasized,
             )
         },
@@ -2564,7 +2601,7 @@ internal fun RenameSessionDialog(
                 value = draftTitle,
                 onValueChange = { draftTitle = it },
                 singleLine = true,
-                label = { Text("Session title") },
+                label = { Text(stringResource(R.string.chat_hub_session_title_label)) },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(
                     onDone = {
@@ -2590,7 +2627,10 @@ internal fun RenameSessionDialog(
                     .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                     .testTag(ChatTestTags.CHATS_RENAME_CONFIRM_BUTTON),
             ) {
-                Text("Save", style = MaterialTheme.typography.labelLargeEmphasized)
+                Text(
+                    text = stringResource(R.string.chat_hub_save),
+                    style = MaterialTheme.typography.labelLargeEmphasized,
+                )
             }
         },
         dismissButton = {
@@ -2598,7 +2638,7 @@ internal fun RenameSessionDialog(
                 onClick = onDismiss,
                 modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
             ) {
-                Text("Cancel")
+                Text(stringResource(R.string.action_cancel))
             }
         },
     )
@@ -2614,13 +2654,13 @@ internal fun DeleteSessionConfirmDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = "Delete session?",
+                text = stringResource(R.string.chat_hub_delete_session_title),
                 style = MaterialTheme.typography.headlineSmallEmphasized,
             )
         },
         text = {
             Text(
-                text = "Permanently removes \"$sessionTitle\" and its transcript from the gateway host.",
+                text = stringResource(R.string.chat_hub_delete_session_body, sessionTitle),
                 style = MaterialTheme.typography.bodyMedium,
             )
         },
@@ -2636,7 +2676,10 @@ internal fun DeleteSessionConfirmDialog(
                     .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                     .testTag(ChatTestTags.CHATS_DELETE_CONFIRM_BUTTON),
             ) {
-                Text("Delete", style = MaterialTheme.typography.labelLargeEmphasized)
+                Text(
+                    text = stringResource(R.string.action_delete),
+                    style = MaterialTheme.typography.labelLargeEmphasized,
+                )
             }
         },
         dismissButton = {
@@ -2644,7 +2687,7 @@ internal fun DeleteSessionConfirmDialog(
                 onClick = onDismiss,
                 modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
             ) {
-                Text("Cancel")
+                Text(stringResource(R.string.action_cancel))
             }
         },
     )

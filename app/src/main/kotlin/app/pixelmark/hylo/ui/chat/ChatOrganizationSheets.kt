@@ -51,8 +51,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.pixelmark.hylo.R
 import app.pixelmark.hylo.core.database.entity.ChatFolderEntity
 import app.pixelmark.hylo.core.database.entity.ChatTagEntity
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
@@ -154,7 +156,7 @@ internal fun SessionOrganizationBadges(
         }
         if (tagNames.size > 3) {
             Text(
-                text = "+${tagNames.size - 3}",
+                text = stringResource(R.string.chat_org_more_tags, tagNames.size - 3),
                 style = MaterialTheme.typography.labelSmall,
                 color = colorScheme.onSurfaceVariant,
             )
@@ -202,13 +204,13 @@ internal fun ChatFoldersAndTagsManagerSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = "Folders & Tags",
+                text = stringResource(R.string.chat_org_folders_tags_title),
                 style = MaterialTheme.typography.titleLargeEmphasized,
             )
 
             // ── Folders section ─────────────────────────────────────────────────────────────
             Text(
-                text = "FOLDERS",
+                text = stringResource(R.string.chat_org_folders_heading),
                 style = MaterialTheme.typography.labelSmallEmphasized,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -221,7 +223,7 @@ internal fun ChatFoldersAndTagsManagerSheet(
                 OutlinedTextField(
                     value = newFolderName,
                     onValueChange = { newFolderName = it },
-                    placeholder = { Text("New folder name") },
+                    placeholder = { Text(stringResource(R.string.chat_org_new_folder_placeholder)) },
                     singleLine = true,
                     modifier = Modifier
                         .weight(1f)
@@ -244,7 +246,7 @@ internal fun ChatFoldersAndTagsManagerSheet(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Add,
-                        contentDescription = "Create folder",
+                        contentDescription = stringResource(R.string.chat_org_create_folder_cd),
                         modifier = Modifier.size(18.dp),
                     )
                 }
@@ -259,7 +261,7 @@ internal fun ChatFoldersAndTagsManagerSheet(
                     FilterChip(
                         selected = selectedParentId == null,
                         onClick = { selectedParentId = null },
-                        label = { Text("Top level", style = MaterialTheme.typography.labelSmall) },
+                        label = { Text(stringResource(R.string.chat_org_top_level), style = MaterialTheme.typography.labelSmall) },
                         shape = HyloShapeTokens.Full,
                     )
                     topLevelFolders.forEach { root ->
@@ -268,7 +270,7 @@ internal fun ChatFoldersAndTagsManagerSheet(
                             onClick = {
                                 selectedParentId = if (selectedParentId == root.folderId) null else root.folderId
                             },
-                            label = { Text("Inside ${root.name}", style = MaterialTheme.typography.labelSmall) },
+                            label = { Text(stringResource(R.string.chat_org_inside_folder, root.name), style = MaterialTheme.typography.labelSmall) },
                             shape = HyloShapeTokens.Full,
                         )
                     }
@@ -277,7 +279,7 @@ internal fun ChatFoldersAndTagsManagerSheet(
 
             if (folders.isEmpty()) {
                 Text(
-                    text = "No folders yet. Create one to group related threads.",
+                    text = stringResource(R.string.chat_org_no_folders),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -321,7 +323,7 @@ internal fun ChatFoldersAndTagsManagerSheet(
 
             // ── Tags section ────────────────────────────────────────────────────────────────
             Text(
-                text = "TAGS",
+                text = stringResource(R.string.chat_org_tags_heading),
                 style = MaterialTheme.typography.labelSmallEmphasized,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -334,7 +336,7 @@ internal fun ChatFoldersAndTagsManagerSheet(
                 OutlinedTextField(
                     value = newTagName,
                     onValueChange = { newTagName = it },
-                    placeholder = { Text("New tag name (e.g. urgent)") },
+                    placeholder = { Text(stringResource(R.string.chat_org_new_tag_placeholder)) },
                     singleLine = true,
                     modifier = Modifier
                         .weight(1f)
@@ -356,7 +358,7 @@ internal fun ChatFoldersAndTagsManagerSheet(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Add,
-                        contentDescription = "Create tag",
+                        contentDescription = stringResource(R.string.chat_org_create_tag_cd),
                         modifier = Modifier.size(18.dp),
                     )
                 }
@@ -364,7 +366,7 @@ internal fun ChatFoldersAndTagsManagerSheet(
 
             if (tags.isEmpty()) {
                 Text(
-                    text = "No tags yet. Create reusable labels like \"urgent\" or \"follow-up\".",
+                    text = stringResource(R.string.chat_org_no_tags),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -407,7 +409,7 @@ internal fun ChatFoldersAndTagsManagerSheet(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Edit,
-                                        contentDescription = "Rename tag ${tag.name}",
+                                        contentDescription = stringResource(R.string.chat_org_rename_tag_cd, tag.name),
                                         modifier = Modifier.size(18.dp),
                                     )
                                 }
@@ -417,7 +419,7 @@ internal fun ChatFoldersAndTagsManagerSheet(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.DeleteOutline,
-                                        contentDescription = "Delete tag ${tag.name}",
+                                        contentDescription = stringResource(R.string.chat_org_delete_tag_cd, tag.name),
                                         tint = MaterialTheme.colorScheme.error,
                                         modifier = Modifier.size(18.dp),
                                     )
@@ -435,13 +437,13 @@ internal fun ChatFoldersAndTagsManagerSheet(
     renamingFolder?.let { folder ->
         AlertDialog(
             onDismissRequest = { renamingFolder = null },
-            title = { Text("Rename folder") },
+            title = { Text(stringResource(R.string.chat_org_rename_folder_title)) },
             text = {
                 OutlinedTextField(
                     value = renameDraft,
                     onValueChange = { renameDraft = it },
                     singleLine = true,
-                    label = { Text("Folder name") },
+                    label = { Text(stringResource(R.string.chat_org_folder_name_label)) },
                 )
             },
             confirmButton = {
@@ -452,11 +454,11 @@ internal fun ChatFoldersAndTagsManagerSheet(
                     },
                     enabled = renameDraft.isNotBlank(),
                 ) {
-                    Text("Save")
+                    Text(stringResource(R.string.chat_org_save))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { renamingFolder = null }) { Text("Cancel") }
+                TextButton(onClick = { renamingFolder = null }) { Text(stringResource(R.string.chat_org_cancel)) }
             },
         )
     }
@@ -464,13 +466,13 @@ internal fun ChatFoldersAndTagsManagerSheet(
     renamingTag?.let { tag ->
         AlertDialog(
             onDismissRequest = { renamingTag = null },
-            title = { Text("Rename tag") },
+            title = { Text(stringResource(R.string.chat_org_rename_tag_title)) },
             text = {
                 OutlinedTextField(
                     value = renameDraft,
                     onValueChange = { renameDraft = it },
                     singleLine = true,
-                    label = { Text("Tag name") },
+                    label = { Text(stringResource(R.string.chat_org_tag_name_label)) },
                 )
             },
             confirmButton = {
@@ -481,11 +483,11 @@ internal fun ChatFoldersAndTagsManagerSheet(
                     },
                     enabled = renameDraft.isNotBlank(),
                 ) {
-                    Text("Save")
+                    Text(stringResource(R.string.chat_org_save))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { renamingTag = null }) { Text("Cancel") }
+                TextButton(onClick = { renamingTag = null }) { Text(stringResource(R.string.chat_org_cancel)) }
             },
         )
     }
@@ -538,7 +540,7 @@ private fun FolderManagerRow(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.ArrowUpward,
-                    contentDescription = "Move ${folder.name} up",
+                    contentDescription = stringResource(R.string.chat_org_move_folder_up_cd, folder.name),
                     modifier = Modifier.size(18.dp),
                 )
             }
@@ -549,7 +551,7 @@ private fun FolderManagerRow(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.ArrowDownward,
-                    contentDescription = "Move ${folder.name} down",
+                    contentDescription = stringResource(R.string.chat_org_move_folder_down_cd, folder.name),
                     modifier = Modifier.size(18.dp),
                 )
             }
@@ -559,7 +561,7 @@ private fun FolderManagerRow(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Edit,
-                    contentDescription = "Rename ${folder.name}",
+                    contentDescription = stringResource(R.string.chat_org_rename_folder_cd, folder.name),
                     modifier = Modifier.size(18.dp),
                 )
             }
@@ -569,7 +571,7 @@ private fun FolderManagerRow(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.DeleteOutline,
-                    contentDescription = "Delete ${folder.name}",
+                    contentDescription = stringResource(R.string.chat_org_delete_folder_cd, folder.name),
                     tint = MaterialTheme.colorScheme.error,
                     modifier = Modifier.size(18.dp),
                 )
@@ -626,7 +628,7 @@ internal fun SessionOrganizationSheet(
             )
 
             Text(
-                text = "FOLDER",
+                text = stringResource(R.string.chat_org_folder_heading),
                 style = MaterialTheme.typography.labelSmallEmphasized,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -639,7 +641,7 @@ internal fun SessionOrganizationSheet(
                 FilterChip(
                     selected = currentFolderId == null,
                     onClick = { onSelectFolder(null) },
-                    label = { Text("Unfiled") },
+                    label = { Text(stringResource(R.string.chat_org_unfiled)) },
                     leadingIcon = {
                         Icon(
                             imageVector = if (currentFolderId == null) Icons.Rounded.Check else Icons.Rounded.FolderOff,
@@ -655,7 +657,15 @@ internal fun SessionOrganizationSheet(
                     FilterChip(
                         selected = selected,
                         onClick = { onSelectFolder(folder.folderId) },
-                        label = { Text(if (isNested) "↳ ${folder.name}" else folder.name) },
+                        label = {
+                            Text(
+                                if (isNested) {
+                                    stringResource(R.string.chat_org_nested_folder, folder.name)
+                                } else {
+                                    folder.name
+                                },
+                            )
+                        },
                         leadingIcon = {
                             Icon(
                                 imageVector = if (selected) Icons.Rounded.Check else Icons.Rounded.Folder,
@@ -677,7 +687,7 @@ internal fun SessionOrganizationSheet(
                 OutlinedTextField(
                     value = quickFolderName,
                     onValueChange = { quickFolderName = it },
-                    placeholder = { Text("New folder…") },
+                    placeholder = { Text(stringResource(R.string.chat_org_quick_folder_placeholder)) },
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                 )
@@ -693,14 +703,14 @@ internal fun SessionOrganizationSheet(
                     shape = HyloShapeTokens.Full,
                     modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                 ) {
-                    Text("Add")
+                    Text(stringResource(R.string.chat_org_add))
                 }
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
             Text(
-                text = "TAGS",
+                text = stringResource(R.string.chat_org_tags_heading),
                 style = MaterialTheme.typography.labelSmallEmphasized,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -735,7 +745,7 @@ internal fun SessionOrganizationSheet(
                 }
             } else {
                 Text(
-                    text = "No tags yet. Add one below.",
+                    text = stringResource(R.string.chat_org_no_tags_add_below),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -749,7 +759,7 @@ internal fun SessionOrganizationSheet(
                 OutlinedTextField(
                     value = quickTagName,
                     onValueChange = { quickTagName = it },
-                    placeholder = { Text("New tag…") },
+                    placeholder = { Text(stringResource(R.string.chat_org_quick_tag_placeholder)) },
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                 )
@@ -765,7 +775,7 @@ internal fun SessionOrganizationSheet(
                     shape = HyloShapeTokens.Full,
                     modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                 ) {
-                    Text("Add")
+                    Text(stringResource(R.string.chat_org_add))
                 }
             }
 

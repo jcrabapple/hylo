@@ -69,12 +69,14 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import app.pixelmark.hylo.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -274,7 +276,7 @@ internal fun InlineMediaGalleryCard(
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                         Text(
-                            text = "Tap to load external image",
+                            text = stringResource(R.string.chat_media_tap_to_load),
                             style = MaterialTheme.typography.labelMedium,
                             color = colorScheme.onSurface,
                         )
@@ -348,7 +350,7 @@ internal fun InlineMediaGalleryCard(
                             .clickable(
                                 enabled = activeMedia != null,
                                 role = Role.Button,
-                                onClickLabel = "Open image viewer",
+                                onClickLabel = stringResource(R.string.chat_media_open_viewer_action),
                             ) { showLightbox = true }
                             .testTag("${ChatTestTags.CHAT_MEDIA_IMAGE_PREFIX}$blockKey"),
                         contentAlignment = Alignment.Center,
@@ -357,7 +359,9 @@ internal fun InlineMediaGalleryCard(
                             activeMedia != null -> {
                                 Image(
                                     bitmap = activeMedia.bitmap,
-                                    contentDescription = activeBlock.alt.ifBlank { "Image attachment" },
+                                    contentDescription = activeBlock.alt.ifBlank {
+                                        stringResource(R.string.chat_media_image_attachment_cd)
+                                    },
                                     contentScale = ContentScale.Fit,
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -373,10 +377,10 @@ internal fun InlineMediaGalleryCard(
                                     HyloLoadingIndicator(
                                         modifier = Modifier.size(18.dp),
                                         color = colorScheme.primary,
-                                        contentDescription = "Loading image",
+                                        contentDescription = stringResource(R.string.chat_media_loading_cd),
                                     )
                                     Text(
-                                        text = "Loading image…",
+                                        text = stringResource(R.string.chat_media_loading),
                                         style = MaterialTheme.typography.labelMedium,
                                         color = colorScheme.onSurfaceVariant,
                                     )
@@ -423,6 +427,9 @@ internal fun InlineMediaGalleryCard(
                             itemsIndexed(images, key = { idx, it -> "${idx}_${it.source}" }) { idx, img ->
                                 val isSelected = idx == safeIndex
                                 val thumbMedia = loadedBySource[img.source]
+                                val thumbDescription = img.alt.ifBlank {
+                                    stringResource(R.string.chat_media_image_index_cd, idx + 1)
+                                }
                                 Box(
                                     modifier = Modifier
                                         .size(width = 60.dp, height = 48.dp)
@@ -439,7 +446,7 @@ internal fun InlineMediaGalleryCard(
                                             onClick = { selectedIndex = idx },
                                         )
                                         .semantics {
-                                            contentDescription = img.alt.ifBlank { "Image ${idx + 1}" }
+                                            contentDescription = thumbDescription
                                         }
                                         .padding(2.dp),
                                     contentAlignment = Alignment.Center,
@@ -481,7 +488,12 @@ internal fun InlineMediaGalleryCard(
                         ) {
                             Text(
                                 text = if (images.size > 1) {
-                                    "${safeIndex + 1}/${images.size} · $activeTitle"
+                                    stringResource(
+                                        R.string.chat_media_gallery_caption,
+                                        safeIndex + 1,
+                                        images.size,
+                                        activeTitle,
+                                    )
                                 } else {
                                     activeTitle
                                 },
@@ -511,7 +523,7 @@ internal fun InlineMediaGalleryCard(
                             ) {
                                 Icon(
                                     imageVector = if (savedRecently) Icons.Rounded.Check else Icons.Rounded.Download,
-                                    contentDescription = "Save image",
+                                    contentDescription = stringResource(R.string.chat_media_save_image_cd),
                                     tint = if (savedRecently) colorScheme.primary else colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(18.dp),
                                 )
@@ -530,7 +542,7 @@ internal fun InlineMediaGalleryCard(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Share,
-                                    contentDescription = "Share image",
+                                    contentDescription = stringResource(R.string.chat_media_share_image_cd),
                                     tint = colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(18.dp),
                                 )
@@ -806,7 +818,7 @@ internal fun InlineFileAttachmentCard(
                         HyloLoadingIndicator(
                             modifier = Modifier.size(20.dp),
                             color = visual.contentColor,
-                            contentDescription = "Downloading file",
+                            contentDescription = stringResource(R.string.chat_media_downloading_file_cd),
                         )
                     } else {
                         Icon(
@@ -851,7 +863,7 @@ internal fun InlineFileAttachmentCard(
                     ) {
                         Icon(
                             imageVector = if (savedRecently) Icons.Rounded.Check else Icons.Rounded.Download,
-                            contentDescription = "Save $displayName",
+                            contentDescription = stringResource(R.string.chat_media_save_file_cd, displayName),
                             tint = if (savedRecently) colorScheme.primary else colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp),
                         )
@@ -865,7 +877,7 @@ internal fun InlineFileAttachmentCard(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Share,
-                            contentDescription = "Share $displayName",
+                            contentDescription = stringResource(R.string.chat_media_share_file_cd, displayName),
                             tint = colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp),
                         )

@@ -69,6 +69,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,6 +78,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import app.pixelmark.hylo.R
 import app.pixelmark.hylo.core.designsystem.color.HyloSyntaxPalette
 import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
@@ -458,7 +460,13 @@ internal fun HtmlPreviewCard(
                     ) {
                         Icon(
                             imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                            contentDescription = if (copied) "Copied HTML source" else "Copy HTML source",
+                            contentDescription = stringResource(
+                                if (copied) {
+                                    R.string.chat_html_copied_source_cd
+                                } else {
+                                    R.string.chat_html_copy_source_cd
+                                },
+                            ),
                             tint = if (copied) colorScheme.tertiary else colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp),
                         )
@@ -496,7 +504,10 @@ internal fun HtmlPreviewCard(
                                     modifier = Modifier.size(18.dp),
                                 )
                                 Text(
-                                    text = "HTML exceeds ${ChatHtmlPreviewSecurity.MAX_HTML_PREVIEW_CHARS / 1024} KB inline preview limit",
+                                    text = stringResource(
+                                        R.string.chat_html_exceeds_limit,
+                                        ChatHtmlPreviewSecurity.MAX_HTML_PREVIEW_CHARS / 1024,
+                                    ),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = colorScheme.onErrorContainer,
                                     maxLines = 2,
@@ -559,10 +570,10 @@ internal fun HtmlPreviewCard(
                                         HyloLoadingIndicator(
                                             modifier = Modifier.size(18.dp),
                                             color = colorScheme.primary,
-                                            contentDescription = "Loading HTML preview",
+                                            contentDescription = stringResource(R.string.chat_html_loading_cd),
                                         )
                                         Text(
-                                            text = "Loading preview…",
+                                            text = stringResource(R.string.chat_html_loading),
                                             style = MaterialTheme.typography.labelMedium.copy(
                                                 fontFamily = HyloMonoFontFamily,
                                             ),
@@ -600,7 +611,7 @@ internal fun HtmlPreviewCard(
                                                 minHeight = HyloMotion.MinimumTouchTarget,
                                             )
                                             .clickable(
-                                                onClickLabel = "Expand full HTML preview",
+                                                onClickLabel = stringResource(R.string.chat_html_expand_full_action),
                                                 onClick = { showFullscreen = true },
                                             )
                                             .testTag("${HtmlPreviewCardTestTags.OVERFLOW_CUE_PREFIX}$blockKey"),
@@ -616,7 +627,7 @@ internal fun HtmlPreviewCard(
                                                 modifier = Modifier.size(16.dp),
                                             )
                                             Text(
-                                                text = "Tap to expand",
+                                                text = stringResource(R.string.chat_html_tap_to_expand),
                                                 style = MaterialTheme.typography.labelMedium.copy(
                                                     fontFamily = HyloMonoFontFamily,
                                                 ),
@@ -642,10 +653,10 @@ internal fun HtmlPreviewCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 val footerHint = when {
-                    mode == HtmlPreviewCardMode.CODE -> "Source code"
-                    exceedsLimit -> "Preview unavailable"
-                    hasScripts -> "Offline preview · Expand for JS"
-                    else -> "Offline preview"
+                    mode == HtmlPreviewCardMode.CODE -> stringResource(R.string.chat_html_footer_source)
+                    exceedsLimit -> stringResource(R.string.chat_html_footer_unavailable)
+                    hasScripts -> stringResource(R.string.chat_html_footer_offline_js)
+                    else -> stringResource(R.string.chat_html_footer_offline)
                 }
                 Text(
                     text = footerHint,
@@ -671,7 +682,13 @@ internal fun HtmlPreviewCard(
                         ) {
                             Icon(
                                 imageVector = if (lightPaperOverride) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
-                                contentDescription = if (lightPaperOverride) "Use dark preview" else "Use light paper",
+                                contentDescription = stringResource(
+                                    if (lightPaperOverride) {
+                                        R.string.chat_html_use_dark_preview_cd
+                                    } else {
+                                        R.string.chat_html_use_light_paper_cd
+                                    },
+                                ),
                                 tint = if (lightPaperOverride) colorScheme.primary else colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(18.dp),
                             )
@@ -689,7 +706,7 @@ internal fun HtmlPreviewCard(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.OpenInFull,
-                            contentDescription = "Expand HTML preview",
+                            contentDescription = stringResource(R.string.chat_html_expand_cd),
                             tint = if (!exceedsLimit) {
                                 colorScheme.onSurfaceVariant
                             } else {
@@ -810,7 +827,7 @@ private fun SandboxedChatHtmlWebView(
                     modifier = Modifier.size(18.dp),
                 )
                 Text(
-                    text = "Preview renderer stopped",
+                    text = stringResource(R.string.chat_html_renderer_stopped),
                     style = MaterialTheme.typography.bodySmall,
                     color = colorScheme.onErrorContainer,
                     modifier = Modifier.weight(1f, fill = false),
@@ -839,7 +856,7 @@ private fun SandboxedChatHtmlWebView(
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = "Reload",
+                        text = stringResource(R.string.chat_html_reload),
                         style = MaterialTheme.typography.labelMedium,
                     )
                 }
@@ -987,7 +1004,7 @@ internal fun HtmlPreviewFullscreenDialog(
                         modifier = Modifier.weight(1f),
                     ) {
                         Text(
-                            text = "HTML preview",
+                            text = stringResource(R.string.chat_html_fullscreen_title),
                             style = MaterialTheme.typography.titleMedium,
                             color = colorScheme.onSurface,
                             maxLines = 1,
@@ -999,7 +1016,7 @@ internal fun HtmlPreviewFullscreenDialog(
                             contentColor = colorScheme.onSecondaryContainer,
                         ) {
                             Text(
-                                text = "Offline",
+                                text = stringResource(R.string.chat_html_offline_badge),
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                             )
@@ -1020,7 +1037,7 @@ internal fun HtmlPreviewFullscreenDialog(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Refresh,
-                                contentDescription = "Reload HTML preview",
+                                contentDescription = stringResource(R.string.chat_html_reload_cd),
                                 tint = colorScheme.onSurfaceVariant,
                             )
                         }
@@ -1036,7 +1053,13 @@ internal fun HtmlPreviewFullscreenDialog(
                             ) {
                                 Icon(
                                     imageVector = if (lightPaper) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
-                                    contentDescription = if (lightPaper) "Use dark preview" else "Use light paper",
+                                    contentDescription = stringResource(
+                                        if (lightPaper) {
+                                            R.string.chat_html_use_dark_preview_cd
+                                        } else {
+                                            R.string.chat_html_use_light_paper_cd
+                                        },
+                                    ),
                                     tint = if (lightPaper) colorScheme.primary else colorScheme.onSurfaceVariant,
                                 )
                             }
@@ -1052,7 +1075,7 @@ internal fun HtmlPreviewFullscreenDialog(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
-                                contentDescription = "Close HTML preview",
+                                contentDescription = stringResource(R.string.chat_html_close_cd),
                                 tint = colorScheme.onSurface,
                             )
                         }

@@ -50,12 +50,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import app.pixelmark.hylo.core.genui.R
 import androidx.compose.ui.unit.sp
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
@@ -543,7 +546,7 @@ internal fun GenUiStructuredTableView(
                         }
                     },
                     singleLine = true,
-                    placeholder = { Text("Filter rows...") },
+                    placeholder = { Text(stringResource(R.string.genui_table_filter_placeholder)) },
                     leadingIcon = {
                         Icon(imageVector = Icons.Rounded.Search, contentDescription = null)
                     },
@@ -700,7 +703,7 @@ internal fun GenUiStructuredTableView(
                         enabled = safePage > 1,
                         modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                     ) {
-                        Text("Prev")
+                        Text(stringResource(R.string.genui_action_prev))
                     }
                     Text(
                         text = "$safePage / $totalPages",
@@ -716,7 +719,7 @@ internal fun GenUiStructuredTableView(
                         enabled = safePage < totalPages,
                         modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                     ) {
-                        Text("Next")
+                        Text(stringResource(R.string.genui_action_next))
                     }
                 }
             }
@@ -747,7 +750,11 @@ internal fun GenUiStructuredTableView(
                             .testTag("genui_table_send_selected_${table.path}"),
                     ) {
                         Text(
-                            text = "Send ${liveSelectedKeys.size} selected",
+                            text = pluralStringResource(
+                                R.plurals.genui_table_send_selected,
+                                liveSelectedKeys.size,
+                                liveSelectedKeys.size,
+                            ),
                             style = MaterialTheme.typography.labelLargeEmphasized,
                         )
                     }
@@ -1153,7 +1160,7 @@ internal fun GenUiProgressBlockView(
                     progress.thresholds.forEach { mark ->
                         val lbl = mark.label ?: GenUiNumberFormatter.formatNumber(mark.at)
                         Text(
-                            text = "Mark: $lbl",
+                            text = stringResource(R.string.genui_chart_mark_label, lbl),
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

@@ -27,6 +27,11 @@ android {
             isIncludeAndroidResources = true
         }
     }
+
+    lint {
+        abortOnError = true
+        error += listOf("HardcodedComposeText", "HardcodedContentDescription")
+    }
 }
 
 kotlin {
@@ -36,6 +41,7 @@ kotlin {
 }
 
 dependencies {
+    lintChecks(project(":lint"))
     implementation(libs.androidx.core.ktx)
 
     api(platform(libs.androidx.compose.bom))

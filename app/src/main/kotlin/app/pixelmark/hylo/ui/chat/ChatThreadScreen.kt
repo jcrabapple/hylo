@@ -227,6 +227,9 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.toClipEntry
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import app.pixelmark.hylo.R
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -1360,7 +1363,7 @@ fun ChatThreadScreen(
                     ) {
                         HyloLoadingIndicator(
                             modifier = Modifier.size(36.dp),
-                            contentDescription = "Loading conversation",
+                            contentDescription = stringResource(R.string.chat_thread_loading_conversation_cd),
                         )
                     }
                 } else {
@@ -1448,12 +1451,12 @@ fun ChatThreadScreen(
                                             if (uiState.isLoadingOlderTranscript) {
                                                 HyloLoadingIndicator(
                                                     modifier = Modifier.size(16.dp),
-                                                    contentDescription = "Loading older messages",
+                                                    contentDescription = stringResource(R.string.chat_thread_loading_older_messages_cd),
                                                 )
                                                 Spacer(modifier = Modifier.width(8.dp))
                                             }
                                             Text(
-                                                text = "Load older",
+                                                text = stringResource(R.string.chat_thread_load_older),
                                                 style = MaterialTheme.typography.labelLargeEmphasized,
                                             )
                                         }
@@ -1948,12 +1951,12 @@ fun ChatThreadScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.ArrowDownward,
-                                contentDescription = if (showNewReplyLabel) null else "Jump to latest message",
+                                contentDescription = if (showNewReplyLabel) null else stringResource(R.string.chat_thread_jump_to_latest_cd),
                                 modifier = Modifier.size(18.dp),
                             )
                             if (showNewReplyLabel) {
                                 Text(
-                                    text = "New reply",
+                                    text = stringResource(R.string.chat_thread_new_reply),
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                     modifier = Modifier.testTag(ChatTestTags.CHAT_NEW_REPLY_PILL),
                                 )
@@ -2012,7 +2015,7 @@ fun ChatThreadScreen(
                                 onDismiss = onDismissStatusNotice,
                                 onReconnect = onReconnect,
                                 onSignInAgain = onSignInAgain,
-                                dismissContentDescription = "Dismiss notice",
+                                dismissContentDescription = stringResource(R.string.chat_thread_dismiss_notice_cd),
                             )
                         }
 
@@ -2456,13 +2459,13 @@ fun ChatThreadScreen(
             onDismissRequest = { showUndoConfirmDialog = false },
             title = {
                 Text(
-                    text = "Undo last turn?",
+                    text = stringResource(R.string.chat_thread_undo_turn_title),
                     style = MaterialTheme.typography.titleLargeEmphasized,
                 )
             },
             text = {
                 Text(
-                    text = "This removes the last user message and the assistant's reply from this chat.",
+                    text = stringResource(R.string.chat_thread_undo_turn_body),
                     style = MaterialTheme.typography.bodyMedium,
                 )
             },
@@ -2475,7 +2478,7 @@ fun ChatThreadScreen(
                     shape = HyloShapeTokens.Full,
                     modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                 ) {
-                    Text("Undo turn")
+                    Text(stringResource(R.string.chat_thread_undo_turn_confirm))
                 }
             },
             dismissButton = {
@@ -2483,7 +2486,7 @@ fun ChatThreadScreen(
                     onClick = { showUndoConfirmDialog = false },
                     modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                 ) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.action_cancel))
                 }
             },
         )
@@ -2492,16 +2495,19 @@ fun ChatThreadScreen(
     val pendingRewind = pendingRewindConfirmation
     if (pendingRewind != null) {
         val rewindWarningText = when (pendingRewind.subsequentTurnCount) {
-            0 -> "This removes this prompt from the current chat and places it back in the composer to edit. You can also branch this chat first to keep the original thread intact."
-            1 -> "This removes this prompt and 1 subsequent turn from this chat so you can edit and resend. You can also branch this chat first to keep the original thread intact."
-            else -> "This removes this prompt and ${pendingRewind.subsequentTurnCount} subsequent turns from this chat so you can edit and resend. You can also branch this chat first to keep the original thread intact."
+            0 -> stringResource(R.string.chat_thread_rewind_warning_zero)
+            else -> pluralStringResource(
+                R.plurals.chat_thread_rewind_warning_turns,
+                pendingRewind.subsequentTurnCount,
+                pendingRewind.subsequentTurnCount,
+            )
         }
         AlertDialog(
             onDismissRequest = { pendingRewindConfirmation = null },
             modifier = Modifier.testTag(ChatTestTags.CHAT_REWIND_CONFIRM_DIALOG),
             title = {
                 Text(
-                    text = "Rewind and edit prompt?",
+                    text = stringResource(R.string.chat_thread_rewind_title),
                     style = MaterialTheme.typography.titleLargeEmphasized,
                 )
             },
@@ -2528,7 +2534,7 @@ fun ChatThreadScreen(
                             .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                             .testTag(ChatTestTags.CHAT_REWIND_CONFIRM_BUTTON),
                     ) {
-                        Text("Rewind and edit")
+                        Text(stringResource(R.string.chat_thread_rewind_confirm))
                     }
                     FilledTonalButton(
                         onClick = {
@@ -2542,7 +2548,7 @@ fun ChatThreadScreen(
                             .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                             .testTag(ChatTestTags.CHAT_REWIND_BRANCH_BUTTON),
                     ) {
-                        Text("Branch from here instead")
+                        Text(stringResource(R.string.chat_thread_branch_instead))
                     }
                     TextButton(
                         onClick = { pendingRewindConfirmation = null },
@@ -2552,7 +2558,7 @@ fun ChatThreadScreen(
                             .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                             .testTag(ChatTestTags.CHAT_REWIND_CANCEL_BUTTON),
                     ) {
-                        Text("Cancel")
+                        Text(stringResource(R.string.action_cancel))
                     }
                 }
             },
@@ -2672,7 +2678,7 @@ fun ChatThreadScreen(
             onDismissRequest = onDismissExpensiveModelSwitch,
             title = {
                 Text(
-                    text = "Confirm model switch",
+                    text = stringResource(R.string.chat_thread_confirm_model_switch_title),
                     style = MaterialTheme.typography.titleLargeEmphasized,
                 )
             },
@@ -2688,7 +2694,7 @@ fun ChatThreadScreen(
                     shape = HyloShapeTokens.Full,
                     modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                 ) {
-                    Text("Switch for this chat")
+                    Text(stringResource(R.string.chat_thread_switch_for_this_chat))
                 }
             },
             dismissButton = {
@@ -2696,7 +2702,7 @@ fun ChatThreadScreen(
                     onClick = onDismissExpensiveModelSwitch,
                     modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                 ) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.action_cancel))
                 }
             },
         )
@@ -2883,10 +2889,10 @@ private fun WaitAndStallStatusRail(
             ) {
                 HyloLoadingIndicator(
                     modifier = Modifier.size(14.dp),
-                    contentDescription = "Waiting for model",
+                    contentDescription = stringResource(R.string.chat_thread_waiting_for_model_cd),
                 )
                 Text(
-                    text = "Waiting for model… ${elapsedSeconds}s",
+                    text = stringResource(R.string.chat_thread_waiting_for_model_elapsed, elapsedSeconds),
                     style = MaterialTheme.typography.labelMedium.copy(
                         fontFeatureSettings = "tnum",
                     ),
@@ -2911,7 +2917,7 @@ private fun WaitAndStallStatusRail(
                                 .testTag(ChatTestTags.CHAT_STALL_FALLBACK_BUTTON),
                         ) {
                             Text(
-                                text = "Try fallback",
+                                text = stringResource(R.string.chat_thread_try_fallback),
                                 style = MaterialTheme.typography.labelMedium,
                                 maxLines = 1,
                             )
@@ -2925,7 +2931,7 @@ private fun WaitAndStallStatusRail(
                             .testTag(ChatTestTags.CHAT_STALL_SWITCH_MODEL_BUTTON),
                     ) {
                         Text(
-                            text = "Switch model",
+                            text = stringResource(R.string.chat_thread_switch_model),
                             style = MaterialTheme.typography.labelMedium,
                             maxLines = 1,
                         )
@@ -3002,7 +3008,7 @@ private fun ActiveChatTopBar(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Back to chats",
+                    contentDescription = stringResource(R.string.chat_thread_back_to_chats_cd),
                     tint = colorScheme.onSurface,
                     modifier = Modifier.size(22.dp),
                 )
@@ -3071,7 +3077,7 @@ private fun ActiveChatTopBar(
                         if (uiState.isRunning) {
                             HyloLoadingIndicator(
                                 modifier = Modifier.size(11.dp),
-                                contentDescription = "Active run",
+                                contentDescription = stringResource(R.string.chat_thread_active_run_cd),
                             )
                         } else {
                             Icon(
@@ -3225,7 +3231,7 @@ private fun ActiveChatTopBar(
                                 )
                             } else {
                                 Text(
-                                    text = botRole ?: "@${uiState.profileName}",
+                                    text = botRole ?: stringResource(R.string.chat_thread_profile_handle, uiState.profileName),
                                     style = MaterialTheme.typography.bodySmall.copy(
                                         fontFamily = if (botRole == null) HyloMonoFontFamily else MaterialTheme.typography.bodySmall.fontFamily,
                                     ),
@@ -3241,17 +3247,21 @@ private fun ActiveChatTopBar(
         }
 
         val isDarkTopBar = colorScheme.surface.luminance() < 0.5f
+        val providerModelCd = stringResource(
+            R.string.chat_thread_provider_model_and_thinking_cd,
+            providerBrand.displayName,
+        )
         Box(
             modifier = Modifier
                 .size(HyloMotion.MinimumTouchTarget)
                 .clip(HyloShapeTokens.Medium)
                 .clickable(
                     role = Role.Button,
-                    onClickLabel = "Model and thinking",
+                    onClickLabel = stringResource(R.string.chat_thread_model_and_thinking_action),
                     onClick = onOpenModelPicker,
                 )
                 .semantics {
-                    contentDescription = "${providerBrand.displayName} model and thinking"
+                    contentDescription = providerModelCd
                 }
                 .testTag(ChatTestTags.CHAT_TOPBAR_PROVIDER_BUTTON),
             contentAlignment = Alignment.Center,
@@ -3281,7 +3291,7 @@ private fun ActiveChatTopBar(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.MoreVert,
-                    contentDescription = "Session actions for ${uiState.agentDisplayName}",
+                    contentDescription = stringResource(R.string.chat_thread_session_actions_cd, uiState.agentDisplayName),
                     tint = metaInk,
                     modifier = Modifier.size(20.dp),
                 )
@@ -3292,7 +3302,7 @@ private fun ActiveChatTopBar(
                 onDismissRequest = { actionsMenuOpen = false },
             ) {
                 HyloSegmentedMenuItem(
-                    text = "Model & thinking",
+                    text = stringResource(R.string.chat_thread_menu_model_thinking),
                     icon = Icons.Rounded.Tune,
                     onClick = {
                         actionsMenuOpen = false
@@ -3300,7 +3310,7 @@ private fun ActiveChatTopBar(
                     },
                 )
                 HyloSegmentedMenuItem(
-                    text = "Chat display",
+                    text = stringResource(R.string.chat_thread_menu_chat_display),
                     icon = Icons.Rounded.Visibility,
                     modifier = Modifier.testTag(ChatTestTags.CHAT_MENU_DISPLAY_SETTINGS),
                     onClick = {
@@ -3309,7 +3319,7 @@ private fun ActiveChatTopBar(
                     },
                 )
                 HyloSegmentedMenuItem(
-                    text = "Reading mode",
+                    text = stringResource(R.string.chat_thread_menu_reading_mode),
                     icon = Icons.AutoMirrored.Rounded.MenuBook,
                     modifier = Modifier.testTag(ChatErgonomicsTestTags.CHAT_MENU_READING_MODE),
                     onClick = {
@@ -3319,7 +3329,7 @@ private fun ActiveChatTopBar(
                 )
                 if (canOpenAsBubble) {
                     HyloSegmentedMenuItem(
-                        text = "Open as bubble",
+                        text = stringResource(R.string.chat_thread_menu_open_as_bubble),
                         icon = Icons.Rounded.ChatBubbleOutline,
                         enabled = !(uiState.storedSessionId ?: uiState.activeSessionId).isNullOrBlank(),
                         modifier = Modifier.testTag(ChatTestTags.CHAT_MENU_OPEN_AS_BUBBLE),
@@ -3331,7 +3341,7 @@ private fun ActiveChatTopBar(
                 }
                 if (canSaveAsRoutine) {
                     HyloSegmentedMenuItem(
-                        text = "Save as routine",
+                        text = stringResource(R.string.chat_thread_menu_save_as_routine),
                         icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
                         enabled = uiState.timeline.any { it is TimelineItem.UserMessage && it.text.isNotBlank() },
                         modifier = Modifier.testTag(ChatTestTags.CHAT_MENU_SAVE_AS_ROUTINE),
@@ -3342,7 +3352,7 @@ private fun ActiveChatTopBar(
                     )
                 }
                 HyloSegmentedMenuItem(
-                    text = "Find in chat",
+                    text = stringResource(R.string.chat_thread_menu_find_in_chat),
                     icon = Icons.Rounded.Search,
                     modifier = Modifier.testTag(ChatTestTags.CHAT_MENU_FIND_IN_CHAT),
                     onClick = {
@@ -3351,7 +3361,11 @@ private fun ActiveChatTopBar(
                     },
                 )
                 HyloSegmentedMenuItem(
-                    text = if (starredCount > 0) "Starred in chat ($starredCount)" else "Starred in chat",
+                    text = if (starredCount > 0) {
+                        stringResource(R.string.chat_thread_menu_starred_in_chat_count, starredCount)
+                    } else {
+                        stringResource(R.string.chat_thread_menu_starred_in_chat)
+                    },
                     icon = Icons.Rounded.StarOutline,
                     modifier = Modifier.testTag(ChatTestTags.CHAT_MENU_STARRED_MESSAGES),
                     onClick = {
@@ -3360,7 +3374,7 @@ private fun ActiveChatTopBar(
                     },
                 )
                 HyloSegmentedMenuItem(
-                    text = "Context breakdown",
+                    text = stringResource(R.string.chat_thread_menu_context_breakdown),
                     icon = Icons.Rounded.DataUsage,
                     onClick = {
                         actionsMenuOpen = false
@@ -3368,7 +3382,7 @@ private fun ActiveChatTopBar(
                     },
                 )
                 HyloSegmentedMenuItem(
-                    text = "Checkpoints",
+                    text = stringResource(R.string.chat_thread_menu_checkpoints),
                     icon = Icons.Rounded.History,
                     onClick = {
                         actionsMenuOpen = false
@@ -3376,7 +3390,7 @@ private fun ActiveChatTopBar(
                     },
                 )
                 HyloSegmentedMenuItem(
-                    text = "Branch chat",
+                    text = stringResource(R.string.chat_thread_menu_branch_chat),
                     icon = Icons.AutoMirrored.Rounded.CallSplit,
                     enabled = uiState.timeline.isNotEmpty(),
                     onClick = {
@@ -3385,7 +3399,7 @@ private fun ActiveChatTopBar(
                     },
                 )
                 HyloSegmentedMenuItem(
-                    text = "Export Markdown",
+                    text = stringResource(R.string.chat_thread_menu_export_markdown),
                     icon = Icons.Rounded.Share,
                     enabled = uiState.timeline.isNotEmpty(),
                     onClick = {
@@ -3394,7 +3408,7 @@ private fun ActiveChatTopBar(
                     },
                 )
                 HyloSegmentedMenuItem(
-                    text = "Switch agent",
+                    text = stringResource(R.string.chat_thread_menu_switch_agent),
                     icon = Icons.Rounded.SmartToy,
                     onClick = {
                         actionsMenuOpen = false
@@ -3402,7 +3416,7 @@ private fun ActiveChatTopBar(
                     },
                 )
                 HyloSegmentedMenuItem(
-                    text = "Rename session",
+                    text = stringResource(R.string.chat_thread_menu_rename_session),
                     icon = Icons.Rounded.Edit,
                     onClick = {
                         actionsMenuOpen = false
@@ -3410,7 +3424,7 @@ private fun ActiveChatTopBar(
                     },
                 )
                 HyloSegmentedMenuItem(
-                    text = "Undo last turn",
+                    text = stringResource(R.string.chat_thread_menu_undo_last_turn),
                     icon = Icons.AutoMirrored.Rounded.Undo,
                     enabled = !uiState.isRunning && uiState.timeline.isNotEmpty(),
                     onClick = {
@@ -3419,7 +3433,7 @@ private fun ActiveChatTopBar(
                     },
                 )
                 HyloSegmentedMenuItem(
-                    text = "Archive",
+                    text = stringResource(R.string.chat_thread_menu_archive),
                     icon = Icons.Rounded.Archive,
                     onClick = {
                         actionsMenuOpen = false
@@ -3427,7 +3441,7 @@ private fun ActiveChatTopBar(
                     },
                 )
                 HyloSegmentedMenuItem(
-                    text = "Delete",
+                    text = stringResource(R.string.chat_thread_menu_delete),
                     icon = Icons.Rounded.DeleteOutline,
                     isDestructive = true,
                     onClick = {
@@ -3494,13 +3508,14 @@ private fun ChatInlineFindBar(
                 ) {
                     if (query.isEmpty()) {
                         Text(
-                            text = "Find in thread...",
+                            text = stringResource(R.string.chat_thread_find_placeholder),
                             style = MaterialTheme.typography.bodyMedium,
                             color = colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    val findInChatCd = stringResource(R.string.chat_thread_find_in_chat_cd)
                     BasicTextField(
                         value = query,
                         onValueChange = onQueryChanged,
@@ -3521,7 +3536,7 @@ private fun ChatInlineFindBar(
                         modifier = Modifier
                             .fillMaxWidth()
                             .focusRequester(focusRequester)
-                            .semantics { contentDescription = "Find in chat" }
+                            .semantics { contentDescription = findInChatCd }
                             .testTag(ChatTestTags.CHAT_FIND_INPUT),
                     )
                 }
@@ -3529,7 +3544,7 @@ private fun ChatInlineFindBar(
                 if (isAutoSearchingOlder) {
                     HyloLoadingIndicator(
                         modifier = Modifier.size(14.dp),
-                        contentDescription = "Searching older messages",
+                        contentDescription = stringResource(R.string.chat_thread_searching_older_messages_cd),
                     )
                 } else if (counterLabel.isNotEmpty()) {
                     Text(
@@ -3564,7 +3579,7 @@ private fun ChatInlineFindBar(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.KeyboardArrowUp,
-                            contentDescription = "Previous match",
+                            contentDescription = stringResource(R.string.chat_thread_previous_match_cd),
                             tint = if (hasMatches) {
                                 colorScheme.onSurfaceVariant
                             } else {
@@ -3582,7 +3597,7 @@ private fun ChatInlineFindBar(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = "Next match",
+                            contentDescription = stringResource(R.string.chat_thread_next_match_cd),
                             tint = if (hasMatches) {
                                 colorScheme.onSurfaceVariant
                             } else {
@@ -3599,7 +3614,7 @@ private fun ChatInlineFindBar(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = "Close find bar",
+                            contentDescription = stringResource(R.string.chat_thread_close_find_bar_cd),
                             tint = colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp),
                         )
@@ -3626,14 +3641,14 @@ private fun ChatInlineFindBar(
                     if (isLoadingOlder || isAutoSearchingOlder) {
                         HyloLoadingIndicator(
                             modifier = Modifier.size(14.dp),
-                            contentDescription = "Loading older messages",
+                            contentDescription = stringResource(R.string.chat_thread_loading_older_messages_cd),
                         )
                     }
                     Text(
                         text = if (isLoadingOlder || isAutoSearchingOlder) {
-                            "Loading older..."
+                            stringResource(R.string.chat_thread_loading_older_ellipsis)
                         } else {
-                            "Load older matches"
+                            stringResource(R.string.chat_thread_load_older_matches)
                         },
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontFamily = HyloMonoFontFamily,
@@ -3714,9 +3729,9 @@ private fun CachedTranscriptOfflineBanner(
             )
             Text(
                 text = if (isConnected) {
-                    "Showing cached conversation · Refreshing"
+                    stringResource(R.string.chat_thread_cached_refreshing)
                 } else {
-                    "Offline · Showing cached conversation"
+                    stringResource(R.string.chat_thread_cached_offline)
                 },
                 style = MaterialTheme.typography.labelMedium,
                 color = colorScheme.onSurfaceVariant,
@@ -3730,7 +3745,7 @@ private fun CachedTranscriptOfflineBanner(
                 modifier = Modifier.heightIn(min = 32.dp),
             ) {
                 Text(
-                    text = "Refresh",
+                    text = stringResource(R.string.chat_thread_refresh),
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                 )
             }
@@ -3771,16 +3786,15 @@ private fun ChatTranscriptErrorStage(
         }
         Spacer(modifier = Modifier.height(16.dp))
         Text(
-            text = "Couldn't load conversation",
+            text = stringResource(R.string.chat_thread_load_error_title),
             style = MaterialTheme.typography.titleMedium,
             color = colorScheme.onSurface,
             textAlign = TextAlign.Center,
         )
         Spacer(modifier = Modifier.height(8.dp))
+        val fallbackError = stringResource(R.string.chat_thread_load_error_fallback)
         Text(
-            text = errorMessage.ifBlank {
-                "Connect to your gateway and tap Retry to load this conversation."
-            },
+            text = errorMessage.ifBlank { fallbackError },
             style = MaterialTheme.typography.bodyMedium,
             color = metaInk,
             textAlign = TextAlign.Center,
@@ -3800,7 +3814,7 @@ private fun ChatTranscriptErrorStage(
                 modifier = Modifier.size(18.dp),
             )
             Spacer(modifier = Modifier.width(8.dp))
-            Text("Retry")
+            Text(stringResource(R.string.chat_thread_retry))
         }
     }
 }
@@ -4034,7 +4048,7 @@ private fun UserPromptCapsule(
                                 contentColor = colorScheme.onPrimaryContainer,
                             ) {
                                 Text(
-                                    text = "Steered",
+                                    text = stringResource(R.string.chat_thread_steered_badge),
                                     style = MaterialTheme.typography.labelSmallEmphasized,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                                 )
@@ -4043,7 +4057,7 @@ private fun UserPromptCapsule(
                         if (isStarred) {
                             Icon(
                                 imageVector = Icons.Rounded.Star,
-                                contentDescription = "Starred prompt",
+                                contentDescription = stringResource(R.string.chat_thread_starred_prompt_cd),
                                 tint = colorScheme.tertiary,
                                 modifier = Modifier.size(14.dp),
                             )
@@ -4230,7 +4244,7 @@ private fun UserPromptCapsule(
                 ) {
                     Icon(
                         imageVector = if (justCopied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                        contentDescription = "Copy prompt",
+                        contentDescription = stringResource(R.string.chat_thread_copy_prompt_cd),
                         tint = if (justCopied) LocalHyloSemanticColors.current.success else secondaryMetaInk(colorScheme),
                         modifier = Modifier.size(16.dp),
                     )
@@ -4250,7 +4264,11 @@ private fun UserPromptCapsule(
                 ) {
                     Icon(
                         imageVector = if (isStarred) Icons.Rounded.Star else Icons.Rounded.StarOutline,
-                        contentDescription = if (isStarred) "Unstar prompt" else "Star prompt",
+                        contentDescription = if (isStarred) {
+                            stringResource(R.string.chat_thread_unstar_prompt_cd)
+                        } else {
+                            stringResource(R.string.chat_thread_star_prompt_cd)
+                        },
                         tint = if (isStarred) colorScheme.tertiary else secondaryMetaInk(colorScheme),
                         modifier = Modifier.size(16.dp),
                     )
@@ -4268,7 +4286,7 @@ private fun UserPromptCapsule(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Edit,
-                            contentDescription = "Rewind and edit prompt",
+                            contentDescription = stringResource(R.string.chat_thread_rewind_edit_prompt_cd),
                             tint = secondaryMetaInk(colorScheme),
                             modifier = Modifier.size(16.dp),
                         )
@@ -4488,7 +4506,11 @@ private fun PendingOutboxCapsule(
                         border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.28f)),
                     ) {
                         Text(
-                            text = if (isConnected) "Sending..." else "Waiting to reconnect",
+                            text = if (isConnected) {
+                                stringResource(R.string.chat_thread_sending)
+                            } else {
+                                stringResource(R.string.chat_thread_waiting_to_reconnect)
+                            },
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontFamily = HyloMonoFontFamily,
                             ),
@@ -4692,7 +4714,7 @@ internal fun AssistantTurnBlock(
             if (isStarred) {
                 Icon(
                     imageVector = Icons.Rounded.Star,
-                    contentDescription = "Starred response",
+                    contentDescription = stringResource(R.string.chat_thread_starred_response_cd),
                     tint = colorScheme.tertiary,
                     modifier = Modifier.size(14.dp),
                 )
@@ -4867,7 +4889,7 @@ internal fun AssistantTurnBlock(
             ) {
                 HyloLoadingIndicator(
                     modifier = Modifier.size(18.dp),
-                    contentDescription = "Generating response",
+                    contentDescription = stringResource(R.string.chat_thread_generating_response_cd),
                 )
             }
         }
@@ -4921,7 +4943,7 @@ internal fun AssistantTurnBlock(
                 ) {
                     Icon(
                         imageVector = if (justCopiedTurn) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                        contentDescription = "Copy response",
+                        contentDescription = stringResource(R.string.chat_thread_copy_response_cd),
                         tint = if (justCopiedTurn) LocalHyloSemanticColors.current.success else secondaryMetaInk(colorScheme),
                         modifier = Modifier.size(16.dp),
                     )
@@ -4938,7 +4960,11 @@ internal fun AssistantTurnBlock(
                 ) {
                     Icon(
                         imageVector = if (isStarred) Icons.Rounded.Star else Icons.Rounded.StarOutline,
-                        contentDescription = if (isStarred) "Unstar response" else "Star response",
+                        contentDescription = if (isStarred) {
+                            stringResource(R.string.chat_thread_unstar_response_cd)
+                        } else {
+                            stringResource(R.string.chat_thread_star_response_cd)
+                        },
                         tint = if (isStarred) colorScheme.tertiary else secondaryMetaInk(colorScheme),
                         modifier = Modifier.size(16.dp),
                     )
@@ -4951,7 +4977,11 @@ internal fun AssistantTurnBlock(
                 ) {
                     Icon(
                         imageVector = if (isSpeakingThisTurn) Icons.Rounded.Stop else Icons.AutoMirrored.Rounded.VolumeUp,
-                        contentDescription = if (isSpeakingThisTurn) "Stop reading reply" else "Read reply aloud",
+                        contentDescription = if (isSpeakingThisTurn) {
+                            stringResource(R.string.chat_thread_stop_reading_reply_cd)
+                        } else {
+                            stringResource(R.string.chat_thread_read_reply_aloud_cd)
+                        },
                         tint = if (isSpeakingThisTurn) colorScheme.primary else secondaryMetaInk(colorScheme),
                         modifier = Modifier.size(16.dp),
                     )
@@ -4965,7 +4995,7 @@ internal fun AssistantTurnBlock(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Refresh,
-                            contentDescription = "Regenerate reply",
+                            contentDescription = stringResource(R.string.chat_thread_regenerate_reply_cd),
                             tint = secondaryMetaInk(colorScheme),
                             modifier = Modifier.size(16.dp),
                         )
@@ -5092,13 +5122,20 @@ private fun UnifiedTurnProcessRail(
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             if (showReasoning) {
+                val reasoningStateDesc = stringResource(
+                    if (reasoningExpanded) {
+                        R.string.chat_thread_state_expanded
+                    } else {
+                        R.string.chat_thread_state_collapsed
+                    },
+                )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                         .clickable(role = Role.Button) { reasoningExpanded = !reasoningExpanded }
                         .semantics {
-                            stateDescription = if (reasoningExpanded) "Expanded" else "Collapsed"
+                            stateDescription = reasoningStateDesc
                         }
                         .padding(horizontal = 12.dp)
                         .testTag("${ChatTestTags.CHAT_REASONING_TOGGLE_PREFIX}$turnKey"),
@@ -5108,10 +5145,10 @@ private fun UnifiedTurnProcessRail(
                     if (isReasoningStreaming) {
                         HyloLoadingIndicator(
                             modifier = Modifier.size(14.dp),
-                            contentDescription = "Thinking",
+                            contentDescription = stringResource(R.string.chat_thread_thinking_cd),
                         )
                         Text(
-                            text = "Thinking...",
+                            text = stringResource(R.string.chat_thread_thinking_ellipsis),
                             style = MaterialTheme.typography.labelLargeEmphasized,
                             color = colorScheme.primary,
                             modifier = Modifier.weight(1f),
@@ -5124,7 +5161,7 @@ private fun UnifiedTurnProcessRail(
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
-                            text = "Thought process",
+                            text = stringResource(R.string.chat_thread_thought_process),
                             style = MaterialTheme.typography.labelLarge,
                             color = colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f),
@@ -5182,13 +5219,20 @@ private fun UnifiedTurnProcessRail(
 
                 Box(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.fillMaxWidth()) {
+                        val toolsStateDesc = stringResource(
+                            if (toolsExpanded) {
+                                R.string.chat_thread_state_expanded
+                            } else {
+                                R.string.chat_thread_state_collapsed
+                            },
+                        )
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                                 .clickable(role = Role.Button) { toolsExpanded = !toolsExpanded }
                                 .semantics {
-                                    stateDescription = if (toolsExpanded) "Expanded" else "Collapsed"
+                                    stateDescription = toolsStateDesc
                                 }
                                 .padding(horizontal = 12.dp)
                                 .testTag("${ChatTestTags.CHAT_TOOL_GROUP_PREFIX}$primaryGroupId"),
@@ -5203,9 +5247,14 @@ private fun UnifiedTurnProcessRail(
                                     modifier = Modifier.size(16.dp),
                                 )
                                 val activeHeadline = when {
-                                    runningCount > 1 -> "Running $runningCount tools"
-                                    activeToolName.isNullOrBlank() || activeToolName == "tool_call" -> "Running tool"
-                                    else -> "Running $activeToolName"
+                                    runningCount > 1 -> pluralStringResource(
+                                        R.plurals.chat_thread_running_tools,
+                                        runningCount,
+                                        runningCount,
+                                    )
+                                    activeToolName.isNullOrBlank() || activeToolName == "tool_call" ->
+                                        stringResource(R.string.chat_thread_running_tool_generic)
+                                    else -> stringResource(R.string.chat_thread_running_tool_named, activeToolName)
                                 }
                                 Row(
                                     modifier = Modifier.weight(1f),
@@ -5250,7 +5299,11 @@ private fun UnifiedTurnProcessRail(
                                     border = BorderStroke(1.dp, hairlineBorderColor(colorScheme)),
                                 ) {
                                     Text(
-                                        text = "$completedCount/${allTools.size}",
+                                        text = stringResource(
+                                            R.string.chat_thread_tool_progress_fraction,
+                                            completedCount,
+                                            allTools.size,
+                                        ),
                                         style = MaterialTheme.typography.labelSmall.copy(
                                             fontFamily = HyloMonoFontFamily,
                                             fontFeatureSettings = "tnum",
@@ -5268,7 +5321,11 @@ private fun UnifiedTurnProcessRail(
                                 )
                                 val total = allTools.size
                                 Text(
-                                    text = "Used $total ${if (total == 1) "tool" else "tools"}",
+                                    text = pluralStringResource(
+                                        R.plurals.chat_thread_used_tools,
+                                        total,
+                                        total,
+                                    ),
                                     style = MaterialTheme.typography.labelLarge,
                                     color = colorScheme.onSurface,
                                     modifier = Modifier.weight(1f),
@@ -5440,13 +5497,20 @@ internal fun AgentPingToolPill(
             .testTag("${ChatTestTags.CHAT_AGENT_PING_PILL_PREFIX}${tool.id}"),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
+            val pingStateDesc = stringResource(
+                if (expanded) {
+                    R.string.chat_thread_state_expanded
+                } else {
+                    R.string.chat_thread_state_collapsed
+                },
+            )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                     .clickable(role = Role.Button) { expanded = !expanded }
                     .semantics {
-                        stateDescription = if (expanded) "Expanded" else "Collapsed"
+                        stateDescription = pingStateDesc
                     }
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -5472,9 +5536,9 @@ internal fun AgentPingToolPill(
                     ) {
                         Text(
                             text = when {
-                                isActive -> "Asking $targetDisplayName…"
-                                isFailed -> "Couldn't reach $targetDisplayName"
-                                else -> "Asked $targetDisplayName"
+                                isActive -> stringResource(R.string.chat_thread_asking_teammate, targetDisplayName)
+                                isFailed -> stringResource(R.string.chat_thread_couldnt_reach_teammate, targetDisplayName)
+                                else -> stringResource(R.string.chat_thread_asked_teammate, targetDisplayName)
                             },
                             style = MaterialTheme.typography.labelLargeEmphasized,
                             color = if (isFailed) colorScheme.error else colorScheme.onSurface,
@@ -5486,7 +5550,7 @@ internal fun AgentPingToolPill(
                             color = targetSeedColor.copy(alpha = 0.18f),
                         ) {
                             Text(
-                                text = "@$cleanHandle",
+                                text = stringResource(R.string.chat_thread_profile_handle, cleanHandle),
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontFamily = HyloMonoFontFamily,
                                 ),
@@ -5501,7 +5565,7 @@ internal fun AgentPingToolPill(
                                 color = colorScheme.surfaceContainerHigh,
                             ) {
                                 Text(
-                                    text = "Read-only",
+                                    text = stringResource(R.string.chat_thread_read_only),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -5546,7 +5610,7 @@ internal fun AgentPingToolPill(
                 HyloWavyProgressBar(
                     color = targetSeedColor,
                     trackColor = targetSeedColor.copy(alpha = 0.2f),
-                    contentDescription = "Waiting for @$cleanHandle",
+                    contentDescription = stringResource(R.string.chat_thread_waiting_for_handle_cd, cleanHandle),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
@@ -5566,8 +5630,9 @@ internal fun AgentPingToolPill(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (meta.callChain.isNotEmpty()) {
+                        val chainText = meta.callChain.joinToString(" → ") { "@${it.removePrefix("@")}" }
                         Text(
-                            text = "Chain: ${meta.callChain.joinToString(" → ") { "@${it.removePrefix("@")}" }}",
+                            text = stringResource(R.string.chat_thread_chain_prefix, chainText),
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontFamily = HyloMonoFontFamily,
                             ),
@@ -5576,16 +5641,16 @@ internal fun AgentPingToolPill(
                     }
                     if (!meta.contextSummary.isNullOrBlank()) {
                         Text(
-                            text = "Context: ${meta.contextSummary}",
+                            text = stringResource(R.string.chat_thread_context_prefix, meta.contextSummary),
                             style = MaterialTheme.typography.bodySmall,
                             color = colorScheme.onSurfaceVariant,
                         )
                     }
                     val replyBody = tool.outputPreview?.takeIf { it.isNotBlank() }
                         ?: if (isActive) {
-                            "Waiting for @$cleanHandle to reply…"
+                            stringResource(R.string.chat_thread_waiting_for_handle_reply, cleanHandle)
                         } else {
-                            "No reply text returned."
+                            stringResource(R.string.chat_thread_no_reply_returned)
                         }
                     Surface(
                         shape = HyloShapeTokens.Small,
@@ -5628,7 +5693,7 @@ private fun CompactionDividerRow(
             border = BorderStroke(1.dp, colorScheme.outlineVariant),
         ) {
             Text(
-                text = "Context compacted",
+                text = stringResource(R.string.chat_thread_context_compacted),
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontFamily = HyloMonoFontFamily,
                 ),
@@ -5681,9 +5746,9 @@ private fun QueuedAdmissionsStrip(
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 val label = if (queueHeld && pendingAdmissions.isEmpty()) {
-                    "Queue paused"
+                    stringResource(R.string.chat_thread_queue_paused)
                 } else {
-                    "Queued (${pendingAdmissions.size})"
+                    stringResource(R.string.chat_thread_queued_count, pendingAdmissions.size)
                 }
                 Text(
                     text = label,
@@ -5722,7 +5787,7 @@ private fun QueuedAdmissionsStrip(
                                 modifier = Modifier.padding(horizontal = 12.dp),
                             ) {
                                 Text(
-                                    text = "Steer now",
+                                    text = stringResource(R.string.chat_thread_steer_now),
                                     style = MaterialTheme.typography.labelMediumEmphasized,
                                 )
                             }
@@ -5741,7 +5806,7 @@ private fun QueuedAdmissionsStrip(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Edit,
-                                contentDescription = "Edit queued prompt",
+                                contentDescription = stringResource(R.string.chat_thread_edit_queued_prompt_cd),
                                 modifier = Modifier.size(18.dp),
                             )
                         }
@@ -5762,7 +5827,7 @@ private fun QueuedAdmissionsStrip(
                                 modifier = Modifier.padding(horizontal = 12.dp),
                             ) {
                                 Text(
-                                    text = "Resume queue",
+                                    text = stringResource(R.string.chat_thread_resume_queue),
                                     style = MaterialTheme.typography.labelMediumEmphasized,
                                 )
                             }
@@ -5825,7 +5890,7 @@ private fun ArmedInstructionPill(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
-                    contentDescription = "Remove instruction ${phrase.title}",
+                    contentDescription = stringResource(R.string.chat_thread_remove_instruction_cd, phrase.title),
                     modifier = Modifier.size(16.dp),
                 )
             }
@@ -6031,6 +6096,7 @@ private fun FloatingComposerDock(
                         )
                     },
                     slashSlot = {
+                        val browseSlashCd = stringResource(R.string.chat_thread_browse_slash_commands_cd)
                         Box(
                             modifier = Modifier
                                 .defaultMinSize(
@@ -6050,7 +6116,7 @@ private fun FloatingComposerDock(
                                         onDraftChanged(nextDraft)
                                     }
                                 }
-                                .semantics { contentDescription = "Browse slash commands" }
+                                .semantics { contentDescription = browseSlashCd }
                                 .testTag(ChatTestTags.CHAT_SLASH_TRIGGER_BUTTON),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -6081,7 +6147,7 @@ private fun FloatingComposerDock(
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Text(
-                                        text = "/",
+                                        text = stringResource(R.string.chat_thread_slash_symbol),
                                         style = MaterialTheme.typography.titleSmallEmphasized.copy(
                                             fontFamily = HyloMonoFontFamily,
                                         ),
@@ -6096,10 +6162,14 @@ private fun FloatingComposerDock(
                             contentAlignment = Alignment.CenterStart,
                         ) {
                             if (currentDraftText.isEmpty()) {
+                                val defaultAgentName = stringResource(R.string.chat_thread_default_agent_name)
                                 val placeholder = if (uiState.isRunning) {
-                                    "Steer or queue a follow-up..."
+                                    stringResource(R.string.chat_thread_steer_or_queue_placeholder)
                                 } else {
-                                    "Message ${uiState.agentDisplayName.ifBlank { "Default" }}..."
+                                    stringResource(
+                                        R.string.chat_thread_message_agent_placeholder,
+                                        uiState.agentDisplayName.ifBlank { defaultAgentName },
+                                    )
                                 }
                                 Text(
                                     text = placeholder,
@@ -6109,6 +6179,11 @@ private fun FloatingComposerDock(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.clearAndSetSemantics {},
                                 )
+                            }
+                            val composerInputCd = if (uiState.isRunning) {
+                                stringResource(R.string.chat_thread_steer_or_queue_cd, uiState.agentDisplayName)
+                            } else {
+                                stringResource(R.string.chat_thread_message_agent_cd, uiState.agentDisplayName)
                             }
                             BasicTextField(
                                 state = composerFieldState,
@@ -6152,11 +6227,7 @@ private fun FloatingComposerDock(
                                     .onFocusChanged { isComposerFocused = it.isFocused }
                                     .contentReceiver(receiveContentListener)
                                     .semantics {
-                                        contentDescription = if (uiState.isRunning) {
-                                            "Steer or queue message for ${uiState.agentDisplayName}"
-                                        } else {
-                                            "Message ${uiState.agentDisplayName}"
-                                        }
+                                        contentDescription = composerInputCd
                                     }
                                     .testTag(ChatTestTags.CHAT_COMPOSER_INPUT),
                             )
@@ -6164,6 +6235,7 @@ private fun FloatingComposerDock(
                     },
                     stopSlot = {
                         if (showDedicatedStop) {
+                            val stopTurnCd = stringResource(R.string.chat_thread_stop_turn_cd)
                             Box(
                                 modifier = Modifier
                                     .defaultMinSize(
@@ -6175,7 +6247,7 @@ private fun FloatingComposerDock(
                                         dockHaptics(HyloHapticEvent.REJECT)
                                         onStopTurn()
                                     }
-                                    .semantics { contentDescription = "Stop turn" }
+                                    .semantics { contentDescription = stopTurnCd }
                                     .testTag(ChatTestTags.CHAT_DEDICATED_STOP_BUTTON),
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -6311,7 +6383,7 @@ private fun FloatingComposerDock(
                                             if (uiState.isCreatingSession && actionMode == ComposerActionMode.SEND) {
                                                 HyloLoadingIndicator(
                                                     modifier = Modifier.size(18.dp),
-                                                    contentDescription = "Starting session",
+                                                    contentDescription = stringResource(R.string.chat_thread_starting_session_cd),
                                                 )
                                             } else {
                                                 Icon(
@@ -6330,7 +6402,7 @@ private fun FloatingComposerDock(
                                 onDismissRequest = { splitMenuExpanded = false },
                             ) {
                                 HyloSegmentedMenuItem(
-                                    text = "Dictate voice",
+                                    text = stringResource(R.string.chat_thread_menu_dictate_voice),
                                     icon = Icons.Rounded.Mic,
                                     onClick = {
                                         splitMenuExpanded = false
@@ -6338,7 +6410,7 @@ private fun FloatingComposerDock(
                                     },
                                 )
                                 HyloSegmentedMenuItem(
-                                    text = "Quick phrases",
+                                    text = stringResource(R.string.chat_thread_menu_quick_phrases),
                                     icon = Icons.Rounded.AutoAwesome,
                                     onClick = {
                                         splitMenuExpanded = false
@@ -6347,7 +6419,7 @@ private fun FloatingComposerDock(
                                 )
                                 if (uiState.isRunning) {
                                     HyloSegmentedMenuItem(
-                                        text = "Queue prompt",
+                                        text = stringResource(R.string.chat_thread_menu_queue_prompt),
                                         icon = Icons.Rounded.Queue,
                                         enabled = hasDraftContent && !uiState.hasUploadingAttachment,
                                         modifier = Modifier.testTag(ChatTestTags.CHAT_MENU_QUEUE),
@@ -6360,7 +6432,7 @@ private fun FloatingComposerDock(
                                     )
 
                                     HyloSegmentedMenuItem(
-                                        text = "Steer mid-turn",
+                                        text = stringResource(R.string.chat_thread_menu_steer_mid_turn),
                                         icon = Icons.Rounded.Bolt,
                                         enabled = currentDraftText.isNotBlank(),
                                         modifier = Modifier.testTag(ChatTestTags.CHAT_MENU_STEER),
@@ -6373,7 +6445,7 @@ private fun FloatingComposerDock(
                                     )
 
                                     HyloSegmentedMenuItem(
-                                        text = "Stop turn",
+                                        text = stringResource(R.string.chat_thread_menu_stop_turn),
                                         icon = Icons.Rounded.Stop,
                                         modifier = Modifier.testTag(ChatTestTags.CHAT_MENU_STOP),
                                         onClick = {
@@ -6385,7 +6457,7 @@ private fun FloatingComposerDock(
 
                                 if (uiState.queueHeld == true) {
                                     HyloSegmentedMenuItem(
-                                        text = "Resume queue",
+                                        text = stringResource(R.string.chat_thread_menu_resume_queue),
                                         icon = Icons.Rounded.PlayArrow,
                                         modifier = Modifier.testTag(ChatTestTags.CHAT_MENU_RESUME_QUEUE),
                                         onClick = {
@@ -6396,7 +6468,7 @@ private fun FloatingComposerDock(
                                 }
 
                                 HyloSegmentedMenuItem(
-                                    text = "Undo last turn",
+                                    text = stringResource(R.string.chat_thread_menu_undo_last_turn),
                                     icon = Icons.AutoMirrored.Rounded.Undo,
                                     enabled = !uiState.isRunning && uiState.timeline.isNotEmpty(),
                                     modifier = Modifier.testTag(ChatTestTags.CHAT_MENU_UNDO),
@@ -6463,6 +6535,7 @@ private fun ComposerContextUsageHairline(
         label = "composer_context_hairline_color",
     )
 
+    val contextUsageCd = stringResource(R.string.chat_thread_context_window_usage_cd, badgeLabel)
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -6471,7 +6544,7 @@ private fun ComposerContextUsageHairline(
             .clip(HyloShapeTokens.Full)
             .background(trackColor)
             .semantics {
-                contentDescription = "Context window usage $badgeLabel"
+                contentDescription = contextUsageCd
                 progressBarRangeInfo = ProgressBarRangeInfo(
                     current = (pct / 100f).coerceIn(0f, 1f),
                     range = 0f..1f,
@@ -6530,7 +6603,7 @@ private fun ContextWarningChip(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "$percent% context · Compact",
+                    text = stringResource(R.string.chat_thread_context_compact_banner, percent),
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontFamily = HyloMonoFontFamily,
                         fontFeatureSettings = "tnum",
@@ -6754,7 +6827,7 @@ private fun DraftAttachmentThumbnailPill(
                             HyloLoadingIndicator(
                                 modifier = Modifier.size(20.dp),
                                 color = colorScheme.inverseOnSurface,
-                                contentDescription = "Uploading file",
+                                contentDescription = stringResource(R.string.chat_thread_uploading_file_cd),
                             )
                         }
                     }
@@ -6785,7 +6858,7 @@ private fun DraftAttachmentThumbnailPill(
                             HyloLoadingIndicator(
                                 modifier = Modifier.size(20.dp),
                                 color = colorScheme.inverseOnSurface,
-                                contentDescription = "Uploading image",
+                                contentDescription = stringResource(R.string.chat_thread_uploading_image_cd),
                             )
                         }
                     }
@@ -6819,13 +6892,17 @@ private fun DraftAttachmentThumbnailPill(
             }
         }
 
+        val removeAttachmentCd = stringResource(
+            R.string.chat_thread_remove_attachment_cd,
+            attachment.displayName,
+        )
         Box(
             modifier = Modifier
                 .size(HyloMotion.MinimumTouchTarget)
                 .align(Alignment.TopEnd)
                 .clip(CircleShape)
                 .clickable(role = Role.Button, onClick = onRemove)
-                .semantics { contentDescription = "Remove ${attachment.displayName}" }
+                .semantics { contentDescription = removeAttachmentCd }
                 .testTag("${ChatTestTags.CHAT_ATTACHMENT_REMOVE_PREFIX}${attachment.localId}"),
             contentAlignment = Alignment.TopEnd,
         ) {
@@ -6864,7 +6941,7 @@ private fun SlashAutocompleteCard(
     ) {
         Column(modifier = Modifier.padding(vertical = 6.dp)) {
             Text(
-                text = "Slash commands",
+                text = stringResource(R.string.chat_thread_slash_commands_title),
                 style = MaterialTheme.typography.labelSmall,
                 color = colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
@@ -6945,7 +7022,7 @@ private fun ContextBreakdownSheet(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(
-                text = "Context window",
+                text = stringResource(R.string.chat_thread_context_window_title),
                 style = MaterialTheme.typography.headlineSmallEmphasized,
                 modifier = Modifier.semantics { heading() },
             )
@@ -6971,9 +7048,9 @@ private fun ContextBreakdownSheet(
                     }
                     Text(
                         text = if (cap != null && cap > 0L) {
-                            "$used / $cap tokens ($pct%)"
+                            stringResource(R.string.chat_thread_context_tokens_with_cap, used, cap, pct)
                         } else {
-                            "$used tokens used"
+                            stringResource(R.string.chat_thread_context_tokens_used, used)
                         },
                         style = MaterialTheme.typography.titleSmallEmphasized.copy(fontFamily = HyloMonoFontFamily),
                     )
@@ -6984,7 +7061,11 @@ private fun ContextBreakdownSheet(
                         )
                     }
                     Text(
-                        text = "Prompt: ${usage.promptTokens} · Completion: ${usage.completionTokens}",
+                        text = stringResource(
+                            R.string.chat_thread_context_prompt_completion,
+                            usage.promptTokens,
+                            usage.completionTokens,
+                        ),
                         style = MaterialTheme.typography.bodySmall.copy(fontFamily = HyloMonoFontFamily),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -7000,13 +7081,13 @@ private fun ContextBreakdownSheet(
                 ) {
                     HyloLoadingIndicator(
                         modifier = Modifier.size(28.dp),
-                        contentDescription = "Loading context breakdown",
+                        contentDescription = stringResource(R.string.chat_thread_loading_context_breakdown_cd),
                     )
                 }
             } else if (breakdown != null) {
                 if (breakdown.categories.isNotEmpty()) {
                     Text(
-                        text = "ALLOCATION BY CATEGORY",
+                        text = stringResource(R.string.chat_thread_allocation_by_category),
                         style = MaterialTheme.typography.labelSmallEmphasized,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -7025,7 +7106,7 @@ private fun ContextBreakdownSheet(
                                     style = MaterialTheme.typography.bodyMedium,
                                 )
                                 Text(
-                                    text = "${cat.tokens} tok",
+                                    text = stringResource(R.string.chat_thread_tokens_short, cat.tokens),
                                     style = MaterialTheme.typography.labelMedium.copy(fontFamily = HyloMonoFontFamily),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -7035,7 +7116,7 @@ private fun ContextBreakdownSheet(
                 }
                 if (breakdown.contextFiles.isNotEmpty()) {
                     Text(
-                        text = "CONTEXT FILES",
+                        text = stringResource(R.string.chat_thread_context_files),
                         style = MaterialTheme.typography.labelSmallEmphasized,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -7058,7 +7139,7 @@ private fun ContextBreakdownSheet(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "~${file.estTokens} tok",
+                                    text = stringResource(R.string.chat_thread_est_tokens_short, file.estTokens),
                                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -7088,14 +7169,20 @@ private fun ContextBreakdownSheet(
                         modifier = Modifier.size(18.dp),
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(if (isCompacting) "Compacting..." else "Compact context")
+                    Text(
+                        text = if (isCompacting) {
+                            stringResource(R.string.chat_thread_compacting)
+                        } else {
+                            stringResource(R.string.chat_thread_compact_context)
+                        },
+                    )
                 }
                 OutlinedButton(
                     onClick = onDismiss,
                     shape = HyloShapeTokens.Full,
                     modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                 ) {
-                    Text("Close")
+                    Text(stringResource(R.string.chat_thread_close))
                 }
             }
             Spacer(modifier = Modifier.height(8.dp))
@@ -7107,13 +7194,13 @@ private fun ContextBreakdownSheet(
             onDismissRequest = { showCompactConfirm = false },
             title = {
                 Text(
-                    text = "Compact conversation context?",
+                    text = stringResource(R.string.chat_thread_compact_confirm_title),
                     style = MaterialTheme.typography.titleLargeEmphasized,
                 )
             },
             text = {
                 Text(
-                    text = "Earlier messages will be summarized into a handoff checkpoint to free context window space.",
+                    text = stringResource(R.string.chat_thread_compact_confirm_body),
                     style = MaterialTheme.typography.bodyMedium,
                 )
             },
@@ -7126,7 +7213,7 @@ private fun ContextBreakdownSheet(
                     shape = HyloShapeTokens.Full,
                     modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                 ) {
-                    Text("Compact")
+                    Text(stringResource(R.string.chat_thread_compact_confirm_action))
                 }
             },
             dismissButton = {
@@ -7134,7 +7221,7 @@ private fun ContextBreakdownSheet(
                     onClick = { showCompactConfirm = false },
                     modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                 ) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.action_cancel))
                 }
             },
         )
@@ -7170,7 +7257,7 @@ private fun CheckpointsSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = "Filesystem checkpoints",
+                text = stringResource(R.string.chat_thread_checkpoints_title),
                 style = MaterialTheme.typography.headlineSmallEmphasized,
                 modifier = Modifier.semantics { heading() },
             )
@@ -7183,18 +7270,18 @@ private fun CheckpointsSheet(
                 ) {
                     HyloLoadingIndicator(
                         modifier = Modifier.size(28.dp),
-                        contentDescription = "Loading checkpoints",
+                        contentDescription = stringResource(R.string.chat_thread_loading_checkpoints_cd),
                     )
                 }
             } else if (rollbackState == null || !rollbackState.enabled) {
                 Text(
-                    text = "Checkpointing is not enabled for this workspace or session.",
+                    text = stringResource(R.string.chat_thread_checkpoints_disabled),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else if (rollbackState.checkpoints.isEmpty()) {
                 Text(
-                    text = "No checkpoints recorded in this session yet.",
+                    text = stringResource(R.string.chat_thread_checkpoints_empty),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -7220,7 +7307,11 @@ private fun CheckpointsSheet(
                             supportingContent = if (cp.timestamp.isNotBlank()) {
                                 {
                                     Text(
-                                        text = "${cp.hash.take(8)} · ${cp.timestamp}",
+                                        text = stringResource(
+                                            R.string.chat_thread_checkpoint_meta,
+                                            cp.hash.take(8),
+                                            cp.timestamp,
+                                        ),
                                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -7234,7 +7325,7 @@ private fun CheckpointsSheet(
                                     enabled = !isRunning && !isRestoring,
                                     modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                                 ) {
-                                    Text("Restore")
+                                    Text(stringResource(R.string.chat_thread_restore))
                                 }
                             },
                         ) {
@@ -7258,13 +7349,13 @@ private fun CheckpointsSheet(
             onDismissRequest = { pendingRestoreHash = null },
             title = {
                 Text(
-                    text = "Restore checkpoint?",
+                    text = stringResource(R.string.chat_thread_restore_checkpoint_title),
                     style = MaterialTheme.typography.titleLargeEmphasized,
                 )
             },
             text = {
                 Text(
-                    text = "Working tree files will roll back to checkpoint ${confirmHash.take(8)} while preserving manual edits outside the turn.",
+                    text = stringResource(R.string.chat_thread_restore_checkpoint_body, confirmHash.take(8)),
                     style = MaterialTheme.typography.bodyMedium,
                 )
             },
@@ -7277,7 +7368,7 @@ private fun CheckpointsSheet(
                     shape = HyloShapeTokens.Full,
                     modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                 ) {
-                    Text("Restore")
+                    Text(stringResource(R.string.chat_thread_restore))
                 }
             },
             dismissButton = {
@@ -7285,7 +7376,7 @@ private fun CheckpointsSheet(
                     onClick = { pendingRestoreHash = null },
                     modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                 ) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.action_cancel))
                 }
             },
         )
@@ -7304,7 +7395,7 @@ private fun EditQueuedAdmissionDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = "Edit queued prompt",
+                text = stringResource(R.string.chat_thread_edit_queued_title),
                 style = MaterialTheme.typography.headlineSmallEmphasized,
             )
         },
@@ -7329,7 +7420,10 @@ private fun EditQueuedAdmissionDialog(
                     .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                     .testTag(ChatTestTags.CHAT_QUEUED_EDIT_SAVE),
             ) {
-                Text("Update", style = MaterialTheme.typography.labelLargeEmphasized)
+                Text(
+                    text = stringResource(R.string.chat_thread_update),
+                    style = MaterialTheme.typography.labelLargeEmphasized,
+                )
             }
         },
         dismissButton = {
@@ -7337,7 +7431,7 @@ private fun EditQueuedAdmissionDialog(
                 onClick = onDismiss,
                 modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
             ) {
-                Text("Cancel")
+                Text(stringResource(R.string.action_cancel))
             }
         },
     )
@@ -7367,15 +7461,15 @@ private fun ChatAttachOptionsSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = "Attach to message",
+                text = stringResource(R.string.chat_thread_attach_title),
                 style = MaterialTheme.typography.titleMediumEmphasized,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             HyloSegmentedListGroup {
                 ChatAttachOptionRow(
                     icon = Icons.Rounded.CameraAlt,
-                    title = "Take photo",
-                    subtitle = "Capture an image with the camera",
+                    title = stringResource(R.string.chat_thread_attach_take_photo),
+                    subtitle = stringResource(R.string.chat_thread_attach_take_photo_sub),
                     onClick = onTakePhoto,
                     index = 0,
                     count = 4,
@@ -7383,8 +7477,8 @@ private fun ChatAttachOptionsSheet(
                 )
                 ChatAttachOptionRow(
                     icon = Icons.Rounded.PhotoLibrary,
-                    title = "Photo library",
-                    subtitle = "Choose up to 4 images from your gallery",
+                    title = stringResource(R.string.chat_thread_attach_photo_library),
+                    subtitle = stringResource(R.string.chat_thread_attach_photo_library_sub),
                     onClick = onPickPhotos,
                     index = 1,
                     count = 4,
@@ -7392,8 +7486,8 @@ private fun ChatAttachOptionsSheet(
                 )
                 ChatAttachOptionRow(
                     icon = Icons.Rounded.AttachFile,
-                    title = "Files & PDFs",
-                    subtitle = "Attach documents, code, or PDFs up to 16 MiB",
+                    title = stringResource(R.string.chat_thread_attach_files),
+                    subtitle = stringResource(R.string.chat_thread_attach_files_sub),
                     onClick = onPickFiles,
                     index = 2,
                     count = 4,
@@ -7401,8 +7495,8 @@ private fun ChatAttachOptionsSheet(
                 )
                 ChatAttachOptionRow(
                     icon = Icons.Rounded.AutoAwesome,
-                    title = "Quick phrases",
-                    subtitle = "Insert a snippet or single-turn instruction",
+                    title = stringResource(R.string.chat_thread_attach_quick_phrases),
+                    subtitle = stringResource(R.string.chat_thread_attach_quick_phrases_sub),
                     onClick = onOpenQuickPhrases,
                     index = 3,
                     count = 4,
@@ -7501,6 +7595,13 @@ private fun RoutineDeliveriesHeaderStrip(
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
+                val routineStateDesc = stringResource(
+                    if (expanded) {
+                        R.string.chat_thread_state_expanded
+                    } else {
+                        R.string.chat_thread_state_collapsed
+                    },
+                )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -7510,7 +7611,7 @@ private fun RoutineDeliveriesHeaderStrip(
                             onToggleExpanded()
                         }
                         .semantics {
-                            stateDescription = if (expanded) "Expanded" else "Collapsed"
+                            stateDescription = routineStateDesc
                         }
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -7539,7 +7640,7 @@ private fun RoutineDeliveriesHeaderStrip(
                                 .testTag(ChatTestTags.CHAT_ROUTINE_DELIVERIES_MARK_ALL_READ),
                         ) {
                             Text(
-                                text = "Mark all read",
+                                text = stringResource(R.string.chat_thread_mark_all_read),
                                 style = MaterialTheme.typography.labelMediumEmphasized,
                             )
                         }
@@ -7661,10 +7762,10 @@ private fun BufferingReplyPill() {
         ) {
             HyloLoadingIndicator(
                 modifier = Modifier.size(16.dp),
-                contentDescription = "Writing reply",
+                contentDescription = stringResource(R.string.chat_thread_writing_reply_cd),
             )
             Text(
-                text = "Writing reply...",
+                text = stringResource(R.string.chat_thread_writing_reply_ellipsis),
                 style = MaterialTheme.typography.labelLarge,
                 color = secondaryMetaInk(colorScheme),
             )
@@ -7697,11 +7798,18 @@ private fun FoldedTurnActivityRow(
     }
     val summaryLabel = when {
         hasReasoning && totalTools > 0 ->
-            "Thought · Used $totalTools ${if (totalTools == 1) "tool" else "tools"}"
+            pluralStringResource(R.plurals.chat_thread_thought_used_tools, totalTools, totalTools)
         totalTools > 0 ->
-            "Used $totalTools ${if (totalTools == 1) "tool" else "tools"}"
-        else -> "Thought process"
+            pluralStringResource(R.plurals.chat_thread_used_tools, totalTools, totalTools)
+        else -> stringResource(R.string.chat_thread_thought_process)
     }
+    val foldedStateDesc = stringResource(
+        if (expanded) {
+            R.string.chat_thread_state_expanded
+        } else {
+            R.string.chat_thread_state_collapsed
+        },
+    )
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -7714,7 +7822,7 @@ private fun FoldedTurnActivityRow(
                 .clip(RoundedCornerShape(12.dp))
                 .clickable(role = Role.Button) { expanded = !expanded }
                 .semantics {
-                    stateDescription = if (expanded) "Expanded" else "Collapsed"
+                    stateDescription = foldedStateDesc
                 }
                 .testTag("${ChatTestTags.CHAT_FOLDED_TURN_PREFIX}$turnKey"),
             contentAlignment = Alignment.Center,
@@ -7858,19 +7966,19 @@ private fun ChatDisplaySettingsSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = "Chat display",
+                text = stringResource(R.string.chat_thread_display_title),
                 style = MaterialTheme.typography.headlineSmallEmphasized,
             )
             Text(
-                text = "Changes apply only to this chat. Global defaults live in Host → Config → Chat.",
+                text = stringResource(R.string.chat_thread_display_subtitle),
                 style = MaterialTheme.typography.bodySmall,
                 color = colorScheme.onSurfaceVariant,
             )
 
             HyloSegmentedListGroup {
                 ChatDisplaySwitchRow(
-                    title = "Tool calls",
-                    subtitle = "Show the tools Hermes uses between messages.",
+                    title = stringResource(R.string.chat_thread_display_tool_calls),
+                    subtitle = stringResource(R.string.chat_thread_display_tool_calls_sub),
                     checked = effective.showToolCalls,
                     onCheckedChange = { next ->
                         haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
@@ -7881,8 +7989,8 @@ private fun ChatDisplaySettingsSheet(
                     testTag = ChatTestTags.CHAT_DISPLAY_TOGGLE_TOOLS,
                 )
                 ChatDisplaySwitchRow(
-                    title = "Thinking",
-                    subtitle = "Show the model's reasoning before it answers.",
+                    title = stringResource(R.string.chat_thread_display_thinking),
+                    subtitle = stringResource(R.string.chat_thread_display_thinking_sub),
                     checked = effective.showThinking,
                     onCheckedChange = { next ->
                         haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
@@ -7893,8 +8001,8 @@ private fun ChatDisplaySettingsSheet(
                     testTag = ChatTestTags.CHAT_DISPLAY_TOGGLE_THINKING,
                 )
                 ChatDisplaySwitchRow(
-                    title = "Fold finished turns",
-                    subtitle = "Collapse tool calls and thinking into one row once answered.",
+                    title = stringResource(R.string.chat_thread_display_fold_turns),
+                    subtitle = stringResource(R.string.chat_thread_display_fold_turns_sub),
                     checked = effective.foldFinishedTurns,
                     onCheckedChange = { next ->
                         haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
@@ -7905,8 +8013,8 @@ private fun ChatDisplaySettingsSheet(
                     testTag = ChatTestTags.CHAT_DISPLAY_TOGGLE_FOLD,
                 )
                 ChatDisplaySwitchRow(
-                    title = "Link previews",
-                    subtitle = "Show rich preview cards for links in messages.",
+                    title = stringResource(R.string.chat_thread_display_link_previews),
+                    subtitle = stringResource(R.string.chat_thread_display_link_previews_sub),
                     checked = effective.showLinkPreviews,
                     onCheckedChange = { next ->
                         haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
@@ -7917,8 +8025,8 @@ private fun ChatDisplaySettingsSheet(
                     testTag = ChatTestTags.CHAT_DISPLAY_TOGGLE_LINKS,
                 )
                 ChatDisplaySwitchRow(
-                    title = "Memory updates",
-                    subtitle = "Show a note when Hermes updates memory or skills after a turn.",
+                    title = stringResource(R.string.chat_thread_display_memory_updates),
+                    subtitle = stringResource(R.string.chat_thread_display_memory_updates_sub),
                     checked = effective.showMemoryUpdates,
                     onCheckedChange = { next ->
                         haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
@@ -7947,7 +8055,7 @@ private fun ChatDisplaySettingsSheet(
                         .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                         .testTag(ChatTestTags.CHAT_DISPLAY_RESET_DEFAULTS),
                 ) {
-                    Text("Reset to defaults")
+                    Text(stringResource(R.string.chat_thread_reset_to_defaults))
                 }
 
                 FilledTonalButton(
@@ -7955,7 +8063,10 @@ private fun ChatDisplaySettingsSheet(
                     shape = HyloShapeTokens.Full,
                     modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                 ) {
-                    Text("Done", style = MaterialTheme.typography.labelLargeEmphasized)
+                    Text(
+                        text = stringResource(R.string.chat_thread_done),
+                        style = MaterialTheme.typography.labelLargeEmphasized,
+                    )
                 }
             }
         }

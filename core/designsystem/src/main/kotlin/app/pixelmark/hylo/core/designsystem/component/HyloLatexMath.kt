@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -67,6 +68,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import app.pixelmark.hylo.core.designsystem.R
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
 import app.pixelmark.hylo.core.designsystem.type.HyloMonoFontFamily
@@ -2290,15 +2292,21 @@ fun HyloMathBlockCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "math",
+                    text = stringResource(R.string.ds_math_block_label),
                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
                     color = colorScheme.onSurfaceVariant,
                 )
+                val mathFormulaClipLabel = stringResource(R.string.ds_math_formula_clip)
                 TextButton(
                     onClick = {
                         val clipboard =
                             context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                        clipboard?.setPrimaryClip(ClipData.newPlainText("Math formula", latex))
+                        clipboard?.setPrimaryClip(
+                            ClipData.newPlainText(
+                                mathFormulaClipLabel,
+                                latex,
+                            ),
+                        )
                         copied = true
                     },
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
@@ -2319,17 +2327,21 @@ fun HyloMathBlockCard(
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = if (copied) "Copied" else "Copy",
+                        text = stringResource(if (copied) R.string.ds_action_copied else R.string.ds_action_copy),
                         style = MaterialTheme.typography.labelMedium,
                     )
                 }
             }
 
+            val mathFormulaContentDescription = stringResource(
+                R.string.ds_math_formula_cd,
+                latex.take(MAX_LATEX_INPUT_CHARS),
+            )
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
                     .semantics(mergeDescendants = true) {
-                        contentDescription = "Math formula: ${latex.take(MAX_LATEX_INPUT_CHARS)}"
+                        contentDescription = mathFormulaContentDescription
                     },
             ) {
                 val stageMinWidth = if (constraints.hasBoundedWidth) maxWidth else Dp.Unspecified

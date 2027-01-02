@@ -44,11 +44,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import app.pixelmark.hylo.core.designsystem.R
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.motion.LocalHyloCalmerMotion
 import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
@@ -88,7 +90,7 @@ fun HyloStatusBanner(
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
     technicalDetails: String? = null,
-    dismissContentDescription: String = "Dismiss notice",
+    dismissContentDescription: String = stringResource(R.string.ds_status_banner_dismiss),
 ) {
     val isError = tone == HyloStatusBannerTone.ERROR
     val containerColor = if (isError) {
@@ -218,7 +220,13 @@ fun HyloStatusBanner(
                             ),
                         ) {
                             Text(
-                                text = if (detailsExpanded) "Hide details" else "Details",
+                                text = stringResource(
+                                    if (detailsExpanded) {
+                                        R.string.ds_status_banner_hide_details
+                                    } else {
+                                        R.string.ds_status_banner_details
+                                    },
+                                ),
                                 style = MaterialTheme.typography.labelLarge,
                             )
                             Icon(
@@ -277,10 +285,18 @@ fun HyloStatusBanner(
                                     ),
                                 )
                             }
+                            val technicalDetailsClipLabel = stringResource(
+                                R.string.ds_status_banner_technical_details_clip,
+                            )
                             IconButton(
                                 onClick = {
                                     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    clipboard?.setPrimaryClip(ClipData.newPlainText("Technical details", cleanDetails))
+                                    clipboard?.setPrimaryClip(
+                                        ClipData.newPlainText(
+                                            technicalDetailsClipLabel,
+                                            cleanDetails,
+                                        ),
+                                    )
                                     copiedDetails = true
                                 },
                                 modifier = Modifier
@@ -296,11 +312,13 @@ fun HyloStatusBanner(
                                     } else {
                                         Icons.Rounded.ContentCopy
                                     },
-                                    contentDescription = if (copiedDetails) {
-                                        "Copied technical details"
-                                    } else {
-                                        "Copy technical details"
-                                    },
+                                    contentDescription = stringResource(
+                                        if (copiedDetails) {
+                                            R.string.ds_status_banner_copied_details
+                                        } else {
+                                            R.string.ds_status_banner_copy_details
+                                        },
+                                    ),
                                     modifier = Modifier.size(16.dp),
                                 )
                             }

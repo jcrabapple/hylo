@@ -89,6 +89,8 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.toClipEntry
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -97,6 +99,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.pixelmark.hylo.R
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import app.pixelmark.hylo.core.designsystem.color.HyloSemanticColors
@@ -472,7 +475,7 @@ internal fun ToolDetailsSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    text = "Tool details",
+                    text = stringResource(R.string.chat_tool_details_title),
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = colorScheme.onSurface,
                     modifier = Modifier
@@ -480,7 +483,7 @@ internal fun ToolDetailsSheet(
                         .semantics { heading() },
                 )
                 Text(
-                    text = "${tools.size} ${if (tools.size == 1) "call" else "calls"}",
+                    text = pluralStringResource(R.plurals.chat_tool_calls_count, tools.size, tools.size),
                     style = MaterialTheme.typography.labelMedium.copy(
                         fontFamily = HyloMonoFontFamily,
                         fontFeatureSettings = "tnum",
@@ -493,7 +496,7 @@ internal fun ToolDetailsSheet(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = "Close tool details",
+                        contentDescription = stringResource(R.string.chat_tool_details_close_cd),
                         tint = colorScheme.onSurfaceVariant,
                     )
                 }
@@ -510,6 +513,9 @@ internal fun ToolDetailsSheet(
             ) {
                 itemsIndexed(tools, key = { _, it -> it.id }) { index, tool ->
                     val isExpanded = tool.id in expandedIds
+                    val expandStateDesc = stringResource(
+                        if (isExpanded) R.string.chat_tool_expanded else R.string.chat_tool_collapsed,
+                    )
                     val chevronRotation by animateFloatAsState(
                         targetValue = if (isExpanded) 180f else 0f,
                         animationSpec = HyloMotion.effectsFast(),
@@ -534,7 +540,7 @@ internal fun ToolDetailsSheet(
                                         }
                                     }
                                     .semantics {
-                                        stateDescription = if (isExpanded) "Expanded" else "Collapsed"
+                                        stateDescription = expandStateDesc
                                     }
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -700,7 +706,13 @@ internal fun ToolDetailsSheet(
                                         tool.fullOutputError.isNullOrBlank()
                                     ) {
                                         Text(
-                                            text = if (tool.isRunning) "Waiting for tool output…" else "No additional tool details recorded.",
+                                            text = stringResource(
+                                                if (tool.isRunning) {
+                                                    R.string.chat_tool_waiting_output
+                                                } else {
+                                                    R.string.chat_tool_no_details
+                                                },
+                                            ),
                                             style = MaterialTheme.typography.bodySmall,
                                             color = metaInk,
                                         )
@@ -759,11 +771,11 @@ private fun ToolLoadFullOutputButton(
         if (isLoading) {
             HyloLoadingIndicator(
                 modifier = Modifier.size(16.dp),
-                contentDescription = "Loading full output",
+                contentDescription = stringResource(R.string.chat_tool_loading_full_output_cd),
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = "Loading full output…",
+                text = stringResource(R.string.chat_tool_loading_full_output),
                 style = MaterialTheme.typography.labelMedium,
             )
         } else {
@@ -774,7 +786,7 @@ private fun ToolLoadFullOutputButton(
             )
             Spacer(modifier = Modifier.width(6.dp))
             Text(
-                text = "Load full output",
+                text = stringResource(R.string.chat_tool_load_full_output),
                 style = MaterialTheme.typography.labelMedium,
             )
         }
@@ -830,7 +842,7 @@ private fun ToolDetailCodeSection(
             ) {
                 Icon(
                     imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                    contentDescription = "Copy $label",
+                    contentDescription = stringResource(R.string.chat_tool_copy_section_cd, label),
                     tint = if (copied) colorScheme.primary else colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(18.dp),
                 )
@@ -885,7 +897,7 @@ private fun ToolDetailCodeSection(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "Open full view",
+                            text = stringResource(R.string.chat_tool_open_full_view),
                             style = MaterialTheme.typography.labelMedium,
                         )
                     }
@@ -980,18 +992,27 @@ internal fun FullToolOutputSheet(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                val wrapStateDesc = stringResource(
+                    if (wrapLines) R.string.chat_tool_line_wrap_on else R.string.chat_tool_line_wrap_off,
+                )
                 IconButton(
                     onClick = { wrapLines = !wrapLines },
                     modifier = Modifier
                         .size(HyloMotion.MinimumTouchTarget)
                         .semantics {
-                            stateDescription = if (wrapLines) "Line wrap on" else "Line wrap off"
+                            stateDescription = wrapStateDesc
                         }
                         .testTag(ChatTestTags.TOOL_FULL_OUTPUT_WRAP_TOGGLE),
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.WrapText,
-                        contentDescription = if (wrapLines) "Disable line wrap" else "Enable line wrap",
+                        contentDescription = stringResource(
+                            if (wrapLines) {
+                                R.string.chat_tool_disable_line_wrap_cd
+                            } else {
+                                R.string.chat_tool_enable_line_wrap_cd
+                            },
+                        ),
                         tint = if (wrapLines) colorScheme.primary else colorScheme.onSurfaceVariant,
                     )
                 }
@@ -1008,7 +1029,7 @@ internal fun FullToolOutputSheet(
                 ) {
                     Icon(
                         imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                        contentDescription = "Copy full $sectionLabel",
+                        contentDescription = stringResource(R.string.chat_tool_copy_full_section_cd, sectionLabel),
                         tint = if (copied) colorScheme.primary else colorScheme.onSurfaceVariant,
                     )
                 }
@@ -1018,7 +1039,7 @@ internal fun FullToolOutputSheet(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = "Close full output viewer",
+                        contentDescription = stringResource(R.string.chat_tool_close_full_viewer_cd),
                         tint = colorScheme.onSurfaceVariant,
                     )
                 }
@@ -1134,7 +1155,7 @@ internal fun AdaptiveReasoningBody(
                     modifier = Modifier.size(15.dp),
                 )
                 Text(
-                    text = "Read full thought process",
+                    text = stringResource(R.string.chat_tool_read_full_thought),
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
                     color = colorScheme.primary,
                     modifier = Modifier.weight(1f),
@@ -1234,7 +1255,7 @@ internal fun LongSectionDetailsSheet(
                 ) {
                     Icon(
                         imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                        contentDescription = "Copy text",
+                        contentDescription = stringResource(R.string.chat_tool_copy_text_cd),
                         tint = if (copied) colorScheme.primary else colorScheme.onSurfaceVariant,
                     )
                 }
@@ -1244,7 +1265,7 @@ internal fun LongSectionDetailsSheet(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = "Close details",
+                        contentDescription = stringResource(R.string.chat_tool_close_details_cd),
                         tint = colorScheme.onSurfaceVariant,
                     )
                 }

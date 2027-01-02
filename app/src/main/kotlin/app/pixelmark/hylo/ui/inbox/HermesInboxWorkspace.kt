@@ -111,6 +111,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -122,6 +124,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import app.pixelmark.hylo.R
 import app.pixelmark.hylo.core.database.entity.AgentProfileEntity
 import app.pixelmark.hylo.core.database.entity.InboxItemEntity
 import app.pixelmark.hylo.core.database.entity.InboxItemListRow
@@ -340,6 +343,7 @@ fun HermesInboxWorkspace(
                 onDismissStatus
             },
         )
+        val undoLabel = stringResource(R.string.inbox_action_undo)
         LaunchedEffect(activeStatusMessage, activeCanUndo) {
             val message = activeStatusMessage?.takeIf { it.isNotBlank() }
             if (message == null) {
@@ -356,7 +360,7 @@ fun HermesInboxWorkspace(
                 try {
                     val result = snackbarHostState.showSnackbar(
                         message = message,
-                        actionLabel = if (activeCanUndo) "Undo" else null,
+                        actionLabel = if (activeCanUndo) undoLabel else null,
                         withDismissAction = !activeCanUndo,
                         duration = if (activeCanUndo) SnackbarDuration.Indefinite else SnackbarDuration.Short,
                     )
@@ -763,9 +767,9 @@ private fun InboxListPane(
         state.selectedProfileFilter != null
     val markReadTargetCount = if (hasActiveRefinements) visibleUnread else totalUnread
     val markReadLabel = if (hasActiveRefinements) {
-        "Mark visible as read ($markReadTargetCount)"
+        stringResource(R.string.inbox_menu_mark_visible_read, markReadTargetCount)
     } else {
-        "Mark Inbox as read ($markReadTargetCount)"
+        stringResource(R.string.inbox_menu_mark_inbox_read, markReadTargetCount)
     }
 
     HyloPullToRefreshBox(
@@ -808,7 +812,7 @@ private fun InboxListPane(
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = "Back to Inbox",
+                                contentDescription = stringResource(R.string.inbox_cd_back_to_inbox),
                                 tint = colorScheme.onSurface,
                             )
                         }
@@ -822,7 +826,9 @@ private fun InboxListPane(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Text(
-                                text = if (isActivityView) "Activity" else "Inbox",
+                                text = stringResource(
+                                    if (isActivityView) R.string.inbox_title_activity else R.string.inbox_title_inbox,
+                                ),
                                 style = MaterialTheme.typography.titleMediumEmphasized,
                                 color = colorScheme.onSurface,
                                 maxLines = 1,
@@ -849,7 +855,9 @@ private fun InboxListPane(
                                             modifier = Modifier.size(12.dp),
                                         )
                                         Text(
-                                            text = if (isMuted) "Muted" else "Quiet",
+                                            text = stringResource(
+                                                if (isMuted) R.string.inbox_badge_muted else R.string.inbox_badge_quiet,
+                                            ),
                                             style = MaterialTheme.typography.labelSmallEmphasized,
                                             maxLines = 1,
                                         )
@@ -859,14 +867,27 @@ private fun InboxListPane(
                         }
 
                         val statusText = when {
-                            isActivityView -> "${state.items.size} ${if (state.items.size == 1) "event" else "events"}"
-                            state.activeFilter == InboxWorkspaceFilter.SNOOZED -> "${state.items.size} snoozed"
-                            state.activeFilter == InboxWorkspaceFilter.ARCHIVE -> "${state.items.size} archived"
-                            hasActiveRefinements -> "${state.items.size} shown · $visibleUnread unread"
-                            else -> buildString {
-                                append(if (totalUnread > 0) "$totalUnread unread" else "All caught up")
+                            isActivityView -> pluralStringResource(
+                                R.plurals.inbox_events_count,
+                                state.items.size,
+                                state.items.size,
+                            )
+                            state.activeFilter == InboxWorkspaceFilter.SNOOZED ->
+                                stringResource(R.string.inbox_status_snoozed_count, state.items.size)
+                            state.activeFilter == InboxWorkspaceFilter.ARCHIVE ->
+                                stringResource(R.string.inbox_status_archived_count, state.items.size)
+                            hasActiveRefinements ->
+                                stringResource(R.string.inbox_status_shown_unread, state.items.size, visibleUnread)
+                            else -> {
+                                val base = if (totalUnread > 0) {
+                                    stringResource(R.string.inbox_badge_unread_count, totalUnread)
+                                } else {
+                                    stringResource(R.string.inbox_status_all_caught_up)
+                                }
                                 if (state.attentionCount > 0) {
-                                    append(" · ${state.attentionCount} attention")
+                                    stringResource(R.string.inbox_status_attention_suffix, base, state.attentionCount)
+                                } else {
+                                    base
                                 }
                             }
                         }
@@ -909,7 +930,7 @@ private fun InboxListPane(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.History,
-                                    contentDescription = "Activity history",
+                                    contentDescription = stringResource(R.string.inbox_cd_activity_history),
                                     modifier = Modifier.size(20.dp),
                                 )
                             }
@@ -944,7 +965,7 @@ private fun InboxListPane(
                                 } else {
                                     Icons.Rounded.NotificationsActive
                                 },
-                                contentDescription = "Notification Rules",
+                                contentDescription = stringResource(R.string.inbox_cd_notification_rules),
                                 modifier = Modifier.size(20.dp),
                             )
                         }
@@ -962,7 +983,7 @@ private fun InboxListPane(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.MoreVert,
-                                    contentDescription = "Inbox options",
+                                    contentDescription = stringResource(R.string.inbox_cd_inbox_options),
                                     tint = colorScheme.onSurfaceVariant,
                                 )
                             }
@@ -985,7 +1006,13 @@ private fun InboxListPane(
                                     )
                                 }
                                 HyloSegmentedMenuItem(
-                                    text = if (state.groupByJob) "Group by job: On" else "Group by job: Off",
+                                    text = stringResource(
+                                        if (state.groupByJob) {
+                                            R.string.inbox_menu_group_by_job_on
+                                        } else {
+                                            R.string.inbox_menu_group_by_job_off
+                                        },
+                                    ),
                                     icon = if (state.groupByJob) Icons.Rounded.Check else Icons.Rounded.ViewAgenda,
                                     onClick = {
                                         overflowExpanded = false
@@ -993,7 +1020,13 @@ private fun InboxListPane(
                                     },
                                 )
                                 HyloSegmentedMenuItem(
-                                    text = "Sort: ${if (state.sortOrder == InboxSortOrder.NEWEST) "Oldest first" else "Newest first"}",
+                                    text = stringResource(
+                                        if (state.sortOrder == InboxSortOrder.NEWEST) {
+                                            R.string.inbox_menu_sort_oldest_first
+                                        } else {
+                                            R.string.inbox_menu_sort_newest_first
+                                        },
+                                    ),
                                     icon = Icons.Rounded.SwapVert,
                                     onClick = {
                                         overflowExpanded = false
@@ -1006,7 +1039,7 @@ private fun InboxListPane(
                                     },
                                 )
                                 HyloSegmentedMenuItem(
-                                    text = "Sync now",
+                                    text = stringResource(R.string.inbox_menu_sync_now),
                                     icon = Icons.Rounded.Refresh,
                                     onClick = {
                                         overflowExpanded = false
@@ -1014,7 +1047,7 @@ private fun InboxListPane(
                                     },
                                 )
                                 HyloSegmentedMenuItem(
-                                    text = "Notification rules",
+                                    text = stringResource(R.string.inbox_menu_notification_rules),
                                     icon = Icons.Rounded.Tune,
                                     onClick = {
                                         overflowExpanded = false
@@ -1022,7 +1055,7 @@ private fun InboxListPane(
                                     },
                                 )
                                 HyloSegmentedMenuItem(
-                                    text = "Built-in Gateway inbox",
+                                    text = stringResource(R.string.inbox_menu_builtin_gateway),
                                     icon = Icons.Rounded.Inbox,
                                     onClick = {
                                         overflowExpanded = false
@@ -1030,7 +1063,7 @@ private fun InboxListPane(
                                     },
                                 )
                                 HyloSegmentedMenuItem(
-                                    text = "Server pairing",
+                                    text = stringResource(R.string.inbox_menu_server_pairing),
                                     icon = Icons.Rounded.Link,
                                     onClick = {
                                         overflowExpanded = false
@@ -1099,7 +1132,7 @@ private fun InboxListPane(
                                         .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                                         .testTag(InboxWorkspaceTestTags.SYNC_ERROR_DISMISS_BUTTON),
                                 ) {
-                                    Text("Dismiss", style = MaterialTheme.typography.labelLargeEmphasized)
+                                    Text(stringResource(R.string.inbox_action_dismiss), style = MaterialTheme.typography.labelLargeEmphasized)
                                 }
                                 TextButton(
                                     onClick = {
@@ -1114,7 +1147,7 @@ private fun InboxListPane(
                                         .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                                         .testTag(InboxWorkspaceTestTags.SYNC_ERROR_RETRY_BUTTON),
                                 ) {
-                                    Text("Retry", style = MaterialTheme.typography.labelLargeEmphasized)
+                                    Text(stringResource(R.string.inbox_action_retry), style = MaterialTheme.typography.labelLargeEmphasized)
                                 }
                             }
                         }
@@ -1126,7 +1159,13 @@ private fun InboxListPane(
             item(key = "inbox_search_pill") {
                 InboxSearchPill(
                     query = state.searchQuery,
-                    placeholder = if (isActivityView) "Search activity" else "Search inbox",
+                    placeholder = stringResource(
+                        if (isActivityView) {
+                            R.string.inbox_search_activity_placeholder
+                        } else {
+                            R.string.inbox_search_inbox_placeholder
+                        },
+                    ),
                     onQueryChange = onSearchQueryChange,
                     onClear = { onSearchQueryChange("") },
                     modifier = Modifier
@@ -1170,19 +1209,21 @@ private fun InboxListPane(
                         ) {
                             Text(
                                 text = if (archiveDays > 0) {
-                                    "Auto-archive: read items after $archiveDays ${if (archiveDays == 1) "day" else "days"}"
+                                    pluralStringResource(R.plurals.inbox_auto_archive_days, archiveDays, archiveDays)
                                 } else {
-                                    "Auto-archive: Off"
+                                    stringResource(R.string.inbox_auto_archive_off)
                                 },
                                 style = MaterialTheme.typography.labelLargeEmphasized,
                                 color = colorScheme.onSurface,
                             )
                             Text(
-                                text = if (state.autoArchiveLocked) {
-                                    "Locked by server configuration."
-                                } else {
-                                    "Read-only on mobile · Change on web."
-                                },
+                                text = stringResource(
+                                    if (state.autoArchiveLocked) {
+                                        R.string.inbox_auto_archive_locked
+                                    } else {
+                                        R.string.inbox_auto_archive_readonly
+                                    },
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colorScheme.onSurfaceVariant,
                             )
@@ -1224,19 +1265,21 @@ private fun InboxListPane(
                             )
                             Text(
                                 text = if (hasActiveRefinements) {
-                                    "No matching deliveries"
+                                    stringResource(R.string.inbox_gateway_empty_no_matches)
                                 } else {
-                                    "${state.activeLane.label} is clear"
+                                    stringResource(R.string.inbox_empty_lane_clear, state.activeLane.label)
                                 },
                                 style = MaterialTheme.typography.titleSmallEmphasized,
                                 textAlign = TextAlign.Center,
                             )
                             Text(
-                                text = if (hasActiveRefinements) {
-                                    "Try clearing your search or filter chips."
-                                } else {
-                                    "Pull down to sync new deliveries from Hermes Inbox."
-                                },
+                                text = stringResource(
+                                    if (hasActiveRefinements) {
+                                        R.string.inbox_empty_refine_hint
+                                    } else {
+                                        R.string.inbox_empty_pull_hint
+                                    },
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
@@ -1251,7 +1294,7 @@ private fun InboxListPane(
                                     },
                                     modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                                 ) {
-                                    Text("Clear filters")
+                                    Text(stringResource(R.string.inbox_action_clear_filters))
                                 }
                             }
                         }
@@ -1373,6 +1416,9 @@ private fun InboxListPane(
                                     onToggleArchive = { onToggleArchive(latest) },
                                     onSnoozeUntil = { until -> onSnoozeUntil(latest, until) },
                                 )
+                                val groupStateDesc = stringResource(
+                                    if (row.isExpanded) R.string.inbox_state_expanded else R.string.inbox_state_collapsed,
+                                )
                                 Surface(
                                     shape = HyloShapeTokens.Large,
                                     color = colorScheme.surfaceContainer,
@@ -1385,7 +1431,7 @@ private fun InboxListPane(
                                             onToggleGroupExpanded(row.groupId)
                                         }
                                         .semantics {
-                                            stateDescription = if (row.isExpanded) "Expanded" else "Collapsed"
+                                            stateDescription = groupStateDesc
                                         }
                                         .testTag("${InboxWorkspaceTestTags.GROUP_TOGGLE_PREFIX}${row.groupId}"),
                                 ) {
@@ -1398,13 +1444,19 @@ private fun InboxListPane(
                                     ) {
                                         val otherCount = row.otherRuns.size
                                         Text(
-                                            text = "$otherCount other ${if (otherCount == 1) "run" else "runs"}",
+                                            text = pluralStringResource(R.plurals.inbox_other_runs, otherCount, otherCount),
                                             style = MaterialTheme.typography.labelMediumEmphasized,
                                             color = colorScheme.onSurfaceVariant,
                                         )
                                         Icon(
                                             imageVector = if (row.isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                            contentDescription = if (row.isExpanded) "Collapse other runs" else "Expand other runs",
+                                            contentDescription = stringResource(
+                                                if (row.isExpanded) {
+                                                    R.string.inbox_cd_collapse_other_runs
+                                                } else {
+                                                    R.string.inbox_cd_expand_other_runs
+                                                },
+                                            ),
                                             tint = colorScheme.onSurfaceVariant,
                                             modifier = Modifier.size(18.dp),
                                         )
@@ -1522,6 +1574,7 @@ private fun InboxSearchPill(
                 tint = colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(18.dp),
             )
+            val searchInboxCd = stringResource(R.string.inbox_cd_search_inbox)
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -1547,7 +1600,7 @@ private fun InboxSearchPill(
                     cursorBrush = SolidColor(colorScheme.primary),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .semantics { contentDescription = "Search inbox" }
+                        .semantics { contentDescription = searchInboxCd }
                         .testTag(InboxWorkspaceTestTags.SEARCH_INPUT),
                 )
             }
@@ -1561,7 +1614,7 @@ private fun InboxSearchPill(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Clear,
-                        contentDescription = "Clear inbox search",
+                        contentDescription = stringResource(R.string.inbox_cd_clear_inbox_search),
                         tint = colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp),
                     )
@@ -1706,16 +1759,16 @@ private fun InboxUnifiedFilterRail(
             // Type: All ▾ dropdown chip
             val selectedType = state.selectedDigestCategory?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotEmpty() }
             val typeOptions = listOf(
-                "digest" to "Digest",
-                "report" to "Report",
-                "briefing" to "Briefing",
-                "kanban" to "Kanban",
-                "files" to "Files",
-                "routine" to "Routine",
+                "digest" to stringResource(R.string.inbox_type_digest),
+                "report" to stringResource(R.string.inbox_type_report),
+                "briefing" to stringResource(R.string.inbox_type_briefing),
+                "kanban" to stringResource(R.string.inbox_type_kanban),
+                "files" to stringResource(R.string.inbox_type_files),
+                "routine" to stringResource(R.string.inbox_type_routine),
             )
             val selectedTypeLabel = typeOptions.firstOrNull { it.first == selectedType }?.second
                 ?: selectedType?.replaceFirstChar { it.uppercase() }
-                ?: "All"
+                ?: stringResource(R.string.inbox_type_all)
             Box {
                 FilterChip(
                     selected = selectedType != null,
@@ -1733,7 +1786,7 @@ private fun InboxUnifiedFilterRail(
                     ),
                     label = {
                         Text(
-                            text = "Type: $selectedTypeLabel",
+                            text = stringResource(R.string.inbox_type_chip, selectedTypeLabel),
                             style = MaterialTheme.typography.labelMediumEmphasized,
                             maxLines = 1,
                             softWrap = false,
@@ -1755,7 +1808,7 @@ private fun InboxUnifiedFilterRail(
                     onDismissRequest = { typeMenuExpanded = false },
                 ) {
                     HyloSegmentedMenuItem(
-                        text = "All types",
+                        text = stringResource(R.string.inbox_type_all_types),
                         icon = if (selectedType == null) Icons.Rounded.Check else null,
                         onClick = {
                             typeMenuExpanded = false
@@ -1800,7 +1853,7 @@ private fun InboxUnifiedFilterRail(
                 },
                 label = {
                     Text(
-                        text = "Starred",
+                        text = stringResource(R.string.inbox_filter_starred),
                         style = MaterialTheme.typography.labelMediumEmphasized,
                         maxLines = 1,
                         softWrap = false,
@@ -1843,7 +1896,7 @@ private fun InboxUnifiedFilterRail(
                     trailingIcon = {
                         Icon(
                             imageVector = Icons.Rounded.Clear,
-                            contentDescription = "Clear ${secondaryScope.label} filter",
+                            contentDescription = stringResource(R.string.inbox_cd_clear_filter, secondaryScope.label),
                             modifier = Modifier.size(15.dp),
                         )
                     },
@@ -1871,7 +1924,7 @@ private fun InboxUnifiedFilterRail(
                     ),
                     label = {
                         Text(
-                            text = "More",
+                            text = stringResource(R.string.inbox_filter_more),
                             style = MaterialTheme.typography.labelMediumEmphasized,
                             maxLines = 1,
                             softWrap = false,
@@ -1938,7 +1991,9 @@ private fun InboxUnifiedFilterRail(
                     },
                     label = {
                         Text(
-                            text = state.selectedProfileFilter?.let { "@$it" } ?: "Profiles",
+                            text = state.selectedProfileFilter?.let {
+                                stringResource(R.string.inbox_profile_handle, it)
+                            } ?: stringResource(R.string.inbox_filter_profiles),
                             style = MaterialTheme.typography.labelMediumEmphasized,
                             maxLines = 1,
                             softWrap = false,
@@ -1960,7 +2015,7 @@ private fun InboxUnifiedFilterRail(
                     onDismissRequest = { profileMenuExpanded = false },
                 ) {
                     HyloSegmentedMenuItem(
-                        text = "All profiles",
+                        text = stringResource(R.string.inbox_filter_all_profiles),
                         icon = if (state.selectedProfileFilter == null) Icons.Rounded.Check else Icons.Rounded.PersonOutline,
                         onClick = {
                             profileMenuExpanded = false
@@ -1970,7 +2025,11 @@ private fun InboxUnifiedFilterRail(
                     state.availableProfiles.forEach { profileName ->
                         val selected = state.selectedProfileFilter.equals(profileName, ignoreCase = true)
                         val unreadForProfile = state.profileUnreadCounts[profileName.trim().lowercase(Locale.ROOT)] ?: 0
-                        val labelText = if (unreadForProfile > 0) "@$profileName ($unreadForProfile)" else "@$profileName"
+                        val labelText = if (unreadForProfile > 0) {
+                            stringResource(R.string.inbox_profile_handle_unread, profileName, unreadForProfile)
+                        } else {
+                            stringResource(R.string.inbox_profile_handle, profileName)
+                        }
                         HyloSegmentedMenuItem(
                             text = labelText,
                             icon = if (selected) Icons.Rounded.Check else null,
@@ -2008,7 +2067,7 @@ private fun InboxUnifiedFilterRail(
                 },
                 label = {
                     Text(
-                        text = "Reset",
+                        text = stringResource(R.string.inbox_action_reset),
                         style = MaterialTheme.typography.labelMediumEmphasized,
                         maxLines = 1,
                         softWrap = false,
@@ -2129,7 +2188,9 @@ private fun SwipeableInboxItemCard(
                                 modifier = Modifier.size(16.dp),
                             )
                             Text(
-                                text = if (item.read) "Unread" else "Read",
+                                text = stringResource(
+                                    if (item.read) R.string.inbox_action_unread else R.string.inbox_action_read,
+                                ),
                                 style = MaterialTheme.typography.labelMediumEmphasized,
                             )
                         }
@@ -2151,7 +2212,9 @@ private fun SwipeableInboxItemCard(
                                 modifier = Modifier.size(16.dp),
                             )
                             Text(
-                                text = if (item.archived) "Unarchive" else "Archive",
+                                text = stringResource(
+                                    if (item.archived) R.string.inbox_action_unarchive else R.string.inbox_action_archive,
+                                ),
                                 style = MaterialTheme.typography.labelMediumEmphasized,
                             )
                         }
@@ -2252,7 +2315,7 @@ private fun SwipeableInboxItemCard(
                         if (isSelectionMode && isSelected) {
                             Icon(
                                 imageVector = Icons.Rounded.Check,
-                                contentDescription = "Selected",
+                                contentDescription = stringResource(R.string.inbox_cd_selected),
                                 tint = colorScheme.primary,
                                 modifier = Modifier.size(16.dp),
                             )
@@ -2272,7 +2335,10 @@ private fun SwipeableInboxItemCard(
                             visualSize = 18.dp,
                         )
                         Text(
-                            text = "@${item.profileName.ifBlank { "default" }}",
+                            text = stringResource(
+                                R.string.inbox_profile_handle,
+                                item.profileName.ifBlank { stringResource(R.string.inbox_default_profile) },
+                            ),
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
                             color = colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -2297,7 +2363,7 @@ private fun SwipeableInboxItemCard(
                                 contentColor = colorScheme.onPrimary,
                             ) {
                                 Text(
-                                    text = "$groupUnreadBadge unread",
+                                    text = stringResource(R.string.inbox_badge_unread_count, groupUnreadBadge),
                                     style = MaterialTheme.typography.labelSmall,
                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp),
                                     maxLines = 1,
@@ -2307,7 +2373,7 @@ private fun SwipeableInboxItemCard(
                         if (item.starred) {
                             Icon(
                                 imageVector = Icons.Rounded.Star,
-                                contentDescription = "Starred",
+                                contentDescription = stringResource(R.string.inbox_cd_starred),
                                 tint = colorScheme.primary,
                                 modifier = Modifier.size(14.dp),
                             )
@@ -2315,7 +2381,7 @@ private fun SwipeableInboxItemCard(
                         if (isSnoozed) {
                             Icon(
                                 imageVector = Icons.Rounded.Snooze,
-                                contentDescription = "Snoozed",
+                                contentDescription = stringResource(R.string.inbox_cd_snoozed),
                                 tint = colorScheme.tertiary,
                                 modifier = Modifier.size(14.dp),
                             )
@@ -2342,7 +2408,7 @@ private fun SwipeableInboxItemCard(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.MoreVert,
-                                        contentDescription = "Item actions",
+                                        contentDescription = stringResource(R.string.inbox_cd_item_actions),
                                         tint = colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(18.dp),
                                     )
@@ -2352,7 +2418,9 @@ private fun SwipeableInboxItemCard(
                                     onDismissRequest = { cardMenuExpanded = false },
                                 ) {
                                     HyloSegmentedMenuItem(
-                                        text = if (item.read) "Mark unread" else "Mark read",
+                                        text = stringResource(
+                                            if (item.read) R.string.inbox_action_mark_unread else R.string.inbox_action_mark_read,
+                                        ),
                                         icon = if (item.read) Icons.Rounded.MarkEmailUnread else Icons.Rounded.MarkEmailRead,
                                         onClick = {
                                             cardMenuExpanded = false
@@ -2360,7 +2428,7 @@ private fun SwipeableInboxItemCard(
                                         },
                                     )
                                     HyloSegmentedMenuItem(
-                                        text = "Snooze…",
+                                        text = stringResource(R.string.inbox_action_snooze_ellipsis),
                                         icon = Icons.Rounded.Snooze,
                                         onClick = {
                                             cardMenuExpanded = false
@@ -2368,7 +2436,9 @@ private fun SwipeableInboxItemCard(
                                         },
                                     )
                                     HyloSegmentedMenuItem(
-                                        text = if (item.archived) "Restore" else "Archive",
+                                        text = stringResource(
+                                            if (item.archived) R.string.inbox_action_restore else R.string.inbox_action_archive,
+                                        ),
                                         icon = if (item.archived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
                                         onClick = {
                                             cardMenuExpanded = false
@@ -2376,7 +2446,7 @@ private fun SwipeableInboxItemCard(
                                         },
                                     )
                                     HyloSegmentedMenuItem(
-                                        text = "Select",
+                                        text = stringResource(R.string.inbox_action_select),
                                         icon = Icons.Rounded.Check,
                                         onClick = {
                                             cardMenuExpanded = false
@@ -2415,7 +2485,7 @@ private fun SwipeableInboxItemCard(
                                     modifier = Modifier.size(12.dp),
                                 )
                                 Text(
-                                    text = "Back from snooze",
+                                    text = stringResource(R.string.inbox_back_from_snooze),
                                     style = MaterialTheme.typography.labelSmallEmphasized,
                                     maxLines = 1,
                                 )
@@ -2425,7 +2495,7 @@ private fun SwipeableInboxItemCard(
 
                     // Title
                     Text(
-                        text = item.title.ifBlank { "Untitled delivery" },
+                        text = item.title.ifBlank { stringResource(R.string.inbox_untitled_delivery) },
                         style = if (!item.read) {
                             MaterialTheme.typography.titleSmallEmphasized
                         } else {
@@ -2465,7 +2535,7 @@ private fun SwipeableInboxItemCard(
                         ) {
                             if (diffCounts != null) {
                                 Text(
-                                    text = "+${diffCounts.first} / -${diffCounts.second}",
+                                    text = stringResource(R.string.inbox_diff_summary, diffCounts.first, diffCounts.second),
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontFamily = HyloMonoFontFamily,
                                         fontFeatureSettings = "tnum",
@@ -2559,13 +2629,13 @@ private fun InboxEmptyReaderPane(
                     },
                 )
                 Text(
-                    text = "Select a delivery to read",
+                    text = stringResource(R.string.inbox_empty_reader_title),
                     style = MaterialTheme.typography.titleMediumEmphasized,
                     color = colorScheme.onSurface,
                     textAlign = TextAlign.Center,
                 )
                 Text(
-                    text = "HTML digests, Markdown reports, run diffs, and one-tap chat handoffs appear here.",
+                    text = stringResource(R.string.inbox_empty_reader_body),
                     style = MaterialTheme.typography.bodySmall,
                     color = colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -2612,7 +2682,7 @@ private fun InboxBulkSelectionDock(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "$selectedCount selected",
+                    text = stringResource(R.string.inbox_bulk_selected_count, selectedCount),
                     style = MaterialTheme.typography.titleSmallEmphasized,
                     color = colorScheme.onSurface,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
@@ -2626,7 +2696,9 @@ private fun InboxBulkSelectionDock(
                         modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                     ) {
                         Text(
-                            text = if (allSelected) "Clear selection" else "Select all",
+                            text = stringResource(
+                                if (allSelected) R.string.inbox_action_clear_selection else R.string.inbox_action_select_all,
+                            ),
                             style = MaterialTheme.typography.labelLargeEmphasized,
                         )
                     }
@@ -2639,7 +2711,7 @@ private fun InboxBulkSelectionDock(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = "Exit selection",
+                            contentDescription = stringResource(R.string.inbox_cd_exit_selection),
                         )
                     }
                 }
@@ -2657,7 +2729,7 @@ private fun InboxBulkSelectionDock(
                 ) {
                     Icon(Icons.Rounded.MarkEmailRead, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Read", style = MaterialTheme.typography.labelMediumEmphasized)
+                    Text(stringResource(R.string.inbox_action_read), style = MaterialTheme.typography.labelMediumEmphasized)
                 }
                 FilledTonalButton(
                     onClick = onMarkUnread,
@@ -2667,7 +2739,7 @@ private fun InboxBulkSelectionDock(
                 ) {
                     Icon(Icons.Rounded.MarkEmailUnread, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Unread", style = MaterialTheme.typography.labelMediumEmphasized)
+                    Text(stringResource(R.string.inbox_action_unread), style = MaterialTheme.typography.labelMediumEmphasized)
                 }
                 Box {
                     FilledTonalButton(
@@ -2678,7 +2750,7 @@ private fun InboxBulkSelectionDock(
                     ) {
                         Icon(Icons.Rounded.Snooze, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Snooze", style = MaterialTheme.typography.labelMediumEmphasized)
+                        Text(stringResource(R.string.inbox_action_snooze), style = MaterialTheme.typography.labelMediumEmphasized)
                     }
                     InboxSnoozePresetsMenu(
                         expanded = snoozeExpanded,
@@ -2703,7 +2775,9 @@ private fun InboxBulkSelectionDock(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (isArchiveView) "Restore" else "Archive",
+                        text = stringResource(
+                            if (isArchiveView) R.string.inbox_action_restore else R.string.inbox_action_archive,
+                        ),
                         style = MaterialTheme.typography.labelMediumEmphasized,
                     )
                 }

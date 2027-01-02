@@ -66,6 +66,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -74,6 +76,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.pixelmark.hylo.R
 import app.pixelmark.hylo.core.database.entity.InboxServerEntity
 import app.pixelmark.hylo.core.database.prefs.InboxSortOrder
 import app.pixelmark.hylo.core.designsystem.component.AgentPolygonAvatar
@@ -222,6 +225,7 @@ internal fun BuiltInGatewayInboxPane(
     }
 
     val snackbarHostState = remember { SnackbarHostState() }
+    val undoLabel = stringResource(R.string.inbox_action_undo)
     val latestOnUndo by rememberUpdatedState(onUndoAction)
     val latestOnDismissStatus by rememberUpdatedState(onDismissStatus)
     LaunchedEffect(showInternalSnackbar, statusMessage, canUndoAction) {
@@ -241,7 +245,7 @@ internal fun BuiltInGatewayInboxPane(
             try {
                 val result = snackbarHostState.showSnackbar(
                     message = message,
-                    actionLabel = if (canUndoAction) "Undo" else null,
+                    actionLabel = if (canUndoAction) undoLabel else null,
                     withDismissAction = !canUndoAction,
                     duration = if (canUndoAction) SnackbarDuration.Indefinite else SnackbarDuration.Short,
                 )
@@ -285,7 +289,7 @@ internal fun BuiltInGatewayInboxPane(
                                 verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
                                 Text(
-                                    text = "Routine Inbox",
+                                    text = stringResource(R.string.inbox_gateway_title),
                                     style = MaterialTheme.typography.titleMediumEmphasized,
                                     color = colorScheme.onSurface,
                                     maxLines = 1,
@@ -293,9 +297,9 @@ internal fun BuiltInGatewayInboxPane(
                                 )
                                 Text(
                                     text = if (unreadCount > 0) {
-                                        "$unreadCount unread · Built-in Hermes Agent inbox"
+                                        stringResource(R.string.inbox_gateway_subtitle_unread, unreadCount)
                                     } else {
-                                        "All caught up · Built-in Hermes Agent inbox"
+                                        stringResource(R.string.inbox_gateway_subtitle_caught_up)
                                     },
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontFamily = HyloMonoFontFamily,
@@ -324,7 +328,7 @@ internal fun BuiltInGatewayInboxPane(
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = "Hermes Inbox",
+                                        text = stringResource(R.string.inbox_gateway_hermes_inbox_button),
                                         style = MaterialTheme.typography.labelMediumEmphasized,
                                         maxLines = 1,
                                     )
@@ -348,7 +352,7 @@ internal fun BuiltInGatewayInboxPane(
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = "Connect Server",
+                                        text = stringResource(R.string.inbox_gateway_connect_server_button),
                                         style = MaterialTheme.typography.labelMediumEmphasized,
                                         maxLines = 1,
                                     )
@@ -382,7 +386,10 @@ internal fun BuiltInGatewayInboxPane(
                                     modifier = Modifier.size(18.dp),
                                 )
                                 Text(
-                                    text = "Couldn't refresh: ${failedProfiles.joinToString(", ") { "@$it" }}. Showing last loaded runs.",
+                                    text = stringResource(
+                                        R.string.inbox_gateway_failed_profiles,
+                                        failedProfiles.joinToString(", ") { "@$it" },
+                                    ),
                                     style = MaterialTheme.typography.bodySmall,
                                     modifier = Modifier.weight(1f),
                                 )
@@ -393,7 +400,7 @@ internal fun BuiltInGatewayInboxPane(
                                     ),
                                     modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                                 ) {
-                                    Text("Retry", style = MaterialTheme.typography.labelLargeEmphasized)
+                                    Text(stringResource(R.string.inbox_action_retry), style = MaterialTheme.typography.labelLargeEmphasized)
                                 }
                             }
                         }
@@ -430,7 +437,10 @@ internal fun BuiltInGatewayInboxPane(
                                 },
                                 label = {
                                     Text(
-                                        text = "All (${sourceEntries.count { it.isArchived != true }})",
+                                        text = stringResource(
+                                            R.string.inbox_gateway_filter_all_count,
+                                            sourceEntries.count { it.isArchived != true },
+                                        ),
                                         style = MaterialTheme.typography.labelMediumEmphasized,
                                         maxLines = 1,
                                     )
@@ -446,7 +456,11 @@ internal fun BuiltInGatewayInboxPane(
                                 },
                                 label = {
                                     Text(
-                                        text = if (unreadCount > 0) "Unread ($unreadCount)" else "Unread",
+                                        text = if (unreadCount > 0) {
+                                            stringResource(R.string.inbox_gateway_filter_unread_count, unreadCount)
+                                        } else {
+                                            stringResource(R.string.inbox_gateway_filter_unread)
+                                        },
                                         style = MaterialTheme.typography.labelMediumEmphasized,
                                         maxLines = 1,
                                     )
@@ -463,7 +477,11 @@ internal fun BuiltInGatewayInboxPane(
                                     },
                                     label = {
                                         Text(
-                                            text = if (archivedCount > 0) "Archived ($archivedCount)" else "Archived",
+                                            text = if (archivedCount > 0) {
+                                                stringResource(R.string.inbox_gateway_filter_archived_count, archivedCount)
+                                            } else {
+                                                stringResource(R.string.inbox_gateway_filter_archived)
+                                            },
                                             style = MaterialTheme.typography.labelMediumEmphasized,
                                             maxLines = 1,
                                         )
@@ -487,7 +505,7 @@ internal fun BuiltInGatewayInboxPane(
                                 },
                                 label = {
                                     Text(
-                                        text = "Group by job",
+                                        text = stringResource(R.string.inbox_gateway_group_by_job),
                                         style = MaterialTheme.typography.labelMediumEmphasized,
                                         maxLines = 1,
                                     )
@@ -533,7 +551,7 @@ internal fun BuiltInGatewayInboxPane(
                 if (hasAnyCappedProfile) {
                     item(key = "builtin_gateway_loaded_cap_note") {
                         Text(
-                            text = "Showing up to $GATEWAY_INBOX_LOADED_LIMIT loaded deliveries per profile.",
+                            text = stringResource(R.string.inbox_gateway_loaded_cap_note, GATEWAY_INBOX_LOADED_LIMIT),
                             style = MaterialTheme.typography.labelSmall,
                             color = colorScheme.onSurfaceVariant,
                             modifier = Modifier
@@ -576,10 +594,12 @@ internal fun BuiltInGatewayInboxPane(
                                 )
                                 Text(
                                     text = when {
-                                        effectiveQuery.isNotBlank() -> "No matching deliveries"
-                                        effectiveFilter == GatewayInboxFilter.UNREAD && sourceEntries.isNotEmpty() -> "No unread deliveries"
-                                        effectiveFilter == GatewayInboxFilter.ARCHIVED -> "No archived deliveries"
-                                        else -> "Routine Inbox is clear"
+                                        effectiveQuery.isNotBlank() -> stringResource(R.string.inbox_gateway_empty_no_matches)
+                                        effectiveFilter == GatewayInboxFilter.UNREAD && sourceEntries.isNotEmpty() ->
+                                            stringResource(R.string.inbox_gateway_empty_no_unread)
+                                        effectiveFilter == GatewayInboxFilter.ARCHIVED ->
+                                            stringResource(R.string.inbox_gateway_empty_no_archived)
+                                        else -> stringResource(R.string.inbox_gateway_empty_clear)
                                     },
                                     style = MaterialTheme.typography.titleSmallEmphasized,
                                     color = colorScheme.onSurface,
@@ -587,12 +607,12 @@ internal fun BuiltInGatewayInboxPane(
                                 )
                                 Text(
                                     text = when {
-                                        effectiveQuery.isNotBlank() -> "Try clearing your search query."
+                                        effectiveQuery.isNotBlank() -> stringResource(R.string.inbox_gateway_empty_search_hint)
                                         effectiveFilter == GatewayInboxFilter.UNREAD && sourceEntries.isNotEmpty() ->
-                                            "All ${sourceEntries.size} routine deliveries have been read."
+                                            stringResource(R.string.inbox_gateway_empty_all_read, sourceEntries.size)
                                         effectiveFilter == GatewayInboxFilter.ARCHIVED ->
-                                            "Archived routine sessions appear here once loaded from your host."
-                                        else -> "Scheduled runs delivered to your Hermes Agent inbox will appear here for review."
+                                            stringResource(R.string.inbox_gateway_empty_archived_hint)
+                                        else -> stringResource(R.string.inbox_gateway_empty_default_hint)
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = colorScheme.onSurfaceVariant,
@@ -607,7 +627,7 @@ internal fun BuiltInGatewayInboxPane(
                                         },
                                         modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                                     ) {
-                                        Text("Show all deliveries")
+                                        Text(stringResource(R.string.inbox_gateway_show_all_deliveries))
                                     }
                                 }
                             }
@@ -682,6 +702,9 @@ internal fun BuiltInGatewayInboxPane(
                                         },
                                         onExecuteAction = onExecuteAction,
                                     )
+                                    val groupStateDesc = stringResource(
+                                        if (row.isExpanded) R.string.inbox_state_expanded else R.string.inbox_state_collapsed,
+                                    )
                                     Surface(
                                         shape = HyloShapeTokens.Large,
                                         color = colorScheme.surfaceContainer,
@@ -702,7 +725,7 @@ internal fun BuiltInGatewayInboxPane(
                                                 }
                                             }
                                             .semantics {
-                                                stateDescription = if (row.isExpanded) "Expanded" else "Collapsed"
+                                                stateDescription = groupStateDesc
                                             }
                                             .testTag("${BuiltInGatewayInboxTestTags.GROUP_TOGGLE_PREFIX}${row.groupId}"),
                                     ) {
@@ -715,13 +738,19 @@ internal fun BuiltInGatewayInboxPane(
                                         ) {
                                             val otherCount = row.otherRuns.size
                                             Text(
-                                                text = "$otherCount other ${if (otherCount == 1) "run" else "runs"}",
+                                                text = pluralStringResource(R.plurals.inbox_other_runs, otherCount, otherCount),
                                                 style = MaterialTheme.typography.labelMediumEmphasized,
                                                 color = colorScheme.onSurfaceVariant,
                                             )
                                             Icon(
                                                 imageVector = if (row.isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                                contentDescription = if (row.isExpanded) "Collapse other runs" else "Expand other runs",
+                                                contentDescription = stringResource(
+                                                    if (row.isExpanded) {
+                                                        R.string.inbox_cd_collapse_other_runs
+                                                    } else {
+                                                        R.string.inbox_cd_expand_other_runs
+                                                    },
+                                                ),
                                                 tint = colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.size(18.dp),
                                             )
@@ -774,12 +803,12 @@ internal fun BuiltInGatewayInboxPane(
                             ) {
                                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(
-                                        text = "Optional: Self-hosted Hermes Inbox Server",
+                                        text = stringResource(R.string.inbox_gateway_optional_server_title),
                                         style = MaterialTheme.typography.titleSmallEmphasized,
                                         color = colorScheme.onSurface,
                                     )
                                     Text(
-                                        text = "Running a separate hermes-inbox server? Pair it for Digests, Quiet Hours, per-job rules, and UnifiedPush.",
+                                        text = stringResource(R.string.inbox_gateway_optional_server_body),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = colorScheme.onSurfaceVariant,
                                     )
@@ -799,7 +828,7 @@ internal fun BuiltInGatewayInboxPane(
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = "Pair Hermes Inbox Server",
+                                        text = stringResource(R.string.inbox_gateway_pair_server_button),
                                         style = MaterialTheme.typography.labelLargeEmphasized,
                                     )
                                 }
@@ -862,6 +891,7 @@ private fun GatewayInboxSearchPill(
                 tint = colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(18.dp),
             )
+            val searchRoutineDesc = stringResource(R.string.inbox_cd_search_routine_deliveries)
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -870,7 +900,7 @@ private fun GatewayInboxSearchPill(
             ) {
                 if (query.isEmpty()) {
                     Text(
-                        text = "Search routine deliveries",
+                        text = stringResource(R.string.inbox_gateway_search_placeholder),
                         style = MaterialTheme.typography.bodyMedium,
                         color = colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -887,7 +917,7 @@ private fun GatewayInboxSearchPill(
                     cursorBrush = SolidColor(colorScheme.primary),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .semantics { contentDescription = "Search routine deliveries" }
+                        .semantics { contentDescription = searchRoutineDesc }
                         .testTag(BuiltInGatewayInboxTestTags.SEARCH_INPUT),
                 )
             }
@@ -901,7 +931,7 @@ private fun GatewayInboxSearchPill(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Clear,
-                        contentDescription = "Clear routine inbox search",
+                        contentDescription = stringResource(R.string.inbox_cd_clear_routine_search),
                         tint = colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp),
                     )
@@ -925,8 +955,9 @@ private fun GatewayInboxCard(
 ) {
     val item = entry.item
     val colorScheme = MaterialTheme.colorScheme
-    val displayTitle = remember(item.jobName, item.jobId) {
-        stripBotDisplayPrefix(item.jobName).ifBlank { item.jobId.ifBlank { "Cron Delivery" } }
+    val fallbackTitle = stringResource(R.string.inbox_cron_delivery)
+    val displayTitle = remember(item.jobName, item.jobId, fallbackTitle) {
+        stripBotDisplayPrefix(item.jobName).ifBlank { item.jobId.ifBlank { fallbackTitle } }
     }
     val timestamp = remember(item.deliveredAt) {
         formatInboxEpochTimestamp(item.deliveredAt)
@@ -963,7 +994,7 @@ private fun GatewayInboxCard(
                 )
                 if (entry.profileName.isNotBlank()) {
                     Text(
-                        text = "@${entry.profileName}",
+                        text = stringResource(R.string.inbox_profile_handle, entry.profileName),
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
                         color = colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -972,7 +1003,7 @@ private fun GatewayInboxCard(
                 if (item.running) {
                     Surface(shape = CircleShape, color = colorScheme.primaryContainer) {
                         Text(
-                            text = "running",
+                            text = stringResource(R.string.inbox_badge_running),
                             style = MaterialTheme.typography.labelSmall,
                             color = colorScheme.onPrimaryContainer,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
@@ -981,7 +1012,7 @@ private fun GatewayInboxCard(
                 } else if (groupUnreadBadge != null && groupUnreadBadge > 0) {
                     Surface(shape = CircleShape, color = colorScheme.primary) {
                         Text(
-                            text = "$groupUnreadBadge unread",
+                            text = stringResource(R.string.inbox_badge_unread_count, groupUnreadBadge),
                             style = MaterialTheme.typography.labelSmall,
                             color = colorScheme.onPrimary,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
@@ -990,7 +1021,7 @@ private fun GatewayInboxCard(
                 } else if (item.unread && entry.isArchived != true) {
                     Surface(shape = CircleShape, color = colorScheme.primary) {
                         Text(
-                            text = "new",
+                            text = stringResource(R.string.inbox_badge_new),
                             style = MaterialTheme.typography.labelSmall,
                             color = colorScheme.onPrimary,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
@@ -1038,7 +1069,7 @@ private fun GatewayInboxCard(
                         modifier = Modifier.size(16.dp),
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Open Session", style = MaterialTheme.typography.labelMediumEmphasized)
+                    Text(stringResource(R.string.inbox_action_open_session), style = MaterialTheme.typography.labelMediumEmphasized)
                 }
                 FilledTonalButton(
                     onClick = onToggleRead,
@@ -1056,7 +1087,9 @@ private fun GatewayInboxCard(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (item.unread) "Mark read" else "Mark unread",
+                        text = stringResource(
+                            if (item.unread) R.string.inbox_action_mark_read else R.string.inbox_action_mark_unread,
+                        ),
                         style = MaterialTheme.typography.labelMediumEmphasized,
                     )
                 }
@@ -1080,7 +1113,9 @@ private fun GatewayInboxCard(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = if (entry.isArchived == true) "Restore" else "Archive",
+                            text = stringResource(
+                                if (entry.isArchived == true) R.string.inbox_action_restore else R.string.inbox_action_archive,
+                            ),
                             style = MaterialTheme.typography.labelMediumEmphasized,
                         )
                     }

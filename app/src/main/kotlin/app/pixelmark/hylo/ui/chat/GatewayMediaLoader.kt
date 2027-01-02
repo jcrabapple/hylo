@@ -64,12 +64,14 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import androidx.core.net.toUri
+import app.pixelmark.hylo.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -1411,7 +1413,11 @@ internal fun ChatMediaGalleryLightboxDialog(
                 }
                 if (entries.size > 1) {
                     Text(
-                        text = "${currentIndex + 1} / ${entries.size}",
+                        text = stringResource(
+                            R.string.chat_media_page_indicator,
+                            currentIndex + 1,
+                            entries.size,
+                        ),
                         style = MaterialTheme.typography.labelMedium,
                         color = Color.White.copy(alpha = 0.78f),
                     )
@@ -1428,7 +1434,7 @@ internal fun ChatMediaGalleryLightboxDialog(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = "Close lightbox",
+                        contentDescription = stringResource(R.string.chat_media_close_lightbox_cd),
                     )
                 }
             }
@@ -1471,7 +1477,9 @@ internal fun ChatMediaGalleryLightboxDialog(
             ) {
                 Image(
                     bitmap = activeEntry.media.bitmap,
-                    contentDescription = activeEntry.title.ifBlank { "Full size image" },
+                    contentDescription = activeEntry.title.ifBlank {
+                        stringResource(R.string.chat_media_full_size_image_cd)
+                    },
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxSize()
@@ -1516,7 +1524,7 @@ internal fun ChatMediaGalleryLightboxDialog(
                 ) {
                     Icon(
                         imageVector = if (savedRecently) Icons.Rounded.Check else Icons.Rounded.Download,
-                        contentDescription = "Save image",
+                        contentDescription = stringResource(R.string.chat_media_save_image_cd),
                     )
                 }
 
@@ -1549,7 +1557,7 @@ internal fun ChatMediaGalleryLightboxDialog(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Share,
-                        contentDescription = "Share image",
+                        contentDescription = stringResource(R.string.chat_media_share_image_cd),
                     )
                 }
             }
