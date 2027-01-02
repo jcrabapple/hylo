@@ -2053,8 +2053,8 @@ private fun SwipeableInboxItemCard(
     val cardShape = HyloShapeTokens.segmentedItemShape(
         index = index,
         count = count,
-        outerRadius = 22.dp,
-        innerRadius = 6.dp,
+        outerRadius = HyloShapeTokens.LargeIncreasedRadius,
+        innerRadius = HyloShapeTokens.ExtraSmallRadius,
     )
 
     SwipeToDismissBox(
@@ -2191,8 +2191,8 @@ private fun SwipeableInboxItemCard(
             HyloGroupedRowContainer(
                 index = index,
                 count = count,
-                outerRadius = 22.dp,
-                innerRadius = 6.dp,
+                outerRadius = HyloShapeTokens.LargeIncreasedRadius,
+                innerRadius = HyloShapeTokens.ExtraSmallRadius,
                 containerColor = containerColor,
                 contentColor = colorScheme.onSurface,
                 modifier = Modifier

@@ -814,8 +814,8 @@ internal fun CronRoutinesPane(
                             HyloGroupedRowContainer(
                                 index = index,
                                 count = uiState.savedTemplates.size,
-                                outerRadius = 22.dp,
-                                innerRadius = 6.dp,
+                                outerRadius = HyloShapeTokens.LargeIncreasedRadius,
+                                innerRadius = HyloShapeTokens.ExtraSmallRadius,
                                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                                 modifier = Modifier.testTag("${RoutinesTestTags.SAVED_TEMPLATE_CARD_PREFIX}${template.id}"),
                             ) {
@@ -1003,8 +1003,8 @@ internal fun CronRoutinesPane(
                         val triggerCardShape = HyloShapeTokens.segmentedItemShape(
                             index = idx,
                             count = filteredTriggers.size,
-                            outerRadius = 22.dp,
-                            innerRadius = 6.dp,
+                            outerRadius = HyloShapeTokens.LargeIncreasedRadius,
+                            innerRadius = HyloShapeTokens.ExtraSmallRadius,
                         )
                         Box(
                             modifier = if (isSelected) {
@@ -1698,15 +1698,15 @@ private fun CronJobCard(
     val cardShape = HyloShapeTokens.segmentedItemShape(
         index = index,
         count = count,
-        outerRadius = 22.dp,
-        innerRadius = 6.dp,
+        outerRadius = HyloShapeTokens.LargeIncreasedRadius,
+        innerRadius = HyloShapeTokens.ExtraSmallRadius,
     )
 
     HyloGroupedRowContainer(
         index = index,
         count = count,
-        outerRadius = 22.dp,
-        innerRadius = 6.dp,
+        outerRadius = HyloShapeTokens.LargeIncreasedRadius,
+        innerRadius = HyloShapeTokens.ExtraSmallRadius,
         containerColor = if (isSelected) {
             MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
         } else {
@@ -2434,7 +2434,7 @@ private fun CronRunsSheet(
                 ) {
                     itemsIndexed(runs, key = { idx, run -> cronRunItemKey(job, run, idx) }) { _, run ->
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
+                            shape = HyloShapeTokens.Medium,
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier.fillMaxWidth(),
@@ -2605,8 +2605,8 @@ internal fun BlueprintsGalleryPane(
                 HyloGroupedRowContainer(
                     index = idx,
                     count = uiState.filteredBlueprints.size,
-                    outerRadius = 20.dp,
-                    innerRadius = 6.dp,
+                    outerRadius = HyloShapeTokens.LargeIncreasedRadius,
+                    innerRadius = HyloShapeTokens.ExtraSmallRadius,
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                     modifier = Modifier.testTag("${RoutinesTestTags.BLUEPRINT_CARD_PREFIX}${blueprint.key}"),
                 ) {

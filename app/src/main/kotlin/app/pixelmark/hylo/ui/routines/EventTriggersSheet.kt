@@ -151,8 +151,8 @@ internal fun EventTriggerCard(
     HyloGroupedRowContainer(
         index = index,
         count = count,
-        outerRadius = 22.dp,
-        innerRadius = 6.dp,
+        outerRadius = HyloShapeTokens.LargeIncreasedRadius,
+        innerRadius = HyloShapeTokens.ExtraSmallRadius,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         onClick = onOpenDeliveries,
         modifier = Modifier.testTag("${RoutinesTestTags.TRIGGER_CARD_PREFIX}${trigger.id}"),

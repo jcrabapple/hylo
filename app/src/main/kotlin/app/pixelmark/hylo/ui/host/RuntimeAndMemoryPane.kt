@@ -173,7 +173,7 @@ private fun SubagentsSubPane(
             val status = uiState.delegationStatus
             val paused = status?.paused == true
             Surface(
-                shape = RoundedCornerShape(18.dp),
+                shape = HyloShapeTokens.Large,
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth(),
@@ -258,7 +258,7 @@ private fun SubagentsSubPane(
         if (uiState.activeSubagentSnapshots.isEmpty() && uiState.subagentRoster.isEmpty()) {
             item(key = "subagents_empty") {
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
+                    shape = HyloShapeTokens.Large,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.fillMaxWidth(),
@@ -520,7 +520,7 @@ private fun BackgroundProcessesSubPane(
         if (uiState.backgroundProcesses.isEmpty()) {
             item(key = "processes_empty") {
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
+                    shape = HyloShapeTokens.Large,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.fillMaxWidth(),
@@ -597,7 +597,7 @@ private fun BackgroundProcessesSubPane(
                         )
                         if (outputText.isNotBlank()) {
                             Surface(
-                                shape = RoundedCornerShape(10.dp),
+                                shape = HyloShapeTokens.Small,
                                 color = MaterialTheme.colorScheme.surfaceContainerHighest,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
@@ -768,7 +768,7 @@ private fun MemoryLearningGraphSubPane(
     ) {
         item(key = "memory_summary_card") {
             Surface(
-                shape = RoundedCornerShape(18.dp),
+                shape = HyloShapeTokens.Large,
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth(),
@@ -1226,7 +1226,7 @@ private fun MemoryEntryDetailSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = HyloShapeTokens.Medium,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 modifier = Modifier.fillMaxWidth(),
             ) {

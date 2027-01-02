@@ -23,6 +23,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
+import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
 import app.pixelmark.hylo.core.designsystem.type.HyloMonoFontFamily
 
 data class ArtifactToggleOption<T>(
@@ -45,7 +46,7 @@ fun <T> ArtifactSegmentedToggle(
     val colorScheme = MaterialTheme.colorScheme
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(8.dp),
+        shape = HyloShapeTokens.Small,
         color = colorScheme.surface,
         border = BorderStroke(1.dp, colorScheme.outlineVariant),
     ) {
@@ -81,7 +82,7 @@ private fun ArtifactSegmentedTogglePill(
                 minWidth = HyloMotion.MinimumTouchTarget,
                 minHeight = HyloMotion.MinimumTouchTarget,
             )
-            .clip(RoundedCornerShape(6.dp))
+            .clip(HyloShapeTokens.ExtraSmall)
             .background(bgColor)
             .semantics {
                 this.role = Role.Tab

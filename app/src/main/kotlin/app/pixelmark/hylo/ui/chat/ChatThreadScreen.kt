@@ -3917,10 +3917,10 @@ private fun UserPromptCapsule(
     val isDark = colorScheme.surface.luminance() < 0.5f
     val readingMetrics = resolveReadingMetrics(LocalChatReadingTypography.current)
     val cardShape = RoundedCornerShape(
-        topStart = 6.dp,
-        topEnd = 16.dp,
-        bottomEnd = 16.dp,
-        bottomStart = 6.dp,
+        topStart = HyloShapeTokens.ExtraSmallRadius,
+        topEnd = HyloShapeTokens.LargeRadius,
+        bottomEnd = HyloShapeTokens.LargeRadius,
+        bottomStart = HyloShapeTokens.ExtraSmallRadius,
     )
     val accentRailColor = colorScheme.primary
     val defaultBorderColor = colorScheme.primary.copy(alpha = if (isDark) 0.40f else 0.30f)
@@ -4415,10 +4415,10 @@ private fun PendingOutboxCapsule(
     val isDark = colorScheme.surface.luminance() < 0.5f
     val readingMetrics = resolveReadingMetrics(LocalChatReadingTypography.current)
     val cardShape = RoundedCornerShape(
-        topStart = 6.dp,
-        topEnd = 16.dp,
-        bottomEnd = 16.dp,
-        bottomStart = 6.dp,
+        topStart = HyloShapeTokens.ExtraSmallRadius,
+        topEnd = HyloShapeTokens.LargeRadius,
+        bottomEnd = HyloShapeTokens.LargeRadius,
+        bottomStart = HyloShapeTokens.ExtraSmallRadius,
     )
     val accentRailColor = colorScheme.primary
 
@@ -5949,7 +5949,7 @@ private fun FloatingComposerDock(
     )
     val isSlashActive = currentDraftText.trimStart().startsWith("/")
     val controlInk = idleControlInk(colorScheme)
-    val composerShape = RoundedCornerShape(24.dp)
+    val composerShape = HyloShapeTokens.ExtraLarge
 
     Box(
         modifier = Modifier

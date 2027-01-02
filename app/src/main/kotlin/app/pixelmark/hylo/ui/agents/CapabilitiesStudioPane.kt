@@ -890,8 +890,8 @@ private fun ToolsetRow(
     HyloGroupedRowContainer(
         index = index,
         count = count,
-        outerRadius = 20.dp,
-        innerRadius = 6.dp,
+        outerRadius = HyloShapeTokens.LargeIncreasedRadius,
+        innerRadius = HyloShapeTokens.ExtraSmallRadius,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Row(
@@ -1007,8 +1007,8 @@ private fun PluginRow(
     HyloGroupedRowContainer(
         index = index,
         count = count,
-        outerRadius = 20.dp,
-        innerRadius = 6.dp,
+        outerRadius = HyloShapeTokens.LargeIncreasedRadius,
+        innerRadius = HyloShapeTokens.ExtraSmallRadius,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Row(
@@ -1222,8 +1222,8 @@ private fun McpServerRow(
     HyloGroupedRowContainer(
         index = index,
         count = count,
-        outerRadius = 20.dp,
-        innerRadius = 6.dp,
+        outerRadius = HyloShapeTokens.LargeIncreasedRadius,
+        innerRadius = HyloShapeTokens.ExtraSmallRadius,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = Modifier.testTag("${AgentsStudioTestTags.MCP_ROW_PREFIX}${entry.name}"),
     ) {

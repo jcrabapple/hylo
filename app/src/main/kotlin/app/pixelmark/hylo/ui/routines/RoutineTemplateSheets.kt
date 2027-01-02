@@ -52,6 +52,7 @@ import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
 import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedCardGroup
 import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedCardItem
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
+import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
 
 @Composable
 internal fun SaveTaskAsRoutineSheet(
@@ -112,7 +113,7 @@ internal fun SaveTaskAsRoutineSheet(
 
             if (scrubbed.redactionCount > 0) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = HyloShapeTokens.Medium,
                     color = MaterialTheme.colorScheme.secondaryContainer,
                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                     modifier = Modifier
@@ -413,7 +414,7 @@ internal fun RunRoutineTemplateSheet(
             }
 
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = HyloShapeTokens.Medium,
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 modifier = Modifier.fillMaxWidth(),
             ) {

@@ -262,7 +262,7 @@ private fun FilesBrowserSubPane(
                             singleLine = true,
                             textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = HyloMonoFontFamily),
                             placeholder = { Text("/path/on/host") },
-                            shape = RoundedCornerShape(14.dp),
+                            shape = HyloShapeTokens.Medium,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                             keyboardActions = KeyboardActions(onGo = { viewModel.browseDirectory(pathDraft) }),
                             modifier = Modifier.weight(1f),
@@ -326,7 +326,7 @@ private fun FilesBrowserSubPane(
         if (!uiState.directoryError.isNullOrBlank()) {
             item(key = "fs_dir_error") {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = HyloShapeTokens.Medium,
                     color = MaterialTheme.colorScheme.errorContainer,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -1023,8 +1023,8 @@ private fun GitManagerSubPane(
                 HyloGroupedRowContainer(
                     index = idx,
                     count = displayFiles.size,
-                    outerRadius = 20.dp,
-                    innerRadius = 6.dp,
+                    outerRadius = HyloShapeTokens.LargeIncreasedRadius,
+                    innerRadius = HyloShapeTokens.ExtraSmallRadius,
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                 ) {
                     Column(
@@ -1146,8 +1146,8 @@ private fun GitManagerSubPane(
             HyloGroupedRowContainer(
                 index = idx,
                 count = uiState.gitWorktrees.size,
-                outerRadius = 20.dp,
-                innerRadius = 6.dp,
+                outerRadius = HyloShapeTokens.LargeIncreasedRadius,
+                innerRadius = HyloShapeTokens.ExtraSmallRadius,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) {
                 Row(
@@ -1210,8 +1210,8 @@ private fun GitManagerSubPane(
                 HyloGroupedRowContainer(
                     index = idx,
                     count = uiState.gitPrs.size,
-                    outerRadius = 20.dp,
-                    innerRadius = 6.dp,
+                    outerRadius = HyloShapeTokens.LargeIncreasedRadius,
+                    innerRadius = HyloShapeTokens.ExtraSmallRadius,
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                     onClick = { if (pr.url.isNotBlank()) onLaunchExternalUrl(pr.url) },
                 ) {
