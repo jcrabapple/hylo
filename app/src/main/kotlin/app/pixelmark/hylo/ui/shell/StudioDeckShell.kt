@@ -970,10 +970,8 @@ fun StudioDeckShell(
                     } else {
                         AnimatedVisibility(
                             visible = uiState.connectionStatus !is ConnectionStatus.Connected,
-                            enter = expandVertically(animationSpec = HyloMotion.spatialDefault()) +
-                                fadeIn(animationSpec = HyloMotion.effectsFast()),
-                            exit = shrinkVertically(animationSpec = HyloMotion.spatialDefault()) +
-                                fadeOut(animationSpec = HyloMotion.effectsFast()),
+                            enter = HyloMotion.disclosureEnter(),
+                            exit = HyloMotion.disclosureExit(),
                         ) {
                             InlineConnectionStatusBanner(
                                 status = lastBannerStatus,
@@ -1298,10 +1296,8 @@ private fun StudioMainWorkspace(
         } else {
             AnimatedVisibility(
                 visible = uiState.connectionStatus !is ConnectionStatus.Connected,
-                enter = expandVertically(animationSpec = HyloMotion.spatialDefault()) +
-                    fadeIn(animationSpec = HyloMotion.effectsFast()),
-                exit = shrinkVertically(animationSpec = HyloMotion.spatialDefault()) +
-                    fadeOut(animationSpec = HyloMotion.effectsFast()),
+                enter = HyloMotion.disclosureEnter(),
+                exit = HyloMotion.disclosureExit(),
             ) {
                 InlineConnectionStatusBanner(
                     status = lastBannerStatus,

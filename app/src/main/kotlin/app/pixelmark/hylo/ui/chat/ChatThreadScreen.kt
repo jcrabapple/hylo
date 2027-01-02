@@ -3979,6 +3979,7 @@ private fun UserPromptCapsule(
             isActiveFindMatch -> colorScheme.primary.copy(alpha = 0.78f)
             else -> defaultBorderColor
         },
+        animationSpec = HyloMotion.effectsFast(),
         label = "user_find_focus_border",
     )
     val borderWidth = if (isFindFocusPulsing) 2.dp else if (isActiveFindMatch) 1.5.dp else 1.dp
@@ -4655,6 +4656,7 @@ internal fun AssistantTurnBlock(
             isActiveFindMatch -> colorScheme.primaryContainer
             else -> Color.Transparent
         },
+        animationSpec = HyloMotion.effectsFast(),
         label = "assistant_find_focus_border",
     )
     val findFocusContainerColor by animateColorAsState(
@@ -4663,6 +4665,7 @@ internal fun AssistantTurnBlock(
             isActiveFindMatch -> colorScheme.surfaceContainer.copy(alpha = 0.65f)
             else -> Color.Transparent
         },
+        animationSpec = HyloMotion.effectsFast(),
         label = "assistant_find_focus_bg",
     )
 

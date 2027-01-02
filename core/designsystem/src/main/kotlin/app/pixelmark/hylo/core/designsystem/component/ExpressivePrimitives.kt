@@ -8,9 +8,7 @@ package app.pixelmark.hylo.core.designsystem.component
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.BorderStroke
@@ -958,6 +956,7 @@ fun HyloFloatingBottomBar(
     val selectedBounds = itemBounds[selectedIndex]
     val targetLeft = selectedBounds?.first
     val targetRight = selectedBounds?.second
+    val pillSpecs = HyloMotion.spatialPillSpecs()
 
     LaunchedEffect(targetLeft, targetRight, calmerMotion) {
         if (targetLeft == null || targetRight == null) return@LaunchedEffect
@@ -968,14 +967,8 @@ fun HyloFloatingBottomBar(
             return@LaunchedEffect
         }
         val movingRight = targetLeft > pillLeft.value
-        val lead = spring<Float>(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMediumLow,
-        )
-        val trail = spring<Float>(
-            dampingRatio = 0.65f,
-            stiffness = Spring.StiffnessLow,
-        )
+        val lead = pillSpecs.lead
+        val trail = pillSpecs.trail
         launch { pillLeft.animateTo(targetLeft, if (movingRight) trail else lead) }
         launch { pillRight.animateTo(targetRight, if (movingRight) lead else trail) }
     }

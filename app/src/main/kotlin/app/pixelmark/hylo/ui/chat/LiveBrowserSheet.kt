@@ -1003,7 +1003,11 @@ fun LiveBrowserSheet(
                 }
 
                 // Mobile Keyboard Accessory Bar
-                AnimatedVisibility(visible = keyboardVisible) {
+                AnimatedVisibility(
+                    visible = keyboardVisible,
+                    enter = HyloMotion.disclosureEnter(),
+                    exit = HyloMotion.disclosureExit(),
+                ) {
                     Surface(
                         color = colorScheme.surfaceContainerLow,
                         contentColor = colorScheme.onSurface,
