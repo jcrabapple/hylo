@@ -15,6 +15,9 @@ object OnboardingTestTags {
     const val DISPLAY_NAME_INPUT = "machine_display_name_input"
     const val ADVANCED_NETWORK_TOGGLE = "toggle_advanced_network_options"
     const val ALLOW_CLEARTEXT_SWITCH = "allow_private_cleartext_switch"
+    const val CLIENT_CERT_PICKER_ROW = "onboarding_client_cert_picker_row"
+    const val CLIENT_CERT_ALIAS_TEXT = "onboarding_client_cert_alias_text"
+    const val CLIENT_CERT_CLEAR_BUTTON = "onboarding_client_cert_clear_button"
     const val CHECK_HOST_BUTTON = "check_host_button"
     const val BATTERY_OPTIMIZATION_CARD = "onboarding_battery_optimization_card"
     const val NOTIFICATION_PERMISSION_CARD = "onboarding_notification_permission_card"
@@ -102,6 +105,7 @@ data class OnboardingUiState(
     val urlInput: String = "",
     val displayNameInput: String = "",
     val allowPrivateCleartext: Boolean = false,
+    val clientCertAlias: String? = null,
     val advancedOptionsExpanded: Boolean = false,
     val urlError: String? = null,
     val isProbing: Boolean = false,
@@ -122,7 +126,7 @@ data class OnboardingUiState(
     override fun toString(): String =
         "OnboardingUiState(reauthMachineId=$reauthMachineId, urlInput=$urlInput, " +
             "displayNameInput=$displayNameInput, allowPrivateCleartext=$allowPrivateCleartext, " +
-            "advancedOptionsExpanded=$advancedOptionsExpanded, urlError=$urlError, " +
+            "clientCertAlias=$clientCertAlias, advancedOptionsExpanded=$advancedOptionsExpanded, urlError=$urlError, " +
             "isProbing=$isProbing, probeError=$probeError, probedHost=$probedHost, " +
             "isAuthenticating=$isAuthenticating, activeAuthProvider=$activeAuthProvider, " +
             "isSessionTokenSheetOpen=$isSessionTokenSheetOpen, sessionTokenInput=[REDACTED], " +

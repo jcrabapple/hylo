@@ -21,6 +21,7 @@ data class MachineEntity(
     val isPrimary: Boolean = false,
     val lastConnectedAtEpochMs: Long? = null,
     val createdAtEpochMs: Long,
+    val clientCertAlias: String? = null,
 ) {
     companion object {
         const val DEFAULT_PROFILE_NAME: String = "default"

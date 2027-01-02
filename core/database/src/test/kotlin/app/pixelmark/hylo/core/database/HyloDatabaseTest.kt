@@ -174,6 +174,7 @@ class HyloDatabaseTest {
                 "isPrimary",
                 "lastConnectedAtEpochMs",
                 "createdAtEpochMs",
+                "clientCertAlias",
             ),
             machineColumns,
         )
@@ -850,6 +851,67 @@ class HyloDatabaseTest {
             assertTrue(orgDao.listFoldersForMachine("machine-v7").isEmpty())
             assertTrue(orgDao.listTagsForMachine("machine-v7").isEmpty())
             assertTrue(orgDao.listTagIdsForSession("machine-v7", "coder", "sess-v7-1").isEmpty())
+        } finally {
+            migratedDb.close()
+        }
+    }
+
+    @Test
+    fun migration10To11_addsClientCertAliasColumnPreservingExistingMachines() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbFile = File(tempFolder.newFolder("room-migration-v10"), "hylo-v10-upgrade.db")
+        val driver = HyloDatabase.defaultDriver()
+
+        driver.open(dbFile.absolutePath).use { conn ->
+            conn.execSQL("PRAGMA foreign_keys = ON")
+            conn.execSQL(
+                "CREATE TABLE IF NOT EXISTS `machines` (`machineId` TEXT NOT NULL, `displayName` TEXT NOT NULL, `baseUrl` TEXT NOT NULL, `authKind` TEXT NOT NULL, `authProviderName` TEXT NOT NULL, `allowPrivateCleartext` INTEGER NOT NULL, `activeProfileName` TEXT NOT NULL, `isPrimary` INTEGER NOT NULL, `lastConnectedAtEpochMs` INTEGER, `createdAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`machineId`))",
+            )
+            conn.execSQL(
+                "CREATE TABLE IF NOT EXISTS `agent_profiles` (`machineId` TEXT NOT NULL, `profileName` TEXT NOT NULL, `displayName` TEXT NOT NULL, `description` TEXT NOT NULL, `modelName` TEXT NOT NULL, `providerName` TEXT NOT NULL, `seedColorArgb` INTEGER NOT NULL, `shapeId` TEXT NOT NULL, `isActiveOnHost` INTEGER NOT NULL, `updatedAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`machineId`, `profileName`), FOREIGN KEY(`machineId`) REFERENCES `machines`(`machineId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+            )
+            conn.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_agent_profiles_machineId` ON `agent_profiles` (`machineId`)",
+            )
+            HyloDatabase.MIGRATION_1_2.migrate(conn)
+            HyloDatabase.MIGRATION_2_3.migrate(conn)
+            HyloDatabase.MIGRATION_3_4.migrate(conn)
+            HyloDatabase.MIGRATION_4_5.migrate(conn)
+            HyloDatabase.MIGRATION_5_6.migrate(conn)
+            HyloDatabase.MIGRATION_6_7.migrate(conn)
+            HyloDatabase.MIGRATION_7_8.migrate(conn)
+            HyloDatabase.MIGRATION_8_9.migrate(conn)
+            HyloDatabase.MIGRATION_9_10.migrate(conn)
+            conn.execSQL("CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)")
+            conn.execSQL(
+                "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'f2a6b682d6b0784dec513311ced81101')",
+            )
+            conn.execSQL(
+                "INSERT INTO `machines` VALUES ('machine-v10', 'Aurora mTLS', 'https://mtls.example.internal:8443', 'NATIVE_PKCE', 'self-hosted', 0, 'coder', 1, 1797500000000, 1797100000000)",
+            )
+            conn.execSQL("PRAGMA user_version = 10")
+        }
+
+        val migratedDb = HyloDatabase.build(
+            context = context,
+            databaseName = dbFile.absolutePath,
+            driver = driver,
+        )
+        try {
+            val preserved = migratedDb.machineDao().getMachineById("machine-v10")
+            assertNotNull("v10 machine must survive 10 -> 11 migration", preserved)
+            assertEquals("Aurora mTLS", preserved!!.displayName)
+            assertEquals("https://mtls.example.internal:8443", preserved.baseUrl)
+            assertNull("Existing machines must default clientCertAlias to null", preserved.clientCertAlias)
+
+            migratedDb.machineDao().updateClientCertAlias("machine-v10", "hermes-client-cert")
+            assertEquals(
+                "hermes-client-cert",
+                migratedDb.machineDao().getMachineById("machine-v10")?.clientCertAlias,
+            )
+
+            migratedDb.machineDao().updateClientCertAlias("machine-v10", null)
+            assertNull(migratedDb.machineDao().getMachineById("machine-v10")?.clientCertAlias)
         } finally {
             migratedDb.close()
         }

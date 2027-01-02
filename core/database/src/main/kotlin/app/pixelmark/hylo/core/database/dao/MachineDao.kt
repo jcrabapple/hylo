@@ -48,6 +48,9 @@ interface MachineDao {
     @Query("UPDATE machines SET lastConnectedAtEpochMs = :connectedAtEpochMs WHERE machineId = :machineId")
     suspend fun updateLastConnected(machineId: String, connectedAtEpochMs: Long)
 
+    @Query("UPDATE machines SET clientCertAlias = :clientCertAlias WHERE machineId = :machineId")
+    suspend fun updateClientCertAlias(machineId: String, clientCertAlias: String?)
+
     @Query("DELETE FROM machines WHERE machineId = :machineId")
     suspend fun deleteById(machineId: String)
 

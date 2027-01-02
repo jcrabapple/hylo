@@ -19,6 +19,7 @@ import kotlinx.coroutines.withContext
 import app.pixelmark.hylo.core.database.dao.MachineDao
 import app.pixelmark.hylo.core.database.entity.MachineEntity
 import app.pixelmark.hylo.core.database.prefs.HyloPreferencesRepository
+import app.pixelmark.hylo.core.network.ClientCertRegistry
 import app.pixelmark.hylo.core.network.GatewayNetworkError
 import app.pixelmark.hylo.core.network.GatewayNetworkException
 import app.pixelmark.hylo.core.network.GatewaySessionEngine
@@ -68,6 +69,7 @@ class OnboardingViewModel private constructor(
     private val preferencesRepository: HyloPreferencesRepository? = null,
     private val demoModeController: DemoModeController? = null,
     private val demoModeState: DemoModeState? = null,
+    private val clientCertRegistry: ClientCertRegistry? = null,
 ) : ViewModel() {
 
     private val nousPortalClient: NousPortalClient? = portalClientHolder.client
@@ -84,6 +86,7 @@ class OnboardingViewModel private constructor(
         preferencesRepository: HyloPreferencesRepository,
         demoModeController: DemoModeController,
         demoModeState: DemoModeState,
+        clientCertRegistry: ClientCertRegistry,
     ) : this(
         restClient = restClient,
         endpointSecurityValidator = endpointSecurityValidator,
@@ -95,6 +98,7 @@ class OnboardingViewModel private constructor(
         preferencesRepository = preferencesRepository,
         demoModeController = demoModeController,
         demoModeState = demoModeState,
+        clientCertRegistry = clientCertRegistry,
     )
 
     internal constructor(
@@ -123,7 +127,33 @@ class OnboardingViewModel private constructor(
         credentialVault: CredentialVault,
         machineDao: MachineDao,
         gatewaySessionEngine: GatewaySessionEngine,
+        nousPortalClient: NousPortalClient,
+        preferencesRepository: HyloPreferencesRepository,
+        demoModeController: DemoModeController,
+        demoModeState: DemoModeState,
+    ) : this(
+        restClient = restClient,
+        endpointSecurityValidator = endpointSecurityValidator,
+        loopbackPkceServer = loopbackPkceServer,
+        credentialVault = credentialVault,
+        machineDao = machineDao,
+        gatewaySessionEngine = gatewaySessionEngine,
+        portalClientHolder = PortalClientHolder(nousPortalClient),
+        preferencesRepository = preferencesRepository,
+        demoModeController = demoModeController,
+        demoModeState = demoModeState,
+        clientCertRegistry = null,
+    )
+
+    internal constructor(
+        restClient: HermesGatewayRestClient,
+        endpointSecurityValidator: EndpointSecurityValidator,
+        loopbackPkceServer: LoopbackPkceServer,
+        credentialVault: CredentialVault,
+        machineDao: MachineDao,
+        gatewaySessionEngine: GatewaySessionEngine,
         preferencesRepository: HyloPreferencesRepository? = null,
+        clientCertRegistry: ClientCertRegistry? = null,
     ) : this(
         restClient = restClient,
         endpointSecurityValidator = endpointSecurityValidator,
@@ -133,6 +163,7 @@ class OnboardingViewModel private constructor(
         gatewaySessionEngine = gatewaySessionEngine,
         portalClientHolder = PortalClientHolder(null),
         preferencesRepository = preferencesRepository,
+        clientCertRegistry = clientCertRegistry,
     )
 
     private val _uiState = MutableStateFlow(OnboardingUiState())
@@ -219,14 +250,21 @@ class OnboardingViewModel private constructor(
         cancelNousPortalJobsInternal()
         reauthExistingMachine = existingMachine
         if (existingMachine == null) {
+            clientCertRegistry?.clearPendingOnboardingHost()
             _uiState.value = OnboardingUiState()
         } else {
+            clientCertRegistry?.setPendingOnboardingHost(
+                baseUrl = existingMachine.baseUrl,
+                alias = existingMachine.clientCertAlias,
+            )
             _uiState.value = OnboardingUiState(
                 reauthMachineId = existingMachine.machineId,
                 urlInput = existingMachine.baseUrl,
                 displayNameInput = existingMachine.displayName,
                 allowPrivateCleartext = existingMachine.allowPrivateCleartext,
-                advancedOptionsExpanded = existingMachine.allowPrivateCleartext,
+                clientCertAlias = existingMachine.clientCertAlias,
+                advancedOptionsExpanded = existingMachine.allowPrivateCleartext ||
+                    !existingMachine.clientCertAlias.isNullOrBlank(),
             )
         }
         loadNousPortalAccountSnapshot()
@@ -618,6 +656,36 @@ class OnboardingViewModel private constructor(
         }
     }
 
+    fun onClientCertAliasSelected(alias: String?) {
+        val normalized = alias?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        _uiState.update { current ->
+            current.copy(
+                clientCertAlias = normalized,
+                advancedOptionsExpanded = true,
+                probeError = null,
+            )
+        }
+        clientCertRegistry?.setPendingOnboardingHost(
+            baseUrl = _uiState.value.urlInput,
+            alias = normalized,
+        )
+    }
+
+    fun clearClientCertAlias() {
+        _uiState.update { current ->
+            current.copy(
+                clientCertAlias = null,
+                probeError = null,
+            )
+        }
+        val url = _uiState.value.urlInput
+        if (url.isNotBlank()) {
+            clientCertRegistry?.setPendingOnboardingHost(baseUrl = url, alias = null)
+        } else {
+            clientCertRegistry?.clearPendingOnboardingHost()
+        }
+    }
+
     fun dismissStatusNotice() {
         _uiState.update { it.copy(statusNotice = null) }
     }
@@ -663,6 +731,10 @@ class OnboardingViewModel private constructor(
                     }
 
                     is EndpointValidationResult.Valid -> {
+                        clientCertRegistry?.setPendingOnboardingHost(
+                            baseUrl = validation.normalizedBaseUrl,
+                            alias = snapshot.clientCertAlias,
+                        )
                         val probe = restClient.probeHost(
                             baseUrl = validation.normalizedBaseUrl,
                             allowPrivateCleartext = snapshot.allowPrivateCleartext,
@@ -857,6 +929,7 @@ class OnboardingViewModel private constructor(
     fun abortOverlayFlows() {
         cancelActivePkceInternal(showNotice = false)
         cancelNousPortalJobsInternal()
+        clientCertRegistry?.clearPendingOnboardingHost()
         activeProbeJob?.cancel()
         activeProbeJob = null
         activeSessionTokenJob?.cancel()
@@ -992,6 +1065,7 @@ class OnboardingViewModel private constructor(
         val resolvedDisplayName = _uiState.value.displayNameInput.trim().ifBlank {
             existing?.displayName?.takeIf { it.isNotBlank() } ?: deriveDisplayName(normalizedBaseUrl)
         }
+        val resolvedClientCertAlias = _uiState.value.clientCertAlias?.trim()?.takeIf { it.isNotEmpty() }
         val entity = MachineEntity(
             machineId = machineId,
             displayName = resolvedDisplayName,
@@ -1003,9 +1077,16 @@ class OnboardingViewModel private constructor(
             isPrimary = true,
             lastConnectedAtEpochMs = existing?.lastConnectedAtEpochMs,
             createdAtEpochMs = existing?.createdAtEpochMs ?: nowMs,
+            clientCertAlias = resolvedClientCertAlias,
         )
         preferencesRepository?.markPostConnectionPermissionPromptPending()
         machineDao.upsertAsPrimary(entity)
+        clientCertRegistry?.setPairedHostAlias(
+            machineId = machineId,
+            baseUrl = normalizedBaseUrl,
+            alias = resolvedClientCertAlias,
+        )
+        clientCertRegistry?.clearPendingOnboardingHost()
         gatewaySessionEngine.connect(machineId = machineId, force = true)
 
         _uiState.update { current ->
@@ -1050,6 +1131,7 @@ class OnboardingViewModel private constructor(
     }
 
     override fun onCleared() {
+        clientCertRegistry?.clearPendingOnboardingHost()
         activePkceSession?.close()
         activePkceSession = null
         activePkceJob?.cancel()

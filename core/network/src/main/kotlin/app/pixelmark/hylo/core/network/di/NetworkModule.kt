@@ -1,25 +1,32 @@
 package app.pixelmark.hylo.core.network.di
 
+import android.content.Context
 import android.util.Log
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import okhttp3.ConnectionPool
 import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.WebSocket
 import app.pixelmark.hylo.core.database.dao.AgentProfileDao
 import app.pixelmark.hylo.core.database.dao.MachineDao
+import app.pixelmark.hylo.core.network.AndroidKeyChainCredentialProvider
 import app.pixelmark.hylo.core.network.BrowserStreamClientFactory
 import app.pixelmark.hylo.core.network.CleartextEnforcingDns
+import app.pixelmark.hylo.core.network.ClientCertRegistry
 import app.pixelmark.hylo.core.network.GatewaySessionEngine
 import app.pixelmark.hylo.core.network.HermesGatewayRestClient
+import app.pixelmark.hylo.core.network.HostScopedKeyChainKeyManager
 import app.pixelmark.hylo.core.network.NousPortalClient
 import app.pixelmark.hylo.core.network.TokenRefreshCoordinator
+import app.pixelmark.hylo.core.network.createPlatformTlsConfig
 import app.pixelmark.hylo.core.network.demo.DemoAwareWebSocketFactory
 import app.pixelmark.hylo.core.network.demo.DemoBlockingDns
 import app.pixelmark.hylo.core.network.demo.DemoGatewayBackend
@@ -52,11 +59,73 @@ object NetworkModule {
 
     @Provides
     @Singleton
+    fun provideClientCertRegistry(
+        machineDao: MachineDao,
+        @GatewayEngineScope scope: CoroutineScope,
+    ): ClientCertRegistry = ClientCertRegistry(
+        machineDao = machineDao,
+        scope = scope,
+    )
+
+    @Provides
+    @Singleton
+    fun provideOkHttpClient(
+        @ApplicationContext context: Context,
+        endpointSecurityValidator: EndpointSecurityValidator,
+        demoModeState: DemoModeState,
+        demoGatewayBackend: DemoGatewayBackend,
+        demoInboxBackend: DemoInboxBackend,
+        clientCertRegistry: ClientCertRegistry,
+    ): OkHttpClient {
+        val connectionPool = ConnectionPool()
+        clientCertRegistry.addOnChangeListener {
+            connectionPool.evictAll()
+        }
+        val keyManager = HostScopedKeyChainKeyManager(
+            registry = clientCertRegistry,
+            credentialProvider = AndroidKeyChainCredentialProvider(context),
+        )
+        val tlsConfig = createPlatformTlsConfig(keyManager)
+        return buildOkHttpClient(
+            endpointSecurityValidator = endpointSecurityValidator,
+            demoModeState = demoModeState,
+            demoGatewayBackend = demoGatewayBackend,
+            demoInboxBackend = demoInboxBackend,
+            connectionPool = connectionPool,
+            tlsConfig = tlsConfig,
+        )
+    }
+
     fun provideOkHttpClient(
         endpointSecurityValidator: EndpointSecurityValidator,
         demoModeState: DemoModeState,
         demoGatewayBackend: DemoGatewayBackend,
         demoInboxBackend: DemoInboxBackend,
+    ): OkHttpClient = buildOkHttpClient(
+        endpointSecurityValidator = endpointSecurityValidator,
+        demoModeState = demoModeState,
+        demoGatewayBackend = demoGatewayBackend,
+        demoInboxBackend = demoInboxBackend,
+        connectionPool = null,
+        tlsConfig = null,
+    )
+
+    fun provideOkHttpClient(
+        endpointSecurityValidator: EndpointSecurityValidator,
+    ): OkHttpClient = provideOkHttpClient(
+        endpointSecurityValidator = endpointSecurityValidator,
+        demoModeState = DemoModeState(initialActive = false),
+        demoGatewayBackend = DemoGatewayBackend(),
+        demoInboxBackend = DemoInboxBackend(),
+    )
+
+    private fun buildOkHttpClient(
+        endpointSecurityValidator: EndpointSecurityValidator,
+        demoModeState: DemoModeState,
+        demoGatewayBackend: DemoGatewayBackend,
+        demoInboxBackend: DemoInboxBackend,
+        connectionPool: ConnectionPool?,
+        tlsConfig: app.pixelmark.hylo.core.network.PlatformTlsConfig?,
     ): OkHttpClient {
         val builder = OkHttpClient.Builder()
             .enforceCleartextEndpointSecurity(endpointSecurityValidator)
@@ -71,6 +140,12 @@ object NetworkModule {
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
+        if (connectionPool != null) {
+            builder.connectionPool(connectionPool)
+        }
+        if (tlsConfig != null) {
+            builder.sslSocketFactory(tlsConfig.sslSocketFactory, tlsConfig.trustManager)
+        }
         builder.interceptors().add(
             0,
             DemoModeOkHttpInterceptor(
@@ -81,15 +156,6 @@ object NetworkModule {
         )
         return builder.build()
     }
-
-    fun provideOkHttpClient(
-        endpointSecurityValidator: EndpointSecurityValidator,
-    ): OkHttpClient = provideOkHttpClient(
-        endpointSecurityValidator = endpointSecurityValidator,
-        demoModeState = DemoModeState(initialActive = false),
-        demoGatewayBackend = DemoGatewayBackend(),
-        demoInboxBackend = DemoInboxBackend(),
-    )
 
     @Provides
     @Singleton
