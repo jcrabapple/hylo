@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 
 package app.pixelmark.hylo.ui.agents
 
@@ -46,15 +46,18 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -81,11 +84,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
 import app.pixelmark.hylo.core.designsystem.component.HyloConnectedButtonGroup
-import app.pixelmark.hylo.core.designsystem.component.HyloGroupedRowContainer
 import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator
 import app.pixelmark.hylo.core.designsystem.component.HyloMultiBrowseCarousel
+import app.pixelmark.hylo.core.designsystem.component.HyloRichSegmentedCard
+import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedListDefaults
 import app.pixelmark.hylo.core.designsystem.component.HyloSplitSwitchDivider
 import app.pixelmark.hylo.core.designsystem.component.LocalHyloFloatingBarInset
+import app.pixelmark.hylo.core.designsystem.component.hyloSegmentedListItem
 import app.pixelmark.hylo.core.designsystem.motion.HyloHapticEvent
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.motion.rememberHyloHaptics
@@ -887,29 +892,26 @@ private fun ToolsetRow(
     onToggle: (Boolean) -> Unit,
 ) {
     val haptics = rememberHyloHaptics()
-    HyloGroupedRowContainer(
-        index = index,
-        count = count,
-        outerRadius = HyloShapeTokens.LargeIncreasedRadius,
-        innerRadius = HyloShapeTokens.ExtraSmallRadius,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-    ) {
-        Row(
-            modifier = Modifier.padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
+    SegmentedListItem(
+        checked = toolset.enabled,
+        onCheckedChange = { next ->
+            haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
+            onToggle(next)
+        },
+        shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
+        colors = HyloSegmentedListDefaults.colors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        ),
+        leadingContent = {
             Icon(
                 imageVector = Icons.Rounded.Build,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(22.dp),
             )
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = toolset.label.ifBlank { toolset.name },
-                    style = MaterialTheme.typography.titleSmallEmphasized,
-                )
+        },
+        supportingContent = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (toolset.description.isNotBlank()) {
                     Text(
                         text = toolset.description,
@@ -925,18 +927,28 @@ private fun ToolsetRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            HyloSplitSwitchDivider()
-            Switch(
-                checked = toolset.enabled,
-                onCheckedChange = { next ->
-                    haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
-                    onToggle(next)
-                },
-                modifier = Modifier
-                    .semantics { contentDescription = "Enable or disable toolset ${toolset.name}" }
-                    .testTag("${AgentsStudioTestTags.TOOLSET_TOGGLE_PREFIX}${toolset.name}"),
-            )
-        }
+        },
+        trailingContent = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                HyloSplitSwitchDivider()
+                Switch(
+                    checked = toolset.enabled,
+                    onCheckedChange = null,
+                )
+            }
+        },
+        modifier = Modifier
+            .hyloSegmentedListItem(index, count)
+            .semantics { contentDescription = "Enable or disable toolset ${toolset.name}" }
+            .testTag("${AgentsStudioTestTags.TOOLSET_TOGGLE_PREFIX}${toolset.name}"),
+    ) {
+        Text(
+            text = toolset.label.ifBlank { toolset.name },
+            style = MaterialTheme.typography.titleSmallEmphasized,
+        )
     }
 }
 
@@ -1004,29 +1016,26 @@ private fun PluginRow(
     onToggle: (Boolean) -> Unit,
 ) {
     val haptics = rememberHyloHaptics()
-    HyloGroupedRowContainer(
-        index = index,
-        count = count,
-        outerRadius = HyloShapeTokens.LargeIncreasedRadius,
-        innerRadius = HyloShapeTokens.ExtraSmallRadius,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-    ) {
-        Row(
-            modifier = Modifier.padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
+    SegmentedListItem(
+        checked = plugin.effectiveEnabled,
+        onCheckedChange = { next ->
+            haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
+            onToggle(next)
+        },
+        shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
+        colors = HyloSegmentedListDefaults.colors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        ),
+        leadingContent = {
             Icon(
                 imageVector = Icons.Rounded.Extension,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(22.dp),
             )
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "${plugin.name}${plugin.version.takeIf { it.isNotBlank() }?.let { " v$it" }.orEmpty()}",
-                    style = MaterialTheme.typography.titleSmallEmphasized,
-                )
+        },
+        supportingContent = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (plugin.description.isNotBlank()) {
                     Text(
                         text = plugin.description,
@@ -1042,18 +1051,28 @@ private fun PluginRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            HyloSplitSwitchDivider()
-            Switch(
-                checked = plugin.effectiveEnabled,
-                onCheckedChange = { next ->
-                    haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
-                    onToggle(next)
-                },
-                modifier = Modifier
-                    .semantics { contentDescription = "Enable or disable plugin ${plugin.name}" }
-                    .testTag("${AgentsStudioTestTags.PLUGIN_TOGGLE_PREFIX}${plugin.name}"),
-            )
-        }
+        },
+        trailingContent = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                HyloSplitSwitchDivider()
+                Switch(
+                    checked = plugin.effectiveEnabled,
+                    onCheckedChange = null,
+                )
+            }
+        },
+        modifier = Modifier
+            .hyloSegmentedListItem(index, count)
+            .semantics { contentDescription = "Enable or disable plugin ${plugin.name}" }
+            .testTag("${AgentsStudioTestTags.PLUGIN_TOGGLE_PREFIX}${plugin.name}"),
+    ) {
+        Text(
+            text = "${plugin.name}${plugin.version.takeIf { it.isNotBlank() }?.let { " v$it" }.orEmpty()}",
+            style = MaterialTheme.typography.titleSmallEmphasized,
+        )
     }
 }
 
@@ -1219,11 +1238,9 @@ private fun McpServerRow(
     val needsAuth = entry.statusLabel == "needs_auth" || cfg.auth.equals("oauth", ignoreCase = true)
     val haptics = rememberHyloHaptics()
 
-    HyloGroupedRowContainer(
+    HyloRichSegmentedCard(
         index = index,
         count = count,
-        outerRadius = HyloShapeTokens.LargeIncreasedRadius,
-        innerRadius = HyloShapeTokens.ExtraSmallRadius,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = Modifier.testTag("${AgentsStudioTestTags.MCP_ROW_PREFIX}${entry.name}"),
     ) {

@@ -78,8 +78,8 @@ import app.pixelmark.hylo.core.database.entity.InboxServerEntity
 import app.pixelmark.hylo.core.database.prefs.InboxSortOrder
 import app.pixelmark.hylo.core.designsystem.component.AgentPolygonAvatar
 import app.pixelmark.hylo.core.designsystem.component.AgentShapeId
-import app.pixelmark.hylo.core.designsystem.component.HyloGroupedRowContainer
 import app.pixelmark.hylo.core.designsystem.component.HyloPullToRefreshBox
+import app.pixelmark.hylo.core.designsystem.component.HyloRichSegmentedCard
 import app.pixelmark.hylo.core.designsystem.component.LocalHyloFloatingBarInset
 import app.pixelmark.hylo.core.designsystem.motion.HyloHapticEvent
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
@@ -932,11 +932,9 @@ private fun GatewayInboxCard(
         formatInboxEpochTimestamp(item.deliveredAt)
     }
 
-    HyloGroupedRowContainer(
+    HyloRichSegmentedCard(
         index = index,
         count = count,
-        outerRadius = HyloShapeTokens.LargeIncreasedRadius,
-        innerRadius = HyloShapeTokens.ExtraSmallRadius,
         containerColor = if (item.unread && entry.isArchived != true) {
             colorScheme.secondaryContainer.copy(alpha = 0.42f)
         } else {

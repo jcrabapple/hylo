@@ -51,7 +51,9 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -81,9 +83,10 @@ import app.pixelmark.hylo.core.database.prefs.ReadingFontFamily
 import app.pixelmark.hylo.core.database.prefs.ReadingLineSpacing
 import app.pixelmark.hylo.core.database.prefs.ReadingParagraphSpacing
 import app.pixelmark.hylo.core.database.prefs.UserPreferences
-import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedCardGroup
-import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedCardItem
+import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedListDefaults
+import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedListGroup
 import app.pixelmark.hylo.core.designsystem.component.LocalHyloFloatingBarInset
+import app.pixelmark.hylo.core.designsystem.component.hyloSegmentedListItem
 import app.pixelmark.hylo.core.designsystem.motion.HyloHapticEvent
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.motion.rememberHyloHaptics
@@ -289,8 +292,12 @@ internal fun ChatSettingsSubScreen(
                         }
                     }
 
-                    HyloSegmentedCardGroup {
-                        HyloSegmentedCardItem {
+                    HyloSegmentedListGroup {
+                        SegmentedListItem(
+                            shapes = ListItemDefaults.segmentedShapes(index = 0, count = 7),
+                            colors = HyloSegmentedListDefaults.colors(),
+                            modifier = Modifier.hyloSegmentedListItem(index = 0, count = 7),
+                        ) {
                             ReadingChoiceRow(
                                 label = "Body font",
                                 options = ReadingFontFamily.entries.map { family ->
@@ -307,11 +314,13 @@ internal fun ChatSettingsSubScreen(
                             )
                         }
 
-                        HyloSegmentedCardItem {
+                        SegmentedListItem(
+                            shapes = ListItemDefaults.segmentedShapes(index = 1, count = 7),
+                            colors = HyloSegmentedListDefaults.colors(),
+                            modifier = Modifier.hyloSegmentedListItem(index = 1, count = 7),
+                        ) {
                             Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 Row(
@@ -362,7 +371,11 @@ internal fun ChatSettingsSubScreen(
                             }
                         }
 
-                        HyloSegmentedCardItem {
+                        SegmentedListItem(
+                            shapes = ListItemDefaults.segmentedShapes(index = 2, count = 7),
+                            colors = HyloSegmentedListDefaults.colors(),
+                            modifier = Modifier.hyloSegmentedListItem(index = 2, count = 7),
+                        ) {
                             ReadingChoiceRow(
                                 label = "Line spacing",
                                 options = ReadingLineSpacing.entries.map { spacing ->
@@ -379,7 +392,11 @@ internal fun ChatSettingsSubScreen(
                             )
                         }
 
-                        HyloSegmentedCardItem {
+                        SegmentedListItem(
+                            shapes = ListItemDefaults.segmentedShapes(index = 3, count = 7),
+                            colors = HyloSegmentedListDefaults.colors(),
+                            modifier = Modifier.hyloSegmentedListItem(index = 3, count = 7),
+                        ) {
                             ReadingChoiceRow(
                                 label = "Paragraph gap",
                                 options = ReadingParagraphSpacing.entries.map { gap ->
@@ -396,7 +413,11 @@ internal fun ChatSettingsSubScreen(
                             )
                         }
 
-                        HyloSegmentedCardItem {
+                        SegmentedListItem(
+                            shapes = ListItemDefaults.segmentedShapes(index = 4, count = 7),
+                            colors = HyloSegmentedListDefaults.colors(),
+                            modifier = Modifier.hyloSegmentedListItem(index = 4, count = 7),
+                        ) {
                             ReadingChoiceRow(
                                 label = "Code size",
                                 options = listOf(85, 100, 115).map { pct ->
@@ -413,33 +434,33 @@ internal fun ChatSettingsSubScreen(
                             )
                         }
 
-                        HyloSegmentedCardItem {
-                            ChatSettingsSwitchRow(
-                                icon = Icons.AutoMirrored.Rounded.WrapText,
-                                title = "Wrap long code lines",
-                                subtitle = "Wraps fenced code blocks instead of horizontal scrolling by default.",
-                                checked = typography.wrapCodeLines,
-                                onCheckedChange = { next ->
-                                    haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
-                                    onAction(ChatSettingsAction.SetReadingWrapCodeLines(next))
-                                },
-                                testTag = HostControlTestTags.CHAT_READING_WRAP_CODE_SWITCH,
-                            )
-                        }
+                        ChatSettingsSwitchRow(
+                            icon = Icons.AutoMirrored.Rounded.WrapText,
+                            title = "Wrap long code lines",
+                            subtitle = "Wraps fenced code blocks instead of horizontal scrolling by default.",
+                            checked = typography.wrapCodeLines,
+                            onCheckedChange = { next ->
+                                haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
+                                onAction(ChatSettingsAction.SetReadingWrapCodeLines(next))
+                            },
+                            index = 5,
+                            count = 7,
+                            testTag = HostControlTestTags.CHAT_READING_WRAP_CODE_SWITCH,
+                        )
 
-                        HyloSegmentedCardItem {
-                            ChatSettingsSwitchRow(
-                                icon = Icons.Rounded.SpaceBar,
-                                title = "Wide text spacing",
-                                subtitle = "Increases letter spacing (WCAG 1.4.12) while keeping code intact.",
-                                checked = typography.wideTextSpacing,
-                                onCheckedChange = { next ->
-                                    haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
-                                    onAction(ChatSettingsAction.SetReadingWideTextSpacing(next))
-                                },
-                                testTag = HostControlTestTags.CHAT_READING_WIDE_SPACING_SWITCH,
-                            )
-                        }
+                        ChatSettingsSwitchRow(
+                            icon = Icons.Rounded.SpaceBar,
+                            title = "Wide text spacing",
+                            subtitle = "Increases letter spacing (WCAG 1.4.12) while keeping code intact.",
+                            checked = typography.wideTextSpacing,
+                            onCheckedChange = { next ->
+                                haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
+                                onAction(ChatSettingsAction.SetReadingWideTextSpacing(next))
+                            },
+                            index = 6,
+                            count = 7,
+                            testTag = HostControlTestTags.CHAT_READING_WIDE_SPACING_SWITCH,
+                        )
                     }
                 }
             }
@@ -447,34 +468,28 @@ internal fun ChatSettingsSubScreen(
             item(key = "chat_continuity_section") {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     ChatSectionLabel("CONTINUITY")
-                    HyloSegmentedCardGroup {
-                        HyloSegmentedCardItem {
-                            ChatSettingsSwitchRow(
-                                icon = Icons.Rounded.History,
-                                title = "Resume last chat",
-                                subtitle = "Reopen your most recent conversation when launching Hylo.",
-                                checked = preferences.resumeLastChatEnabled,
-                                onCheckedChange = { next ->
-                                    haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
-                                    onAction(ChatSettingsAction.SetResumeLastChat(next))
-                                },
-                                testTag = HostControlTestTags.CHAT_RESUME_LAST_CHAT_SWITCH,
-                            )
-                        }
-                        HyloSegmentedCardItem {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .defaultMinSize(minHeight = 60.dp)
-                                    .clickable(role = Role.Button) {
-                                        haptics(HyloHapticEvent.TICK)
-                                        onAction(ChatSettingsAction.OpenQuickPhrases)
-                                    }
-                                    .padding(horizontal = 14.dp, vertical = 12.dp)
-                                    .testTag(HostControlTestTags.CHAT_QUICK_PHRASES_ROW),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
+                    HyloSegmentedListGroup {
+                        ChatSettingsSwitchRow(
+                            icon = Icons.Rounded.History,
+                            title = "Resume last chat",
+                            subtitle = "Reopen your most recent conversation when launching Hylo.",
+                            checked = preferences.resumeLastChatEnabled,
+                            onCheckedChange = { next ->
+                                haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
+                                onAction(ChatSettingsAction.SetResumeLastChat(next))
+                            },
+                            index = 0,
+                            count = 2,
+                            testTag = HostControlTestTags.CHAT_RESUME_LAST_CHAT_SWITCH,
+                        )
+                        SegmentedListItem(
+                            onClick = {
+                                haptics(HyloHapticEvent.TICK)
+                                onAction(ChatSettingsAction.OpenQuickPhrases)
+                            },
+                            shapes = ListItemDefaults.segmentedShapes(index = 1, count = 2),
+                            colors = HyloSegmentedListDefaults.colors(),
+                            leadingContent = {
                                 Box(
                                     modifier = Modifier
                                         .size(36.dp)
@@ -489,27 +504,30 @@ internal fun ChatSettingsSubScreen(
                                         modifier = Modifier.size(18.dp),
                                     )
                                 }
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
-                                    Text(
-                                        text = "Quick phrases",
-                                        style = MaterialTheme.typography.titleSmallEmphasized,
-                                        color = colorScheme.onSurface,
-                                    )
-                                    Text(
-                                        text = "Manage composer snippets and single-turn instruction cards.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = colorScheme.onSurfaceVariant,
-                                    )
-                                }
+                            },
+                            supportingContent = {
+                                Text(
+                                    text = "Manage composer snippets and single-turn instruction cards.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colorScheme.onSurfaceVariant,
+                                )
+                            },
+                            trailingContent = {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                                     contentDescription = null,
                                     tint = colorScheme.onSurfaceVariant,
                                 )
-                            }
+                            },
+                            modifier = Modifier
+                                .hyloSegmentedListItem(index = 1, count = 2, minHeight = 60.dp)
+                                .testTag(HostControlTestTags.CHAT_QUICK_PHRASES_ROW),
+                        ) {
+                            Text(
+                                text = "Quick phrases",
+                                style = MaterialTheme.typography.titleSmallEmphasized,
+                                color = colorScheme.onSurface,
+                            )
                         }
                     }
                 }
@@ -518,20 +536,20 @@ internal fun ChatSettingsSubScreen(
             item(key = "chat_keyboard_section") {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     ChatSectionLabel("KEYBOARD")
-                    HyloSegmentedCardGroup {
-                        HyloSegmentedCardItem {
-                            ChatSettingsSwitchRow(
-                                icon = Icons.Rounded.KeyboardHide,
-                                title = "Dismiss keyboard after sending",
-                                subtitle = "Off keeps the keyboard ready for your next message.",
-                                checked = preferences.dismissKeyboardOnSend,
-                                onCheckedChange = { next ->
-                                    haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
-                                    onAction(ChatSettingsAction.SetDismissKeyboardOnSend(next))
-                                },
-                                testTag = HostControlTestTags.CHAT_DISMISS_KEYBOARD_SWITCH,
-                            )
-                        }
+                    HyloSegmentedListGroup {
+                        ChatSettingsSwitchRow(
+                            icon = Icons.Rounded.KeyboardHide,
+                            title = "Dismiss keyboard after sending",
+                            subtitle = "Off keeps the keyboard ready for your next message.",
+                            checked = preferences.dismissKeyboardOnSend,
+                            onCheckedChange = { next ->
+                                haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
+                                onAction(ChatSettingsAction.SetDismissKeyboardOnSend(next))
+                            },
+                            index = 0,
+                            count = 1,
+                            testTag = HostControlTestTags.CHAT_DISMISS_KEYBOARD_SWITCH,
+                        )
                     }
                 }
             }
@@ -539,20 +557,20 @@ internal fun ChatSettingsSubScreen(
             item(key = "chat_header_section") {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     ChatSectionLabel("HEADER")
-                    HyloSegmentedCardGroup {
-                        HyloSegmentedCardItem {
-                            ChatSettingsSwitchRow(
-                                icon = Icons.Rounded.FolderOpen,
-                                title = "Workspace location",
-                                subtitle = "Shows the folder each chat works in under the agent's name. Off shows the chat's project, when it has one.",
-                                checked = preferences.showWorkspaceLocationInHeader,
-                                onCheckedChange = { next ->
-                                    haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
-                                    onAction(ChatSettingsAction.SetShowWorkspaceLocationInHeader(next))
-                                },
-                                testTag = HostControlTestTags.CHAT_WORKSPACE_LOCATION_SWITCH,
-                            )
-                        }
+                    HyloSegmentedListGroup {
+                        ChatSettingsSwitchRow(
+                            icon = Icons.Rounded.FolderOpen,
+                            title = "Workspace location",
+                            subtitle = "Shows the folder each chat works in under the agent's name. Off shows the chat's project, when it has one.",
+                            checked = preferences.showWorkspaceLocationInHeader,
+                            onCheckedChange = { next ->
+                                haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
+                                onAction(ChatSettingsAction.SetShowWorkspaceLocationInHeader(next))
+                            },
+                            index = 0,
+                            count = 1,
+                            testTag = HostControlTestTags.CHAT_WORKSPACE_LOCATION_SWITCH,
+                        )
                     }
                 }
             }
@@ -560,20 +578,20 @@ internal fun ChatSettingsSubScreen(
             item(key = "chat_replies_section") {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     ChatSectionLabel("REPLIES")
-                    HyloSegmentedCardGroup {
-                        HyloSegmentedCardItem {
-                            ChatSettingsSwitchRow(
-                                icon = Icons.AutoMirrored.Rounded.Notes,
-                                title = "Stream replies",
-                                subtitle = "Shows each reply as Hermes writes it. Off shows the whole reply once it's finished.",
-                                checked = preferences.streamReplies,
-                                onCheckedChange = { next ->
-                                    haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
-                                    onAction(ChatSettingsAction.SetStreamReplies(next))
-                                },
-                                testTag = HostControlTestTags.CHAT_STREAM_REPLIES_SWITCH,
-                            )
-                        }
+                    HyloSegmentedListGroup {
+                        ChatSettingsSwitchRow(
+                            icon = Icons.AutoMirrored.Rounded.Notes,
+                            title = "Stream replies",
+                            subtitle = "Shows each reply as Hermes writes it. Off shows the whole reply once it's finished.",
+                            checked = preferences.streamReplies,
+                            onCheckedChange = { next ->
+                                haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
+                                onAction(ChatSettingsAction.SetStreamReplies(next))
+                            },
+                            index = 0,
+                            count = 1,
+                            testTag = HostControlTestTags.CHAT_STREAM_REPLIES_SWITCH,
+                        )
                     }
                 }
             }
@@ -584,72 +602,72 @@ internal fun ChatSettingsSubScreen(
                         title = "IN NEW CHATS",
                         icon = Icons.Rounded.Visibility,
                     )
-                    HyloSegmentedCardGroup {
-                        HyloSegmentedCardItem {
-                            ChatSettingsSwitchRow(
-                                icon = Icons.Rounded.Build,
-                                title = "Tool calls",
-                                subtitle = "Shows the tools Hermes uses between messages.",
-                                checked = preferences.defaultShowToolCalls,
-                                onCheckedChange = { next ->
-                                    haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
-                                    onAction(ChatSettingsAction.SetDefaultShowToolCalls(next))
-                                },
-                                testTag = HostControlTestTags.CHAT_DEFAULT_TOOLS_SWITCH,
-                            )
-                        }
-                        HyloSegmentedCardItem {
-                            ChatSettingsSwitchRow(
-                                icon = Icons.Rounded.Psychology,
-                                title = "Thinking",
-                                subtitle = "Shows the model's reasoning before it answers, when provided.",
-                                checked = preferences.defaultShowThinking,
-                                onCheckedChange = { next ->
-                                    haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
-                                    onAction(ChatSettingsAction.SetDefaultShowThinking(next))
-                                },
-                                testTag = HostControlTestTags.CHAT_DEFAULT_THINKING_SWITCH,
-                            )
-                        }
-                        HyloSegmentedCardItem {
-                            ChatSettingsSwitchRow(
-                                icon = Icons.Rounded.UnfoldLess,
-                                title = "Fold finished turns",
-                                subtitle = "Collapses tool calls and thinking into one row once Hermes has answered.",
-                                checked = preferences.defaultFoldFinishedTurns,
-                                onCheckedChange = { next ->
-                                    haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
-                                    onAction(ChatSettingsAction.SetDefaultFoldFinishedTurns(next))
-                                },
-                                testTag = HostControlTestTags.CHAT_DEFAULT_FOLD_SWITCH,
-                            )
-                        }
-                        HyloSegmentedCardItem {
-                            ChatSettingsSwitchRow(
-                                icon = Icons.Rounded.Link,
-                                title = "Link previews",
-                                subtitle = "Shows a preview card for each web page a reply links to.",
-                                checked = preferences.linkPreviewsEnabled,
-                                onCheckedChange = { next ->
-                                    haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
-                                    onAction(ChatSettingsAction.SetDefaultLinkPreviews(next))
-                                },
-                                testTag = HostControlTestTags.CHAT_DEFAULT_LINKS_SWITCH,
-                            )
-                        }
-                        HyloSegmentedCardItem {
-                            ChatSettingsSwitchRow(
-                                icon = Icons.Rounded.AutoAwesome,
-                                title = "Memory updates",
-                                subtitle = "Shows a note when Hermes updates its memory or skills after a turn.",
-                                checked = preferences.defaultShowMemoryUpdates,
-                                onCheckedChange = { next ->
-                                    haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
-                                    onAction(ChatSettingsAction.SetDefaultShowMemoryUpdates(next))
-                                },
-                                testTag = HostControlTestTags.CHAT_DEFAULT_MEMORY_SWITCH,
-                            )
-                        }
+                    HyloSegmentedListGroup {
+                        ChatSettingsSwitchRow(
+                            icon = Icons.Rounded.Build,
+                            title = "Tool calls",
+                            subtitle = "Shows the tools Hermes uses between messages.",
+                            checked = preferences.defaultShowToolCalls,
+                            onCheckedChange = { next ->
+                                haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
+                                onAction(ChatSettingsAction.SetDefaultShowToolCalls(next))
+                            },
+                            index = 0,
+                            count = 5,
+                            testTag = HostControlTestTags.CHAT_DEFAULT_TOOLS_SWITCH,
+                        )
+                        ChatSettingsSwitchRow(
+                            icon = Icons.Rounded.Psychology,
+                            title = "Thinking",
+                            subtitle = "Shows the model's reasoning before it answers, when provided.",
+                            checked = preferences.defaultShowThinking,
+                            onCheckedChange = { next ->
+                                haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
+                                onAction(ChatSettingsAction.SetDefaultShowThinking(next))
+                            },
+                            index = 1,
+                            count = 5,
+                            testTag = HostControlTestTags.CHAT_DEFAULT_THINKING_SWITCH,
+                        )
+                        ChatSettingsSwitchRow(
+                            icon = Icons.Rounded.UnfoldLess,
+                            title = "Fold finished turns",
+                            subtitle = "Collapses tool calls and thinking into one row once Hermes has answered.",
+                            checked = preferences.defaultFoldFinishedTurns,
+                            onCheckedChange = { next ->
+                                haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
+                                onAction(ChatSettingsAction.SetDefaultFoldFinishedTurns(next))
+                            },
+                            index = 2,
+                            count = 5,
+                            testTag = HostControlTestTags.CHAT_DEFAULT_FOLD_SWITCH,
+                        )
+                        ChatSettingsSwitchRow(
+                            icon = Icons.Rounded.Link,
+                            title = "Link previews",
+                            subtitle = "Shows a preview card for each web page a reply links to.",
+                            checked = preferences.linkPreviewsEnabled,
+                            onCheckedChange = { next ->
+                                haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
+                                onAction(ChatSettingsAction.SetDefaultLinkPreviews(next))
+                            },
+                            index = 3,
+                            count = 5,
+                            testTag = HostControlTestTags.CHAT_DEFAULT_LINKS_SWITCH,
+                        )
+                        ChatSettingsSwitchRow(
+                            icon = Icons.Rounded.AutoAwesome,
+                            title = "Memory updates",
+                            subtitle = "Shows a note when Hermes updates its memory or skills after a turn.",
+                            checked = preferences.defaultShowMemoryUpdates,
+                            onCheckedChange = { next ->
+                                haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
+                                onAction(ChatSettingsAction.SetDefaultShowMemoryUpdates(next))
+                            },
+                            index = 4,
+                            count = 5,
+                            testTag = HostControlTestTags.CHAT_DEFAULT_MEMORY_SWITCH,
+                        )
                     }
                     Text(
                         text = "Each chat can change these in its own settings. Chats you already changed keep their choice.",
@@ -663,20 +681,20 @@ internal fun ChatSettingsSubScreen(
             item(key = "chat_links_section") {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     ChatSectionLabel("LINKS")
-                    HyloSegmentedCardGroup {
-                        HyloSegmentedCardItem {
-                            ChatSettingsSwitchRow(
-                                icon = Icons.Rounded.OpenInBrowser,
-                                title = "Open links in Hylo",
-                                subtitle = "Off opens web pages in your default browser.",
-                                checked = preferences.openLinksInApp,
-                                onCheckedChange = { next ->
-                                    haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
-                                    onAction(ChatSettingsAction.SetOpenLinksInApp(next))
-                                },
-                                testTag = HostControlTestTags.CHAT_OPEN_LINKS_IN_APP_SWITCH,
-                            )
-                        }
+                    HyloSegmentedListGroup {
+                        ChatSettingsSwitchRow(
+                            icon = Icons.Rounded.OpenInBrowser,
+                            title = "Open links in Hylo",
+                            subtitle = "Off opens web pages in your default browser.",
+                            checked = preferences.openLinksInApp,
+                            onCheckedChange = { next ->
+                                haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
+                                onAction(ChatSettingsAction.SetOpenLinksInApp(next))
+                            },
+                            index = 0,
+                            count = 1,
+                            testTag = HostControlTestTags.CHAT_OPEN_LINKS_IN_APP_SWITCH,
+                        )
                     }
                 }
             }
@@ -684,20 +702,20 @@ internal fun ChatSettingsSubScreen(
             item(key = "chat_activity_section") {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     ChatSectionLabel("ACTIVITY")
-                    HyloSegmentedCardGroup {
-                        HyloSegmentedCardItem {
-                            ChatSettingsSwitchRow(
-                                icon = Icons.Rounded.AutoAwesome,
-                                title = "Activity emoji",
-                                subtitle = "Show an emoji in a group chat's header for what its agents are doing.",
-                                checked = preferences.showRoomActivityEmoji,
-                                onCheckedChange = { next ->
-                                    haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
-                                    onAction(ChatSettingsAction.SetShowRoomActivityEmoji(next))
-                                },
-                                testTag = HostControlTestTags.CHAT_ROOM_ACTIVITY_EMOJI_SWITCH,
-                            )
-                        }
+                    HyloSegmentedListGroup {
+                        ChatSettingsSwitchRow(
+                            icon = Icons.Rounded.AutoAwesome,
+                            title = "Activity emoji",
+                            subtitle = "Show an emoji in a group chat's header for what its agents are doing.",
+                            checked = preferences.showRoomActivityEmoji,
+                            onCheckedChange = { next ->
+                                haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
+                                onAction(ChatSettingsAction.SetShowRoomActivityEmoji(next))
+                            },
+                            index = 0,
+                            count = 1,
+                            testTag = HostControlTestTags.CHAT_ROOM_ACTIVITY_EMOJI_SWITCH,
+                        )
                     }
                 }
             }
@@ -708,12 +726,14 @@ internal fun ChatSettingsSubScreen(
                         title = "VOICE & READ ALOUD",
                         icon = Icons.Rounded.RecordVoiceOver,
                     )
-                    HyloSegmentedCardGroup {
-                        HyloSegmentedCardItem {
+                    HyloSegmentedListGroup {
+                        SegmentedListItem(
+                            shapes = ListItemDefaults.segmentedShapes(index = 0, count = 2),
+                            colors = HyloSegmentedListDefaults.colors(),
+                            modifier = Modifier.hyloSegmentedListItem(index = 0, count = 2),
+                        ) {
                             Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Text(
@@ -753,19 +773,19 @@ internal fun ChatSettingsSubScreen(
                                 }
                             }
                         }
-                        HyloSegmentedCardItem {
-                            ChatSettingsSwitchRow(
-                                icon = Icons.Rounded.Mic,
-                                title = "Stop read aloud when dictating",
-                                subtitle = "Automatically pauses spoken replies when voice dictation starts listening.",
-                                checked = preferences.ttsAutoStopOnDictation,
-                                onCheckedChange = { next ->
-                                    haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
-                                    onAction(ChatSettingsAction.SetTtsAutoStopOnDictation(next))
-                                },
-                                testTag = HostControlTestTags.CHAT_VOICE_AUTO_STOP_SWITCH,
-                            )
-                        }
+                        ChatSettingsSwitchRow(
+                            icon = Icons.Rounded.Mic,
+                            title = "Stop read aloud when dictating",
+                            subtitle = "Automatically pauses spoken replies when voice dictation starts listening.",
+                            checked = preferences.ttsAutoStopOnDictation,
+                            onCheckedChange = { next ->
+                                haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
+                                onAction(ChatSettingsAction.SetTtsAutoStopOnDictation(next))
+                            },
+                            index = 1,
+                            count = 2,
+                            testTag = HostControlTestTags.CHAT_VOICE_AUTO_STOP_SWITCH,
+                        )
                     }
                 }
             }
@@ -962,58 +982,60 @@ private fun ChatSettingsSwitchRow(
     subtitle: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
+    index: Int,
+    count: Int,
     testTag: String,
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = 60.dp)
-            .toggleable(
-                value = checked,
-                role = Role.Switch,
-                onValueChange = onCheckedChange,
-            )
-            .semantics {
-                contentDescription = title
+    SegmentedListItem(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
+        colors = HyloSegmentedListDefaults.colors(),
+        leadingContent = {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(HyloShapeTokens.Medium)
+                    .background(colorScheme.surfaceContainerHigh),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
             }
-            .padding(horizontal = 14.dp, vertical = 12.dp)
-            .testTag(testTag),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(HyloShapeTokens.Medium)
-                .background(colorScheme.surfaceContainerHigh),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp),
-            )
-        }
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmallEmphasized,
-                color = colorScheme.onSurface,
-            )
+        },
+        supportingContent = {
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = colorScheme.onSurfaceVariant,
             )
-        }
-        Switch(
-            checked = checked,
-            onCheckedChange = null,
+        },
+        trailingContent = {
+            Switch(
+                checked = checked,
+                onCheckedChange = null,
+            )
+        },
+        modifier = Modifier
+            .hyloSegmentedListItem(
+                index = index,
+                count = count,
+                minHeight = 60.dp,
+            )
+            .semantics {
+                contentDescription = title
+            }
+            .testTag(testTag),
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmallEmphasized,
+            color = colorScheme.onSurface,
         )
     }
 }
@@ -1032,9 +1054,7 @@ private fun ReadingChoiceRow(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+        modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(

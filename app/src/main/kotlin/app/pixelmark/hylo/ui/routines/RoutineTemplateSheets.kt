@@ -27,9 +27,11 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -49,8 +51,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.pixelmark.hylo.core.database.prefs.SavedRoutineTemplate
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
-import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedCardGroup
-import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedCardItem
+import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedListDefaults
+import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedListGroup
+import app.pixelmark.hylo.core.designsystem.component.hyloSegmentedListItem
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
 
@@ -237,15 +240,23 @@ internal fun SaveTaskAsRoutineSheet(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    HyloSegmentedCardGroup {
-                        parsedSpecs.forEach { spec ->
+                    HyloSegmentedListGroup {
+                        parsedSpecs.forEachIndexed { index, spec ->
                             val currentDefault = defaultOverrides[spec.name] ?: spec.defaultValue
                             val isRequired = requiredOverrides[spec.name] ?: spec.required
-                            HyloSegmentedCardItem {
+                            SegmentedListItem(
+                                shapes = ListItemDefaults.segmentedShapes(
+                                    index = index,
+                                    count = parsedSpecs.size,
+                                ),
+                                colors = HyloSegmentedListDefaults.colors(),
+                                modifier = Modifier.hyloSegmentedListItem(
+                                    index = index,
+                                    count = parsedSpecs.size,
+                                ),
+                            ) {
                                 Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(12.dp),
+                                    modifier = Modifier.fillMaxWidth(),
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     Row(

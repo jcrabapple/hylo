@@ -50,9 +50,11 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -86,10 +88,11 @@ import app.pixelmark.hylo.core.database.prefs.RoutineNotificationMode
 import app.pixelmark.hylo.core.database.prefs.UserPreferences
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
 import app.pixelmark.hylo.core.designsystem.component.HyloCategoryIconBadge
-import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedCardGroup
-import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedCardItem
+import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedListDefaults
+import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedListGroup
 import app.pixelmark.hylo.core.designsystem.component.HyloSplitSwitchDivider
 import app.pixelmark.hylo.core.designsystem.component.LocalHyloFloatingBarInset
+import app.pixelmark.hylo.core.designsystem.component.hyloSegmentedListItem
 import app.pixelmark.hylo.core.designsystem.motion.HyloHapticEvent
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.motion.rememberHyloHaptics
@@ -298,19 +301,19 @@ internal fun NotificationSettingsSubScreen(
         ) {
             if (!notificationsGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 item(key = "notif_permission_banner") {
-                    HyloSegmentedCardGroup {
-                        HyloSegmentedCardItem {
-                            NotificationNavRow(
-                                categoryKey = "security",
-                                icon = Icons.Rounded.NotificationsActive,
-                                title = "Allow Hylo notifications",
-                                subtitle = "Required by Android to post chat replies, approvals & routine alerts",
-                                onClick = {
-                                    haptics(HyloHapticEvent.TICK)
-                                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                },
-                            )
-                        }
+                    HyloSegmentedListGroup {
+                        NotificationNavRow(
+                            categoryKey = "security",
+                            icon = Icons.Rounded.NotificationsActive,
+                            title = "Allow Hylo notifications",
+                            subtitle = "Required by Android to post chat replies, approvals & routine alerts",
+                            index = 0,
+                            count = 1,
+                            onClick = {
+                                haptics(HyloHapticEvent.TICK)
+                                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            },
+                        )
                     }
                 }
             }
@@ -318,66 +321,68 @@ internal fun NotificationSettingsSubScreen(
             item(key = "notif_live_chats_section") {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     NotificationSectionLabel("LIVE ACTIVE CHATS")
-                    HyloSegmentedCardGroup {
-                        HyloSegmentedCardItem {
-                            NotificationSwitchRow(
+                    val bubblesSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                    val showBubbleSettings = bubblesSupported && preferences.chatBubblesEnabled
+                    val liveCount = if (showBubbleSettings) 4 else 3
+                    HyloSegmentedListGroup {
+                        NotificationSwitchRow(
+                            categoryKey = "general",
+                            icon = Icons.Rounded.Forum,
+                            title = "Chat replies",
+                            subtitle = "Notify when an agent replies or finishes a side task in an active chat while Hylo is backgrounded",
+                            checked = preferences.chatRepliesNotificationsEnabled,
+                            onCheckedChange = { enabled ->
+                                onAction(NotificationSettingsAction.SetChatRepliesEnabled(enabled))
+                            },
+                            index = 0,
+                            count = liveCount,
+                            testTag = HostControlTestTags.NOTIF_CHAT_REPLIES_SWITCH,
+                        )
+                        NotificationSwitchRow(
+                            categoryKey = "security",
+                            icon = Icons.Rounded.Security,
+                            title = "Chat approvals & prompts",
+                            subtitle = "Alert when an active chat waits for command approval, clarification, credentials, or browser takeover",
+                            checked = preferences.chatApprovalsNotificationsEnabled,
+                            onCheckedChange = { enabled ->
+                                onAction(NotificationSettingsAction.SetChatApprovalsEnabled(enabled))
+                            },
+                            index = 1,
+                            count = liveCount,
+                            testTag = HostControlTestTags.NOTIF_CHAT_APPROVALS_SWITCH,
+                        )
+                        NotificationSwitchRow(
+                            categoryKey = "general",
+                            icon = Icons.Rounded.ChatBubbleOutline,
+                            title = "Enable chat bubbles",
+                            subtitle = if (bubblesSupported) {
+                                "Show active chats as floating Android Conversation bubbles and allow opening any chat as a bubble"
+                            } else {
+                                "Requires Android 11 or newer"
+                            },
+                            checked = bubblesSupported && preferences.chatBubblesEnabled,
+                            enabled = bubblesSupported,
+                            onCheckedChange = { enabled ->
+                                onAction(NotificationSettingsAction.SetChatBubblesEnabled(enabled))
+                            },
+                            index = 2,
+                            count = liveCount,
+                            testTag = HostControlTestTags.NOTIF_CHAT_BUBBLES_SWITCH,
+                        )
+                        if (showBubbleSettings) {
+                            NotificationNavRow(
                                 categoryKey = "general",
-                                icon = Icons.Rounded.Forum,
-                                title = "Chat replies",
-                                subtitle = "Notify when an agent replies or finishes a side task in an active chat while Hylo is backgrounded",
-                                checked = preferences.chatRepliesNotificationsEnabled,
-                                onCheckedChange = { enabled ->
-                                    onAction(NotificationSettingsAction.SetChatRepliesEnabled(enabled))
+                                icon = Icons.Rounded.NotificationsActive,
+                                title = "Android bubble settings",
+                                subtitle = bubbleStatusLabel,
+                                index = 3,
+                                count = liveCount,
+                                onClick = {
+                                    haptics(HyloHapticEvent.TICK)
+                                    HyloLiveUpdateManager.openAppBubbleSettings(context)
                                 },
-                                testTag = HostControlTestTags.NOTIF_CHAT_REPLIES_SWITCH,
+                                modifier = Modifier.testTag(HostControlTestTags.NOTIF_CHAT_BUBBLES_SYSTEM_ROW),
                             )
-                        }
-                        HyloSegmentedCardItem {
-                            NotificationSwitchRow(
-                                categoryKey = "security",
-                                icon = Icons.Rounded.Security,
-                                title = "Chat approvals & prompts",
-                                subtitle = "Alert when an active chat waits for command approval, clarification, credentials, or browser takeover",
-                                checked = preferences.chatApprovalsNotificationsEnabled,
-                                onCheckedChange = { enabled ->
-                                    onAction(NotificationSettingsAction.SetChatApprovalsEnabled(enabled))
-                                },
-                                testTag = HostControlTestTags.NOTIF_CHAT_APPROVALS_SWITCH,
-                            )
-                        }
-                        val bubblesSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
-                        HyloSegmentedCardItem {
-                            NotificationSwitchRow(
-                                categoryKey = "general",
-                                icon = Icons.Rounded.ChatBubbleOutline,
-                                title = "Enable chat bubbles",
-                                subtitle = if (bubblesSupported) {
-                                    "Show active chats as floating Android Conversation bubbles and allow opening any chat as a bubble"
-                                } else {
-                                    "Requires Android 11 or newer"
-                                },
-                                checked = bubblesSupported && preferences.chatBubblesEnabled,
-                                enabled = bubblesSupported,
-                                onCheckedChange = { enabled ->
-                                    onAction(NotificationSettingsAction.SetChatBubblesEnabled(enabled))
-                                },
-                                testTag = HostControlTestTags.NOTIF_CHAT_BUBBLES_SWITCH,
-                            )
-                        }
-                        if (bubblesSupported && preferences.chatBubblesEnabled) {
-                            HyloSegmentedCardItem {
-                                NotificationNavRow(
-                                    categoryKey = "general",
-                                    icon = Icons.Rounded.NotificationsActive,
-                                    title = "Android bubble settings",
-                                    subtitle = bubbleStatusLabel,
-                                    onClick = {
-                                        haptics(HyloHapticEvent.TICK)
-                                        HyloLiveUpdateManager.openAppBubbleSettings(context)
-                                    },
-                                    modifier = Modifier.testTag(HostControlTestTags.NOTIF_CHAT_BUBBLES_SYSTEM_ROW),
-                                )
-                            }
                         }
                     }
                 }
@@ -432,34 +437,36 @@ internal fun NotificationSettingsSubScreen(
                 item(key = "notif_routines_policy_section") {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         NotificationSectionLabel("ROUTINES & TRIGGERS")
-                        HyloSegmentedCardGroup {
-                            RoutineNotificationMode.entries.forEach { mode ->
+                        val modes = RoutineNotificationMode.entries
+                        val policyCount = modes.size + 1
+                        HyloSegmentedListGroup {
+                            modes.forEachIndexed { index, mode ->
                                 val selected = preferences.routineNotificationMode == mode
-                                HyloSegmentedCardItem {
-                                    RoutineModeRadioRow(
-                                        mode = mode,
-                                        selected = selected,
-                                        onSelect = {
-                                            haptics(HyloHapticEvent.TICK)
-                                            onAction(NotificationSettingsAction.SetRoutineNotificationMode(mode))
-                                        },
-                                        modifier = Modifier.testTag("${HostControlTestTags.NOTIF_ROUTINE_MODE_PREFIX}${mode.name}"),
-                                    )
-                                }
-                            }
-                            HyloSegmentedCardItem {
-                                NotificationSwitchRow(
-                                    categoryKey = "agent",
-                                    icon = Icons.Rounded.Shield,
-                                    title = "Routine approvals & prompts",
-                                    subtitle = "Handled separately from live chats — alert when a routine or trigger pauses for human approval",
-                                    checked = preferences.routineApprovalsNotificationsEnabled,
-                                    onCheckedChange = { enabled ->
-                                        onAction(NotificationSettingsAction.SetRoutineApprovalsEnabled(enabled))
+                                RoutineModeRadioRow(
+                                    mode = mode,
+                                    selected = selected,
+                                    index = index,
+                                    count = policyCount,
+                                    onSelect = {
+                                        haptics(HyloHapticEvent.TICK)
+                                        onAction(NotificationSettingsAction.SetRoutineNotificationMode(mode))
                                     },
-                                    testTag = HostControlTestTags.NOTIF_ROUTINE_APPROVALS_SWITCH,
+                                    modifier = Modifier.testTag("${HostControlTestTags.NOTIF_ROUTINE_MODE_PREFIX}${mode.name}"),
                                 )
                             }
+                            NotificationSwitchRow(
+                                categoryKey = "agent",
+                                icon = Icons.Rounded.Shield,
+                                title = "Routine approvals & prompts",
+                                subtitle = "Handled separately from live chats — alert when a routine or trigger pauses for human approval",
+                                checked = preferences.routineApprovalsNotificationsEnabled,
+                                onCheckedChange = { enabled ->
+                                    onAction(NotificationSettingsAction.SetRoutineApprovalsEnabled(enabled))
+                                },
+                                index = modes.size,
+                                count = policyCount,
+                                testTag = HostControlTestTags.NOTIF_ROUTINE_APPROVALS_SWITCH,
+                            )
                         }
                     }
                 }
@@ -522,13 +529,17 @@ internal fun NotificationSettingsSubScreen(
                         )
                     }
 
-                    HyloSegmentedCardGroup {
+                    HyloSegmentedListGroup {
                         if (isLoadingRoutines && routineEntries.isEmpty()) {
-                            HyloSegmentedCardItem {
+                            SegmentedListItem(
+                                shapes = ListItemDefaults.segmentedShapes(index = 0, count = 1),
+                                colors = HyloSegmentedListDefaults.colors(),
+                                modifier = Modifier.hyloSegmentedListItem(index = 0, count = 1),
+                            ) {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(18.dp),
+                                        .padding(vertical = 10.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
@@ -539,11 +550,15 @@ internal fun NotificationSettingsSubScreen(
                                 }
                             }
                         } else if (filteredRoutineEntries.isEmpty()) {
-                            HyloSegmentedCardItem {
+                            SegmentedListItem(
+                                shapes = ListItemDefaults.segmentedShapes(index = 0, count = 1),
+                                colors = HyloSegmentedListDefaults.colors(),
+                                modifier = Modifier.hyloSegmentedListItem(index = 0, count = 1),
+                            ) {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(18.dp),
+                                        .padding(vertical = 10.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
@@ -558,34 +573,34 @@ internal fun NotificationSettingsSubScreen(
                                 }
                             }
                         } else {
-                            filteredRoutineEntries.forEach { entry ->
+                            filteredRoutineEntries.forEachIndexed { index, entry ->
                                 val override = preferences.routineAlertOverrideFor(entry.routineKey)
                                 val effective = preferences.effectiveRoutineBehavior(entry.routineKey)
                                 val pairedCronJob = entry.cronJob?.takeIf { isPairedInbox && !entry.isEventTrigger }
                                 val pairedRule = pairedCronJob?.let { job ->
                                     inboxBindings?.findJobRule(entry.profileName, job.id)
                                 }
-                                HyloSegmentedCardItem {
-                                    PerRoutineNotificationRow(
-                                        entry = entry,
-                                        override = override,
-                                        effective = effective,
-                                        globalMode = preferences.routineNotificationMode,
-                                        isPairedCronRule = pairedCronJob != null,
-                                        pairedJobRule = pairedRule,
-                                        onClick = {
-                                            haptics(HyloHapticEvent.TICK)
-                                            if (pairedCronJob != null && inboxBindings != null) {
-                                                editingJobRule = inboxBindings.resolveOrDraftJobRule(pairedCronJob)
-                                            } else {
-                                                editingRoutine = entry
-                                            }
-                                        },
-                                        modifier = Modifier.testTag(
-                                            "${HostControlTestTags.NOTIF_ROUTINE_ROW_PREFIX}${entry.routineKey}",
-                                        ),
-                                    )
-                                }
+                                PerRoutineNotificationRow(
+                                    entry = entry,
+                                    override = override,
+                                    effective = effective,
+                                    globalMode = preferences.routineNotificationMode,
+                                    isPairedCronRule = pairedCronJob != null,
+                                    pairedJobRule = pairedRule,
+                                    index = index,
+                                    count = filteredRoutineEntries.size,
+                                    onClick = {
+                                        haptics(HyloHapticEvent.TICK)
+                                        if (pairedCronJob != null && inboxBindings != null) {
+                                            editingJobRule = inboxBindings.resolveOrDraftJobRule(pairedCronJob)
+                                        } else {
+                                            editingRoutine = entry
+                                        }
+                                    },
+                                    modifier = Modifier.testTag(
+                                        "${HostControlTestTags.NOTIF_ROUTINE_ROW_PREFIX}${entry.routineKey}",
+                                    ),
+                                )
                             }
                         }
                     }
@@ -605,55 +620,45 @@ internal fun NotificationSettingsSubScreen(
             if (isPairedInbox) {
                 item(key = "notif_routines_approvals_and_fallback_section") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        HyloSegmentedCardGroup {
-                            HyloSegmentedCardItem {
-                                NotificationSwitchRow(
-                                    categoryKey = "agent",
-                                    icon = Icons.Rounded.Shield,
-                                    title = "Routine approvals & prompts",
-                                    subtitle = "Handled separately from live chats — alert when a routine or trigger pauses for human approval",
-                                    checked = preferences.routineApprovalsNotificationsEnabled,
-                                    onCheckedChange = { enabled ->
-                                        onAction(NotificationSettingsAction.SetRoutineApprovalsEnabled(enabled))
-                                    },
-                                    testTag = HostControlTestTags.NOTIF_ROUTINE_APPROVALS_SWITCH,
-                                )
-                            }
-                            HyloSegmentedCardItem {
-                                val fallbackModeTitle = routineNotificationModeCopy(preferences.routineNotificationMode).first
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .defaultMinSize(minHeight = 60.dp)
-                                        .clickable(role = Role.Button) {
-                                            haptics(HyloHapticEvent.TICK)
-                                            showLocalFallbackSection = !showLocalFallbackSection
-                                        }
-                                        .padding(horizontal = 14.dp, vertical = 12.dp)
-                                        .testTag(HostControlTestTags.NOTIF_LOCAL_FALLBACK_TOGGLE),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
+                        val modes = RoutineNotificationMode.entries
+                        val fallbackCount = 2 + if (showLocalFallbackSection) modes.size else 0
+                        HyloSegmentedListGroup {
+                            NotificationSwitchRow(
+                                categoryKey = "agent",
+                                icon = Icons.Rounded.Shield,
+                                title = "Routine approvals & prompts",
+                                subtitle = "Handled separately from live chats — alert when a routine or trigger pauses for human approval",
+                                checked = preferences.routineApprovalsNotificationsEnabled,
+                                onCheckedChange = { enabled ->
+                                    onAction(NotificationSettingsAction.SetRoutineApprovalsEnabled(enabled))
+                                },
+                                index = 0,
+                                count = fallbackCount,
+                                testTag = HostControlTestTags.NOTIF_ROUTINE_APPROVALS_SWITCH,
+                            )
+                            val fallbackModeTitle = routineNotificationModeCopy(preferences.routineNotificationMode).first
+                            SegmentedListItem(
+                                onClick = {
+                                    haptics(HyloHapticEvent.TICK)
+                                    showLocalFallbackSection = !showLocalFallbackSection
+                                },
+                                shapes = ListItemDefaults.segmentedShapes(index = 1, count = fallbackCount),
+                                colors = HyloSegmentedListDefaults.colors(),
+                                leadingContent = {
                                     HyloCategoryIconBadge(
                                         categoryKey = "general",
                                         icon = Icons.Rounded.Bolt,
                                         size = 36.dp,
                                     )
-                                    Column(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                                    ) {
-                                        Text(
-                                            text = "Local fallback & event triggers",
-                                            style = MaterialTheme.typography.titleSmallEmphasized,
-                                            color = colorScheme.onSurface,
-                                        )
-                                        Text(
-                                            text = "On-device default for webhook triggers & unpaired fallback · $fallbackModeTitle",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = colorScheme.onSurfaceVariant,
-                                        )
-                                    }
+                                },
+                                supportingContent = {
+                                    Text(
+                                        text = "On-device default for webhook triggers & unpaired fallback · $fallbackModeTitle",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colorScheme.onSurfaceVariant,
+                                    )
+                                },
+                                trailingContent = {
                                     Icon(
                                         imageVector = if (showLocalFallbackSection) {
                                             Icons.Rounded.KeyboardArrowUp
@@ -667,22 +672,35 @@ internal fun NotificationSettingsSubScreen(
                                         },
                                         tint = colorScheme.onSurfaceVariant,
                                     )
-                                }
+                                },
+                                modifier = Modifier
+                                    .hyloSegmentedListItem(
+                                        index = 1,
+                                        count = fallbackCount,
+                                        minHeight = 60.dp,
+                                    )
+                                    .testTag(HostControlTestTags.NOTIF_LOCAL_FALLBACK_TOGGLE),
+                            ) {
+                                Text(
+                                    text = "Local fallback & event triggers",
+                                    style = MaterialTheme.typography.titleSmallEmphasized,
+                                    color = colorScheme.onSurface,
+                                )
                             }
                             if (showLocalFallbackSection) {
-                                RoutineNotificationMode.entries.forEach { mode ->
+                                modes.forEachIndexed { modeIdx, mode ->
                                     val selected = preferences.routineNotificationMode == mode
-                                    HyloSegmentedCardItem {
-                                        RoutineModeRadioRow(
-                                            mode = mode,
-                                            selected = selected,
-                                            onSelect = {
-                                                haptics(HyloHapticEvent.TICK)
-                                                onAction(NotificationSettingsAction.SetRoutineNotificationMode(mode))
-                                            },
-                                            modifier = Modifier.testTag("${HostControlTestTags.NOTIF_ROUTINE_MODE_PREFIX}${mode.name}"),
-                                        )
-                                    }
+                                    RoutineModeRadioRow(
+                                        mode = mode,
+                                        selected = selected,
+                                        index = 2 + modeIdx,
+                                        count = fallbackCount,
+                                        onSelect = {
+                                            haptics(HyloHapticEvent.TICK)
+                                            onAction(NotificationSettingsAction.SetRoutineNotificationMode(mode))
+                                        },
+                                        modifier = Modifier.testTag("${HostControlTestTags.NOTIF_ROUTINE_MODE_PREFIX}${mode.name}"),
+                                    )
                                 }
                             }
                         }
@@ -712,75 +730,76 @@ internal fun NotificationSettingsSubScreen(
             item(key = "notif_android_channels_section") {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     NotificationSectionLabel("ANDROID NOTIFICATION CHANNELS")
-                    HyloSegmentedCardGroup {
-                        buildList {
+                    val channels = buildList {
+                        add(
+                            Triple(
+                                HyloLiveUpdateManager.CHANNEL_CHAT_REPLIES,
+                                "Chat Replies channel",
+                                "Customize sound, vibration & importance for live chat replies",
+                            ),
+                        )
+                        add(
+                            Triple(
+                                HyloLiveUpdateManager.CHANNEL_APPROVALS,
+                                "Chat Approvals channel",
+                                "Customize alerts for active chat approval & prompt requests",
+                            ),
+                        )
+                        add(
+                            Triple(
+                                HyloLiveUpdateManager.CHANNEL_ROUTINES,
+                                "Routine Updates channel",
+                                "Customize sound & priority for scheduled routine and trigger alerts",
+                            ),
+                        )
+                        add(
+                            Triple(
+                                HyloLiveUpdateManager.CHANNEL_ROUTINE_APPROVALS,
+                                "Routine Approvals channel",
+                                "Customize alerts when a background routine waits for approval",
+                            ),
+                        )
+                        if (inboxBindings?.isPaired == true) {
                             add(
                                 Triple(
-                                    HyloLiveUpdateManager.CHANNEL_CHAT_REPLIES,
-                                    "Chat Replies channel",
-                                    "Customize sound, vibration & importance for live chat replies",
+                                    InboxNotificationChannels.ALERTS_FAILURES,
+                                    "Inbox Alerts & Failures channel",
+                                    "High-priority failed runs, overdue jobs, and urgent notes",
                                 ),
                             )
                             add(
                                 Triple(
-                                    HyloLiveUpdateManager.CHANNEL_APPROVALS,
-                                    "Chat Approvals channel",
-                                    "Customize alerts for active chat approval & prompt requests",
+                                    InboxNotificationChannels.DIGESTS,
+                                    "Scheduled Digests channel",
+                                    "Scheduled digest rollups and Quiet Hours wake-up summaries",
                                 ),
                             )
-                            add(
-                                Triple(
-                                    HyloLiveUpdateManager.CHANNEL_ROUTINES,
-                                    "Routine Updates channel",
-                                    "Customize sound & priority for scheduled routine and trigger alerts",
-                                ),
-                            )
-                            add(
-                                Triple(
-                                    HyloLiveUpdateManager.CHANNEL_ROUTINE_APPROVALS,
-                                    "Routine Approvals channel",
-                                    "Customize alerts when a background routine waits for approval",
-                                ),
-                            )
-                            if (inboxBindings?.isPaired == true) {
-                                add(
-                                    Triple(
-                                        InboxNotificationChannels.ALERTS_FAILURES,
-                                        "Inbox Alerts & Failures channel",
-                                        "High-priority failed runs, overdue jobs, and urgent notes",
-                                    ),
-                                )
-                                add(
-                                    Triple(
-                                        InboxNotificationChannels.DIGESTS,
-                                        "Scheduled Digests channel",
-                                        "Scheduled digest rollups and Quiet Hours wake-up summaries",
-                                    ),
-                                )
-                            }
-                        }.forEach { (channelId, title, subtitle) ->
-                            HyloSegmentedCardItem {
-                                NotificationNavRow(
-                                    categoryKey = "updates",
-                                    icon = Icons.Rounded.NotificationsActive,
-                                    title = title,
-                                    subtitle = subtitle,
-                                    onClick = {
-                                        haptics(HyloHapticEvent.TICK)
+                        }
+                    }
+                    HyloSegmentedListGroup {
+                        channels.forEachIndexed { index, (channelId, title, subtitle) ->
+                            NotificationNavRow(
+                                categoryKey = "updates",
+                                icon = Icons.Rounded.NotificationsActive,
+                                title = title,
+                                subtitle = subtitle,
+                                index = index,
+                                count = channels.size,
+                                onClick = {
+                                    haptics(HyloHapticEvent.TICK)
+                                    runCatching {
+                                        context.startActivity(
+                                            HyloLiveUpdateManager.buildChannelSettingsIntent(context, channelId),
+                                        )
+                                    }.onFailure {
                                         runCatching {
                                             context.startActivity(
-                                                HyloLiveUpdateManager.buildChannelSettingsIntent(context, channelId),
+                                                HyloLiveUpdateManager.buildAppNotificationsSettingsIntent(context),
                                             )
-                                        }.onFailure {
-                                            runCatching {
-                                                context.startActivity(
-                                                    HyloLiveUpdateManager.buildAppNotificationsSettingsIntent(context),
-                                                )
-                                            }
                                         }
-                                    },
-                                )
-                            }
+                                    }
+                                },
+                            )
                         }
                     }
                 }
@@ -897,67 +916,57 @@ internal fun RoutineAlertOverrideSheet(
                 RoutineNotificationMode.ALL -> "Always notify"
             }
 
-            HyloSegmentedCardGroup {
-                listOf<Triple<RoutineAlertOverride?, String, String>>(
-                    Triple(
-                        null,
-                        "Use global default ($defaultEffectLabel)",
-                        "Follow your default Routine alerts setting",
-                    ),
-                    Triple(
-                        RoutineAlertOverride.ALWAYS,
-                        "Always notify",
-                        "Notify whenever this routine finishes or fails",
-                    ),
-                    Triple(
-                        RoutineAlertOverride.FAILURES_ONLY,
-                        "Failures only",
-                        "Stay silent on normal runs; alert only if this routine errors",
-                    ),
-                    Triple(
-                        RoutineAlertOverride.SILENT,
-                        "Silent",
-                        "Never send run notifications for this routine",
-                    ),
-                ).forEach { (option, title, subtitle) ->
+            val overrideOptions = listOf<Triple<RoutineAlertOverride?, String, String>>(
+                Triple(
+                    null,
+                    "Use global default ($defaultEffectLabel)",
+                    "Follow your default Routine alerts setting",
+                ),
+                Triple(
+                    RoutineAlertOverride.ALWAYS,
+                    "Always notify",
+                    "Notify whenever this routine finishes or fails",
+                ),
+                Triple(
+                    RoutineAlertOverride.FAILURES_ONLY,
+                    "Failures only",
+                    "Stay silent on normal runs; alert only if this routine errors",
+                ),
+                Triple(
+                    RoutineAlertOverride.SILENT,
+                    "Silent",
+                    "Never send run notifications for this routine",
+                ),
+            )
+            HyloSegmentedListGroup {
+                overrideOptions.forEachIndexed { index, (option, title, subtitle) ->
                     val selected = currentOverride == option
-                    HyloSegmentedCardItem {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = 56.dp)
-                                .selectable(
-                                    selected = selected,
-                                    role = Role.RadioButton,
-                                    onClick = {
-                                        haptics(HyloHapticEvent.TICK)
-                                        onSelectOverride(option)
-                                    },
-                                )
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
+                    SegmentedListItem(
+                        selected = selected,
+                        onClick = {
+                            haptics(HyloHapticEvent.TICK)
+                            onSelectOverride(option)
+                        },
+                        shapes = ListItemDefaults.segmentedShapes(
+                            index = index,
+                            count = overrideOptions.size,
+                        ),
+                        colors = HyloSegmentedListDefaults.colors(),
+                        leadingContent = {
                             RadioButton(
                                 selected = selected,
                                 onClick = null,
                             )
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                Text(
-                                    text = title,
-                                    style = MaterialTheme.typography.titleSmallEmphasized,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                Text(
-                                    text = subtitle,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            if (selected) {
+                        },
+                        supportingContent = {
+                            Text(
+                                text = subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        },
+                        trailingContent = if (selected) {
+                            {
                                 Icon(
                                     imageVector = Icons.Rounded.Check,
                                     contentDescription = null,
@@ -965,7 +974,20 @@ internal fun RoutineAlertOverrideSheet(
                                     modifier = Modifier.size(18.dp),
                                 )
                             }
-                        }
+                        } else {
+                            null
+                        },
+                        modifier = Modifier.hyloSegmentedListItem(
+                            index = index,
+                            count = overrideOptions.size,
+                            minHeight = 56.dp,
+                        ),
+                    ) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleSmallEmphasized,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
                     }
                 }
             }
@@ -1010,33 +1032,34 @@ internal fun RoutineGlobalPolicySheet(
                 )
             }
 
-            HyloSegmentedCardGroup {
-                RoutineNotificationMode.entries.forEach { mode ->
-                    HyloSegmentedCardItem {
-                        RoutineModeRadioRow(
-                            mode = mode,
-                            selected = currentMode == mode,
-                            onSelect = {
-                                haptics(HyloHapticEvent.TICK)
-                                onSelectMode(mode)
-                            },
-                        )
-                    }
+            val modes = RoutineNotificationMode.entries
+            HyloSegmentedListGroup {
+                modes.forEachIndexed { index, mode ->
+                    RoutineModeRadioRow(
+                        mode = mode,
+                        selected = currentMode == mode,
+                        index = index,
+                        count = modes.size,
+                        onSelect = {
+                            haptics(HyloHapticEvent.TICK)
+                            onSelectMode(mode)
+                        },
+                    )
                 }
             }
 
-            HyloSegmentedCardGroup {
-                HyloSegmentedCardItem {
-                    NotificationSwitchRow(
-                        categoryKey = "agent",
-                        icon = Icons.Rounded.Shield,
-                        title = "Routine approvals & prompts",
-                        subtitle = "Alert when a routine or trigger pauses for human approval",
-                        checked = routineApprovalsEnabled,
-                        onCheckedChange = onToggleRoutineApprovals,
-                        testTag = "routines_sheet_approvals_switch",
-                    )
-                }
+            HyloSegmentedListGroup {
+                NotificationSwitchRow(
+                    categoryKey = "agent",
+                    icon = Icons.Rounded.Shield,
+                    title = "Routine approvals & prompts",
+                    subtitle = "Alert when a routine or trigger pauses for human approval",
+                    checked = routineApprovalsEnabled,
+                    onCheckedChange = onToggleRoutineApprovals,
+                    index = 0,
+                    count = 1,
+                    testTag = "routines_sheet_approvals_switch",
+                )
             }
 
             Spacer(modifier = Modifier.size(8.dp))
@@ -1048,42 +1071,41 @@ internal fun RoutineGlobalPolicySheet(
 private fun RoutineModeRadioRow(
     mode: RoutineNotificationMode,
     selected: Boolean,
+    index: Int,
+    count: Int,
     onSelect: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val (title, subtitle) = routineNotificationModeCopy(mode)
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = 60.dp)
-            .selectable(
+    SegmentedListItem(
+        selected = selected,
+        onClick = onSelect,
+        shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
+        colors = HyloSegmentedListDefaults.colors(),
+        leadingContent = {
+            RadioButton(
                 selected = selected,
-                role = Role.RadioButton,
-                onClick = onSelect,
+                onClick = null,
             )
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        RadioButton(
-            selected = selected,
-            onClick = null,
-        )
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmallEmphasized,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+        },
+        supportingContent = {
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        }
+        },
+        modifier = modifier.hyloSegmentedListItem(
+            index = index,
+            count = count,
+            minHeight = 60.dp,
+        ),
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmallEmphasized,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
     }
 }
 
@@ -1095,6 +1117,8 @@ private fun PerRoutineNotificationRow(
     globalMode: RoutineNotificationMode,
     isPairedCronRule: Boolean = false,
     pairedJobRule: InboxJobRuleEntity? = null,
+    index: Int,
+    count: Int,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1108,40 +1132,27 @@ private fun PerRoutineNotificationRow(
     } else {
         routineAlertBadgeStyle(effective)
     }
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = 60.dp)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .size(34.dp)
-                .clip(HyloShapeTokens.Medium)
-                .background(MaterialTheme.colorScheme.surfaceContainerHighest),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = if (entry.isEventTrigger) Icons.Rounded.Bolt else Icons.Rounded.Schedule,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp),
-            )
-        }
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = entry.title,
-                style = MaterialTheme.typography.titleSmallEmphasized,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+    SegmentedListItem(
+        onClick = onClick,
+        shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
+        colors = HyloSegmentedListDefaults.colors(),
+        leadingContent = {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(HyloShapeTokens.Medium)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = if (entry.isEventTrigger) Icons.Rounded.Bolt else Icons.Rounded.Schedule,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        },
+        supportingContent = {
             Text(
                 text = entry.metadataLine,
                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
@@ -1149,29 +1160,44 @@ private fun PerRoutineNotificationRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-        }
-        Surface(
-            shape = CircleShape,
-            color = pillBg,
-            contentColor = pillFg,
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+        },
+        trailingContent = {
+            Surface(
+                shape = CircleShape,
+                color = pillBg,
+                contentColor = pillFg,
             ) {
-                Icon(
-                    imageVector = pillIcon,
-                    contentDescription = null,
-                    modifier = Modifier.size(14.dp),
-                )
-                Text(
-                    text = pillLabel,
-                    style = MaterialTheme.typography.labelSmallEmphasized,
-                    maxLines = 1,
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = pillIcon,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = pillLabel,
+                        style = MaterialTheme.typography.labelSmallEmphasized,
+                        maxLines = 1,
+                    )
+                }
             }
-        }
+        },
+        modifier = modifier.hyloSegmentedListItem(
+            index = index,
+            count = count,
+            minHeight = 60.dp,
+        ),
+    ) {
+        Text(
+            text = entry.title,
+            style = MaterialTheme.typography.titleSmallEmphasized,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -1193,46 +1219,29 @@ private fun NotificationSwitchRow(
     subtitle: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
+    index: Int,
+    count: Int,
     testTag: String,
     enabled: Boolean = true,
 ) {
     val haptics = rememberHyloHaptics()
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = 60.dp)
-            .toggleable(
-                value = checked,
-                enabled = enabled,
-                role = Role.Switch,
-                onValueChange = { next ->
-                    haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
-                    onCheckedChange(next)
-                },
+    SegmentedListItem(
+        checked = checked,
+        onCheckedChange = { next ->
+            haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
+            onCheckedChange(next)
+        },
+        enabled = enabled,
+        shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
+        colors = HyloSegmentedListDefaults.colors(),
+        leadingContent = {
+            HyloCategoryIconBadge(
+                categoryKey = categoryKey,
+                icon = icon,
+                size = 36.dp,
             )
-            .padding(horizontal = 14.dp, vertical = 12.dp)
-            .testTag(testTag),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        HyloCategoryIconBadge(
-            categoryKey = categoryKey,
-            icon = icon,
-            size = 36.dp,
-        )
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmallEmphasized,
-                color = if (enabled) {
-                    MaterialTheme.colorScheme.onSurface
-                } else {
-                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-                },
-            )
+        },
+        supportingContent = {
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
@@ -1242,12 +1251,36 @@ private fun NotificationSwitchRow(
                     MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
                 },
             )
-        }
-        HyloSplitSwitchDivider()
-        Switch(
-            checked = checked,
-            enabled = enabled,
-            onCheckedChange = null,
+        },
+        trailingContent = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                HyloSplitSwitchDivider()
+                Switch(
+                    checked = checked,
+                    enabled = enabled,
+                    onCheckedChange = null,
+                )
+            }
+        },
+        modifier = Modifier
+            .hyloSegmentedListItem(
+                index = index,
+                count = count,
+                minHeight = 60.dp,
+            )
+            .testTag(testTag),
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmallEmphasized,
+            color = if (enabled) {
+                MaterialTheme.colorScheme.onSurface
+            } else {
+                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+            },
         )
     }
 }
@@ -1258,42 +1291,46 @@ private fun NotificationNavRow(
     icon: ImageVector,
     title: String,
     subtitle: String,
+    index: Int,
+    count: Int,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .clickable(role = Role.Button, onClick = onClick)
-            .defaultMinSize(minHeight = 60.dp)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        HyloCategoryIconBadge(
-            categoryKey = categoryKey,
-            icon = icon,
-            size = 36.dp,
-        )
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmallEmphasized,
-                color = MaterialTheme.colorScheme.onSurface,
+    SegmentedListItem(
+        onClick = onClick,
+        shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
+        colors = HyloSegmentedListDefaults.colors(),
+        leadingContent = {
+            HyloCategoryIconBadge(
+                categoryKey = categoryKey,
+                icon = icon,
+                size = 36.dp,
             )
+        },
+        supportingContent = {
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        }
-        Icon(
-            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        },
+        trailingContent = {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+        modifier = modifier.hyloSegmentedListItem(
+            index = index,
+            count = count,
+            minHeight = 60.dp,
+        ),
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmallEmphasized,
+            color = MaterialTheme.colorScheme.onSurface,
         )
     }
 }

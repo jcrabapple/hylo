@@ -282,8 +282,9 @@ import app.pixelmark.hylo.core.designsystem.component.AgentShapeId
 import app.pixelmark.hylo.core.designsystem.component.HyloBackdropState
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
 import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator
-import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedCardGroup
-import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedCardItem
+import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedListDefaults
+import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedListGroup
+import app.pixelmark.hylo.core.designsystem.component.hyloSegmentedListItem
 import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedDropdownMenu
 import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedMenuItem
 import app.pixelmark.hylo.core.designsystem.component.HyloWavyProgressBar
@@ -7376,43 +7377,43 @@ private fun ChatAttachOptionsSheet(
                 style = MaterialTheme.typography.titleMediumEmphasized,
                 color = MaterialTheme.colorScheme.onSurface,
             )
-            HyloSegmentedCardGroup {
-                HyloSegmentedCardItem {
-                    ChatAttachOptionRow(
-                        icon = Icons.Rounded.CameraAlt,
-                        title = "Take photo",
-                        subtitle = "Capture an image with the camera",
-                        onClick = onTakePhoto,
-                        modifier = Modifier.testTag(ChatTestTags.CHAT_ATTACH_TAKE_PHOTO),
-                    )
-                }
-                HyloSegmentedCardItem {
-                    ChatAttachOptionRow(
-                        icon = Icons.Rounded.PhotoLibrary,
-                        title = "Photo library",
-                        subtitle = "Choose up to 4 images from your gallery",
-                        onClick = onPickPhotos,
-                        modifier = Modifier.testTag(ChatTestTags.CHAT_ATTACH_PHOTO_LIBRARY),
-                    )
-                }
-                HyloSegmentedCardItem {
-                    ChatAttachOptionRow(
-                        icon = Icons.Rounded.AttachFile,
-                        title = "Files & PDFs",
-                        subtitle = "Attach documents, code, or PDFs up to 16 MiB",
-                        onClick = onPickFiles,
-                        modifier = Modifier.testTag(ChatTestTags.CHAT_ATTACH_FILES),
-                    )
-                }
-                HyloSegmentedCardItem {
-                    ChatAttachOptionRow(
-                        icon = Icons.Rounded.AutoAwesome,
-                        title = "Quick phrases",
-                        subtitle = "Insert a snippet or single-turn instruction",
-                        onClick = onOpenQuickPhrases,
-                        modifier = Modifier.testTag(ChatTestTags.CHAT_ATTACH_QUICK_PHRASES),
-                    )
-                }
+            HyloSegmentedListGroup {
+                ChatAttachOptionRow(
+                    icon = Icons.Rounded.CameraAlt,
+                    title = "Take photo",
+                    subtitle = "Capture an image with the camera",
+                    onClick = onTakePhoto,
+                    index = 0,
+                    count = 4,
+                    modifier = Modifier.testTag(ChatTestTags.CHAT_ATTACH_TAKE_PHOTO),
+                )
+                ChatAttachOptionRow(
+                    icon = Icons.Rounded.PhotoLibrary,
+                    title = "Photo library",
+                    subtitle = "Choose up to 4 images from your gallery",
+                    onClick = onPickPhotos,
+                    index = 1,
+                    count = 4,
+                    modifier = Modifier.testTag(ChatTestTags.CHAT_ATTACH_PHOTO_LIBRARY),
+                )
+                ChatAttachOptionRow(
+                    icon = Icons.Rounded.AttachFile,
+                    title = "Files & PDFs",
+                    subtitle = "Attach documents, code, or PDFs up to 16 MiB",
+                    onClick = onPickFiles,
+                    index = 2,
+                    count = 4,
+                    modifier = Modifier.testTag(ChatTestTags.CHAT_ATTACH_FILES),
+                )
+                ChatAttachOptionRow(
+                    icon = Icons.Rounded.AutoAwesome,
+                    title = "Quick phrases",
+                    subtitle = "Insert a snippet or single-turn instruction",
+                    onClick = onOpenQuickPhrases,
+                    index = 3,
+                    count = 4,
+                    modifier = Modifier.testTag(ChatTestTags.CHAT_ATTACH_QUICK_PHRASES),
+                )
             }
         }
     }
@@ -7424,39 +7425,41 @@ private fun ChatAttachOptionRow(
     title: String,
     subtitle: String,
     onClick: () -> Unit,
+    index: Int,
+    count: Int,
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = 56.dp)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = colorScheme.primary,
-            modifier = Modifier.size(22.dp),
-        )
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmallEmphasized,
-                color = colorScheme.onSurface,
+    SegmentedListItem(
+        onClick = onClick,
+        shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
+        colors = HyloSegmentedListDefaults.colors(),
+        leadingContent = {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = colorScheme.primary,
+                modifier = Modifier.size(22.dp),
             )
+        },
+        supportingContent = {
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = colorScheme.onSurfaceVariant,
             )
-        }
+        },
+        modifier = modifier.hyloSegmentedListItem(
+            index = index,
+            count = count,
+            minHeight = 56.dp,
+        ),
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmallEmphasized,
+            color = colorScheme.onSurface,
+        )
     }
 }
 
@@ -7870,67 +7873,67 @@ private fun ChatDisplaySettingsSheet(
                 color = colorScheme.onSurfaceVariant,
             )
 
-            HyloSegmentedCardGroup {
-                HyloSegmentedCardItem {
-                    ChatDisplaySwitchRow(
-                        title = "Tool calls",
-                        subtitle = "Show the tools Hermes uses between messages.",
-                        checked = effective.showToolCalls,
-                        onCheckedChange = { next ->
-                            haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
-                            onUpdateOverrides(overrides.copy(showToolCalls = next))
-                        },
-                        testTag = ChatTestTags.CHAT_DISPLAY_TOGGLE_TOOLS,
-                    )
-                }
-                HyloSegmentedCardItem {
-                    ChatDisplaySwitchRow(
-                        title = "Thinking",
-                        subtitle = "Show the model's reasoning before it answers.",
-                        checked = effective.showThinking,
-                        onCheckedChange = { next ->
-                            haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
-                            onUpdateOverrides(overrides.copy(showThinking = next))
-                        },
-                        testTag = ChatTestTags.CHAT_DISPLAY_TOGGLE_THINKING,
-                    )
-                }
-                HyloSegmentedCardItem {
-                    ChatDisplaySwitchRow(
-                        title = "Fold finished turns",
-                        subtitle = "Collapse tool calls and thinking into one row once answered.",
-                        checked = effective.foldFinishedTurns,
-                        onCheckedChange = { next ->
-                            haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
-                            onUpdateOverrides(overrides.copy(foldFinishedTurns = next))
-                        },
-                        testTag = ChatTestTags.CHAT_DISPLAY_TOGGLE_FOLD,
-                    )
-                }
-                HyloSegmentedCardItem {
-                    ChatDisplaySwitchRow(
-                        title = "Link previews",
-                        subtitle = "Show rich preview cards for links in messages.",
-                        checked = effective.showLinkPreviews,
-                        onCheckedChange = { next ->
-                            haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
-                            onUpdateOverrides(overrides.copy(showLinkPreviews = next))
-                        },
-                        testTag = ChatTestTags.CHAT_DISPLAY_TOGGLE_LINKS,
-                    )
-                }
-                HyloSegmentedCardItem {
-                    ChatDisplaySwitchRow(
-                        title = "Memory updates",
-                        subtitle = "Show a note when Hermes updates memory or skills after a turn.",
-                        checked = effective.showMemoryUpdates,
-                        onCheckedChange = { next ->
-                            haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
-                            onUpdateOverrides(overrides.copy(showMemoryUpdates = next))
-                        },
-                        testTag = ChatTestTags.CHAT_DISPLAY_TOGGLE_MEMORY,
-                    )
-                }
+            HyloSegmentedListGroup {
+                ChatDisplaySwitchRow(
+                    title = "Tool calls",
+                    subtitle = "Show the tools Hermes uses between messages.",
+                    checked = effective.showToolCalls,
+                    onCheckedChange = { next ->
+                        haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
+                        onUpdateOverrides(overrides.copy(showToolCalls = next))
+                    },
+                    index = 0,
+                    count = 5,
+                    testTag = ChatTestTags.CHAT_DISPLAY_TOGGLE_TOOLS,
+                )
+                ChatDisplaySwitchRow(
+                    title = "Thinking",
+                    subtitle = "Show the model's reasoning before it answers.",
+                    checked = effective.showThinking,
+                    onCheckedChange = { next ->
+                        haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
+                        onUpdateOverrides(overrides.copy(showThinking = next))
+                    },
+                    index = 1,
+                    count = 5,
+                    testTag = ChatTestTags.CHAT_DISPLAY_TOGGLE_THINKING,
+                )
+                ChatDisplaySwitchRow(
+                    title = "Fold finished turns",
+                    subtitle = "Collapse tool calls and thinking into one row once answered.",
+                    checked = effective.foldFinishedTurns,
+                    onCheckedChange = { next ->
+                        haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
+                        onUpdateOverrides(overrides.copy(foldFinishedTurns = next))
+                    },
+                    index = 2,
+                    count = 5,
+                    testTag = ChatTestTags.CHAT_DISPLAY_TOGGLE_FOLD,
+                )
+                ChatDisplaySwitchRow(
+                    title = "Link previews",
+                    subtitle = "Show rich preview cards for links in messages.",
+                    checked = effective.showLinkPreviews,
+                    onCheckedChange = { next ->
+                        haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
+                        onUpdateOverrides(overrides.copy(showLinkPreviews = next))
+                    },
+                    index = 3,
+                    count = 5,
+                    testTag = ChatTestTags.CHAT_DISPLAY_TOGGLE_LINKS,
+                )
+                ChatDisplaySwitchRow(
+                    title = "Memory updates",
+                    subtitle = "Show a note when Hermes updates memory or skills after a turn.",
+                    checked = effective.showMemoryUpdates,
+                    onCheckedChange = { next ->
+                        haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
+                        onUpdateOverrides(overrides.copy(showMemoryUpdates = next))
+                    },
+                    index = 4,
+                    count = 5,
+                    testTag = ChatTestTags.CHAT_DISPLAY_TOGGLE_MEMORY,
+                )
             }
 
             Row(
@@ -7971,40 +7974,36 @@ private fun ChatDisplaySwitchRow(
     subtitle: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
+    index: Int,
+    count: Int,
     testTag: String,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
-            .toggleable(
-                value = checked,
-                role = Role.Switch,
-                onValueChange = onCheckedChange,
-            )
-            .padding(horizontal = 14.dp, vertical = 12.dp)
-            .testTag(testTag),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmallEmphasized,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+    SegmentedListItem(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
+        colors = HyloSegmentedListDefaults.colors(),
+        supportingContent = {
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        }
-        Switch(
-            checked = checked,
-            onCheckedChange = null,
+        },
+        trailingContent = {
+            Switch(
+                checked = checked,
+                onCheckedChange = null,
+            )
+        },
+        modifier = Modifier
+            .hyloSegmentedListItem(index = index, count = count)
+            .testTag(testTag),
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmallEmphasized,
+            color = MaterialTheme.colorScheme.onSurface,
         )
     }
 }

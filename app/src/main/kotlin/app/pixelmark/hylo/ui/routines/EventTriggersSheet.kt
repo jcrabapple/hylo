@@ -91,7 +91,7 @@ import app.pixelmark.hylo.core.designsystem.component.AgentShapeId
 import app.pixelmark.hylo.ui.settings.formatRoutineAlertBadgeLabel
 import app.pixelmark.hylo.ui.settings.routineAlertBadgeStyle
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
-import app.pixelmark.hylo.core.designsystem.component.HyloGroupedRowContainer
+import app.pixelmark.hylo.core.designsystem.component.HyloRichSegmentedCard
 import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator
 import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedDropdownMenu
 import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedMenuItem
@@ -148,11 +148,9 @@ internal fun EventTriggerCard(
         formatDeliveryTargetLabel(trigger.deliver)
     }
 
-    HyloGroupedRowContainer(
+    HyloRichSegmentedCard(
         index = index,
         count = count,
-        outerRadius = HyloShapeTokens.LargeIncreasedRadius,
-        innerRadius = HyloShapeTokens.ExtraSmallRadius,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         onClick = onOpenDeliveries,
         modifier = Modifier.testTag("${RoutinesTestTags.TRIGGER_CARD_PREFIX}${trigger.id}"),

@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 
 package app.pixelmark.hylo.ui.host
 
@@ -49,15 +49,18 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -82,11 +85,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
-import app.pixelmark.hylo.core.designsystem.component.HyloGroupedRowContainer
+import app.pixelmark.hylo.core.designsystem.component.HyloRichSegmentedCard
 import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedDropdownMenu
+import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedListDefaults
 import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedMenuItem
 import app.pixelmark.hylo.core.designsystem.component.LocalHyloFloatingBarInset
 import app.pixelmark.hylo.core.designsystem.component.hyloMarquee
+import app.pixelmark.hylo.core.designsystem.component.hyloSegmentedListItem
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
 import app.pixelmark.hylo.core.designsystem.type.HyloMonoFontFamily
@@ -1006,11 +1011,9 @@ private fun GitManagerSubPane(
                 items = displayFiles,
                 key = { _, file -> "${file.path}_${file.staged}" },
             ) { idx, file ->
-                HyloGroupedRowContainer(
+                HyloRichSegmentedCard(
                     index = idx,
                     count = displayFiles.size,
-                    outerRadius = HyloShapeTokens.LargeIncreasedRadius,
-                    innerRadius = HyloShapeTokens.ExtraSmallRadius,
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                 ) {
                     Column(
@@ -1129,11 +1132,9 @@ private fun GitManagerSubPane(
             items = uiState.gitWorktrees,
             key = { _, wt -> wt.path },
         ) { idx, wt ->
-            HyloGroupedRowContainer(
+            HyloRichSegmentedCard(
                 index = idx,
                 count = uiState.gitWorktrees.size,
-                outerRadius = HyloShapeTokens.LargeIncreasedRadius,
-                innerRadius = HyloShapeTokens.ExtraSmallRadius,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) {
                 Row(
@@ -1193,22 +1194,22 @@ private fun GitManagerSubPane(
                 items = uiState.gitPrs,
                 key = { _, pr -> pr.number },
             ) { idx, pr ->
-                HyloGroupedRowContainer(
-                    index = idx,
-                    count = uiState.gitPrs.size,
-                    outerRadius = HyloShapeTokens.LargeIncreasedRadius,
-                    innerRadius = HyloShapeTokens.ExtraSmallRadius,
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                SegmentedListItem(
                     onClick = { if (pr.url.isNotBlank()) onLaunchExternalUrl(pr.url) },
-                ) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("#${pr.number} · ${pr.title}", style = MaterialTheme.typography.titleSmall)
+                    shapes = ListItemDefaults.segmentedShapes(index = idx, count = uiState.gitPrs.size),
+                    colors = HyloSegmentedListDefaults.colors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    ),
+                    supportingContent = {
                         Text(
                             text = "${pr.branch} · ${pr.state}${if (pr.draft) " (draft)" else ""}",
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                    }
+                    },
+                    modifier = Modifier.hyloSegmentedListItem(idx, uiState.gitPrs.size),
+                ) {
+                    Text("#${pr.number} · ${pr.title}", style = MaterialTheme.typography.titleSmall)
                 }
             }
         }

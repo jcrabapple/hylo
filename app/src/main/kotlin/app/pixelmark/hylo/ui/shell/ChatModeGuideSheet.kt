@@ -29,8 +29,10 @@ import androidx.compose.material.icons.rounded.UnfoldLess
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -53,8 +55,9 @@ import androidx.compose.ui.unit.dp
 import app.pixelmark.hylo.core.database.prefs.AppExperienceMode
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
 import app.pixelmark.hylo.core.designsystem.component.HyloConnectedButtonGroup
-import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedCardGroup
-import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedCardItem
+import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedListDefaults
+import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedListGroup
+import app.pixelmark.hylo.core.designsystem.component.hyloSegmentedListItem
 import app.pixelmark.hylo.core.designsystem.motion.HyloHapticEvent
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.motion.rememberHyloHaptics
@@ -212,16 +215,15 @@ internal fun ChatModeGuideSheet(
                 color = colorScheme.onSurfaceVariant,
             )
 
-            HyloSegmentedCardGroup {
-                tips.forEach { tip ->
-                    HyloSegmentedCardItem {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.Top,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
+            HyloSegmentedListGroup {
+                tips.forEachIndexed { index, tip ->
+                    SegmentedListItem(
+                        shapes = ListItemDefaults.segmentedShapes(
+                            index = index,
+                            count = tips.size,
+                        ),
+                        colors = HyloSegmentedListDefaults.colors(),
+                        leadingContent = {
                             Surface(
                                 shape = HyloShapeTokens.Medium,
                                 color = colorScheme.secondaryContainer,
@@ -236,24 +238,26 @@ internal fun ChatModeGuideSheet(
                                     )
                                 }
                             }
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                Text(
-                                    text = tip.title,
-                                    style = MaterialTheme.typography.titleSmallEmphasized,
-                                    color = colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = tip.description,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
+                        },
+                        supportingContent = {
+                            Text(
+                                text = tip.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colorScheme.onSurfaceVariant,
+                            )
+                        },
+                        modifier = Modifier.hyloSegmentedListItem(
+                            index = index,
+                            count = tips.size,
+                        ),
+                    ) {
+                        Text(
+                            text = tip.title,
+                            style = MaterialTheme.typography.titleSmallEmphasized,
+                            color = colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }

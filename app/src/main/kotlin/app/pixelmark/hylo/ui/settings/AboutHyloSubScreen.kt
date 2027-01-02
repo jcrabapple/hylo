@@ -37,8 +37,10 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -65,9 +67,10 @@ import app.pixelmark.hylo.BuildConfig
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
 import app.pixelmark.hylo.core.designsystem.component.HyloCategoryIconBadge
 import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator
-import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedCardGroup
-import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedCardItem
+import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedListDefaults
+import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedListGroup
 import app.pixelmark.hylo.core.designsystem.component.LocalHyloFloatingBarInset
+import app.pixelmark.hylo.core.designsystem.component.hyloSegmentedListItem
 import app.pixelmark.hylo.core.designsystem.motion.HyloHapticEvent
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.motion.rememberHyloHaptics
@@ -504,29 +507,20 @@ internal fun AboutHyloSubScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             item(key = "about_summary") {
-                HyloSegmentedCardGroup {
-                    HyloSegmentedCardItem {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
+                HyloSegmentedListGroup {
+                    SegmentedListItem(
+                        shapes = ListItemDefaults.segmentedShapes(index = 0, count = 1),
+                        colors = HyloSegmentedListDefaults.colors(),
+                        modifier = Modifier.hyloSegmentedListItem(index = 0, count = 1),
+                        leadingContent = {
                             HyloCategoryIconBadge(
                                 categoryKey = "display",
                                 icon = Icons.Rounded.Description,
                                 size = 40.dp,
                             )
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                Text(
-                                    text = "Hylo",
-                                    style = MaterialTheme.typography.titleMediumEmphasized,
-                                    color = colorScheme.onSurface,
-                                )
+                        },
+                        supportingContent = {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
                                     text = "Version ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",
                                     style = MaterialTheme.typography.bodyMedium,
@@ -538,7 +532,13 @@ internal fun AboutHyloSubScreen(
                                     color = colorScheme.onSurfaceVariant,
                                 )
                             }
-                        }
+                        },
+                    ) {
+                        Text(
+                            text = "Hylo",
+                            style = MaterialTheme.typography.titleMediumEmphasized,
+                            color = colorScheme.onSurface,
+                        )
                     }
                 }
             }
@@ -551,22 +551,22 @@ internal fun AboutHyloSubScreen(
                         color = colorScheme.primary,
                         modifier = Modifier.padding(start = 4.dp),
                     )
-                    HyloSegmentedCardGroup {
-                        HyloSegmentedCardItem {
-                            AboutLinkRow(
-                                categoryKey = "diagnostics",
-                                icon = Icons.Rounded.BugReport,
-                                title = "Diagnostic logs",
-                                subtitle = "Export a redacted ZIP bundle for troubleshooting",
-                                onClick = {
-                                    haptics(HyloHapticEvent.TICK)
-                                    diagnosticStatusMessage = null
-                                    diagnosticStatusIsError = false
-                                    showDiagnosticsSheet = true
-                                },
-                                modifier = Modifier.testTag(ABOUT_DIAGNOSTIC_LOGS_ROW),
-                            )
-                        }
+                    HyloSegmentedListGroup {
+                        AboutLinkRow(
+                            index = 0,
+                            count = 1,
+                            categoryKey = "diagnostics",
+                            icon = Icons.Rounded.BugReport,
+                            title = "Diagnostic logs",
+                            subtitle = "Export a redacted ZIP bundle for troubleshooting",
+                            onClick = {
+                                haptics(HyloHapticEvent.TICK)
+                                diagnosticStatusMessage = null
+                                diagnosticStatusIsError = false
+                                showDiagnosticsSheet = true
+                            },
+                            modifier = Modifier.testTag(ABOUT_DIAGNOSTIC_LOGS_ROW),
+                        )
                     }
                 }
             }
@@ -579,54 +579,54 @@ internal fun AboutHyloSubScreen(
                         color = colorScheme.primary,
                         modifier = Modifier.padding(start = 4.dp),
                     )
-                    HyloSegmentedCardGroup {
-                        HyloSegmentedCardItem {
-                            AboutLinkRow(
-                                categoryKey = "security",
-                                icon = Icons.Rounded.PrivacyTip,
-                                title = "Privacy Policy",
-                                subtitle = "Zero tracking, Keystore encryption, local data controls",
-                                onClick = {
-                                    haptics(HyloHapticEvent.TICK)
-                                    openSafeHyloUrl(
-                                        context = context,
-                                        rawUrl = HYLO_PRIVACY_POLICY_URL,
-                                        openInApp = openLinksInApp,
-                                    )
-                                },
-                                modifier = Modifier.testTag(HostControlTestTags.ABOUT_PRIVACY_POLICY_ROW),
-                            )
-                        }
-                        HyloSegmentedCardItem {
-                            AboutLinkRow(
-                                categoryKey = "general",
-                                icon = Icons.Rounded.Code,
-                                title = "Source Code & Support",
-                                subtitle = "github.com/jcrabapple/hylo",
-                                onClick = {
-                                    haptics(HyloHapticEvent.TICK)
-                                    openSafeHyloUrl(
-                                        context = context,
-                                        rawUrl = HYLO_SOURCE_REPO_URL,
-                                        openInApp = openLinksInApp,
-                                    )
-                                },
-                                modifier = Modifier.testTag(HostControlTestTags.ABOUT_SOURCE_REPO_ROW),
-                            )
-                        }
-                        HyloSegmentedCardItem {
-                            AboutLinkRow(
-                                categoryKey = "display",
-                                icon = Icons.Rounded.Gavel,
-                                title = "Open-Source Licenses & Font Notices",
-                                subtitle = "MIT, SIL OFL 1.1 (Google Sans Flex & JetBrains Mono), Apache 2.0",
-                                onClick = {
-                                    haptics(HyloHapticEvent.TICK)
-                                    showLicensesSheet = true
-                                },
-                                modifier = Modifier.testTag(HostControlTestTags.ABOUT_LICENSES_ROW),
-                            )
-                        }
+                    HyloSegmentedListGroup {
+                        AboutLinkRow(
+                            index = 0,
+                            count = 3,
+                            categoryKey = "security",
+                            icon = Icons.Rounded.PrivacyTip,
+                            title = "Privacy Policy",
+                            subtitle = "Zero tracking, Keystore encryption, local data controls",
+                            onClick = {
+                                haptics(HyloHapticEvent.TICK)
+                                openSafeHyloUrl(
+                                    context = context,
+                                    rawUrl = HYLO_PRIVACY_POLICY_URL,
+                                    openInApp = openLinksInApp,
+                                )
+                            },
+                            modifier = Modifier.testTag(HostControlTestTags.ABOUT_PRIVACY_POLICY_ROW),
+                        )
+                        AboutLinkRow(
+                            index = 1,
+                            count = 3,
+                            categoryKey = "general",
+                            icon = Icons.Rounded.Code,
+                            title = "Source Code & Support",
+                            subtitle = "github.com/jcrabapple/hylo",
+                            onClick = {
+                                haptics(HyloHapticEvent.TICK)
+                                openSafeHyloUrl(
+                                    context = context,
+                                    rawUrl = HYLO_SOURCE_REPO_URL,
+                                    openInApp = openLinksInApp,
+                                )
+                            },
+                            modifier = Modifier.testTag(HostControlTestTags.ABOUT_SOURCE_REPO_ROW),
+                        )
+                        AboutLinkRow(
+                            index = 2,
+                            count = 3,
+                            categoryKey = "display",
+                            icon = Icons.Rounded.Gavel,
+                            title = "Open-Source Licenses & Font Notices",
+                            subtitle = "MIT, SIL OFL 1.1 (Google Sans Flex & JetBrains Mono), Apache 2.0",
+                            onClick = {
+                                haptics(HyloHapticEvent.TICK)
+                                showLicensesSheet = true
+                            },
+                            modifier = Modifier.testTag(HostControlTestTags.ABOUT_LICENSES_ROW),
+                        )
                     }
                 }
             }
@@ -660,31 +660,38 @@ internal fun AboutHyloSubScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = colorScheme.onSurfaceVariant,
                 )
-                HyloSegmentedCardGroup {
-                    HYLO_OPEN_SOURCE_NOTICES.forEach { notice ->
-                        HyloSegmentedCardItem {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                Text(
-                                    text = notice.name,
-                                    style = MaterialTheme.typography.titleSmallEmphasized,
-                                    color = colorScheme.onSurface,
-                                )
-                                Text(
-                                    text = notice.license,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = colorScheme.primary,
-                                )
-                                Text(
-                                    text = notice.detail,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colorScheme.onSurfaceVariant,
-                                )
-                            }
+                HyloSegmentedListGroup {
+                    HYLO_OPEN_SOURCE_NOTICES.forEachIndexed { index, notice ->
+                        SegmentedListItem(
+                            shapes = ListItemDefaults.segmentedShapes(
+                                index = index,
+                                count = HYLO_OPEN_SOURCE_NOTICES.size,
+                            ),
+                            colors = HyloSegmentedListDefaults.colors(),
+                            modifier = Modifier.hyloSegmentedListItem(
+                                index = index,
+                                count = HYLO_OPEN_SOURCE_NOTICES.size,
+                            ),
+                            supportingContent = {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = notice.license,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = colorScheme.primary,
+                                    )
+                                    Text(
+                                        text = notice.detail,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            },
+                        ) {
+                            Text(
+                                text = notice.name,
+                                style = MaterialTheme.typography.titleSmallEmphasized,
+                                color = colorScheme.onSurface,
+                            )
                         }
                     }
                 }
@@ -763,59 +770,61 @@ internal fun AboutHyloSubScreen(
                     }
                 }
 
-                HyloSegmentedCardGroup {
-                    HyloSegmentedCardItem {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text(
-                                text = "INCLUDED IN THIS ZIP",
-                                style = MaterialTheme.typography.labelSmallEmphasized,
-                                color = colorScheme.primary,
-                            )
-                            Text(
-                                text = "• App version, build number, and flavor",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                text = "• Android version, device model, locale, and timezone",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                text = "• Recent app-scoped logs with automated redaction (up to 256 KB)",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colorScheme.onSurfaceVariant,
-                            )
-                        }
+                HyloSegmentedListGroup {
+                    SegmentedListItem(
+                        shapes = ListItemDefaults.segmentedShapes(index = 0, count = 2),
+                        colors = HyloSegmentedListDefaults.colors(),
+                        modifier = Modifier.hyloSegmentedListItem(index = 0, count = 2),
+                        supportingContent = {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = "• App version, build number, and flavor",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    text = "• Android version, device model, locale, and timezone",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    text = "• Recent app-scoped logs with automated redaction (up to 256 KB)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        },
+                    ) {
+                        Text(
+                            text = "INCLUDED IN THIS ZIP",
+                            style = MaterialTheme.typography.labelSmallEmphasized,
+                            color = colorScheme.primary,
+                        )
                     }
-                    HyloSegmentedCardItem {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text(
-                                text = "NOT INCLUDED",
-                                style = MaterialTheme.typography.labelSmallEmphasized,
-                                color = colorScheme.secondary,
-                            )
-                            Text(
-                                text = "• No chat messages, conversations, or prompts",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                text = "• No gateway tokens, API keys, cookies, passwords, or private keys",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colorScheme.onSurfaceVariant,
-                            )
-                        }
+                    SegmentedListItem(
+                        shapes = ListItemDefaults.segmentedShapes(index = 1, count = 2),
+                        colors = HyloSegmentedListDefaults.colors(),
+                        modifier = Modifier.hyloSegmentedListItem(index = 1, count = 2),
+                        supportingContent = {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = "• No chat messages, conversations, or prompts",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    text = "• No gateway tokens, API keys, cookies, passwords, or private keys",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        },
+                    ) {
+                        Text(
+                            text = "NOT INCLUDED",
+                            style = MaterialTheme.typography.labelSmallEmphasized,
+                            color = colorScheme.secondary,
+                        )
                     }
                 }
 
@@ -929,6 +938,8 @@ internal fun AboutHyloSubScreen(
 
 @Composable
 private fun AboutLinkRow(
+    index: Int,
+    count: Int,
     categoryKey: String,
     icon: ImageVector,
     title: String,
@@ -936,39 +947,37 @@ private fun AboutLinkRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .clickable(role = Role.Button, onClick = onClick)
-            .defaultMinSize(minHeight = 60.dp)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        HyloCategoryIconBadge(
-            categoryKey = categoryKey,
-            icon = icon,
-            size = 36.dp,
-        )
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmallEmphasized,
-                color = MaterialTheme.colorScheme.onSurface,
+    SegmentedListItem(
+        onClick = onClick,
+        shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
+        colors = HyloSegmentedListDefaults.colors(),
+        modifier = modifier.hyloSegmentedListItem(index = index, count = count, minHeight = 60.dp),
+        leadingContent = {
+            HyloCategoryIconBadge(
+                categoryKey = categoryKey,
+                icon = icon,
+                size = 36.dp,
             )
+        },
+        supportingContent = {
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        }
-        Icon(
-            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        },
+        trailingContent = {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmallEmphasized,
+            color = MaterialTheme.colorScheme.onSurface,
         )
     }
 }
