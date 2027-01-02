@@ -72,6 +72,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -82,6 +83,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.pixelmark.hylo.R
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
 import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator
 import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedListDefaults
@@ -252,12 +254,12 @@ internal fun InboxPairingFormContent(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
-                text = "Pair Hermes Inbox",
+                text = stringResource(R.string.inbox_pairing_title),
                 style = MaterialTheme.typography.headlineSmallEmphasized,
                 color = colorScheme.onSurface,
             )
             Text(
-                text = "Paste a hermesinbox://pair URI, a 5-minute hp_... pairing code, or your Hermes Inbox web login token (used once to mint a scoped device token).",
+                text = stringResource(R.string.inbox_pairing_subtitle),
                 style = MaterialTheme.typography.bodySmall,
                 color = colorScheme.onSurfaceVariant,
             )
@@ -293,16 +295,16 @@ internal fun InboxPairingFormContent(
 
         // Smart URL / Pairing URI Input
         PairingTonalField(
-            label = "Server URL or Pairing URI",
-            placeholder = "https://inbox.example.com or hermesinbox://pair?…",
+            label = stringResource(R.string.inbox_pairing_url_label),
+            placeholder = stringResource(R.string.inbox_pairing_url_placeholder),
             state = urlFieldState,
             enabled = !isSubmitting,
             monospace = true,
             keyboardType = KeyboardType.Uri,
             imeAction = ImeAction.Next,
             fieldTestTag = InboxPairingTestTags.PAIRING_URI_OR_URL_INPUT,
-            contentDescriptionText = "Server URL or pairing URI",
-            supportingText = if (parsedPairUriNotice) "Pairing URI parsed into server URL and code." else null,
+            contentDescriptionText = stringResource(R.string.inbox_pairing_url_cd),
+            supportingText = if (parsedPairUriNotice) stringResource(R.string.inbox_pairing_uri_parsed) else null,
             supportingIcon = if (parsedPairUriNotice) Icons.Rounded.CheckCircle else null,
             trailingAction = {
                 IconButton(
@@ -322,7 +324,7 @@ internal fun InboxPairingFormContent(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.ContentPaste,
-                        contentDescription = "Paste pairing URI or URL",
+                        contentDescription = stringResource(R.string.inbox_cd_paste_pairing),
                         tint = colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp),
                     )
@@ -332,20 +334,20 @@ internal fun InboxPairingFormContent(
 
         // Pairing Code or Web Login Token Input
         PairingTonalField(
-            label = "Pairing code or web login token",
-            placeholder = "hp_... or web login token",
+            label = stringResource(R.string.inbox_pairing_code_label),
+            placeholder = stringResource(R.string.inbox_pairing_code_placeholder),
             state = codeFieldState,
             enabled = !isSubmitting,
             monospace = true,
             keyboardType = KeyboardType.Ascii,
             imeAction = ImeAction.Next,
             fieldTestTag = InboxPairingTestTags.PAIRING_CODE_INPUT,
-            contentDescriptionText = "Pairing code or web login token",
+            contentDescriptionText = stringResource(R.string.inbox_pairing_code_label),
         )
 
         // Device Name Input
         PairingTonalField(
-            label = "Device name",
+            label = stringResource(R.string.inbox_pairing_device_name_label),
             placeholder = defaultInboxDeviceName(),
             state = deviceNameFieldState,
             enabled = !isSubmitting,
@@ -353,7 +355,7 @@ internal fun InboxPairingFormContent(
             keyboardType = KeyboardType.Text,
             imeAction = ImeAction.Done,
             fieldTestTag = InboxPairingTestTags.PAIRING_DEVICE_NAME_INPUT,
-            contentDescriptionText = "Device name",
+            contentDescriptionText = stringResource(R.string.inbox_pairing_device_name_label),
         )
 
         // Opt-in Tailscale / LAN HTTP Switch
@@ -379,7 +381,7 @@ internal fun InboxPairingFormContent(
             },
             supportingContent = {
                 Text(
-                    text = "Permits cleartext HTTP only on RFC1918 LANs (10/8, 172.16/12, 192.168/16), Tailscale CGNAT (100.64/10), and loopback. Public hosts always require HTTPS.",
+                    text = stringResource(R.string.inbox_pairing_lan_http_body),
                     style = MaterialTheme.typography.bodySmall,
                     color = colorScheme.onSurfaceVariant,
                 )
@@ -396,13 +398,16 @@ internal fun InboxPairingFormContent(
                 .testTag(InboxPairingTestTags.PAIRING_LAN_HTTP_SWITCH),
         ) {
             Text(
-                text = "Allow Tailscale / LAN HTTP",
+                text = stringResource(R.string.inbox_pairing_lan_http_title),
                 style = MaterialTheme.typography.titleSmallEmphasized,
                 color = colorScheme.onSurface,
             )
         }
 
         // Collapsible Cloudflare Access Headers (HTTPS only)
+        val cfStateDesc = stringResource(
+            if (cfExpanded) R.string.inbox_state_expanded else R.string.inbox_state_collapsed,
+        )
         Surface(
             shape = HyloShapeTokens.LargeIncreased,
             color = colorScheme.surfaceContainer,
@@ -418,7 +423,7 @@ internal fun InboxPairingFormContent(
                             cfExpanded = !cfExpanded
                         }
                         .semantics {
-                            stateDescription = if (cfExpanded) "Expanded" else "Collapsed"
+                            stateDescription = cfStateDesc
                         }
                         .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                         .padding(horizontal = 14.dp, vertical = 10.dp)
@@ -439,12 +444,12 @@ internal fun InboxPairingFormContent(
                         )
                         Column {
                             Text(
-                                text = "Cloudflare Access",
+                                text = stringResource(R.string.inbox_pairing_cf_title),
                                 style = MaterialTheme.typography.titleSmallEmphasized,
                                 color = colorScheme.onSurface,
                             )
                             Text(
-                                text = "Optional service token headers (HTTPS only)",
+                                text = stringResource(R.string.inbox_pairing_cf_subtitle),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -483,7 +488,7 @@ internal fun InboxPairingFormContent(
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Text(
-                                    text = "Cloudflare Access headers require HTTPS and will not be transmitted over http://.",
+                                    text = stringResource(R.string.inbox_pairing_cf_https_warning),
                                     style = MaterialTheme.typography.bodySmall,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                 )
@@ -491,25 +496,25 @@ internal fun InboxPairingFormContent(
                         }
 
                         PairingTonalField(
-                            label = "CF-Access-Client-Id",
-                            placeholder = "Optional service token client ID",
+                            label = stringResource(R.string.inbox_pairing_cf_client_id_label),
+                            placeholder = stringResource(R.string.inbox_pairing_cf_client_id_placeholder),
                             state = cfClientIdState,
                             enabled = !isSubmitting && !isCleartextUrl,
                             monospace = true,
                             keyboardType = KeyboardType.Ascii,
                             imeAction = ImeAction.Next,
                             fieldTestTag = null,
-                            contentDescriptionText = "Cloudflare Access Client ID",
+                            contentDescriptionText = stringResource(R.string.inbox_pairing_cf_client_id_cd),
                         )
 
                         PairingSecureTonalField(
-                            label = "CF-Access-Client-Secret",
-                            placeholder = "Optional service token client secret",
+                            label = stringResource(R.string.inbox_pairing_cf_client_secret_label),
+                            placeholder = stringResource(R.string.inbox_pairing_cf_client_secret_placeholder),
                             state = cfClientSecretState,
                             enabled = !isSubmitting && !isCleartextUrl,
                             visible = cfSecretVisible,
                             onToggleVisible = { cfSecretVisible = !cfSecretVisible },
-                            contentDescriptionText = "Cloudflare Access Client Secret",
+                            contentDescriptionText = stringResource(R.string.inbox_pairing_cf_client_secret_cd),
                         )
                     }
                 }
@@ -517,6 +522,8 @@ internal fun InboxPairingFormContent(
         }
 
         // Submit Button (48.dp minimum height)
+        val missingFieldsError = stringResource(R.string.inbox_pairing_error_missing_fields)
+        val blockedPolicyError = stringResource(R.string.inbox_pairing_error_blocked_policy)
         Button(
             onClick = {
                 val cleanUrl = urlFieldState.text.toString().trim().trimEnd('/')
@@ -525,7 +532,7 @@ internal fun InboxPairingFormContent(
                     defaultInboxDeviceName()
                 }
                 if (cleanUrl.isEmpty() || cleanCode.isEmpty()) {
-                    localValidationError = "Enter both the Hermes Inbox server URL and pairing code."
+                    localValidationError = missingFieldsError
                     haptics(HyloHapticEvent.REJECT)
                     return@Button
                 }
@@ -536,7 +543,7 @@ internal fun InboxPairingFormContent(
                     )
                     null
                 } catch (ex: InboxSecurityPolicyException) {
-                    ex.message ?: "URL blocked by security policy."
+                    ex.message ?: blockedPolicyError
                 }
                 if (policyError != null) {
                     localValidationError = policyError
@@ -578,11 +585,11 @@ internal fun InboxPairingFormContent(
                 HyloLoadingIndicator(
                     modifier = Modifier.size(20.dp),
                     color = colorScheme.onPrimary,
-                    contentDescription = "Pairing with Hermes Inbox",
+                    contentDescription = stringResource(R.string.inbox_cd_pairing_loading),
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Text(
-                    text = "Pairing…",
+                    text = stringResource(R.string.inbox_pairing_progress),
                     style = MaterialTheme.typography.labelLargeEmphasized,
                 )
             } else {
@@ -593,7 +600,7 @@ internal fun InboxPairingFormContent(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "Pair Device",
+                    text = stringResource(R.string.inbox_pairing_submit),
                     style = MaterialTheme.typography.labelLargeEmphasized,
                 )
             }
@@ -798,7 +805,9 @@ private fun PairingSecureTonalField(
                 ) {
                     Icon(
                         imageVector = if (visible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                        contentDescription = if (visible) "Hide secret" else "Show secret",
+                        contentDescription = stringResource(
+                            if (visible) R.string.inbox_cd_hide_secret else R.string.inbox_cd_show_secret,
+                        ),
                         tint = colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp),
                     )

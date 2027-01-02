@@ -83,6 +83,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -96,6 +97,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.SecureFlagPolicy
 import com.materialkolor.ktx.toColor
 import com.materialkolor.ktx.toHct
+import app.pixelmark.hylo.core.designsystem.R
 import app.pixelmark.hylo.core.designsystem.color.HyloColorTokens
 import app.pixelmark.hylo.core.designsystem.motion.HyloHapticEvent
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
@@ -355,6 +357,10 @@ fun HyloExpandableSection(
         label = "expand_chevron",
     )
 
+    val expandedStateDescription = stringResource(
+        if (expanded) R.string.ds_state_expanded else R.string.ds_state_collapsed,
+    )
+
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -368,7 +374,7 @@ fun HyloExpandableSection(
                     onToggleExpand()
                 }
                 .semantics {
-                    stateDescription = if (expanded) "Expanded" else "Collapsed"
+                    stateDescription = expandedStateDescription
                 }
                 .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -482,6 +488,7 @@ fun <T> HyloConnectedButtonGroup(
                 .fillMaxWidth()
                 .padding(6.dp),
             horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             items.forEachIndexed { index, item ->
                 val isSelected = selectedItem == item
@@ -502,9 +509,11 @@ fun <T> HyloConnectedButtonGroup(
                         Text(
                             text = labelProvider(item),
                             style = MaterialTheme.typography.labelMediumEmphasized,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.hyloMarquee(),
+                            textAlign = TextAlign.Center,
+                            maxLines = 3,
+                            softWrap = true,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = if (icon == null) Modifier.fillMaxWidth() else Modifier.weight(1f, fill = false),
                         )
                     }
                 }

@@ -30,6 +30,11 @@ android {
             isIncludeAndroidResources = true
         }
     }
+
+    lint {
+        abortOnError = true
+        error += listOf("HardcodedComposeText", "HardcodedContentDescription")
+    }
 }
 
 kotlin {
@@ -39,6 +44,7 @@ kotlin {
 }
 
 dependencies {
+    lintChecks(project(":lint"))
     api(project(":core:designsystem"))
     api(project(":core:protocol"))
     api(project(":core:network"))

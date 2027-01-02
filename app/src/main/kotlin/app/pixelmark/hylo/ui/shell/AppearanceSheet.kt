@@ -28,6 +28,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import app.pixelmark.hylo.R
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -74,7 +76,7 @@ fun AppearanceSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = "Appearance & motion",
+                text = stringResource(R.string.shell_appearance_motion_title),
                 style = MaterialTheme.typography.headlineSmallEmphasized,
             )
 
@@ -115,14 +117,14 @@ fun AppearanceControlsSection(
     }
 
     val paletteOptions = listOf(
-        PaletteSourceMode.AGENT_SEED to "Agent",
-        PaletteSourceMode.DYNAMIC_WALLPAPER to "Dynamic",
-        PaletteSourceMode.HYLO_SIGNATURE to "Hylo",
+        PaletteSourceMode.AGENT_SEED to stringResource(R.string.shell_palette_agent),
+        PaletteSourceMode.DYNAMIC_WALLPAPER to stringResource(R.string.shell_palette_dynamic),
+        PaletteSourceMode.HYLO_SIGNATURE to stringResource(R.string.shell_palette_hylo),
     )
     val themeOptions = listOf(
-        ThemeMode.SYSTEM to "System",
-        ThemeMode.LIGHT to "Light",
-        ThemeMode.DARK to "Dark",
+        ThemeMode.SYSTEM to stringResource(R.string.shell_theme_system),
+        ThemeMode.LIGHT to stringResource(R.string.shell_theme_light),
+        ThemeMode.DARK to stringResource(R.string.shell_theme_dark),
     )
 
     val scheme = MaterialTheme.colorScheme
@@ -184,7 +186,7 @@ fun AppearanceControlsSection(
             },
             content = {
                 Text(
-                    text = "Palette source",
+                    text = stringResource(R.string.shell_palette_source_title),
                     style = MaterialTheme.typography.titleSmallEmphasized,
                 )
             },
@@ -235,7 +237,7 @@ fun AppearanceControlsSection(
             },
             content = {
                 Text(
-                    text = "Theme",
+                    text = stringResource(R.string.shell_theme_title),
                     style = MaterialTheme.typography.titleSmallEmphasized,
                 )
             },
@@ -262,7 +264,7 @@ fun AppearanceControlsSection(
             ),
             supportingContent = {
                 Text(
-                    text = "Pure #000000 OLED surface plane in dark theme",
+                    text = stringResource(R.string.shell_amoled_supporting),
                     style = MaterialTheme.typography.bodySmall,
                 )
             },
@@ -276,7 +278,7 @@ fun AppearanceControlsSection(
             verticalAlignment = Alignment.CenterVertically,
             content = {
                 Text(
-                    text = "AMOLED Black",
+                    text = stringResource(R.string.shell_amoled_title),
                     style = MaterialTheme.typography.titleSmallEmphasized,
                 )
             },
@@ -302,7 +304,7 @@ fun AppearanceControlsSection(
             ),
             supportingContent = {
                 Text(
-                    text = "Replace spring bounce with standard damping",
+                    text = stringResource(R.string.shell_calmer_motion_supporting),
                     style = MaterialTheme.typography.bodySmall,
                 )
             },
@@ -315,7 +317,7 @@ fun AppearanceControlsSection(
             verticalAlignment = Alignment.CenterVertically,
             content = {
                 Text(
-                    text = "Calmer motion",
+                    text = stringResource(R.string.shell_calmer_motion_title),
                     style = MaterialTheme.typography.titleSmallEmphasized,
                 )
             },

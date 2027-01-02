@@ -50,10 +50,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.annotation.StringRes
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.pixelmark.hylo.R
 import app.pixelmark.hylo.core.database.prefs.ChatDraftsRepository
 import app.pixelmark.hylo.core.database.prefs.QuickPhrase
 import app.pixelmark.hylo.core.database.prefs.QuickPhraseKind
@@ -71,10 +74,10 @@ import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
 import app.pixelmark.hylo.core.designsystem.type.HyloMonoFontFamily
 import java.util.UUID
 
-private enum class QuickPhraseFilter(val label: String) {
-    ALL("All"),
-    INSTRUCTION("Instructions"),
-    SNIPPET("Snippets"),
+private enum class QuickPhraseFilter(@StringRes val labelResId: Int) {
+    ALL(R.string.chat_quick_phrases_filter_all),
+    INSTRUCTION(R.string.chat_quick_phrases_filter_instructions),
+    SNIPPET(R.string.chat_quick_phrases_filter_snippets),
 }
 
 /**
@@ -146,15 +149,19 @@ fun QuickPhrasesSheet(
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Text(
-                            text = "Quick phrases",
+                            text = stringResource(R.string.chat_quick_phrases_title),
                             style = MaterialTheme.typography.titleLargeEmphasized,
                             color = colorScheme.onSurface,
                         )
                         Text(
                             text = if (onSelectPhrase != null) {
-                                "Insert a snippet or arm a single-turn instruction"
+                                stringResource(R.string.chat_quick_phrases_subtitle_select)
                             } else {
-                                "Manage reusable snippets and instruction cards (${phrases.size}/${QuickPhrasesRepository.MAX_PHRASES})"
+                                stringResource(
+                                    R.string.chat_quick_phrases_subtitle_manage,
+                                    phrases.size,
+                                    QuickPhrasesRepository.MAX_PHRASES,
+                                )
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = colorScheme.onSurfaceVariant,
@@ -176,7 +183,7 @@ fun QuickPhrasesSheet(
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("New card")
+                        Text(stringResource(R.string.chat_quick_phrases_new_card))
                     }
                 }
 
@@ -193,7 +200,7 @@ fun QuickPhrasesSheet(
                                 haptics(HyloHapticEvent.TICK)
                                 selectedFilter = filter
                             },
-                            label = { Text(filter.label) },
+                            label = { Text(stringResource(filter.labelResId)) },
                             modifier = Modifier
                                 .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                                 .testTag("${ChatTestTags.CHAT_QUICK_PHRASE_FILTER_PREFIX}${filter.name}"),
@@ -215,16 +222,19 @@ fun QuickPhrasesSheet(
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Text(
-                                text = if (phrases.isEmpty()) {
-                                    "No quick phrases yet"
-                                } else {
-                                    "No ${selectedFilter.label.lowercase()} yet"
+                                text = when {
+                                    phrases.isEmpty() || selectedFilter == QuickPhraseFilter.ALL ->
+                                        stringResource(R.string.chat_quick_phrases_empty_all)
+                                    selectedFilter == QuickPhraseFilter.INSTRUCTION ->
+                                        stringResource(R.string.chat_quick_phrases_empty_instructions)
+                                    else ->
+                                        stringResource(R.string.chat_quick_phrases_empty_snippets)
                                 },
                                 style = MaterialTheme.typography.titleSmallEmphasized,
                                 color = colorScheme.onSurface,
                             )
                             Text(
-                                text = "Tap New card to save a prompt snippet or single-turn instruction.",
+                                text = stringResource(R.string.chat_quick_phrases_empty_subtitle),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colorScheme.onSurfaceVariant,
                             )
@@ -325,7 +335,7 @@ private fun QuickPhraseRow(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.MoreVert,
-                        contentDescription = "Options for ${phrase.title}",
+                        contentDescription = stringResource(R.string.chat_quick_phrases_options_cd, phrase.title),
                         tint = colorScheme.onSurfaceVariant,
                     )
                 }
@@ -334,7 +344,13 @@ private fun QuickPhraseRow(
                     onDismissRequest = { menuExpanded = false },
                 ) {
                     HyloSegmentedMenuItem(
-                        text = if (phrase.isPinned) "Unpin" else "Pin to top",
+                        text = stringResource(
+                            if (phrase.isPinned) {
+                                R.string.chat_quick_phrases_unpin
+                            } else {
+                                R.string.chat_quick_phrases_pin_to_top
+                            },
+                        ),
                         icon = Icons.Rounded.PushPin,
                         onClick = {
                             menuExpanded = false
@@ -343,7 +359,7 @@ private fun QuickPhraseRow(
                     )
                     if (canMoveUp) {
                         HyloSegmentedMenuItem(
-                            text = "Move up",
+                            text = stringResource(R.string.chat_quick_phrases_move_up),
                             icon = Icons.Rounded.ArrowUpward,
                             onClick = {
                                 menuExpanded = false
@@ -353,7 +369,7 @@ private fun QuickPhraseRow(
                     }
                     if (canMoveDown) {
                         HyloSegmentedMenuItem(
-                            text = "Move down",
+                            text = stringResource(R.string.chat_quick_phrases_move_down),
                             icon = Icons.Rounded.ArrowDownward,
                             onClick = {
                                 menuExpanded = false
@@ -362,7 +378,7 @@ private fun QuickPhraseRow(
                         )
                     }
                     HyloSegmentedMenuItem(
-                        text = "Edit",
+                        text = stringResource(R.string.chat_quick_phrases_edit),
                         icon = Icons.Rounded.Edit,
                         onClick = {
                             menuExpanded = false
@@ -370,7 +386,7 @@ private fun QuickPhraseRow(
                         },
                     )
                     HyloSegmentedMenuItem(
-                        text = "Delete",
+                        text = stringResource(R.string.chat_quick_phrases_delete),
                         icon = Icons.Rounded.DeleteOutline,
                         isDestructive = true,
                         onClick = {
@@ -415,7 +431,13 @@ private fun QuickPhraseRow(
                 },
             ) {
                 Text(
-                    text = if (isArmed) "Active" else if (isInstruction) "Instruction" else "Snippet",
+                    text = stringResource(
+                        when {
+                            isArmed -> R.string.chat_quick_phrases_badge_active
+                            isInstruction -> R.string.chat_quick_phrases_badge_instruction
+                            else -> R.string.chat_quick_phrases_badge_snippet
+                        },
+                    ),
                     style = MaterialTheme.typography.labelSmall,
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                 )
@@ -423,7 +445,7 @@ private fun QuickPhraseRow(
             if (phrase.isPinned) {
                 Icon(
                     imageVector = Icons.Rounded.PushPin,
-                    contentDescription = "Pinned",
+                    contentDescription = stringResource(R.string.chat_quick_phrases_pinned_cd),
                     tint = colorScheme.primary,
                     modifier = Modifier.size(14.dp),
                 )
@@ -449,7 +471,13 @@ private fun QuickPhraseEditorContent(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(
-            text = if (existing == null) "New quick phrase" else "Edit quick phrase",
+            text = stringResource(
+                if (existing == null) {
+                    R.string.chat_quick_phrases_editor_new_title
+                } else {
+                    R.string.chat_quick_phrases_editor_edit_title
+                },
+            ),
             style = MaterialTheme.typography.titleLargeEmphasized,
             color = MaterialTheme.colorScheme.onSurface,
         )
@@ -457,13 +485,13 @@ private fun QuickPhraseEditorContent(
             FilterChip(
                 selected = kind == QuickPhraseKind.INSTRUCTION,
                 onClick = { kind = QuickPhraseKind.INSTRUCTION },
-                label = { Text("Instruction") },
+                label = { Text(stringResource(R.string.chat_quick_phrases_badge_instruction)) },
                 modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
             )
             FilterChip(
                 selected = kind == QuickPhraseKind.SNIPPET,
                 onClick = { kind = QuickPhraseKind.SNIPPET },
-                label = { Text("Snippet") },
+                label = { Text(stringResource(R.string.chat_quick_phrases_badge_snippet)) },
                 modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
             )
         }
@@ -472,7 +500,7 @@ private fun QuickPhraseEditorContent(
             onValueChange = { next ->
                 title = QuickPhrasesRepository.clampTitle(next)
             },
-            label = { Text("Title") },
+            label = { Text(stringResource(R.string.chat_quick_phrases_editor_title_label)) },
             singleLine = true,
             modifier = Modifier
                 .fillMaxWidth()
@@ -488,18 +516,24 @@ private fun QuickPhraseEditorContent(
             },
             label = {
                 Text(
-                    if (kind == QuickPhraseKind.INSTRUCTION) {
-                        "Single-turn instruction"
-                    } else {
-                        "Snippet text"
-                    },
+                    stringResource(
+                        if (kind == QuickPhraseKind.INSTRUCTION) {
+                            R.string.chat_quick_phrases_editor_instruction_label
+                        } else {
+                            R.string.chat_quick_phrases_editor_snippet_label
+                        },
+                    ),
                 )
             },
             minLines = 3,
             maxLines = 6,
             supportingText = {
                 Text(
-                    text = "$byteCount / ${QuickPhrasesRepository.MAX_PHRASE_CONTENT_BYTES} B",
+                    text = stringResource(
+                        R.string.chat_quick_phrases_editor_bytes,
+                        byteCount,
+                        QuickPhrasesRepository.MAX_PHRASE_CONTENT_BYTES,
+                    ),
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontFamily = HyloMonoFontFamily,
                     ),
@@ -511,11 +545,13 @@ private fun QuickPhraseEditorContent(
         )
         Spacer(modifier = Modifier.height(2.dp))
         Text(
-            text = if (kind == QuickPhraseKind.INSTRUCTION) {
-                "Prepended only to your next sent message. Does not alter system prompts."
-            } else {
-                "Appended directly to your composer draft."
-            },
+            text = stringResource(
+                if (kind == QuickPhraseKind.INSTRUCTION) {
+                    R.string.chat_quick_phrases_editor_instruction_hint
+                } else {
+                    R.string.chat_quick_phrases_editor_snippet_hint
+                },
+            ),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -528,7 +564,7 @@ private fun QuickPhraseEditorContent(
                 onClick = onDismiss,
                 modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
             ) {
-                Text("Cancel")
+                Text(stringResource(R.string.chat_quick_phrases_cancel))
             }
             Button(
                 onClick = {
@@ -549,7 +585,7 @@ private fun QuickPhraseEditorContent(
                     .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                     .testTag(ChatTestTags.CHAT_QUICK_PHRASE_SAVE_BUTTON),
             ) {
-                Text("Save")
+                Text(stringResource(R.string.chat_quick_phrases_save))
             }
         }
     }

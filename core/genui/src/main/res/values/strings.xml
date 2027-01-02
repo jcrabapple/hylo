@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="genui_drawing_board_cd">Drawing board</string>
+    <string name="genui_drawing_board">Drawing board...</string>
+    <string name="genui_loading_board_cd">Loading board</string>
+    <string name="genui_updated_above_version">Updated above · v%1$d</string>
+    <string name="genui_action_retry">Retry</string>
+    <string name="genui_version_history">v%1$d (history)</string>
+    <string name="genui_version_short">v%1$d</string>
+    <string name="genui_version_current">Current (v%1$d)</string>
+    <string name="genui_live_badge">Live</string>
+    <string name="genui_copy_board_markdown_cd">Copy board as Markdown</string>
+    <string name="genui_copy_markdown">Copy Markdown</string>
+    <string name="genui_board_markdown_clip">GenUI Board Markdown</string>
+    <string name="genui_expand_board_cd">Expand board</string>
+    <string name="genui_action_expand">Expand</string>
+    <string name="genui_collapse_board_cd">Collapse board</string>
+    <string name="genui_action_collapse">Collapse</string>
+    <string name="genui_board_title_id">Board #%1$s</string>
+    <string name="genui_board_options_cd">Board options</string>
+    <string name="genui_pinned_state_teammate_and_today">Pinned to teammate and Today</string>
+    <string name="genui_pinned_state_teammate">Pinned to teammate</string>
+    <string name="genui_pinned_state_today">Pinned to Today</string>
+    <string name="genui_pin_to_teammate">Pin to Teammate</string>
+    <string name="genui_pin_board_to_teammate_named_cd">Pin board to teammate @%1$s</string>
+    <string name="genui_pin_board_to_teammate_cd">Pin board to teammate</string>
+    <string name="genui_pin_to_today">Pin to Today</string>
+    <string name="genui_pin_board_to_today_cd">Pin board to Today</string>
+    <string name="genui_action_unpin">Unpin</string>
+    <string name="genui_unpin_board_cd">Unpin board</string>
+    <string name="genui_unpin_from_teammate">Unpin from Teammate</string>
+    <string name="genui_unpin_board_from_teammate_named_cd">Unpin board from teammate @%1$s</string>
+    <string name="genui_unpin_board_from_teammate_cd">Unpin board from teammate</string>
+    <string name="genui_unpin_from_today">Unpin from Today</string>
+    <string name="genui_unpin_board_from_today_cd">Unpin board from Today</string>
+    <string name="genui_action_refresh">Refresh</string>
+    <string name="genui_pinned_chip_base">Pinned</string>
+    <string name="genui_pinned_chip_teammate">Pinned · %1$s</string>
+    <string name="genui_pinned_chip_today">Pinned · Today</string>
+    <string name="genui_pinned_chip_teammate_and_today">Pinned · %1$s · Today</string>
+    <string name="genui_teammate_fallback">Teammate</string>
+    <string name="genui_state_expanded">Expanded</string>
+    <string name="genui_state_collapsed">Collapsed</string>
+    <string name="genui_source_attribution">Source: %1$s</string>
+    <string name="genui_table_filter_placeholder">Filter rows…</string>
+    <string name="genui_action_prev">Prev</string>
+    <string name="genui_action_next">Next</string>
+    <plurals name="genui_table_send_selected">
+        <item quantity="one">Send %1$d selected</item>
+        <item quantity="other">Send %1$d selected</item>
+    </plurals>
+    <string name="genui_chart_mark_label">Mark: %1$s</string>
+    <string name="genui_math_formula_cd">Math formula: %1$s</string>
+    <string name="genui_form_sent">Sent</string>
+    <string name="genui_sim_pause_cd">Pause simulation</string>
+    <string name="genui_sim_play_cd">Play simulation</string>
+    <string name="genui_sim_dot_scale">1 dot = %1$s</string>
+    <plurals name="genui_sim_dots_count">
+        <item quantity="one">%1$d dot</item>
+        <item quantity="other">%1$d dots</item>
+    </plurals>
+    <string name="genui_ask_about_day">Ask about day</string>
+    <string name="genui_nothing_planned">Nothing planned</string>
+    <string name="genui_weather_condition_in_place">%1$s in %2$s</string>
+    <string name="genui_weather_high">High %1$d°</string>
+    <string name="genui_weather_low">Low %1$d°</string>
+    <string name="genui_weather_high_low">High %1$d° · Low %2$d°</string>
+    <string name="genui_walkthrough_title">Walkthrough</string>
+    <string name="genui_step_progress">Step %1$d of %2$d</string>
+    <string name="genui_action_back">Back</string>
+    <string name="genui_flip_answer">ANSWER</string>
+    <string name="genui_flip_question">QUESTION</string>
+    <string name="genui_expanded_photo_cd">Expanded photo</string>
+    <string name="genui_close_photo_cd">Close photo</string>
+</resources>

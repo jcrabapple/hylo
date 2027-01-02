@@ -25,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -76,6 +77,7 @@ import app.pixelmark.hylo.core.designsystem.component.splitTextByMathSentinels
 import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
 import app.pixelmark.hylo.core.designsystem.type.HyloMonoFontFamily
 import app.pixelmark.hylo.core.genui.model.GenUiAlign
+import app.pixelmark.hylo.core.genui.R
 import app.pixelmark.hylo.core.genui.safety.GenUiSafetyFilter
 import org.commonmark.node.Text as CmText
 
@@ -540,6 +542,7 @@ private fun RenderMarkdownBlockNode(
 
 @Composable
 private fun RenderGenUiMathBlock(latex: String) {
+    val mathFormulaCd = stringResource(R.string.genui_math_formula_cd, latex.take(4_096))
     Surface(
         shape = HyloShapeTokens.Medium,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -547,7 +550,7 @@ private fun RenderGenUiMathBlock(latex: String) {
         modifier = Modifier
             .fillMaxWidth()
             .semantics(mergeDescendants = true) {
-                contentDescription = "Math formula: ${latex.take(4_096)}"
+                contentDescription = mathFormulaCd
             },
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {

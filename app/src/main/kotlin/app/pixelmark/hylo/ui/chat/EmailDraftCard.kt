@@ -36,8 +36,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.pixelmark.hylo.R
 import app.pixelmark.hylo.core.designsystem.motion.HyloHapticEvent
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.motion.rememberHyloHaptics
@@ -578,7 +580,7 @@ fun EmailDraftCard(
                     modifier = Modifier.size(18.dp),
                 )
                 Text(
-                    text = "Email draft",
+                    text = stringResource(R.string.chat_email_draft_title),
                     style = MaterialTheme.typography.labelLargeEmphasized,
                     color = colorScheme.onSurface,
                 )
@@ -590,19 +592,19 @@ fun EmailDraftCard(
             ) {
                 if (draft.to.isNotEmpty()) {
                     EmailDraftMetadataRow(
-                        label = "To",
+                        label = stringResource(R.string.chat_email_draft_to),
                         value = draft.to.joinToString(", "),
                     )
                 }
                 if (draft.cc.isNotEmpty()) {
                     EmailDraftMetadataRow(
-                        label = "Cc",
+                        label = stringResource(R.string.chat_email_draft_cc),
                         value = draft.cc.joinToString(", "),
                     )
                 }
                 if (draft.subject.isNotBlank()) {
                     EmailDraftMetadataRow(
-                        label = "Subject",
+                        label = stringResource(R.string.chat_email_draft_subject),
                         value = draft.subject,
                         emphasized = true,
                     )
@@ -650,7 +652,7 @@ fun EmailDraftCard(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "Open in Mail",
+                        text = stringResource(R.string.chat_email_draft_open_in_mail),
                         style = MaterialTheme.typography.labelLarge,
                     )
                 }
@@ -687,7 +689,9 @@ fun EmailDraftCard(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (copied) "Copied" else "Copy draft",
+                        text = stringResource(
+                            if (copied) R.string.chat_email_draft_copied else R.string.chat_email_draft_copy,
+                        ),
                         style = MaterialTheme.typography.labelLarge,
                     )
                 }

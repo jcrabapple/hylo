@@ -81,6 +81,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
@@ -91,6 +92,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import app.pixelmark.hylo.R
 import app.pixelmark.hylo.core.designsystem.component.AgentPolygonAvatar
 import app.pixelmark.hylo.core.designsystem.component.AgentShapeId
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
@@ -245,7 +247,7 @@ private fun UnsupportedServerRequestCard(
                     modifier = Modifier.size(20.dp),
                 )
                 Text(
-                    text = "Unsupported request",
+                    text = stringResource(R.string.chat_request_unsupported_title),
                     style = MaterialTheme.typography.titleSmallEmphasized,
                     color = colorScheme.onSurface,
                     modifier = Modifier.weight(1f),
@@ -255,7 +257,7 @@ private fun UnsupportedServerRequestCard(
                 }
             }
             Text(
-                text = "This host sent '$method', which isn't supported on Android yet. Decline it to let the turn continue.",
+                text = stringResource(R.string.chat_request_unsupported_body, method),
                 style = MaterialTheme.typography.bodySmall,
                 color = colorScheme.onSurfaceVariant,
             )
@@ -270,7 +272,7 @@ private fun UnsupportedServerRequestCard(
                         .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                         .testTag(ChatTestTags.SERVER_REQ_UNSUPPORTED_DECLINE_BUTTON),
                 ) {
-                    Text("Decline")
+                    Text(stringResource(R.string.chat_request_decline))
                 }
             }
         }
@@ -336,7 +338,7 @@ fun BrowserHandoffCard(
                     modifier = Modifier.size(20.dp),
                 )
                 Text(
-                    text = "Browser handoff",
+                    text = stringResource(R.string.chat_request_browser_handoff),
                     style = MaterialTheme.typography.titleSmallEmphasized,
                     color = colorScheme.onSurface,
                     modifier = Modifier.weight(1f),
@@ -365,8 +367,9 @@ fun BrowserHandoffCard(
                     color = colorScheme.primaryContainer,
                     contentColor = colorScheme.onPrimaryContainer,
                 ) {
+                    val fallbackCategory = stringResource(R.string.chat_request_browser_category_fallback)
                     Text(
-                        text = params.category.ifBlank { "BROWSER" }.uppercase(),
+                        text = params.category.ifBlank { fallbackCategory }.uppercase(),
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
                         color = colorScheme.onPrimaryContainer,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
@@ -425,7 +428,7 @@ fun BrowserHandoffCard(
                         .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                         .testTag(ChatTestTags.BROWSER_HANDOFF_CANCEL_BUTTON),
                 ) {
-                    Text("Cancel", style = MaterialTheme.typography.labelLargeEmphasized)
+                    Text(stringResource(R.string.chat_request_cancel), style = MaterialTheme.typography.labelLargeEmphasized)
                 }
                 Button(
                     onClick = {
@@ -438,7 +441,7 @@ fun BrowserHandoffCard(
                         .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                         .testTag(ChatTestTags.BROWSER_HANDOFF_TAKE_CONTROL_BUTTON),
                 ) {
-                    Text("Take Control", style = MaterialTheme.typography.labelLargeEmphasized)
+                    Text(stringResource(R.string.chat_request_take_control), style = MaterialTheme.typography.labelLargeEmphasized)
                 }
             }
         }
@@ -560,9 +563,9 @@ fun ApprovalCard(
                 )
                 Text(
                     text = when (kind) {
-                        ApprovalKind.SCHEDULE -> "Schedule routine approval"
-                        ApprovalKind.SCHEDULE_EDIT -> "Edit schedule approval"
-                        ApprovalKind.COMMAND, ApprovalKind.ACCESS, ApprovalKind.NETWORK -> "Approval needed"
+                        ApprovalKind.SCHEDULE -> stringResource(R.string.chat_request_schedule_approval)
+                        ApprovalKind.SCHEDULE_EDIT -> stringResource(R.string.chat_request_schedule_edit_approval)
+                        ApprovalKind.COMMAND, ApprovalKind.ACCESS, ApprovalKind.NETWORK -> stringResource(R.string.chat_request_approval_needed)
                     },
                     style = MaterialTheme.typography.titleSmallEmphasized,
                     color = colorScheme.onSurface,
@@ -649,7 +652,13 @@ fun ApprovalCard(
                                 modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                             ) {
                                 Text(
-                                    text = if (showFullPayload) "Show less" else "Show full",
+                                    text = stringResource(
+                                        if (showFullPayload) {
+                                            R.string.chat_request_show_less
+                                        } else {
+                                            R.string.chat_request_show_full
+                                        },
+                                    ),
                                     style = MaterialTheme.typography.labelSmallEmphasized,
                                 )
                             }
@@ -663,7 +672,7 @@ fun ApprovalCard(
                     value = denyReason,
                     onValueChange = { denyReason = it },
                     singleLine = true,
-                    placeholder = { Text("Deny reason (optional)") },
+                    placeholder = { Text(stringResource(R.string.chat_request_deny_reason_placeholder)) },
                     shape = HyloShapeTokens.Small,
                     textStyle = MaterialTheme.typography.bodySmall,
                     modifier = Modifier
@@ -725,23 +734,25 @@ fun ApprovalCard(
                         )
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                text = if (isHighRisk) {
-                                    "High-risk standing rule preview"
-                                } else {
-                                    "Standing rule preview"
-                                },
+                                text = stringResource(
+                                    if (isHighRisk) {
+                                        R.string.chat_request_high_risk_rule_preview
+                                    } else {
+                                        R.string.chat_request_standing_rule_preview
+                                    },
+                                ),
                                 style = MaterialTheme.typography.labelMediumEmphasized,
                                 color = previewFg,
                             )
                             Text(
-                                text = "Always allow: $scopeSummary",
+                                text = stringResource(R.string.chat_request_always_allow_scope, scopeSummary),
                                 style = MaterialTheme.typography.bodySmall.copy(
                                     fontFamily = HyloMonoFontFamily,
                                 ),
                                 color = previewFg,
                             )
                             Text(
-                                text = "Saved under Agents › @$cleanProfile › Guardrails. Tier 0 protections still apply.",
+                                text = stringResource(R.string.chat_request_rule_saved_note, cleanProfile),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = previewFg.copy(alpha = 0.85f),
                             )
@@ -893,7 +904,7 @@ private fun ApprovalActionButton(
                     .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                     .testTag(ChatTestTags.APPROVAL_BTN_ONCE),
             ) {
-                Text("Once", style = MaterialTheme.typography.labelLargeEmphasized)
+                Text(stringResource(R.string.chat_request_once), style = MaterialTheme.typography.labelLargeEmphasized)
             }
         }
 
@@ -906,7 +917,7 @@ private fun ApprovalActionButton(
                     .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                     .testTag(ChatTestTags.APPROVAL_BTN_SESSION),
             ) {
-                Text("Session", style = MaterialTheme.typography.labelLargeEmphasized)
+                Text(stringResource(R.string.chat_request_session), style = MaterialTheme.typography.labelLargeEmphasized)
             }
         }
 
@@ -925,7 +936,7 @@ private fun ApprovalActionButton(
                         .testTag(ChatTestTags.APPROVAL_BTN_ALWAYS),
                 ) {
                     Text(
-                        text = "Tap again to save rule",
+                        text = stringResource(R.string.chat_request_tap_again_save_rule),
                         style = MaterialTheme.typography.labelMediumEmphasized,
                     )
                 }
@@ -938,7 +949,7 @@ private fun ApprovalActionButton(
                         .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                         .testTag(ChatTestTags.APPROVAL_BTN_ALWAYS),
                 ) {
-                    Text("Always", style = MaterialTheme.typography.labelLargeEmphasized)
+                    Text(stringResource(R.string.chat_request_always), style = MaterialTheme.typography.labelLargeEmphasized)
                 }
             }
         }
@@ -955,7 +966,7 @@ private fun ApprovalActionButton(
                     .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                     .testTag(ChatTestTags.APPROVAL_BTN_DENY),
             ) {
-                Text("Deny", style = MaterialTheme.typography.labelLargeEmphasized)
+                Text(stringResource(R.string.chat_request_deny), style = MaterialTheme.typography.labelLargeEmphasized)
             }
         }
     }
@@ -1009,7 +1020,7 @@ fun ClarifyCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    text = "Agent question",
+                    text = stringResource(R.string.chat_request_agent_question),
                     style = MaterialTheme.typography.titleSmallEmphasized,
                     color = colorScheme.onSurface,
                     modifier = Modifier.weight(1f),
@@ -1018,7 +1029,7 @@ fun ClarifyCard(
                     QueueCounterBadge(index = queueIndex, total = queueTotal)
                 }
                 Text(
-                    text = "${safeStep + 1} / ${questions.size}",
+                    text = stringResource(R.string.chat_request_step_counter, safeStep + 1, questions.size),
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontFamily = HyloMonoFontFamily,
                     ),
@@ -1032,7 +1043,7 @@ fun ClarifyCard(
                         .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                         .testTag(ChatTestTags.CLARIFY_CANCEL_BUTTON),
                 ) {
-                    Text("Cancel", style = MaterialTheme.typography.labelMedium)
+                    Text(stringResource(R.string.chat_request_cancel), style = MaterialTheme.typography.labelMedium)
                 }
             }
 
@@ -1076,7 +1087,15 @@ fun ClarifyCard(
                 },
                 singleLine = true,
                 placeholder = {
-                    Text(if (choices.isEmpty()) "Type your answer..." else "Other...")
+                    Text(
+                        stringResource(
+                            if (choices.isEmpty()) {
+                                R.string.chat_request_type_answer_placeholder
+                            } else {
+                                R.string.chat_request_other_placeholder
+                            },
+                        ),
+                    )
                 },
                 shape = HyloShapeTokens.Small,
                 modifier = Modifier
@@ -1097,7 +1116,7 @@ fun ClarifyCard(
                             .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                             .testTag(ChatTestTags.CLARIFY_BACK_BUTTON),
                     ) {
-                        Text("Back", style = MaterialTheme.typography.labelLargeEmphasized)
+                        Text(stringResource(R.string.chat_request_back), style = MaterialTheme.typography.labelLargeEmphasized)
                     }
                 } else {
                     Spacer(modifier = Modifier.width(1.dp))
@@ -1133,7 +1152,9 @@ fun ClarifyCard(
                         .testTag(ChatTestTags.CLARIFY_NEXT_SUBMIT_BUTTON),
                 ) {
                     Text(
-                        text = if (isLastStep) "Submit answers" else "Next",
+                        text = stringResource(
+                            if (isLastStep) R.string.chat_request_submit_answers else R.string.chat_request_next,
+                        ),
                         style = MaterialTheme.typography.labelLargeEmphasized,
                     )
                 }
@@ -1292,7 +1313,7 @@ fun SecretVaultSheet(
             ) {
                 AgentPolygonAvatar(
                     shapeId = AgentShapeId.PENTAGON,
-                    contentDescription = "Protected credential prompt",
+                    contentDescription = stringResource(R.string.chat_request_protected_credential_cd),
                     visualSize = 40.dp,
                     containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                     contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
@@ -1319,7 +1340,7 @@ fun SecretVaultSheet(
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     ) {
                         Text(
-                            text = "FLAG_SECURE · NEVER LOGGED",
+                            text = stringResource(R.string.chat_request_flag_secure_badge),
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontFamily = HyloMonoFontFamily,
                             ),
@@ -1358,7 +1379,7 @@ fun SecretVaultSheet(
                     value = identifierInput,
                     onValueChange = { identifierInput = it },
                     singleLine = true,
-                    label = { Text("Username or email") },
+                    label = { Text(stringResource(R.string.chat_request_username_or_email)) },
                     shape = HyloShapeTokens.Small,
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.None,
@@ -1426,11 +1447,13 @@ fun SecretVaultSheet(
                                 } else {
                                     Icons.Rounded.Visibility
                                 },
-                                contentDescription = if (secretVisible) {
-                                    "Hide secret"
-                                } else {
-                                    "Show secret"
-                                },
+                                contentDescription = stringResource(
+                                    if (secretVisible) {
+                                        R.string.chat_request_hide_secret_cd
+                                    } else {
+                                        R.string.chat_request_show_secret_cd
+                                    },
+                                ),
                             )
                         }
                     },
@@ -1467,7 +1490,7 @@ fun SecretVaultSheet(
                         .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                         .testTag(ChatTestTags.SECRET_VAULT_CANCEL_BUTTON),
                 ) {
-                    Text("Cancel", style = MaterialTheme.typography.labelLargeEmphasized)
+                    Text(stringResource(R.string.chat_request_cancel), style = MaterialTheme.typography.labelLargeEmphasized)
                 }
 
                 Button(
@@ -1579,7 +1602,7 @@ private fun QueueCounterBadge(
         color = MaterialTheme.colorScheme.surfaceContainerHighest,
     ) {
         Text(
-            text = "${index + 1} of $total",
+            text = stringResource(R.string.chat_request_queue_counter, index + 1, total),
             style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
@@ -1747,7 +1770,7 @@ fun ConnectionOperationCard(
                     color = colorScheme.surfaceContainerHighest,
                 ) {
                     Text(
-                        text = "FLAG_SECURE · SECRETS NEVER LOGGED",
+                        text = stringResource(R.string.chat_request_flag_secure_secrets_badge),
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
                         color = colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
@@ -1759,9 +1782,9 @@ fun ConnectionOperationCard(
                 val suggested = operation.display?.suggested.orEmpty()
                 Text(
                     text = if (suggested.isNotEmpty()) {
-                        "Suggested connections: ${suggested.joinToString(", ")}"
+                        stringResource(R.string.chat_request_suggested_connections, suggested.joinToString(", "))
                     } else {
-                        "Review connections and tap Continue when ready."
+                        stringResource(R.string.chat_request_review_connections_hint)
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = colorScheme.onSurfaceVariant,
@@ -1845,7 +1868,7 @@ fun ConnectionOperationCard(
                             modifier = Modifier.size(16.dp),
                         )
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Refresh", style = MaterialTheme.typography.labelLargeEmphasized)
+                        Text(stringResource(R.string.chat_request_refresh), style = MaterialTheme.typography.labelLargeEmphasized)
                     }
                 } else {
                     Spacer(modifier = Modifier.weight(1f))
@@ -1872,7 +1895,13 @@ fun ConnectionOperationCard(
                         .testTag(ChatTestTags.CONNECTION_CONTINUE_BUTTON),
                 ) {
                     Text(
-                        text = if (operation.targets.all { it.isResolvedState }) "Continue" else "Dismiss",
+                        text = stringResource(
+                            if (operation.targets.all { it.isResolvedState }) {
+                                R.string.chat_request_continue
+                            } else {
+                                R.string.chat_request_dismiss
+                            },
+                        ),
                         style = MaterialTheme.typography.labelLargeEmphasized,
                     )
                 }
@@ -1997,11 +2026,13 @@ private fun ConnectionTargetItemCard(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Text(
-                            text = if (launch.kind == ConnectionTargetLaunchKinds.REMOTE) {
-                                "REMOTE URL"
-                            } else {
-                                "STDIO COMMAND"
-                            },
+                            text = stringResource(
+                                if (launch.kind == ConnectionTargetLaunchKinds.REMOTE) {
+                                    R.string.chat_request_remote_url
+                                } else {
+                                    R.string.chat_request_stdio_command
+                                },
+                            ),
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
                             color = colorScheme.primary,
                         )
@@ -2019,14 +2050,21 @@ private fun ConnectionTargetItemCard(
                                 modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                             ) {
                                 Text(
-                                    text = if (showFullLaunch) "Show less" else "Show full",
+                                    text = stringResource(
+                                        if (showFullLaunch) {
+                                            R.string.chat_request_show_less
+                                        } else {
+                                            R.string.chat_request_show_full
+                                        },
+                                    ),
                                     style = MaterialTheme.typography.labelSmallEmphasized,
                                 )
                             }
                         }
-                        if (!launch.cwd.isNullOrBlank()) {
+                        val cwd = launch.cwd?.takeIf { it.isNotBlank() }
+                        if (cwd != null) {
                             Text(
-                                text = "cwd: ${launch.cwd}",
+                                text = stringResource(R.string.chat_request_cwd_line, cwd),
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
                                 color = colorScheme.onSurfaceVariant,
                             )
@@ -2034,7 +2072,7 @@ private fun ConnectionTargetItemCard(
                         val envNames = launch.env.orEmpty().filter { it.isNotBlank() }
                         if (envNames.isNotEmpty()) {
                             Text(
-                                text = "env: ${envNames.joinToString(", ")}",
+                                text = stringResource(R.string.chat_request_env_line, envNames.joinToString(", ")),
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
                                 color = colorScheme.onSurfaceVariant,
                             )
@@ -2082,7 +2120,14 @@ private fun ConnectionTargetItemCard(
                                             } else {
                                                 Icons.Rounded.Visibility
                                             },
-                                            contentDescription = if (visible) "Hide ${field.name}" else "Show ${field.name}",
+                                            contentDescription = stringResource(
+                                                if (visible) {
+                                                    R.string.chat_request_hide_field_cd
+                                                } else {
+                                                    R.string.chat_request_show_field_cd
+                                                },
+                                                field.name,
+                                            ),
                                         )
                                     }
                                 },
@@ -2161,7 +2206,7 @@ private fun ConnectionTargetItemCard(
                                 modifier = Modifier.size(16.dp),
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Authorize", style = MaterialTheme.typography.labelLargeEmphasized)
+                            Text(stringResource(R.string.chat_request_authorize), style = MaterialTheme.typography.labelLargeEmphasized)
                         }
                     }
 
@@ -2218,7 +2263,7 @@ private fun ConnectionTargetItemCard(
                                 .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                                 .testTag("${ChatTestTags.CONNECTION_TARGET_SKIP_PREFIX}${target.name}"),
                         ) {
-                            Text("Skip", style = MaterialTheme.typography.labelLargeEmphasized)
+                            Text(stringResource(R.string.chat_request_skip), style = MaterialTheme.typography.labelLargeEmphasized)
                         }
                     }
                 }

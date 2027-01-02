@@ -61,6 +61,8 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -72,6 +74,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import app.pixelmark.hylo.R
 import app.pixelmark.hylo.core.designsystem.color.HyloSemanticColors
 import app.pixelmark.hylo.core.designsystem.color.LocalHyloSemanticColors
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
@@ -220,6 +223,10 @@ internal fun InlineSubagentTimeline(
         label = "subagent_group_chevron",
     )
 
+    val groupStateDesc = stringResource(
+        if (groupExpanded) R.string.chat_subagent_expanded else R.string.chat_subagent_collapsed,
+    )
+
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = colorScheme.surfaceContainer,
@@ -240,7 +247,7 @@ internal fun InlineSubagentTimeline(
                         }
                     }
                     .semantics {
-                        stateDescription = if (groupExpanded) "Expanded" else "Collapsed"
+                        stateDescription = groupStateDesc
                     }
                     .padding(horizontal = 12.dp)
                     .testTag("${ChatTestTags.CHAT_SUBAGENT_GROUP_PREFIX}${tool.id}"),
@@ -254,7 +261,7 @@ internal fun InlineSubagentTimeline(
                     modifier = Modifier.size(16.dp),
                 )
                 Text(
-                    text = if (rows.size == 1) "1 subagent" else "${rows.size} subagents",
+                    text = pluralStringResource(R.plurals.chat_subagent_count, rows.size, rows.size),
                     style = MaterialTheme.typography.labelLarge,
                     color = colorScheme.onSurface,
                     modifier = Modifier.weight(1f),
@@ -264,7 +271,7 @@ internal fun InlineSubagentTimeline(
                 if (anyLive) {
                     HyloLoadingIndicator(
                         modifier = Modifier.size(14.dp),
-                        contentDescription = "Subagent running",
+                        contentDescription = stringResource(R.string.chat_subagent_running_cd),
                     )
                 }
                 Icon(
@@ -335,7 +342,7 @@ internal fun InlineSubagentTimeline(
                                                 if (isLive) {
                                                     HyloLoadingIndicator(
                                                         modifier = Modifier.size(13.dp),
-                                                        contentDescription = "Running",
+                                                        contentDescription = stringResource(R.string.chat_subagent_status_running_cd),
                                                     )
                                                 } else {
                                                     Icon(
@@ -371,7 +378,7 @@ internal fun InlineSubagentTimeline(
                                                 ) {
                                                     Icon(
                                                         imageVector = Icons.Rounded.Stop,
-                                                        contentDescription = "Stop subagent",
+                                                        contentDescription = stringResource(R.string.chat_subagent_stop_cd),
                                                         tint = colorScheme.error,
                                                         modifier = Modifier.size(16.dp),
                                                     )
@@ -392,7 +399,13 @@ internal fun InlineSubagentTimeline(
                                         ) {
                                             val metaText = formatSubagentMeta(task)
                                             val previewLine = task.summary?.takeIf { it.isNotBlank() }
-                                                ?: if (isLive) "Running in background…" else "Tap to inspect transcript"
+                                                ?: stringResource(
+                                                    if (isLive) {
+                                                        R.string.chat_subagent_running_background
+                                                    } else {
+                                                        R.string.chat_subagent_tap_to_inspect
+                                                    },
+                                                )
                                             Column(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
@@ -433,7 +446,7 @@ internal fun InlineSubagentTimeline(
                                                         )
                                                     }
                                                     Text(
-                                                        text = "Inspect ›",
+                                                        text = stringResource(R.string.chat_subagent_inspect),
                                                         style = MaterialTheme.typography.labelSmall.copy(
                                                             fontWeight = FontWeight.SemiBold,
                                                         ),
@@ -465,10 +478,11 @@ internal fun InlineSubagentTimeline(
     }
 }
 
+@Composable
 private fun formatSubagentMeta(task: DelegateSubtaskItem): String = listOfNotNull(
     task.model?.substringAfterLast('/')?.takeIf { it.isNotBlank() },
     task.durationSeconds?.let { String.format(Locale.US, "%.1fs", it) },
-    task.toolCount?.takeIf { it > 0 }?.let { "$it ${if (it == 1) "tool" else "tools"}" },
+    task.toolCount?.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.chat_subagent_tools_count, it, it) },
 ).joinToString(" · ")
 
 @Composable
@@ -530,7 +544,7 @@ internal fun SubagentInspectorSheet(
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
-                        text = "Subagent transcript",
+                        text = stringResource(R.string.chat_subagent_transcript_title),
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = colorScheme.onSurface,
                         modifier = Modifier.semantics { heading() },
@@ -549,7 +563,7 @@ internal fun SubagentInspectorSheet(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = "Close subagent transcript",
+                        contentDescription = stringResource(R.string.chat_subagent_transcript_close_cd),
                         tint = colorScheme.onSurfaceVariant,
                     )
                 }
@@ -560,15 +574,21 @@ internal fun SubagentInspectorSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                val statusWord = when (task.status) {
-                    ToolExecutionStatus.GENERATING -> "Queued"
-                    ToolExecutionStatus.RUNNING -> "Running"
-                    ToolExecutionStatus.COMPLETED -> "Completed"
-                    ToolExecutionStatus.FAILED -> "Failed"
-                }
+                val statusWord = stringResource(
+                    when (task.status) {
+                        ToolExecutionStatus.GENERATING -> R.string.chat_subagent_status_queued
+                        ToolExecutionStatus.RUNNING -> R.string.chat_subagent_status_running
+                        ToolExecutionStatus.COMPLETED -> R.string.chat_subagent_status_completed
+                        ToolExecutionStatus.FAILED -> R.string.chat_subagent_status_failed
+                    },
+                )
                 val meta = formatSubagentMeta(task)
                 Text(
-                    text = if (meta.isEmpty()) statusWord else "$statusWord · $meta",
+                    text = if (meta.isEmpty()) {
+                        statusWord
+                    } else {
+                        stringResource(R.string.chat_subagent_status_with_meta, statusWord, meta)
+                    },
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontFamily = HyloMonoFontFamily,
                         fontFeatureSettings = "tnum",
@@ -594,7 +614,7 @@ internal fun SubagentInspectorSheet(
                             modifier = Modifier.size(15.dp),
                         )
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Open session", style = MaterialTheme.typography.labelMedium)
+                        Text(stringResource(R.string.chat_subagent_open_session), style = MaterialTheme.typography.labelMedium)
                     }
                 }
                 if (isLive && task.subagentId != null && onStop != null) {
@@ -610,7 +630,7 @@ internal fun SubagentInspectorSheet(
                             modifier = Modifier.size(15.dp),
                         )
                         Text(
-                            text = "Stop",
+                            text = stringResource(R.string.chat_subagent_stop),
                             style = MaterialTheme.typography.labelMedium,
                             color = colorScheme.error,
                             modifier = Modifier.padding(start = 4.dp),
@@ -640,7 +660,7 @@ internal fun SubagentInspectorSheet(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Text(
-                            text = "TASK",
+                            text = stringResource(R.string.chat_subagent_task_heading),
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontFamily = HyloMonoFontFamily,
                                 letterSpacing = 0.6.sp,
@@ -666,10 +686,10 @@ internal fun SubagentInspectorSheet(
                         ) {
                             HyloLoadingIndicator(
                                 modifier = Modifier.size(16.dp),
-                                contentDescription = "Loading subagent transcript",
+                                contentDescription = stringResource(R.string.chat_subagent_loading_transcript_cd),
                             )
                             Text(
-                                text = "Loading transcript…",
+                                text = stringResource(R.string.chat_subagent_loading_transcript),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = metaInk,
                             )
@@ -704,7 +724,13 @@ internal fun SubagentInspectorSheet(
                     }
                     else -> {
                         Text(
-                            text = if (isLive) "Subagent is running; waiting for output…" else "No transcript output available.",
+                            text = stringResource(
+                                if (isLive) {
+                                    R.string.chat_subagent_waiting_output
+                                } else {
+                                    R.string.chat_subagent_no_output
+                                },
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = metaInk,
                         )
@@ -724,7 +750,7 @@ internal fun SubagentInspectorSheet(
                     OutlinedTextField(
                         value = steerDraft,
                         onValueChange = { steerDraft = it },
-                        placeholder = { Text("Steer subagent…") },
+                        placeholder = { Text(stringResource(R.string.chat_subagent_steer_placeholder)) },
                         singleLine = true,
                         modifier = Modifier
                             .weight(1f)
@@ -750,7 +776,7 @@ internal fun SubagentInspectorSheet(
                             modifier = Modifier.size(16.dp),
                         )
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Steer")
+                        Text(stringResource(R.string.chat_subagent_steer_action))
                     }
                 }
             }

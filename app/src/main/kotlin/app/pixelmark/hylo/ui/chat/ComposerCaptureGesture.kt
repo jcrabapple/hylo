@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
@@ -48,6 +49,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import app.pixelmark.hylo.R
 import app.pixelmark.hylo.core.designsystem.motion.HyloHapticEvent
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.motion.LocalHyloCalmerMotion
@@ -348,12 +350,15 @@ fun HoldSlideCaptureAnchor(
                     }
                 }
             }
-            .semantics {
-                role = Role.Button
-                contentDescription = "Attach media or files"
-                onClick(label = "Attach media or files") {
-                    latestOnTap()
-                    true
+            .let { baseModifier ->
+                val attachMediaDescription = stringResource(R.string.chat_attach_media_cd)
+                baseModifier.semantics {
+                    role = Role.Button
+                    contentDescription = attachMediaDescription
+                    onClick(label = attachMediaDescription) {
+                        latestOnTap()
+                        true
+                    }
                 }
             }
             .testTag(ChatTestTags.CHAT_ATTACH_PHOTO_BUTTON),
@@ -402,6 +407,7 @@ fun ReadingModeExitPill(
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val exitReadingModeDescription = stringResource(R.string.chat_exit_reading_mode_cd)
     Surface(
         onClick = onExit,
         shape = HyloShapeTokens.Full,
@@ -415,7 +421,7 @@ fun ReadingModeExitPill(
                 minHeight = HyloMotion.MinimumTouchTarget,
             )
             .semantics {
-                contentDescription = "Exit reading mode"
+                contentDescription = exitReadingModeDescription
             }
             .testTag(ChatErgonomicsTestTags.CHAT_READING_MODE_EXIT_PILL),
     ) {
@@ -430,7 +436,7 @@ fun ReadingModeExitPill(
                 modifier = Modifier.size(18.dp),
             )
             Text(
-                text = "Exit reading",
+                text = stringResource(R.string.chat_exit_reading),
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,

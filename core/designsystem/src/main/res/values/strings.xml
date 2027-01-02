@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ds_loading">Loading</string>
+    <string name="ds_refreshing">Refreshing</string>
+    <string name="ds_tools_running">Tools running</string>
+    <string name="ds_fab_new_chat">New chat</string>
+    <string name="ds_fab_close_new_chat_menu">Close new chat menu</string>
+    <string name="ds_labeled_value_cd">%1$s: %2$s</string>
+    <string name="ds_status_banner_dismiss">Dismiss notice</string>
+    <string name="ds_status_banner_hide_details">Hide details</string>
+    <string name="ds_status_banner_details">Details</string>
+    <string name="ds_status_banner_technical_details_clip">Technical details</string>
+    <string name="ds_status_banner_copied_details">Copied technical details</string>
+    <string name="ds_status_banner_copy_details">Copy technical details</string>
+    <string name="ds_state_expanded">Expanded</string>
+    <string name="ds_state_collapsed">Collapsed</string>
+    <string name="ds_math_block_label">math</string>
+    <string name="ds_math_formula_clip">Math formula</string>
+    <string name="ds_math_formula_cd">Math formula: %1$s</string>
+    <string name="ds_action_copy">Copy</string>
+    <string name="ds_action_copied">Copied</string>
+    <string name="ds_split_send_message">Send message</string>
+    <string name="ds_split_steer_turn">Steer turn</string>
+    <string name="ds_split_stop_turn">Stop turn</string>
+    <string name="ds_split_more_send_actions">More send actions</string>
+</resources>

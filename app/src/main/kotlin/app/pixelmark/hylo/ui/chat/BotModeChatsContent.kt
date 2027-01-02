@@ -95,6 +95,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.customActions
@@ -102,6 +104,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.pixelmark.hylo.R
 import app.pixelmark.hylo.core.database.entity.AgentProfileEntity
 import app.pixelmark.hylo.core.database.entity.SessionSummaryEntity
 import app.pixelmark.hylo.core.database.prefs.AppExperienceMode
@@ -228,7 +231,7 @@ internal fun BotModeChatsContent(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Dashboard,
-                                contentDescription = "Open Today living board",
+                                contentDescription = stringResource(R.string.chat_bot_open_today_cd),
                             )
                         }
                         if (todayLiveDot) {
@@ -259,7 +262,7 @@ internal fun BotModeChatsContent(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.StarOutline,
-                            contentDescription = "Starred replies",
+                            contentDescription = stringResource(R.string.chat_bot_starred_replies_cd),
                         )
                     }
                     if (starredCount > 0) {
@@ -297,7 +300,7 @@ internal fun BotModeChatsContent(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.FilterList,
-                            contentDescription = "Filter bots and chats",
+                            contentDescription = stringResource(R.string.chat_bot_filter_cd),
                         )
                     }
                     if (hasActiveFilter) {
@@ -331,7 +334,7 @@ internal fun BotModeChatsContent(
                     onReconnect = onReconnect,
                     onSignInAgain = onSignInAgain,
                     onRetryFallback = onRefresh,
-                    dismissContentDescription = "Dismiss status notice",
+                    dismissContentDescription = stringResource(R.string.chat_dismiss_status_notice_cd),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 4.dp)
@@ -353,7 +356,7 @@ internal fun BotModeChatsContent(
                     ) {
                         HyloLoadingIndicator(
                             modifier = Modifier.size(36.dp),
-                            contentDescription = "Loading bots and sessions",
+                            contentDescription = stringResource(R.string.chat_bot_loading_cd),
                         )
                     }
                 } else if (uiState.botGroups.isEmpty()) {
@@ -480,7 +483,11 @@ internal fun BotModeChatsContent(
                                         )
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Text(
-                                            text = "${uiState.hiddenBotCount} hidden ${if (uiState.hiddenBotCount == 1) "bot" else "bots"} · Show",
+                                            text = pluralStringResource(
+                                                R.plurals.chat_bot_hidden_show,
+                                                uiState.hiddenBotCount,
+                                                uiState.hiddenBotCount,
+                                            ),
                                             style = MaterialTheme.typography.labelLarge,
                                         )
                                     }
@@ -512,7 +519,7 @@ internal fun BotModeChatsContent(
         ) {
             Icon(
                 imageVector = Icons.Rounded.Edit,
-                contentDescription = "New chat",
+                contentDescription = stringResource(R.string.chat_bot_new_chat_cd),
                 modifier = Modifier.size(24.dp),
             )
         }
@@ -665,7 +672,7 @@ internal fun BotDrillDownHeader(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "Back to all bots",
+                        contentDescription = stringResource(R.string.chat_bot_back_to_all_cd),
                     )
                 }
                 AgentPolygonAvatar(
@@ -685,7 +692,7 @@ internal fun BotDrillDownHeader(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "@$profileName",
+                        text = stringResource(R.string.chat_bot_handle, profileName),
                         style = MaterialTheme.typography.labelSmall,
                         color = colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -704,7 +711,7 @@ internal fun BotDrillDownHeader(
                         modifier = Modifier.size(16.dp),
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Routines", style = MaterialTheme.typography.labelMediumEmphasized)
+                    Text(stringResource(R.string.chat_bot_routines), style = MaterialTheme.typography.labelMediumEmphasized)
                 }
             }
             HorizontalDivider(
@@ -799,7 +806,7 @@ private fun BotTreeHeaderRow(
                         contentColor = colorScheme.onSurfaceVariant,
                     ) {
                         Text(
-                            text = "Hidden",
+                            text = stringResource(R.string.chat_bot_hidden_badge),
                             style = MaterialTheme.typography.labelSmall,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                         )
@@ -809,7 +816,7 @@ private fun BotTreeHeaderRow(
             if (profile.isPinned) {
                 Icon(
                     imageVector = Icons.Rounded.PushPin,
-                    contentDescription = "Pinned bot",
+                    contentDescription = stringResource(R.string.chat_bot_pinned_bot_cd),
                     tint = colorScheme.tertiary,
                     modifier = Modifier.size(16.dp),
                 )
@@ -847,7 +854,14 @@ private fun BotTreeHeaderRow(
                     } else {
                         Icons.Rounded.KeyboardArrowDown
                     },
-                    contentDescription = if (group.isCollapsed) "Expand $displayName sessions" else "Collapse $displayName sessions",
+                    contentDescription = stringResource(
+                        if (group.isCollapsed) {
+                            R.string.chat_bot_expand_sessions_cd
+                        } else {
+                            R.string.chat_bot_collapse_sessions_cd
+                        },
+                        displayName,
+                    ),
                     tint = colorScheme.onSurfaceVariant,
                 )
             }
@@ -948,7 +962,7 @@ private fun BotTreeSessionRow(
                 if (session.isPinned) {
                     Icon(
                         imageVector = Icons.Rounded.PushPin,
-                        contentDescription = "Pinned",
+                        contentDescription = stringResource(R.string.chat_bot_pinned_cd),
                         tint = colorScheme.tertiary,
                         modifier = Modifier.size(13.dp),
                     )
@@ -1036,7 +1050,11 @@ private fun BotTreeMoreSessionsRow(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                text = "$remainingCount more ${if (remainingCount == 1) "session" else "sessions"}",
+                text = pluralStringResource(
+                    R.plurals.chat_bot_more_sessions,
+                    remainingCount,
+                    remainingCount,
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = colorScheme.onSurfaceVariant,
             )
@@ -1109,10 +1127,10 @@ private fun BotModeEmptyState(
     ) {
         Text(
             text = when {
-                searchQuery.isNotBlank() -> "No bots or chats match \"$searchQuery\""
-                hasActiveFilter -> "No bots match your active filters"
-                hiddenBotCount > 0 -> "All bots are currently hidden"
-                else -> "No bots available yet"
+                searchQuery.isNotBlank() -> stringResource(R.string.chat_bot_empty_search, searchQuery)
+                hasActiveFilter -> stringResource(R.string.chat_bot_empty_filters)
+                hiddenBotCount > 0 -> stringResource(R.string.chat_bot_empty_hidden)
+                else -> stringResource(R.string.chat_bot_empty_none)
             },
             style = MaterialTheme.typography.titleMediumEmphasized,
             textAlign = TextAlign.Center,
@@ -1121,15 +1139,15 @@ private fun BotModeEmptyState(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (searchQuery.isNotBlank()) {
                 OutlinedButton(onClick = onClearSearch, shape = HyloShapeTokens.Full) {
-                    Text("Clear search")
+                    Text(stringResource(R.string.chat_bot_clear_search))
                 }
             } else if (hiddenBotCount > 0) {
                 OutlinedButton(onClick = onShowHiddenBots, shape = HyloShapeTokens.Full) {
-                    Text("Show hidden bots")
+                    Text(stringResource(R.string.chat_bot_show_hidden_bots))
                 }
             } else if (hasActiveFilter) {
                 OutlinedButton(onClick = onOpenFilters, shape = HyloShapeTokens.Full) {
-                    Text("Filters")
+                    Text(stringResource(R.string.chat_bot_filters))
                 }
             }
         }
@@ -1185,7 +1203,7 @@ private fun BotActionSheet(
                         style = MaterialTheme.typography.titleLargeEmphasized,
                     )
                     Text(
-                        text = "@${profile.profileName}",
+                        text = stringResource(R.string.chat_bot_handle, profile.profileName),
                         style = MaterialTheme.typography.bodySmall,
                         color = colorScheme.onSurfaceVariant,
                     )
@@ -1290,7 +1308,7 @@ private fun BotModeFilterSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = "View & Filters",
+                text = stringResource(R.string.chat_bot_view_filters_title),
                 style = MaterialTheme.typography.titleLargeEmphasized,
             )
 
@@ -1360,7 +1378,7 @@ private fun BotModeFilterSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "FOLDERS, TAGS & PROJECTS",
+                    text = stringResource(R.string.chat_bot_org_heading),
                     style = MaterialTheme.typography.labelSmallEmphasized,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1370,7 +1388,7 @@ private fun BotModeFilterSheet(
                             onClick = onClearOrganizationFilters,
                             modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                         ) {
-                            Text("Clear")
+                            Text(stringResource(R.string.chat_bot_clear))
                         }
                     }
                     TextButton(
@@ -1379,7 +1397,7 @@ private fun BotModeFilterSheet(
                             .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                             .testTag(ChatTestTags.CHATS_MANAGE_ORGANIZATION_CHIP),
                     ) {
-                        Text("Manage")
+                        Text(stringResource(R.string.chat_bot_manage))
                     }
                 }
             }
@@ -1414,7 +1432,7 @@ private fun BotModeFilterSheet(
                         FilterChip(
                             selected = selected,
                             onClick = { onToggleTagFilter(tag.tagId) },
-                            label = { Text("#${tag.name}") },
+                            label = { Text(stringResource(R.string.chat_bot_tag_chip, tag.name)) },
                             leadingIcon = {
                                 Icon(
                                     imageVector = if (selected) Icons.Rounded.Check else Icons.AutoMirrored.Rounded.Label,
@@ -1450,7 +1468,7 @@ private fun BotModeFilterSheet(
                 }
             } else {
                 Text(
-                    text = "Tap Manage to create local folders or tags.",
+                    text = stringResource(R.string.chat_bot_org_empty_hint),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1532,7 +1550,7 @@ private fun NewChatBotPickerSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = "New chat with…",
+                text = stringResource(R.string.chat_bot_new_chat_with_title),
                 style = MaterialTheme.typography.titleLargeEmphasized,
             )
             LazyColumn(
@@ -1586,7 +1604,7 @@ private fun NewChatBotPickerSheet(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = "@${profile.profileName}",
+                                    text = stringResource(R.string.chat_bot_handle, profile.profileName),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = colorScheme.onSurfaceVariant,
                                 )
@@ -1594,7 +1612,7 @@ private fun NewChatBotPickerSheet(
                             if (profile.isPinned) {
                                 Icon(
                                     imageVector = Icons.Rounded.PushPin,
-                                    contentDescription = "Pinned",
+                                    contentDescription = stringResource(R.string.chat_bot_pinned_cd),
                                     tint = colorScheme.tertiary,
                                     modifier = Modifier.size(16.dp),
                                 )
@@ -1625,8 +1643,9 @@ private fun BotSessionQuickActionSheet(
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            val sessionActionsFallback = stringResource(R.string.chat_bot_session_actions_fallback)
             Text(
-                text = session.title.ifBlank { session.preview }.ifBlank { "Session actions" },
+                text = session.title.ifBlank { session.preview }.ifBlank { sessionActionsFallback },
                 style = MaterialTheme.typography.titleMediumEmphasized,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,

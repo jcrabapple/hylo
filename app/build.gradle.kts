@@ -69,6 +69,9 @@ android {
     }
 
     buildTypes {
+        debug {
+            isPseudoLocalesEnabled = true
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -103,6 +106,13 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+
+    lint {
+        baseline = file("lint-baseline.xml")
+        abortOnError = true
+        ignoreTestSources = true
+        error += listOf("HardcodedComposeText", "HardcodedContentDescription")
+    }
 }
 
 kotlin {
@@ -112,6 +122,7 @@ kotlin {
 }
 
 dependencies {
+    lintChecks(project(":lint"))
     implementation(project(":core:protocol"))
     implementation(project(":core:designsystem"))
     implementation(project(":core:security"))

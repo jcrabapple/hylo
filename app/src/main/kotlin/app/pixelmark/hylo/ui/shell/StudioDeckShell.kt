@@ -125,6 +125,9 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import app.pixelmark.hylo.R
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
@@ -567,11 +570,13 @@ fun StudioDeckShell(
                                 } else {
                                     Icons.Default.Menu
                                 },
-                                contentDescription = if (isRailExpanded) {
-                                    "Collapse navigation rail"
-                                } else {
-                                    "Expand navigation rail"
-                                },
+                                contentDescription = stringResource(
+                                    if (isRailExpanded) {
+                                        R.string.shell_cd_collapse_nav_rail
+                                    } else {
+                                        R.string.shell_cd_expand_nav_rail
+                                    },
+                                ),
                             )
                         }
                     },
@@ -668,7 +673,7 @@ fun StudioDeckShell(
                         },
                         label = {
                             Text(
-                                text = "Settings",
+                                text = stringResource(R.string.shell_settings_label),
                                 style = if (uiState.isSettingsOpen) {
                                     MaterialTheme.typography.labelLargeEmphasized
                                 } else {
@@ -2469,13 +2474,14 @@ private fun DetachedStudioTopBar(
             )
 
             if (showModeGuideButton) {
+                val modeGuideCd = stringResource(R.string.shell_cd_chat_mode_guide)
                 TooltipBox(
                     positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
                         positioning = TooltipAnchorPosition.Below,
                     ),
                     tooltip = {
                         PlainTooltip {
-                            Text("How Classic & Bot Mode work")
+                            Text(stringResource(R.string.shell_tooltip_chat_modes))
                         }
                     },
                     state = rememberTooltipState(),
@@ -2495,7 +2501,7 @@ private fun DetachedStudioTopBar(
                                 },
                             )
                             .semantics(mergeDescendants = true) {
-                                contentDescription = "Chat mode guide"
+                                contentDescription = modeGuideCd
                             }
                             .testTag(StudioDeckTestTags.TOP_BAR_MODE_GUIDE_BUTTON),
                         contentAlignment = Alignment.Center,
@@ -2560,13 +2566,14 @@ private fun DetachedStudioTopBar(
             modifier = Modifier.align(Alignment.CenterEnd),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            val settingsLabel = stringResource(R.string.shell_settings_label)
             TooltipBox(
                 positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
                     positioning = TooltipAnchorPosition.Below,
                 ),
                 tooltip = {
                     PlainTooltip {
-                        Text("Settings")
+                        Text(settingsLabel)
                     }
                 },
                 state = rememberTooltipState(),
@@ -2586,7 +2593,7 @@ private fun DetachedStudioTopBar(
                             },
                         )
                         .semantics(mergeDescendants = true) {
-                            contentDescription = "Settings"
+                            contentDescription = settingsLabel
                         }
                         .testTag(StudioDeckTestTags.TOP_BAR_SETTINGS_BUTTON),
                     contentAlignment = Alignment.Center,
@@ -2614,7 +2621,10 @@ private fun DetachedStudioTopBar(
                 )
                 AgentPolygonAvatar(
                     shapeId = activeAgentShapeId,
-                    contentDescription = "Active agent: $activeAgentDisplayName. Switch agent",
+                    contentDescription = stringResource(
+                        R.string.shell_cd_active_agent_switch,
+                        activeAgentDisplayName,
+                    ),
                     modifier = Modifier.testTag(StudioDeckTestTags.TOP_BAR_AVATAR),
                     monogram = activeAgentDisplayName.take(1).uppercase(),
                     active = false,
@@ -2652,13 +2662,16 @@ private fun MachineConnectionPill(
         animationSpec = HyloMotion.spatialFast(),
         label = "machine_status_dot_scale",
     )
-    val statusWord = when (connectionStatus) {
-        is ConnectionStatus.Connected -> "connected"
-        is ConnectionStatus.Connecting -> "connecting"
-        is ConnectionStatus.Reconnecting -> "reconnecting"
-        is ConnectionStatus.ReauthRequired -> "re-authentication required"
-        ConnectionStatus.Disconnected -> "offline"
-    }
+    val statusWord = stringResource(
+        when (connectionStatus) {
+            is ConnectionStatus.Connected -> R.string.shell_status_connected
+            is ConnectionStatus.Connecting -> R.string.shell_status_connecting
+            is ConnectionStatus.Reconnecting -> R.string.shell_status_reconnecting
+            is ConnectionStatus.ReauthRequired -> R.string.shell_status_reauth_required
+            ConnectionStatus.Disconnected -> R.string.shell_status_offline
+        },
+    )
+    val gatewayHostStatusCd = stringResource(R.string.shell_cd_gateway_host_status, machineName, statusWord)
 
     Box(
         modifier = modifier
@@ -2669,7 +2682,7 @@ private fun MachineConnectionPill(
             .clip(CircleShape)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics(mergeDescendants = true) {
-                contentDescription = "Gateway host $machineName, $statusWord"
+                contentDescription = gatewayHostStatusCd
             },
         contentAlignment = Alignment.Center,
     ) {
@@ -2717,12 +2730,14 @@ private fun DemoModeIndicator(
     onExitClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val demoModeCd = stringResource(R.string.shell_cd_demo_mode)
+    val exitDemoCd = stringResource(R.string.shell_cd_exit_demo)
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
             .semantics {
-                contentDescription = "Demo mode. Offline simulated workspace."
+                contentDescription = demoModeCd
             }
             .testTag(StudioDeckTestTags.DEMO_MODE_INDICATOR),
         shape = HyloShapeTokens.Large,
@@ -2751,7 +2766,7 @@ private fun DemoModeIndicator(
                     modifier = Modifier.size(18.dp),
                 )
                 Text(
-                    text = "Demo mode · Offline",
+                    text = stringResource(R.string.shell_demo_mode_badge),
                     style = MaterialTheme.typography.labelLargeEmphasized,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
@@ -2763,12 +2778,12 @@ private fun DemoModeIndicator(
                 modifier = Modifier
                     .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                     .semantics {
-                        contentDescription = "Exit demo and clear demo data"
+                        contentDescription = exitDemoCd
                     }
                     .testTag(StudioDeckTestTags.EXIT_DEMO_BUTTON),
             ) {
                 Text(
-                    text = "Exit demo",
+                    text = stringResource(R.string.shell_action_exit_demo),
                     style = MaterialTheme.typography.labelLargeEmphasized,
                     color = MaterialTheme.colorScheme.primary,
                     maxLines = 1,
@@ -2794,14 +2809,14 @@ private fun ExitDemoConfirmDialog(
         modifier = Modifier.testTag(StudioDeckTestTags.EXIT_DEMO_DIALOG),
         title = {
             Text(
-                text = "Exit demo mode?",
+                text = stringResource(R.string.shell_exit_demo_title),
                 style = MaterialTheme.typography.titleLargeEmphasized,
             )
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "This clears all demo chats, boards, routines, inbox items, edits, and settings from this device. Your real gateway data is not affected. Hylo returns to gateway setup.",
+                    text = stringResource(R.string.shell_exit_demo_body),
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 if (isExiting) {
@@ -2812,10 +2827,10 @@ private fun ExitDemoConfirmDialog(
                         HyloLoadingIndicator(
                             modifier = Modifier.size(20.dp),
                             color = MaterialTheme.colorScheme.primary,
-                            contentDescription = "Clearing demo data",
+                            contentDescription = stringResource(R.string.shell_cd_clearing_demo_data),
                         )
                         Text(
-                            text = "Clearing demo data...",
+                            text = stringResource(R.string.shell_clearing_demo_data),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -2838,7 +2853,7 @@ private fun ExitDemoConfirmDialog(
                     .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                     .testTag(StudioDeckTestTags.EXIT_DEMO_CONFIRM_BUTTON),
             ) {
-                Text("Exit demo")
+                Text(stringResource(R.string.shell_action_exit_demo))
             }
         },
         dismissButton = {
@@ -2850,7 +2865,7 @@ private fun ExitDemoConfirmDialog(
                     .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                     .testTag(StudioDeckTestTags.EXIT_DEMO_CANCEL_BUTTON),
             ) {
-                Text("Keep demo")
+                Text(stringResource(R.string.shell_action_keep_demo))
             }
         },
     )
@@ -2901,19 +2916,22 @@ private fun InlineConnectionStatusBanner(
                 HyloLoadingIndicator(
                     modifier = Modifier.size(24.dp),
                     color = contentColor,
-                    contentDescription = "Reconnecting gateway",
+                    contentDescription = stringResource(R.string.shell_cd_reconnecting_gateway),
                 )
             }
 
             Column(modifier = Modifier.weight(1f)) {
                 val headline = when (status) {
                     is ConnectionStatus.ReauthRequired -> status.reason.ifBlank {
-                        "Session expired. Sign in again."
+                        stringResource(R.string.shell_connection_session_expired)
                     }
-                    is ConnectionStatus.Reconnecting -> "Reconnecting (attempt ${status.attempt})"
-                    is ConnectionStatus.Connecting -> "Connecting to gateway..."
-                    ConnectionStatus.Disconnected -> "Gateway offline"
-                    is ConnectionStatus.Connected -> "Connected"
+                    is ConnectionStatus.Reconnecting -> stringResource(
+                        R.string.shell_connection_reconnecting_attempt,
+                        status.attempt,
+                    )
+                    is ConnectionStatus.Connecting -> stringResource(R.string.shell_connection_connecting)
+                    ConnectionStatus.Disconnected -> stringResource(R.string.shell_connection_offline)
+                    is ConnectionStatus.Connected -> stringResource(R.string.shell_connection_connected)
                 }
                 Text(
                     text = headline,
@@ -2921,7 +2939,7 @@ private fun InlineConnectionStatusBanner(
                 )
                 val detail = when (status) {
                     is ConnectionStatus.Reconnecting -> status.lastError
-                    ConnectionStatus.Disconnected -> "Cached agents and settings remain available."
+                    ConnectionStatus.Disconnected -> stringResource(R.string.shell_connection_offline_detail)
                     else -> null
                 }
                 if (!detail.isNullOrBlank()) {
@@ -2950,7 +2968,7 @@ private fun InlineConnectionStatusBanner(
                         ),
                     ) {
                         Text(
-                            text = "Sign in again",
+                            text = stringResource(R.string.shell_action_sign_in_again),
                             style = MaterialTheme.typography.labelLargeEmphasized,
                         )
                     }
@@ -2967,7 +2985,7 @@ private fun InlineConnectionStatusBanner(
                             .testTag(StudioDeckTestTags.BANNER_RECONNECT_BUTTON),
                     ) {
                         Text(
-                            text = "Reconnect",
+                            text = stringResource(R.string.shell_action_reconnect),
                             style = MaterialTheme.typography.labelLargeEmphasized,
                         )
                     }
@@ -2986,14 +3004,15 @@ private fun PostConnectionPermissionPromptBanner(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val subtitleText = when {
-        needsNotificationPermission && needsBatteryOptimization ->
-            "Allow alerts and set App Info → Battery → Unrestricted for reliable live updates."
-        needsNotificationPermission ->
-            "Enable live alerts for streaming replies, approvals, and routines."
-        else ->
-            "Open App Info → Battery → Unrestricted for reliable live alerts."
-    }
+    val subtitleText = stringResource(
+        when {
+            needsNotificationPermission && needsBatteryOptimization -> R.string.shell_permission_both_subtitle
+            needsNotificationPermission -> R.string.shell_permission_notifications_subtitle
+            else -> R.string.shell_permission_battery_subtitle
+        },
+    )
+    val enableAlertsCd = stringResource(R.string.shell_cd_enable_notification_alerts)
+    val batterySettingsCd = stringResource(R.string.shell_cd_open_battery_settings)
     val actionButtonColors = ButtonDefaults.textButtonColors(
         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
     )
@@ -3035,7 +3054,7 @@ private fun PostConnectionPermissionPromptBanner(
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
-                        text = "Background setup",
+                        text = stringResource(R.string.shell_permission_background_setup),
                         style = MaterialTheme.typography.labelLargeEmphasized,
                     )
                     Text(
@@ -3054,7 +3073,7 @@ private fun PostConnectionPermissionPromptBanner(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = "Dismiss setup prompt",
+                        contentDescription = stringResource(R.string.shell_cd_dismiss_setup_prompt),
                     )
                 }
             }
@@ -3076,12 +3095,12 @@ private fun PostConnectionPermissionPromptBanner(
                                 minHeight = HyloMotion.MinimumTouchTarget,
                             )
                             .semantics {
-                                contentDescription = "Enable notification alerts"
+                                contentDescription = enableAlertsCd
                             }
                             .testTag(StudioDeckTestTags.PERMISSION_PROMPT_NOTIFICATIONS_BUTTON),
                     ) {
                         Text(
-                            text = "Allow alerts",
+                            text = stringResource(R.string.shell_action_allow_alerts),
                             style = MaterialTheme.typography.labelLargeEmphasized,
                         )
                     }
@@ -3097,12 +3116,12 @@ private fun PostConnectionPermissionPromptBanner(
                                 minHeight = HyloMotion.MinimumTouchTarget,
                             )
                             .semantics {
-                                contentDescription = "Open battery optimization settings"
+                                contentDescription = batterySettingsCd
                             }
                             .testTag(StudioDeckTestTags.PERMISSION_PROMPT_BATTERY_BUTTON),
                     ) {
                         Text(
-                            text = "Battery settings",
+                            text = stringResource(R.string.shell_action_battery_settings),
                             style = MaterialTheme.typography.labelLargeEmphasized,
                         )
                     }
@@ -3148,7 +3167,7 @@ private fun StudioHubEmptyStage(
         ) {
         AgentPolygonAvatar(
             shapeId = destination.emptyHubShape,
-            contentDescription = "${destination.label} hub emblem",
+            contentDescription = stringResource(R.string.shell_cd_hub_emblem, destination.label),
             visualSize = 68.dp,
             active = false,
             morphOnActive = false,
@@ -3162,12 +3181,12 @@ private fun StudioHubEmptyStage(
 
             TopLevelDestination.INBOX -> {
                 Text(
-                    text = "Inbox is all caught up",
+                    text = stringResource(R.string.shell_inbox_all_caught_up),
                     style = MaterialTheme.typography.headlineSmallEmphasized,
                     textAlign = TextAlign.Center,
                 )
                 Text(
-                    text = "Routine deliveries, briefings, and digests from $machineName appear here once connected.",
+                    text = stringResource(R.string.shell_inbox_empty_body, machineName),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -3177,12 +3196,16 @@ private fun StudioHubEmptyStage(
             TopLevelDestination.AGENTS -> {
                 val syncedCount = uiState.profiles.size
                 Text(
-                    text = if (syncedCount == 1) "1 profile synced" else "$syncedCount profiles synced",
+                    text = pluralStringResource(R.plurals.shell_profiles_synced, syncedCount, syncedCount),
                     style = MaterialTheme.typography.headlineSmallEmphasized,
                     textAlign = TextAlign.Center,
                 )
                 Text(
-                    text = "Active workspace uses ${uiState.activeAgentDisplayName} (${uiState.activeAgentModelLabel}). Tap to inspect or switch.",
+                    text = stringResource(
+                        R.string.shell_active_workspace_summary,
+                        uiState.activeAgentDisplayName,
+                        uiState.activeAgentModelLabel,
+                    ),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -3210,7 +3233,11 @@ private fun StudioHubEmptyStage(
                     },
                     supportingContent = {
                         Text(
-                            text = "@${uiState.activeProfileName} • ${uiState.activeAgentModelLabel}",
+                            text = stringResource(
+                                R.string.shell_profile_model_badge,
+                                uiState.activeProfileName,
+                                uiState.activeAgentModelLabel,
+                            ),
                             style = MaterialTheme.typography.labelMedium.copy(
                                 fontFamily = HyloMonoFontFamily,
                             ),
@@ -3239,7 +3266,7 @@ private fun StudioHubEmptyStage(
                     shape = MaterialTheme.shapes.full,
                 ) {
                     Text(
-                        text = "Open switcher",
+                        text = stringResource(R.string.shell_action_open_switcher),
                         style = MaterialTheme.typography.labelLargeEmphasized,
                     )
                 }
@@ -3247,12 +3274,12 @@ private fun StudioHubEmptyStage(
 
             TopLevelDestination.ROUTINES -> {
                 Text(
-                    text = "Schedules stand by",
+                    text = stringResource(R.string.shell_routines_standby_title),
                     style = MaterialTheme.typography.headlineSmallEmphasized,
                     textAlign = TextAlign.Center,
                 )
                 Text(
-                    text = "Cron jobs, blueprints, and Kanban pipelines from $machineName unlock in Wave 4.",
+                    text = stringResource(R.string.shell_routines_standby_body, machineName),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -3262,7 +3289,7 @@ private fun StudioHubEmptyStage(
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 ) {
                     Text(
-                        text = "hermes-gateway-v1",
+                        text = stringResource(R.string.shell_gateway_protocol_tag),
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontFamily = HyloMonoFontFamily,
@@ -3286,7 +3313,7 @@ private fun StudioHubEmptyStage(
                     ),
                 )
                 Text(
-                    text = "Gateway ${uiState.connectionStatusSummary}. Appearance, motion, and host security live here.",
+                    text = stringResource(R.string.shell_host_summary, uiState.connectionStatusSummary),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -3328,7 +3355,7 @@ private fun StudioHubEmptyStage(
                         },
                         supportingContent = {
                             Text(
-                                text = "Palette source, AMOLED dark plane, and Calmer motion",
+                                text = stringResource(R.string.shell_host_appearance_supporting),
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         },
@@ -3337,7 +3364,7 @@ private fun StudioHubEmptyStage(
                         },
                         content = {
                             Text(
-                                text = "Appearance & motion",
+                                text = stringResource(R.string.shell_appearance_motion_title),
                                 style = MaterialTheme.typography.titleMediumEmphasized,
                             )
                         },
@@ -3358,7 +3385,7 @@ private fun StudioHubEmptyStage(
                         },
                         supportingContent = {
                             Text(
-                                text = "Pair another Hermes Gateway Webapp host",
+                                text = stringResource(R.string.shell_host_add_machine_supporting),
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         },
@@ -3367,7 +3394,7 @@ private fun StudioHubEmptyStage(
                         },
                         content = {
                             Text(
-                                text = "Add machine",
+                                text = stringResource(R.string.shell_action_add_machine),
                                 style = MaterialTheme.typography.titleMediumEmphasized,
                             )
                         },
@@ -3413,7 +3440,7 @@ private fun MachineDiagnosticsSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = "Gateway machines",
+                text = stringResource(R.string.shell_gateway_machines_title),
                 style = MaterialTheme.typography.headlineSmallEmphasized,
             )
 
@@ -3449,13 +3476,13 @@ private fun MachineDiagnosticsSheet(
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 if (isDemoMachine) {
                                     Text(
-                                        text = "Offline simulated workspace",
+                                        text = stringResource(R.string.shell_demo_machine_subtitle),
                                         style = MaterialTheme.typography.bodySmall,
                                     )
                                 } else {
                                     if (isCloudPass) {
                                         Text(
-                                            text = "Hermes Cloud · Nous Portal",
+                                            text = stringResource(R.string.shell_hermes_cloud_badge),
                                             style = MaterialTheme.typography.labelSmallEmphasized,
                                             color = MaterialTheme.colorScheme.primary,
                                         )
@@ -3473,7 +3500,7 @@ private fun MachineDiagnosticsSheet(
                             if (isPrimary) {
                                 Icon(
                                     imageVector = Icons.Default.Check,
-                                    contentDescription = "Active machine",
+                                    contentDescription = stringResource(R.string.shell_cd_active_machine),
                                 )
                             }
                         },
@@ -3503,7 +3530,7 @@ private fun MachineDiagnosticsSheet(
                         .testTag("machine_sheet_exit_demo_button"),
                 ) {
                     Text(
-                        text = "Exit demo",
+                        text = stringResource(R.string.shell_action_exit_demo),
                         style = MaterialTheme.typography.labelLargeEmphasized,
                     )
                 }
@@ -3523,7 +3550,7 @@ private fun MachineDiagnosticsSheet(
                                 .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                         ) {
                             Text(
-                                text = "Sign in again",
+                                text = stringResource(R.string.shell_action_sign_in_again),
                                 style = MaterialTheme.typography.labelLargeEmphasized,
                             )
                         }
@@ -3538,7 +3565,7 @@ private fun MachineDiagnosticsSheet(
                                 .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                         ) {
                             Text(
-                                text = "Reconnect",
+                                text = stringResource(R.string.shell_action_reconnect),
                                 style = MaterialTheme.typography.labelLargeEmphasized,
                             )
                         }
@@ -3554,7 +3581,7 @@ private fun MachineDiagnosticsSheet(
                             .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                     ) {
                         Text(
-                            text = "Add machine",
+                            text = stringResource(R.string.shell_action_add_machine),
                             style = MaterialTheme.typography.labelLargeEmphasized,
                         )
                     }
@@ -3577,7 +3604,7 @@ private fun MachineDiagnosticsSheet(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Nous Portal & Cloud Agents",
+                        text = stringResource(R.string.shell_nous_portal_cloud_agents),
                         style = MaterialTheme.typography.labelLargeEmphasized,
                     )
                 }
@@ -3593,7 +3620,7 @@ private fun MachineDiagnosticsSheet(
                             .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                     ) {
                         Text(
-                            text = "Remove host (${primaryMachine.displayName})",
+                            text = stringResource(R.string.shell_action_remove_host_named, primaryMachine.displayName),
                             style = MaterialTheme.typography.labelLargeEmphasized,
                         )
                     }
@@ -3609,13 +3636,13 @@ private fun MachineDiagnosticsSheet(
             onDismissRequest = { showRemoveConfirm = false },
             title = {
                 Text(
-                    text = "Remove host?",
+                    text = stringResource(R.string.shell_remove_host_title),
                     style = MaterialTheme.typography.titleLargeEmphasized,
                 )
             },
             text = {
                 Text(
-                    text = "This removes ${primaryMachine.displayName} and clears its stored credentials from this device.",
+                    text = stringResource(R.string.shell_remove_host_body, primaryMachine.displayName),
                     style = MaterialTheme.typography.bodyMedium,
                 )
             },
@@ -3631,7 +3658,7 @@ private fun MachineDiagnosticsSheet(
                     ),
                     modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                 ) {
-                    Text("Remove host")
+                    Text(stringResource(R.string.shell_action_remove_host))
                 }
             },
             dismissButton = {
@@ -3639,7 +3666,7 @@ private fun MachineDiagnosticsSheet(
                     onClick = { showRemoveConfirm = false },
                     modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                 ) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.shell_action_cancel))
                 }
             },
         )

@@ -64,6 +64,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -81,6 +83,7 @@ import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedMenuItem
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
 import app.pixelmark.hylo.core.designsystem.type.HyloMonoFontFamily
+import app.pixelmark.hylo.core.genui.R
 import app.pixelmark.hylo.core.genui.math.GenUiFormulaEvaluator
 import app.pixelmark.hylo.core.genui.model.CalcChartSpec
 import app.pixelmark.hylo.core.genui.model.CalcInputSpec
@@ -646,7 +649,7 @@ internal fun GenUiFormBlockView(
                         .testTag("genui_form_submit_${form.id}"),
                 ) {
                     Text(
-                        text = if (isSent) "Sent" else form.submitLabel,
+                        text = if (isSent) stringResource(R.string.genui_form_sent) else form.submitLabel,
                         style = MaterialTheme.typography.labelLargeEmphasized,
                     )
                 }
@@ -969,7 +972,9 @@ internal fun GenUiSimulateBlockView(
                 ) {
                     Icon(
                         imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = if (isPlaying) "Pause simulation" else "Play simulation",
+                        contentDescription = stringResource(
+                            if (isPlaying) R.string.genui_sim_pause_cd else R.string.genui_sim_play_cd,
+                        ),
                     )
                 }
             }
@@ -1164,7 +1169,13 @@ private fun GenUiSimulateDotsView(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    text = "1 dot = ${GenUiNumberFormatter.formatWithUnit(GenUiNumberFormatter.formatNumber(effectivePerDot), simulate.unit)}",
+                    text = stringResource(
+                        R.string.genui_sim_dot_scale,
+                        GenUiNumberFormatter.formatWithUnit(
+                            GenUiNumberFormatter.formatNumber(effectivePerDot),
+                            simulate.unit,
+                        ),
+                    ),
                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1184,7 +1195,7 @@ private fun GenUiSimulateDotsView(
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = "$count dots",
+                            text = pluralStringResource(R.plurals.genui_sim_dots_count, count, count),
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
                             color = dotColor,
                         )
@@ -1318,7 +1329,10 @@ internal fun GenUiCalendarBlockView(
                         shape = HyloShapeTokens.Full,
                         modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                     ) {
-                        Text("Ask about day", style = MaterialTheme.typography.labelMediumEmphasized)
+                        Text(
+                            text = stringResource(R.string.genui_ask_about_day),
+                            style = MaterialTheme.typography.labelMediumEmphasized,
+                        )
                     }
                 }
             }
@@ -1361,7 +1375,7 @@ internal fun GenUiCalendarBlockView(
             }
             if (calendar.events.isEmpty()) {
                 Text(
-                    text = "Nothing planned",
+                    text = stringResource(R.string.genui_nothing_planned),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1480,7 +1494,7 @@ internal fun GenUiWeatherBlockView(weather: GenUiBlock.Weather) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = if (!weather.condition.isNullOrBlank()) {
-                        "${weather.condition} in ${weather.place}"
+                        stringResource(R.string.genui_weather_condition_in_place, weather.condition, weather.place)
                     } else {
                         weather.place
                     },
@@ -1488,10 +1502,15 @@ internal fun GenUiWeatherBlockView(weather: GenUiBlock.Weather) {
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 if (weather.high != null || weather.low != null) {
-                    val hiLo = listOfNotNull(
-                        weather.high?.let { "High ${it.roundToInt()}°" },
-                        weather.low?.let { "Low ${it.roundToInt()}°" },
-                    ).joinToString(" · ")
+                    val hiLo = when {
+                        weather.high != null && weather.low != null -> stringResource(
+                            R.string.genui_weather_high_low,
+                            weather.high.roundToInt(),
+                            weather.low.roundToInt(),
+                        )
+                        weather.high != null -> stringResource(R.string.genui_weather_high, weather.high.roundToInt())
+                        else -> stringResource(R.string.genui_weather_low, weather.low!!.roundToInt())
+                    }
                     Text(
                         text = hiLo,
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
@@ -1716,12 +1735,12 @@ internal fun GenUiStepsBlockView(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = steps.title ?: "Walkthrough",
+                    text = steps.title ?: stringResource(R.string.genui_walkthrough_title),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    text = "Step ${activeIdx + 1} of ${steps.items.size}",
+                    text = stringResource(R.string.genui_step_progress, activeIdx + 1, steps.items.size),
                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -1749,7 +1768,7 @@ internal fun GenUiStepsBlockView(
                     enabled = activeIdx > 0,
                     modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                 ) {
-                    Text("Back")
+                    Text(stringResource(R.string.genui_action_back))
                 }
                 FilledTonalButton(
                     onClick = {
@@ -1759,7 +1778,7 @@ internal fun GenUiStepsBlockView(
                     enabled = activeIdx < steps.items.lastIndex,
                     modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                 ) {
-                    Text("Next")
+                    Text(stringResource(R.string.genui_action_next))
                 }
             }
         }
@@ -1881,7 +1900,9 @@ internal fun GenUiFlipBlockView(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
-                        text = if (isFlipped) "ANSWER" else "QUESTION",
+                        text = stringResource(
+                            if (isFlipped) R.string.genui_flip_answer else R.string.genui_flip_question,
+                        ),
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -1990,7 +2011,7 @@ private fun GenUiImageLightboxDialog(
             Box(modifier = Modifier.fillMaxSize()) {
                 AsyncImage(
                     model = slide.url,
-                    contentDescription = slide.alt ?: slide.caption ?: "Expanded photo",
+                    contentDescription = slide.alt ?: slide.caption ?: stringResource(R.string.genui_expanded_photo_cd),
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxSize()
@@ -2018,7 +2039,7 @@ private fun GenUiImageLightboxDialog(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = "Close photo",
+                        contentDescription = stringResource(R.string.genui_close_photo_cd),
                     )
                 }
             }

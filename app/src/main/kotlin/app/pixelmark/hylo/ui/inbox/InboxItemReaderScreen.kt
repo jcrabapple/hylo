@@ -79,11 +79,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.pixelmark.hylo.R
 import app.pixelmark.hylo.core.database.entity.AgentProfileEntity
 import app.pixelmark.hylo.core.database.entity.InboxItemEntity
 import app.pixelmark.hylo.core.designsystem.color.LocalHyloSemanticColors
@@ -251,7 +254,7 @@ fun InboxItemReaderScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = "Back to Inbox",
+                                contentDescription = stringResource(R.string.inbox_cd_back_to_inbox),
                             )
                         }
                     } else {
@@ -284,7 +287,9 @@ fun InboxItemReaderScreen(
                     ) {
                         Icon(
                             imageVector = if (item.starred) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                            contentDescription = if (item.starred) "Remove star" else "Star item",
+                            contentDescription = stringResource(
+                                if (item.starred) R.string.inbox_cd_remove_star else R.string.inbox_cd_star_item,
+                            ),
                             tint = if (item.starred) colorScheme.primary else colorScheme.onSurfaceVariant,
                         )
                     }
@@ -304,7 +309,9 @@ fun InboxItemReaderScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Snooze,
-                                contentDescription = if (isSnoozed) "Change or clear snooze" else "Snooze item",
+                                contentDescription = stringResource(
+                                    if (isSnoozed) R.string.inbox_cd_change_or_clear_snooze else R.string.inbox_cd_snooze_item,
+                                ),
                                 tint = if (isSnoozed) colorScheme.tertiary else colorScheme.onSurfaceVariant,
                             )
                         }
@@ -333,7 +340,9 @@ fun InboxItemReaderScreen(
                     ) {
                         Icon(
                             imageVector = if (item.archived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
-                            contentDescription = if (item.archived) "Unarchive item" else "Archive item",
+                            contentDescription = stringResource(
+                                if (item.archived) R.string.inbox_cd_unarchive_item else R.string.inbox_cd_archive_item,
+                            ),
                             tint = colorScheme.onSurfaceVariant,
                         )
                     }
@@ -351,7 +360,7 @@ fun InboxItemReaderScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.MoreVert,
-                                contentDescription = "More reader options",
+                                contentDescription = stringResource(R.string.inbox_cd_more_reader_options),
                                 tint = colorScheme.onSurfaceVariant,
                             )
                         }
@@ -361,11 +370,13 @@ fun InboxItemReaderScreen(
                         ) {
                             if (isHtmlBody && isDarkTheme) {
                                 HyloSegmentedMenuItem(
-                                    text = if (lightPaperOverride) {
-                                        "Return to Dark Mode"
-                                    } else {
-                                        "View on Light Paper"
-                                    },
+                                    text = stringResource(
+                                        if (lightPaperOverride) {
+                                            R.string.inbox_reader_return_dark_mode
+                                        } else {
+                                            R.string.inbox_reader_view_light_paper
+                                        },
+                                    ),
                                     icon = if (lightPaperOverride) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
                                     onClick = {
                                         overflowMenuExpanded = false
@@ -375,7 +386,9 @@ fun InboxItemReaderScreen(
                                 )
                             }
                             HyloSegmentedMenuItem(
-                                text = if (showRawSource) "View Formatted" else "View Raw Source",
+                                text = stringResource(
+                                    if (showRawSource) R.string.inbox_reader_view_formatted else R.string.inbox_reader_view_raw_source,
+                                ),
                                 icon = Icons.Rounded.Code,
                                 onClick = {
                                     overflowMenuExpanded = false
@@ -385,7 +398,7 @@ fun InboxItemReaderScreen(
                             )
                             if (onOpenJobRules != null) {
                                 HyloSegmentedMenuItem(
-                                    text = "Job notification rules",
+                                    text = stringResource(R.string.inbox_cd_job_notification_rules),
                                     icon = Icons.Rounded.Tune,
                                     onClick = {
                                         overflowMenuExpanded = false
@@ -414,7 +427,7 @@ fun InboxItemReaderScreen(
                                 )
                             }
                             HyloSegmentedMenuItem(
-                                text = "Copy body",
+                                text = stringResource(R.string.inbox_reader_copy_body),
                                 icon = Icons.Rounded.ContentCopy,
                                 onClick = {
                                     overflowMenuExpanded = false
@@ -450,7 +463,7 @@ fun InboxItemReaderScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text(
-                        text = item.title.ifBlank { "Untitled delivery" },
+                        text = item.title.ifBlank { stringResource(R.string.inbox_untitled_delivery) },
                         style = MaterialTheme.typography.titleLargeEmphasized,
                         color = colorScheme.onSurface,
                     )
@@ -477,7 +490,10 @@ fun InboxItemReaderScreen(
                                     visualSize = 20.dp,
                                 )
                                 Text(
-                                    text = "@${item.profileName.ifBlank { "default" }}",
+                                    text = stringResource(
+                                        R.string.inbox_profile_handle,
+                                        item.profileName.ifBlank { stringResource(R.string.inbox_default_profile) },
+                                    ),
                                     style = MaterialTheme.typography.labelMedium.copy(
                                         fontFamily = HyloMonoFontFamily,
                                     ),
@@ -564,7 +580,7 @@ fun InboxItemReaderScreen(
                                         modifier = Modifier.size(14.dp),
                                     )
                                     Text(
-                                        text = "Back from snooze",
+                                        text = stringResource(R.string.inbox_back_from_snooze),
                                         style = MaterialTheme.typography.labelSmallEmphasized,
                                         maxLines = 1,
                                     )
@@ -622,9 +638,9 @@ fun InboxItemReaderScreen(
                                 )
                                 Text(
                                     text = if (snoozeText.isNotEmpty()) {
-                                        "Snoozed until $snoozeText"
+                                        stringResource(R.string.inbox_reader_snoozed_until, snoozeText)
                                     } else {
-                                        "Snoozed"
+                                        stringResource(R.string.inbox_reader_snoozed)
                                     },
                                     style = MaterialTheme.typography.labelMedium,
                                     modifier = Modifier.weight(1f),
@@ -660,7 +676,7 @@ fun InboxItemReaderScreen(
                                 .padding(vertical = 32.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            HyloLoadingIndicator(contentDescription = "Loading item body")
+                            HyloLoadingIndicator(contentDescription = stringResource(R.string.inbox_cd_loading_item_body))
                         }
                     }
 
@@ -671,7 +687,7 @@ fun InboxItemReaderScreen(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(
-                                text = "No body content recorded for this delivery.",
+                                text = stringResource(R.string.inbox_reader_no_body),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(16.dp),
@@ -695,7 +711,7 @@ fun InboxItemReaderScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
                                     Text(
-                                        text = "Source",
+                                        text = stringResource(R.string.inbox_reader_source_label),
                                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
                                         color = colorScheme.onSurfaceVariant,
                                     )
@@ -704,7 +720,9 @@ fun InboxItemReaderScreen(
                                         modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                                     ) {
                                         Text(
-                                            text = if (wrapRawSource) "Wrap: On" else "Wrap: Off",
+                                            text = stringResource(
+                                                if (wrapRawSource) R.string.inbox_reader_wrap_on else R.string.inbox_reader_wrap_off,
+                                            ),
                                             style = MaterialTheme.typography.labelSmallEmphasized,
                                         )
                                     }
@@ -840,11 +858,13 @@ fun InboxItemReaderScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = dockChatAction?.label ?: if (isFailureOrAttention) {
-                                    "Investigate Failure"
-                                } else {
-                                    "Discuss in Chat"
-                                },
+                                text = dockChatAction?.label ?: stringResource(
+                                    if (isFailureOrAttention) {
+                                        R.string.inbox_reader_investigate_failure
+                                    } else {
+                                        R.string.inbox_reader_discuss_in_chat
+                                    },
+                                ),
                                 style = MaterialTheme.typography.labelLargeEmphasized,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -886,7 +906,9 @@ fun InboxItemReaderScreen(
                                 } else {
                                     Icons.Rounded.MarkEmailRead
                                 },
-                                contentDescription = if (item.read) "Mark unread" else "Mark read",
+                                contentDescription = stringResource(
+                                    if (item.read) R.string.inbox_action_mark_unread else R.string.inbox_action_mark_read,
+                                ),
                                 tint = colorScheme.onSurfaceVariant,
                             )
                         }
@@ -904,7 +926,7 @@ fun InboxItemReaderScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Snooze,
-                                    contentDescription = "Snooze",
+                                    contentDescription = stringResource(R.string.inbox_action_snooze),
                                     tint = if (isSnoozed) colorScheme.tertiary else colorScheme.onSurfaceVariant,
                                 )
                             }
@@ -931,7 +953,9 @@ fun InboxItemReaderScreen(
                         ) {
                             Icon(
                                 imageVector = if (item.archived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
-                                contentDescription = if (item.archived) "Unarchive" else "Archive",
+                                contentDescription = stringResource(
+                                    if (item.archived) R.string.inbox_action_unarchive else R.string.inbox_action_archive,
+                                ),
                                 tint = colorScheme.onSurfaceVariant,
                             )
                         }
@@ -949,7 +973,7 @@ fun InboxItemReaderScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Tune,
-                                    contentDescription = "Job notification rules",
+                                    contentDescription = stringResource(R.string.inbox_cd_job_notification_rules),
                                     tint = colorScheme.onSurfaceVariant,
                                 )
                             }
@@ -973,33 +997,33 @@ internal fun InboxSnoozePresetsMenu(
         onDismissRequest = onDismiss,
     ) {
         HyloSegmentedMenuItem(
-            text = "In 1 hour",
+            text = stringResource(R.string.inbox_snooze_1h),
             icon = Icons.Rounded.Schedule,
             onClick = { onSelectEpochSec(computeSnoozeOneHourEpochSec()) },
         )
         HyloSegmentedMenuItem(
-            text = "In 3 hours",
+            text = stringResource(R.string.inbox_snooze_3h),
             icon = Icons.Rounded.Schedule,
             onClick = { onSelectEpochSec(computeSnoozeThreeHoursEpochSec()) },
         )
         HyloSegmentedMenuItem(
-            text = "Tomorrow 9:00 AM",
+            text = stringResource(R.string.inbox_snooze_tomorrow_9am),
             icon = Icons.Rounded.Snooze,
             onClick = { onSelectEpochSec(computeSnoozeTomorrowNineAmEpochSec()) },
         )
         HyloSegmentedMenuItem(
-            text = "In 3 days 9:00 AM",
+            text = stringResource(R.string.inbox_snooze_3d_9am),
             icon = Icons.Rounded.Snooze,
             onClick = { onSelectEpochSec(computeSnoozeInThreeDaysNineAmEpochSec()) },
         )
         HyloSegmentedMenuItem(
-            text = "Next Monday 9:00 AM",
+            text = stringResource(R.string.inbox_snooze_next_monday_9am),
             icon = Icons.Rounded.Snooze,
             onClick = { onSelectEpochSec(computeSnoozeNextMondayNineAmEpochSec()) },
         )
         if (isSnoozed) {
             HyloSegmentedMenuItem(
-                text = "Clear snooze",
+                text = stringResource(R.string.inbox_snooze_clear),
                 icon = Icons.Rounded.Close,
                 isDestructive = true,
                 onClick = { onSelectEpochSec(null) },
@@ -1037,6 +1061,9 @@ private fun InboxRunDiffCard(
         modifier = modifier.testTag(InboxReaderTestTags.READER_DIFF_CARD),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
+            val diffStateDesc = stringResource(
+                if (expanded) R.string.inbox_state_expanded else R.string.inbox_state_collapsed,
+            )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1046,7 +1073,7 @@ private fun InboxRunDiffCard(
                         expanded = !expanded
                     }
                     .semantics {
-                        stateDescription = if (expanded) "Expanded" else "Collapsed"
+                        stateDescription = diffStateDesc
                     }
                     .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                     .padding(horizontal = 14.dp, vertical = 10.dp),
@@ -1065,7 +1092,7 @@ private fun InboxRunDiffCard(
                         modifier = Modifier.size(18.dp),
                     )
                     Text(
-                        text = "What Changed",
+                        text = stringResource(R.string.inbox_diff_what_changed),
                         style = MaterialTheme.typography.titleSmallEmphasized,
                         color = colorScheme.onSurface,
                         maxLines = 1,
@@ -1076,7 +1103,7 @@ private fun InboxRunDiffCard(
                         contentColor = addedFg,
                     ) {
                         Text(
-                            text = "+${diff.addedN}",
+                            text = stringResource(R.string.inbox_diff_added_count, diff.addedN),
                             style = MaterialTheme.typography.labelSmallEmphasized.copy(
                                 fontFamily = HyloMonoFontFamily,
                                 fontFeatureSettings = "tnum",
@@ -1090,7 +1117,7 @@ private fun InboxRunDiffCard(
                         contentColor = removedFg,
                     ) {
                         Text(
-                            text = "-${diff.removedN}",
+                            text = stringResource(R.string.inbox_diff_removed_count, diff.removedN),
                             style = MaterialTheme.typography.labelSmallEmphasized.copy(
                                 fontFamily = HyloMonoFontFamily,
                                 fontFeatureSettings = "tnum",
@@ -1102,7 +1129,9 @@ private fun InboxRunDiffCard(
 
                 Icon(
                     imageVector = Icons.Rounded.ExpandMore,
-                    contentDescription = if (expanded) "Collapse run diff" else "Expand run diff",
+                    contentDescription = stringResource(
+                        if (expanded) R.string.inbox_cd_collapse_run_diff else R.string.inbox_cd_expand_run_diff,
+                    ),
                     tint = colorScheme.onSurfaceVariant,
                     modifier = Modifier
                         .size(20.dp)
@@ -1181,7 +1210,7 @@ private fun InboxRunDiffCard(
                     }
                     if (diff.moreHunks > 0) {
                         Text(
-                            text = "… and ${diff.moreHunks} more hunks",
+                            text = pluralStringResource(R.plurals.inbox_diff_more_hunks, diff.moreHunks, diff.moreHunks),
                             style = monoStyle,
                             color = colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),

@@ -35,6 +35,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import app.pixelmark.hylo.R
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -115,7 +117,7 @@ fun AgentSwitcherSheet(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(
-                text = "Switch agent",
+                text = stringResource(R.string.shell_switch_agent_title),
                 modifier = Modifier
                     .semantics { heading() }
                     .testTag(StudioDeckTestTags.AGENT_SWITCHER_SHEET_HEADER),
@@ -203,7 +205,7 @@ fun AgentSwitcherSheet(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Check,
-                                        contentDescription = "Selected agent",
+                                        contentDescription = stringResource(R.string.shell_cd_selected_agent),
                                     )
                                 }
                                 if (onOpenTeammateDm != null) {
@@ -221,7 +223,10 @@ fun AgentSwitcherSheet(
                                     ) {
                                         Icon(
                                             imageVector = Icons.AutoMirrored.Rounded.Chat,
-                                            contentDescription = "Open DM with $resolvedName",
+                                            contentDescription = stringResource(
+                                                R.string.shell_cd_open_dm_with_agent,
+                                                resolvedName,
+                                            ),
                                             modifier = Modifier.size(20.dp),
                                         )
                                     }

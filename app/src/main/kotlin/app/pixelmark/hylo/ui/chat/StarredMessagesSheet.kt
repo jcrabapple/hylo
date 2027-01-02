@@ -40,9 +40,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.pixelmark.hylo.R
 import app.pixelmark.hylo.core.database.prefs.StarredMessageRecord
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
 import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedListDefaults
@@ -114,12 +116,12 @@ fun StarredMessagesSheet(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Text(
-                            text = "No starred replies yet",
+                            text = stringResource(R.string.chat_starred_empty_title),
                             style = MaterialTheme.typography.titleSmallEmphasized,
                             color = colorScheme.onSurface,
                         )
                         Text(
-                            text = "Tap the star button on any message to save it here.",
+                            text = stringResource(R.string.chat_starred_empty_subtitle),
                             style = MaterialTheme.typography.bodySmall,
                             color = colorScheme.onSurfaceVariant,
                         )
@@ -142,7 +144,7 @@ fun StarredMessagesSheet(
                                 val roleLabel = if (record.role.equals("user", ignoreCase = true)) {
                                     userProfile.resolvedDisplayName
                                 } else {
-                                    "Assistant"
+                                    stringResource(R.string.chat_starred_role_assistant)
                                 }
                                 val canJump = isLoaded && onJumpToMessage != null
                                 val itemModifier = Modifier
@@ -200,7 +202,7 @@ fun StarredMessagesSheet(
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Rounded.Star,
-                                                    contentDescription = "Remove star",
+                                                    contentDescription = stringResource(R.string.chat_starred_remove_cd),
                                                     tint = colorScheme.tertiary,
                                                     modifier = Modifier.size(18.dp),
                                                 )
@@ -243,7 +245,13 @@ fun StarredMessagesSheet(
                                                         )
                                                         Spacer(modifier = Modifier.width(4.dp))
                                                         Text(
-                                                            text = if (isExpanded) "Hide saved copy" else "View saved copy",
+                                                            text = stringResource(
+                                                                if (isExpanded) {
+                                                                    R.string.chat_starred_hide_saved_copy
+                                                                } else {
+                                                                    R.string.chat_starred_view_saved_copy
+                                                                },
+                                                            ),
                                                             style = MaterialTheme.typography.labelMedium,
                                                         )
                                                     }
@@ -266,7 +274,7 @@ fun StarredMessagesSheet(
                                                         )
                                                         Spacer(modifier = Modifier.width(4.dp))
                                                         Text(
-                                                            text = "Open session",
+                                                            text = stringResource(R.string.chat_starred_open_session),
                                                             style = MaterialTheme.typography.labelMedium,
                                                         )
                                                     }

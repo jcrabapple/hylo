@@ -49,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -57,6 +58,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.pixelmark.hylo.R
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
 import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
@@ -179,6 +181,7 @@ fun TodayLivingBoardSheet(
     modifier: Modifier = Modifier,
 ) {
     val title = rememberBoardTitle(deps, target, boardId) ?: "#$boardId"
+    val unpinTodayDescription = stringResource(R.string.chat_board_unpin_today_cd)
     PinnedBoardSnapshotEffect(deps.repository, target, boardId, onBoardLoaded)
 
     HyloBottomSheet(
@@ -194,16 +197,21 @@ fun TodayLivingBoardSheet(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Today",
+                    text = stringResource(R.string.chat_board_today_title),
                     style = MaterialTheme.typography.headlineSmallEmphasized,
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.semantics { heading() },
                 )
                 Text(
-                    text = buildString {
-                        append("@").append(profileName).append(" \u00B7 ").append(title)
-                        if (isRefreshing) append(" \u00B7 refreshing")
-                    },
+                    text = stringResource(
+                        if (isRefreshing) {
+                            R.string.chat_board_today_subtitle_refreshing
+                        } else {
+                            R.string.chat_board_today_subtitle
+                        },
+                        profileName,
+                        title,
+                    ),
                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -219,12 +227,12 @@ fun TodayLivingBoardSheet(
                 if (isRefreshing) {
                     HyloLoadingIndicator(
                         modifier = Modifier.size(20.dp),
-                        contentDescription = "Refreshing Today board",
+                        contentDescription = stringResource(R.string.chat_board_refreshing_today_cd),
                     )
                 } else {
                     Icon(
                         imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "Refresh Today board",
+                        contentDescription = stringResource(R.string.chat_board_refresh_today_cd),
                     )
                 }
             }
@@ -233,9 +241,12 @@ fun TodayLivingBoardSheet(
                 modifier = Modifier
                     .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                     .testTag(PinnedBoardTestTags.TODAY_UNPIN)
-                    .semantics { contentDescription = "Unpin Today board" },
+                    .semantics { contentDescription = unpinTodayDescription },
             ) {
-                Text("Unpin", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    text = stringResource(R.string.chat_board_unpin),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             IconButton(
                 onClick = onDismiss,
@@ -245,7 +256,7 @@ fun TodayLivingBoardSheet(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
-                    contentDescription = "Close Today board",
+                    contentDescription = stringResource(R.string.chat_board_close_today_cd),
                 )
             }
         }
@@ -265,7 +276,7 @@ fun TodayLivingBoardSheet(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(
-                        text = "Today board is offline. Reconnect to your host to load it.",
+                        text = stringResource(R.string.chat_board_today_offline),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -275,7 +286,7 @@ fun TodayLivingBoardSheet(
                         modifier = Modifier
                             .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                             .testTag(PinnedBoardTestTags.TODAY_RETRY),
-                    ) { Text("Retry") }
+                    ) { Text(stringResource(R.string.chat_board_retry)) }
                 }
             } else {
                 GenUiBoardHost(
@@ -328,6 +339,9 @@ fun AgentLivingBoardDrawer(
         label = "living_board_chevron",
     )
     val onContainer = MaterialTheme.colorScheme.onPrimaryContainer
+    val drawerStateDescription = stringResource(
+        if (expanded) R.string.chat_board_expanded else R.string.chat_board_collapsed,
+    )
     val title = if (pinnedBoardId != null) rememberBoardTitle(deps, target, pinnedBoardId) else null
     if (pinnedBoardId != null) {
         PinnedBoardSnapshotEffect(deps.repository, target, pinnedBoardId, onBoardLoaded)
@@ -348,7 +362,7 @@ fun AgentLivingBoardDrawer(
                     .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                     .clickable(role = Role.Button) { expanded = !expanded }
                     .testTag(PinnedBoardTestTags.LIVING_BOARD_HEADER)
-                    .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" },
+                    .semantics { stateDescription = drawerStateDescription },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -360,12 +374,16 @@ fun AgentLivingBoardDrawer(
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Living Board",
+                        text = stringResource(R.string.chat_board_living_board_title),
                         style = MaterialTheme.typography.titleSmallEmphasized,
                         color = onContainer,
                     )
                     Text(
-                        text = if (pinnedBoardId == null) "None pinned" else title ?: "#$pinnedBoardId",
+                        text = if (pinnedBoardId == null) {
+                            stringResource(R.string.chat_board_none_pinned)
+                        } else {
+                            title ?: "#$pinnedBoardId"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = onContainer.copy(alpha = 0.8f),
                         maxLines = 1,
@@ -384,12 +402,12 @@ fun AgentLivingBoardDrawer(
                         HyloLoadingIndicator(
                             modifier = Modifier.size(18.dp),
                             color = onContainer,
-                            contentDescription = "Refreshing pinned board",
+                            contentDescription = stringResource(R.string.chat_board_refreshing_pinned_cd),
                         )
                     } else {
                         Icon(
                             imageVector = Icons.Rounded.Refresh,
-                            contentDescription = "Refresh pinned board",
+                            contentDescription = stringResource(R.string.chat_board_refresh_pinned_cd),
                             tint = onContainer,
                         )
                     }
@@ -427,9 +445,9 @@ fun AgentLivingBoardDrawer(
                 ) {
                     Text(
                         text = if (pinnedBoardId == null) {
-                            "No board pinned to @$profileName. Open a GenUI board in chat and choose Pin to Teammate."
+                            stringResource(R.string.chat_board_none_pinned_profile, profileName)
                         } else {
-                            "Pinned board is offline. Reconnect to your host to load it."
+                            stringResource(R.string.chat_board_pinned_offline)
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -468,6 +486,7 @@ internal fun TodayEntryPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val openTodayDescription = stringResource(R.string.chat_board_open_today_cd)
     Surface(
         shape = HyloShapeTokens.Full,
         color = MaterialTheme.colorScheme.primaryContainer,
@@ -478,7 +497,7 @@ internal fun TodayEntryPill(
             .clip(HyloShapeTokens.Full)
             .clickable(role = Role.Button, onClick = onClick)
             .testTag(ChatTestTags.CHATS_TODAY_PILL)
-            .semantics { contentDescription = "Open Today living board" },
+            .semantics { contentDescription = openTodayDescription },
     ) {
         Row(
             modifier = Modifier
@@ -493,7 +512,7 @@ internal fun TodayEntryPill(
                 modifier = Modifier.size(16.dp),
             )
             Text(
-                text = "Today",
+                text = stringResource(R.string.chat_board_today_title),
                 style = MaterialTheme.typography.labelMediumEmphasized,
                 maxLines = 1,
             )

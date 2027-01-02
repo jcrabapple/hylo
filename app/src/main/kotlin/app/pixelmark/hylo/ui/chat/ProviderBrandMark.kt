@@ -24,10 +24,12 @@ import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import app.pixelmark.hylo.R
 import app.pixelmark.hylo.core.designsystem.component.AgentPolygonBadge
 import app.pixelmark.hylo.core.designsystem.component.AgentShapeId
 import java.util.Locale
@@ -154,6 +156,7 @@ internal fun BotAvatarWithProviderBadge(
         )
 
         if (showProviderBadge) {
+            val providerDescription = stringResource(R.string.chat_provider_brand_cd, brand.displayName)
             val badgeModifier = Modifier
                 .align(Alignment.BottomEnd)
                 .offset(x = 2.dp, y = 2.dp)
@@ -164,7 +167,7 @@ internal fun BotAvatarWithProviderBadge(
                 .clip(CircleShape)
                 .background(colorScheme.surfaceContainerHighest)
                 .semantics(mergeDescendants = true) {
-                    contentDescription = "${brand.displayName} model provider"
+                    contentDescription = providerDescription
                 }
                 .then(
                     if (!badgeTestTag.isNullOrBlank()) {

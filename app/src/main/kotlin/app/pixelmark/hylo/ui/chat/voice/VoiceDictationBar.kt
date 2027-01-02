@@ -39,6 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
@@ -46,6 +47,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.pixelmark.hylo.R
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
 import app.pixelmark.hylo.ui.chat.ChatTestTags
@@ -69,6 +71,10 @@ fun VoiceMicTriggerButton(
     val lockThresholdPx = with(density) { 56.dp.toPx() }
     val cancelThresholdPx = with(density) { 56.dp.toPx() }
     var isHolding by remember { mutableStateOf(false) }
+    val dictateVoiceDescription = stringResource(R.string.chat_voice_dictate_cd)
+
+    val voiceDictationCd = stringResource(R.string.chat_voice_dictation_cd)
+    val startVoiceDictationLabel = stringResource(R.string.chat_voice_dictation_start_action)
 
     Box(
         modifier = modifier
@@ -79,8 +85,8 @@ fun VoiceMicTriggerButton(
             .clip(CircleShape)
             .semantics {
                 role = Role.Button
-                contentDescription = "Voice dictation"
-                onClick(label = "Start voice dictation") {
+                contentDescription = voiceDictationCd
+                onClick(label = startVoiceDictationLabel) {
                     onTapStart()
                     true
                 }
@@ -131,7 +137,7 @@ fun VoiceMicTriggerButton(
             }
             .semantics {
                 role = Role.Button
-                contentDescription = "Dictate voice message"
+                contentDescription = dictateVoiceDescription
             }
             .testTag(ChatTestTags.CHAT_VOICE_MIC_BUTTON),
         contentAlignment = Alignment.Center,
@@ -170,9 +176,9 @@ fun VoiceDictationBar(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val statusLabel = when (state.mode) {
-        DictationMode.LOCKED_LISTENING -> "Listening (locked)"
-        DictationMode.LISTENING -> "Listening…"
-        DictationMode.PAUSED -> "Paused"
+        DictationMode.LOCKED_LISTENING -> stringResource(R.string.chat_voice_status_locked)
+        DictationMode.LISTENING -> stringResource(R.string.chat_voice_status_listening)
+        DictationMode.PAUSED -> stringResource(R.string.chat_voice_status_paused)
         DictationMode.IDLE -> ""
     }
     val hasText = state.combinedText.isNotBlank()
@@ -222,7 +228,7 @@ fun VoiceDictationBar(
                 Spacer(modifier = Modifier.weight(1f))
                 if (state.committedSegments.isNotEmpty()) {
                     Text(
-                        text = "${state.committedSegments.size} seg",
+                        text = stringResource(R.string.chat_voice_segments_short, state.committedSegments.size),
                         style = MaterialTheme.typography.labelSmall,
                         color = colorScheme.onSurfaceVariant,
                     )
@@ -233,8 +239,8 @@ fun VoiceDictationBar(
                 text = when {
                     hasText -> state.combinedText
                     !state.errorMessage.isNullOrBlank() -> state.errorMessage
-                    state.isListening -> "Speak now… tap Pause to review or Undo last phrase."
-                    else -> "Tap Resume to add another segment."
+                    state.isListening -> stringResource(R.string.chat_voice_hint_listening)
+                    else -> stringResource(R.string.chat_voice_hint_paused)
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (hasText) colorScheme.onSurface else colorScheme.onSurfaceVariant,
@@ -255,7 +261,7 @@ fun VoiceDictationBar(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = "Cancel dictation",
+                        contentDescription = stringResource(R.string.chat_voice_cancel_cd),
                         tint = colorScheme.onSurfaceVariant,
                     )
                 }
@@ -268,7 +274,7 @@ fun VoiceDictationBar(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.Undo,
-                        contentDescription = "Undo last dictated segment",
+                        contentDescription = stringResource(R.string.chat_voice_undo_cd),
                     )
                 }
                 FilledTonalIconButton(
@@ -279,7 +285,9 @@ fun VoiceDictationBar(
                 ) {
                     Icon(
                         imageVector = if (state.isListening) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = if (state.isListening) "Pause dictation" else "Resume dictation",
+                        contentDescription = stringResource(
+                            if (state.isListening) R.string.chat_voice_pause_cd else R.string.chat_voice_resume_cd,
+                        ),
                     )
                 }
                 Spacer(modifier = Modifier.weight(1f))
@@ -292,7 +300,7 @@ fun VoiceDictationBar(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Check,
-                        contentDescription = "Insert dictated text into composer",
+                        contentDescription = stringResource(R.string.chat_voice_insert_cd),
                         tint = if (hasText) colorScheme.primary else colorScheme.onSurfaceVariant.copy(alpha = 0.38f),
                     )
                 }
@@ -309,7 +317,7 @@ fun VoiceDictationBar(
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Rounded.ArrowUpward,
-                            contentDescription = "Send dictated message",
+                            contentDescription = stringResource(R.string.chat_voice_send_cd),
                             modifier = Modifier.size(20.dp),
                         )
                     }

@@ -75,6 +75,8 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -85,6 +87,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.pixelmark.hylo.R
 import app.pixelmark.hylo.core.designsystem.color.LocalHyloSemanticColors
 import app.pixelmark.hylo.core.designsystem.component.AgentShapeId
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
@@ -260,7 +263,7 @@ internal fun QueuedDeferredSwitchBanner(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                text = "Switches to ${pending.summaryLabel} after this reply",
+                text = stringResource(R.string.chat_model_switches_after_reply, pending.summaryLabel),
                 style = MaterialTheme.typography.labelMedium,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -277,7 +280,7 @@ internal fun QueuedDeferredSwitchBanner(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
-                    contentDescription = "Cancel queued model switch",
+                    contentDescription = stringResource(R.string.chat_model_cancel_queued_switch_cd),
                     modifier = Modifier.size(16.dp),
                 )
             }
@@ -411,7 +414,7 @@ private fun QuickEffortOverviewStep(
                                 modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                             ) {
                                 Text(
-                                    text = "Switch agent",
+                                    text = stringResource(R.string.chat_model_switch_agent),
                                     style = MaterialTheme.typography.labelLarge,
                                 )
                             }
@@ -455,7 +458,7 @@ private fun QuickEffortOverviewStep(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Text(
-                            text = "Context",
+                            text = stringResource(R.string.chat_model_context_label),
                             style = MaterialTheme.typography.labelLarge,
                             color = colorScheme.onSurface,
                         )
@@ -485,7 +488,11 @@ private fun QuickEffortOverviewStep(
                             color = sheetMetaInk(colorScheme),
                         )
                         if (compactionCount > 0) {
-                            val compactionDesc = "$compactionCount ${if (compactionCount == 1) "compaction" else "compactions"}"
+                            val compactionDesc = pluralStringResource(
+                                R.plurals.chat_model_compactions_count,
+                                compactionCount,
+                                compactionCount,
+                            )
                             Surface(
                                 shape = HyloShapeTokens.ExtraSmall,
                                 color = colorScheme.surfaceContainerHigh,
@@ -495,7 +502,7 @@ private fun QuickEffortOverviewStep(
                                 },
                             ) {
                                 Text(
-                                    text = "×$compactionCount",
+                                    text = stringResource(R.string.chat_model_compaction_badge, compactionCount),
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontFamily = HyloMonoFontFamily,
                                         fontFeatureSettings = "tnum",
@@ -517,13 +524,13 @@ private fun QuickEffortOverviewStep(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
-                    text = "Model for this chat",
+                    text = stringResource(R.string.chat_model_for_this_chat_title),
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                     textAlign = TextAlign.Center,
                     modifier = Modifier.semantics { heading() },
                 )
                 Text(
-                    text = "Applies to this chat only. New chats start with @$profileName's default.",
+                    text = stringResource(R.string.chat_model_for_this_chat_subtitle, profileName),
                     style = MaterialTheme.typography.bodySmall,
                     color = colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -575,16 +582,19 @@ private fun QuickEffortOverviewStep(
                             verticalArrangement = Arrangement.spacedBy(1.dp),
                         ) {
                             Text(
-                                text = "Thinking level",
+                                text = stringResource(R.string.chat_model_thinking_level_title),
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = colorScheme.onSurface,
                             )
                             Text(
                                 text = when {
-                                    !isAdjustable -> "Unavailable for $shortModelName"
-                                    isWireClamped -> "Sends ${ReasoningEffortLadder.shortLabel(wireLabel)}"
-                                    normalizedCurrent.isEmpty() -> "Uses @$profileName default"
-                                    else -> "Pinned for this chat"
+                                    !isAdjustable -> stringResource(R.string.chat_model_thinking_unavailable_for, shortModelName)
+                                    isWireClamped -> stringResource(
+                                        R.string.chat_model_thinking_sends,
+                                        ReasoningEffortLadder.shortLabel(wireLabel),
+                                    )
+                                    normalizedCurrent.isEmpty() -> stringResource(R.string.chat_model_thinking_uses_default, profileName)
+                                    else -> stringResource(R.string.chat_model_thinking_pinned)
                                 },
                                 style = if (isWireClamped) {
                                     MaterialTheme.typography.bodySmall.copy(fontFamily = HyloMonoFontFamily)
@@ -604,8 +614,8 @@ private fun QuickEffortOverviewStep(
                         ) {
                             Text(
                                 text = when {
-                                    isSwitchingReasoning -> "Saving…"
-                                    !isAdjustable -> "Unavailable"
+                                    isSwitchingReasoning -> stringResource(R.string.chat_model_saving)
+                                    !isAdjustable -> stringResource(R.string.chat_model_unavailable)
                                     else -> ReasoningEffortLadder.shortLabel(normalizedCurrent)
                                 },
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
@@ -753,7 +763,9 @@ private fun QuickEffortOverviewStep(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = activeProviderDisplay?.let { "$it · Switch model" } ?: "Switch model",
+                            text = activeProviderDisplay?.let {
+                                stringResource(R.string.chat_model_provider_switch_model, it)
+                            } ?: stringResource(R.string.chat_model_switch_model),
                             style = MaterialTheme.typography.bodySmall,
                             color = sheetMetaInk(colorScheme),
                             maxLines = 1,
@@ -762,7 +774,7 @@ private fun QuickEffortOverviewStep(
                     }
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                        contentDescription = "Choose model",
+                        contentDescription = stringResource(R.string.chat_model_choose_model_cd),
                         tint = sheetMetaInk(colorScheme),
                         modifier = Modifier.size(20.dp),
                     )
@@ -788,7 +800,7 @@ private fun QuickEffortOverviewStep(
                         modifier = Modifier.size(18.dp),
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Rename session", style = MaterialTheme.typography.labelLarge)
+                    Text(stringResource(R.string.chat_model_rename_session), style = MaterialTheme.typography.labelLarge)
                 }
             }
         }
@@ -898,12 +910,12 @@ internal fun ModelChooserStep(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Back to thinking level",
+                    contentDescription = stringResource(R.string.chat_model_back_to_thinking_cd),
                     tint = colorScheme.onSurface,
                 )
             }
             Text(
-                text = "Models",
+                text = stringResource(R.string.chat_model_models_title),
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = colorScheme.onSurface,
                 modifier = Modifier
@@ -913,7 +925,10 @@ internal fun ModelChooserStep(
             val effortDisplay = ReasoningEffortLadder.normalizeForDisplay(currentReasoningEffort)
             if (effortDisplay.isNotEmpty()) {
                 Text(
-                    text = "Thinking · ${ReasoningEffortLadder.shortLabel(effortDisplay)}",
+                    text = stringResource(
+                        R.string.chat_model_thinking_short,
+                        ReasoningEffortLadder.shortLabel(effortDisplay),
+                    ),
                     style = MaterialTheme.typography.labelSmall,
                     color = sheetMetaInk(colorScheme),
                 )
@@ -930,7 +945,7 @@ internal fun ModelChooserStep(
         OutlinedTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
-            placeholder = { Text("Search models or providers") },
+            placeholder = { Text(stringResource(R.string.chat_model_search_placeholder)) },
             leadingIcon = {
                 Icon(
                     imageVector = Icons.Rounded.Search,
@@ -947,7 +962,7 @@ internal fun ModelChooserStep(
                             minHeight = HyloMotion.MinimumTouchTarget,
                         ),
                     ) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Clear model search")
+                        Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.chat_model_clear_search_cd))
                     }
                 }
             } else {
@@ -977,7 +992,7 @@ internal fun ModelChooserStep(
                     ) {
                         HyloLoadingIndicator(
                             modifier = Modifier.size(32.dp),
-                            contentDescription = "Loading available models",
+                            contentDescription = stringResource(R.string.chat_model_loading_cd),
                         )
                     }
                 }
@@ -992,9 +1007,9 @@ internal fun ModelChooserStep(
                     ) {
                         Text(
                             text = if (query.isNotEmpty()) {
-                                "No models matching \"$query\"."
+                                stringResource(R.string.chat_model_no_matches, query)
                             } else {
-                                "No models available from gateway."
+                                stringResource(R.string.chat_model_none_available)
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = colorScheme.onSurfaceVariant,
@@ -1005,7 +1020,7 @@ internal fun ModelChooserStep(
                             shape = HyloShapeTokens.Full,
                             modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                         ) {
-                            Text("Refresh models")
+                            Text(stringResource(R.string.chat_model_refresh_models))
                         }
                     }
                 }
@@ -1013,7 +1028,7 @@ internal fun ModelChooserStep(
                 if (favoriteEntries.isNotEmpty()) {
                     item(key = "favorites_hdr") {
                         Text(
-                            text = "FAVORITES",
+                            text = stringResource(R.string.chat_model_favorites_heading),
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                             color = colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
@@ -1068,6 +1083,9 @@ internal fun ModelChooserStep(
                             animationSpec = HyloMotion.spatialFast(),
                             label = "provider_chevron_${provider.slug}",
                         )
+                        val providerStateDesc = stringResource(
+                            if (isOpen) R.string.chat_model_expanded else R.string.chat_model_collapsed,
+                        )
                         Surface(
                             shape = HyloShapeTokens.Medium,
                             color = colorScheme.surfaceContainer,
@@ -1087,7 +1105,7 @@ internal fun ModelChooserStep(
                                     }
                                 }
                                 .semantics {
-                                    stateDescription = if (isOpen) "Expanded" else "Collapsed"
+                                    stateDescription = providerStateDesc
                                 }
                                 .testTag("${ChatTestTags.CHAT_MODEL_PROVIDER_TOGGLE_PREFIX}${provider.slug}"),
                         ) {
@@ -1126,7 +1144,13 @@ internal fun ModelChooserStep(
                                         },
                                     ) {
                                         Text(
-                                            text = if (provider.authenticated == true) "Active" else "Subscription",
+                                            text = stringResource(
+                                                if (provider.authenticated == true) {
+                                                    R.string.chat_model_provider_active
+                                                } else {
+                                                    R.string.chat_model_provider_subscription
+                                                },
+                                            ),
                                             style = MaterialTheme.typography.labelSmall,
                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                                         )
@@ -1198,7 +1222,7 @@ internal fun ModelChooserStep(
                                             .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
                                             .testTag("chat_model_show_all_${provider.slug}"),
                                     ) {
-                                        Text("Show all $totalCount models")
+                                        Text(pluralStringResource(R.plurals.chat_model_show_all_models, totalCount, totalCount))
                                     }
                                 }
                             }
@@ -1261,7 +1285,7 @@ private fun ModelPickerSegmentedRow(
                 if (isSelected) {
                     Icon(
                         imageVector = Icons.Rounded.Check,
-                        contentDescription = "Selected model",
+                        contentDescription = stringResource(R.string.chat_model_selected_cd),
                         modifier = Modifier.size(18.dp),
                     )
                 }
@@ -1273,7 +1297,13 @@ private fun ModelPickerSegmentedRow(
                 ) {
                     Icon(
                         imageVector = if (isStarred) Icons.Rounded.Star else Icons.Rounded.StarOutline,
-                        contentDescription = if (isStarred) "Remove from favorites" else "Add to favorites",
+                        contentDescription = stringResource(
+                            if (isStarred) {
+                                R.string.chat_model_remove_favorite_cd
+                            } else {
+                                R.string.chat_model_add_favorite_cd
+                            },
+                        ),
                         tint = if (isStarred) {
                             colorScheme.primary
                         } else {

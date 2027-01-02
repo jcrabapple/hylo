@@ -101,6 +101,7 @@ import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -123,6 +124,7 @@ import androidx.graphics.shapes.RoundedPolygon
 import kotlinx.coroutines.launch
 import app.pixelmark.hylo.core.designsystem.color.HyloColorTokens
 import app.pixelmark.hylo.core.designsystem.motion.HyloHapticEvent
+import app.pixelmark.hylo.core.designsystem.R
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.motion.LocalHyloCalmerMotion
 import app.pixelmark.hylo.core.designsystem.motion.rememberHyloHaptics
@@ -340,7 +342,7 @@ fun AgentPolygonAvatar(
 fun HyloLoadingIndicator(
     modifier: Modifier = Modifier,
     color: Color = MaterialTheme.colorScheme.primary,
-    contentDescription: String? = "Loading",
+    contentDescription: String? = stringResource(R.string.ds_loading),
 ) {
     val semanticsModifier = if (contentDescription != null) {
         Modifier.semantics { this.contentDescription = contentDescription }
@@ -361,7 +363,7 @@ fun HyloLoadingIndicator(
     progress: () -> Float,
     modifier: Modifier = Modifier,
     color: Color = MaterialTheme.colorScheme.primary,
-    contentDescription: String? = "Loading",
+    contentDescription: String? = stringResource(R.string.ds_loading),
 ) {
     val semanticsModifier = if (contentDescription != null) {
         Modifier.semantics { this.contentDescription = contentDescription }
@@ -384,7 +386,7 @@ fun HyloContainedLoadingIndicator(
     containerColor: Color = MaterialTheme.colorScheme.primaryContainer,
     indicatorColor: Color = MaterialTheme.colorScheme.onPrimaryContainer,
     containerShape: Shape = LoadingIndicatorDefaults.containerShape,
-    contentDescription: String? = "Loading",
+    contentDescription: String? = stringResource(R.string.ds_loading),
 ) {
     val semanticsModifier = if (contentDescription != null) {
         Modifier.semantics { this.contentDescription = contentDescription }
@@ -409,7 +411,7 @@ fun HyloContainedLoadingIndicator(
     containerColor: Color = MaterialTheme.colorScheme.primaryContainer,
     indicatorColor: Color = MaterialTheme.colorScheme.onPrimaryContainer,
     containerShape: Shape = LoadingIndicatorDefaults.containerShape,
-    contentDescription: String? = "Loading",
+    contentDescription: String? = stringResource(R.string.ds_loading),
 ) {
     val semanticsModifier = if (contentDescription != null) {
         Modifier.semantics { this.contentDescription = contentDescription }
@@ -443,7 +445,7 @@ fun HyloPullToRefreshBox(
     contentAlignment: Alignment = Alignment.TopStart,
     enabled: Boolean = true,
     threshold: Dp = PullToRefreshDefaults.PositionalThreshold,
-    refreshingContentDescription: String? = "Refreshing",
+    refreshingContentDescription: String? = stringResource(R.string.ds_refreshing),
     indicator: @Composable BoxScope.() -> Unit = {
         val indicatorSemantics = when {
             isRefreshing -> Modifier.semantics(mergeDescendants = true) {
@@ -512,7 +514,7 @@ fun HyloWavyProgressBar(
     trackColor: Color = MaterialTheme.colorScheme.primaryContainer,
     strokeWidth: Dp = 3.dp,
     wavelength: Dp = 24.dp,
-    contentDescription: String? = "Tools running",
+    contentDescription: String? = stringResource(R.string.ds_tools_running),
 ) {
     val density = LocalDensity.current
     val strokePx = with(density) { strokeWidth.toPx() }
@@ -552,7 +554,7 @@ fun HyloWavyProgressBar(
     trackColor: Color = MaterialTheme.colorScheme.primaryContainer,
     strokeWidth: Dp = 3.dp,
     wavelength: Dp = 24.dp,
-    contentDescription: String? = "Tools running",
+    contentDescription: String? = stringResource(R.string.ds_tools_running),
 ) {
     val density = LocalDensity.current
     val strokePx = with(density) { strokeWidth.toPx() }
@@ -608,8 +610,8 @@ fun HyloFabMenu(
     modifier: Modifier = Modifier,
     collapsedIcon: ImageVector = Icons.Rounded.AddComment,
     expandedIcon: ImageVector = Icons.Rounded.Close,
-    collapsedContentDescription: String = "New chat",
-    expandedContentDescription: String = "Close new chat menu",
+    collapsedContentDescription: String = stringResource(R.string.ds_fab_new_chat),
+    expandedContentDescription: String = stringResource(R.string.ds_fab_close_new_chat_menu),
     toggleTestTag: String? = null,
 ) {
     val primaryContainer = MaterialTheme.colorScheme.primaryContainer
@@ -796,12 +798,14 @@ fun HyloSplitSendButton(
     onExpandToggle: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     trailingEnabled: Boolean = true,
-    leadContentDescription: String = when (mode) {
-        HyloSplitSendMode.SEND -> "Send message"
-        HyloSplitSendMode.STEER -> "Steer turn"
-        HyloSplitSendMode.STOP -> "Stop turn"
-    },
-    trailContentDescription: String = "More send actions",
+    leadContentDescription: String = stringResource(
+        when (mode) {
+            HyloSplitSendMode.SEND -> R.string.ds_split_send_message
+            HyloSplitSendMode.STEER -> R.string.ds_split_steer_turn
+            HyloSplitSendMode.STOP -> R.string.ds_split_stop_turn
+        },
+    ),
+    trailContentDescription: String = stringResource(R.string.ds_split_more_send_actions),
     dropdownContent: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -1215,7 +1219,7 @@ fun HyloQuotaRing(
     strokeWidth: Dp = 8.dp,
     activeColor: Color = MaterialTheme.colorScheme.primary,
     trackColor: Color = MaterialTheme.colorScheme.surfaceContainerHighest,
-    contentDescription: String = "$caption: $valueLabel",
+    contentDescription: String = stringResource(R.string.ds_labeled_value_cd, caption, valueLabel),
 ) {
     val clamped = if (progress.isFinite()) progress.coerceIn(0f, 1f) else 0f
     val animatedProgress by animateFloatAsState(

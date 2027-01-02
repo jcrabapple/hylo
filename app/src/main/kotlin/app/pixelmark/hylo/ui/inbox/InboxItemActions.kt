@@ -47,8 +47,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.pixelmark.hylo.R
 import app.pixelmark.hylo.core.database.entity.InboxItemEntity
 import app.pixelmark.hylo.core.database.entity.InboxListItem
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
@@ -751,7 +753,7 @@ internal fun InboxDirectActionsStrip(
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text(
-            text = "Quick actions",
+            text = stringResource(R.string.inbox_quick_actions_title),
             style = MaterialTheme.typography.labelMediumEmphasized,
             color = colorScheme.onSurfaceVariant,
         )
@@ -929,11 +931,11 @@ internal fun InboxCreateKanbanCardSheet(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = "Create Kanban Card",
+                    text = stringResource(R.string.inbox_create_kanban_title),
                     style = MaterialTheme.typography.titleLargeEmphasized,
                 )
                 Text(
-                    text = "Pre-filled from your inbox alert — edit details or pick a target board.",
+                    text = stringResource(R.string.inbox_create_kanban_subtitle),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -942,7 +944,7 @@ internal fun InboxCreateKanbanCardSheet(
             if (boards.size > 1) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "Board",
+                        text = stringResource(R.string.inbox_create_kanban_board_label),
                         style = MaterialTheme.typography.labelMediumEmphasized,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -968,7 +970,7 @@ internal fun InboxCreateKanbanCardSheet(
             OutlinedTextField(
                 value = title,
                 onValueChange = { title = it },
-                label = { Text("Card Title") },
+                label = { Text(stringResource(R.string.inbox_create_kanban_card_title_label)) },
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -978,7 +980,7 @@ internal fun InboxCreateKanbanCardSheet(
             OutlinedTextField(
                 value = body,
                 onValueChange = { body = it },
-                label = { Text("Details / Acceptance Criteria") },
+                label = { Text(stringResource(R.string.inbox_create_kanban_details_label)) },
                 minLines = 3,
                 maxLines = 8,
                 modifier = Modifier.fillMaxWidth(),
@@ -991,7 +993,7 @@ internal fun InboxCreateKanbanCardSheet(
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = "Assignee",
+                    text = stringResource(R.string.inbox_create_kanban_assignee_label),
                     style = MaterialTheme.typography.labelMediumEmphasized,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1005,7 +1007,7 @@ internal fun InboxCreateKanbanCardSheet(
                             haptics(HyloHapticEvent.TICK)
                             assignee = ""
                         },
-                        label = { Text("Unassigned") },
+                        label = { Text(stringResource(R.string.inbox_create_kanban_unassigned)) },
                         modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                     )
                     allAssignees.forEach { option ->
@@ -1015,16 +1017,20 @@ internal fun InboxCreateKanbanCardSheet(
                                 haptics(HyloHapticEvent.TICK)
                                 assignee = option
                             },
-                            label = { Text("@$option") },
+                            label = { Text(stringResource(R.string.inbox_profile_handle, option)) },
                             modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                         )
                     }
                 }
             }
 
+            val priorityNormal = stringResource(R.string.inbox_priority_normal)
+            val priorityMedium = stringResource(R.string.inbox_priority_medium)
+            val priorityHigh = stringResource(R.string.inbox_priority_high)
+            val priorityUrgent = stringResource(R.string.inbox_priority_urgent)
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = "Priority",
+                    text = stringResource(R.string.inbox_create_kanban_priority_label),
                     style = MaterialTheme.typography.labelMediumEmphasized,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1034,10 +1040,10 @@ internal fun InboxCreateKanbanCardSheet(
                     onSelect = { priority = it },
                     labelProvider = { value ->
                         when (value) {
-                            50 -> "Medium"
-                            80 -> "High"
-                            95 -> "Urgent"
-                            else -> "Normal"
+                            50 -> priorityMedium
+                            80 -> priorityHigh
+                            95 -> priorityUrgent
+                            else -> priorityNormal
                         }
                     },
                 )
@@ -1054,7 +1060,7 @@ internal fun InboxCreateKanbanCardSheet(
                     shape = HyloShapeTokens.Full,
                     modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                 ) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.inbox_action_cancel))
                 }
                 OutlinedButton(
                     onClick = {
@@ -1073,7 +1079,7 @@ internal fun InboxCreateKanbanCardSheet(
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                     modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
                 ) {
-                    Text("Create")
+                    Text(stringResource(R.string.inbox_action_create))
                 }
                 Button(
                     onClick = {
@@ -1100,7 +1106,7 @@ internal fun InboxCreateKanbanCardSheet(
                         modifier = Modifier.size(16.dp),
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Create & Open")
+                    Text(stringResource(R.string.inbox_action_create_and_open))
                 }
             }
         }

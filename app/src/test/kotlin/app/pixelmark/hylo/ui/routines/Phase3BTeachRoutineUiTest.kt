@@ -42,6 +42,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import app.pixelmark.hylo.R
 import app.pixelmark.hylo.core.database.HyloDatabase
 import app.pixelmark.hylo.core.database.entity.AgentProfileEntity
 import app.pixelmark.hylo.core.database.entity.MachineEntity
@@ -207,9 +208,21 @@ class Phase3BTeachRoutineUiTest {
             }
         }
 
+        val expectedRecordingText = context.resources.getQuantityString(
+            R.plurals.chat_browser_recording_workflow_steps,
+            1,
+            1,
+        )
+        val expectedScrubbedText = context.getString(R.string.chat_browser_scrubbed_count, 1)
+        val expectedPausedText = context.resources.getQuantityString(
+            R.plurals.chat_browser_recording_paused_steps,
+            1,
+            1,
+        )
+
         waitUntil {
             receivedCommands.any { it.contains("\"type\":\"record\"") } &&
-                composeTestRule.onAllNodes(hasText("Recording workflow · 1 steps"))
+                composeTestRule.onAllNodes(hasText(expectedRecordingText))
                     .fetchSemanticsNodes()
                     .isNotEmpty()
         }
@@ -217,19 +230,19 @@ class Phase3BTeachRoutineUiTest {
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
         composeTestRule.onNodeWithTag(ChatTestTags.LIVE_BROWSER_RECORDING_BANNER).assertIsDisplayed()
-        composeTestRule.onNodeWithText("Recording workflow · 1 steps").assertIsDisplayed()
-        composeTestRule.onNodeWithText("1 scrubbed").assertIsDisplayed()
+        composeTestRule.onNodeWithText(expectedRecordingText).assertIsDisplayed()
+        composeTestRule.onNodeWithText(expectedScrubbedText).assertIsDisplayed()
 
         composeTestRule.onNodeWithTag(ChatTestTags.LIVE_BROWSER_RECORD_PAUSE_BUTTON)
             .assertHeightIsAtLeast(48.dp)
             .performClick()
         waitUntil {
             receivedCommands.any { it.contains("\"paused\":true") } &&
-                composeTestRule.onAllNodes(hasText("Recording paused · 1 steps"))
+                composeTestRule.onAllNodes(hasText(expectedPausedText))
                     .fetchSemanticsNodes()
                     .isNotEmpty()
         }
-        composeTestRule.onNodeWithText("Recording paused · 1 steps").assertIsDisplayed()
+        composeTestRule.onNodeWithText(expectedPausedText).assertIsDisplayed()
 
         composeTestRule.onNodeWithTag(ChatTestTags.LIVE_BROWSER_STOP_AND_DRAFT_BUTTON)
             .assertHeightIsAtLeast(48.dp)
