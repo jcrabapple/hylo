@@ -137,7 +137,7 @@ class CleartextPeerVerificationInterceptor : Interceptor {
                 throw blockedCleartextIoException(
                     EndpointSecurityException(
                         reason = EndpointRejectionReason.PUBLIC_CLEARTEXT_FORBIDDEN,
-                        message = "Cleartext HTTP is permitted only on loopback, RFC1918 private LAN, IPv6 ULA (fc00::/7), or Tailscale CGNAT (100.64.0.0/10).",
+                        message = "Unencrypted HTTP is only allowed on your home network, local device, or Tailscale. Use HTTPS for public hosts.",
                     ),
                 )
             }

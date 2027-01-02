@@ -652,7 +652,7 @@ class OnboardingScreenTest {
             .onNodeWithTag("${OnboardingTestTags.PROVIDER_CARD_PREFIX}self-hosted")
             .performScrollTo()
             .assertIsDisplayed()
-        composeTestRule.onNodeWithText("Self-hosted OIDC").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Organization single sign-on").assertIsDisplayed()
         composeTestRule
             .onNodeWithTag("${OnboardingTestTags.PROVIDER_CARD_PREFIX}self-hosted")
             .performClick()
@@ -954,7 +954,7 @@ class OnboardingScreenTest {
             OnboardingUiState(
                 urlInput = "https://hermes.example",
                 probedHost = probe,
-                probeError = null,
+                probeNotice = null,
             ),
         )
         composeTestRule.setContent {
@@ -985,7 +985,11 @@ class OnboardingScreenTest {
 
         composeTestRule.runOnIdle {
             uiState.value = uiState.value.copy(
-                probeError = "Native PKCE token exchange failed.",
+                probeNotice = app.pixelmark.hylo.ui.common.HubNotice.error(
+                    message = "Couldn't finish signing in with this gateway. Please try again.",
+                    technicalDetails = "HTTP 500",
+                    recoveryAction = app.pixelmark.hylo.ui.common.HubRecoveryAction.RETRY,
+                ),
             )
         }
         composeTestRule.waitForIdle()

@@ -45,7 +45,11 @@ import app.pixelmark.hylo.core.security.LoopbackPkceServer
 import app.pixelmark.hylo.core.security.LoopbackPkceSession
 import app.pixelmark.hylo.core.security.LoopbackPkceTimeoutException
 import app.pixelmark.hylo.demo.DemoModeController
+import app.pixelmark.hylo.ui.common.GatewayErrorMapper
+import app.pixelmark.hylo.ui.common.HubNotice
+import app.pixelmark.hylo.ui.common.HubRecoveryAction
 import java.net.URI
+import java.util.Locale
 import java.util.UUID
 import javax.inject.Inject
 
@@ -164,7 +168,7 @@ class OnboardingViewModel private constructor(
             _uiState.update { current ->
                 current.copy(
                     isEnteringDemo = true,
-                    probeError = null,
+                    probeNotice = null,
                     statusNotice = null,
                 )
             }
@@ -224,6 +228,7 @@ class OnboardingViewModel private constructor(
             _uiState.value = OnboardingUiState(
                 reauthMachineId = existingMachine.machineId,
                 urlInput = existingMachine.baseUrl,
+                urlHints = analyzeGatewayUrlInput(existingMachine.baseUrl),
                 displayNameInput = existingMachine.displayName,
                 allowPrivateCleartext = existingMachine.allowPrivateCleartext,
                 advancedOptionsExpanded = existingMachine.allowPrivateCleartext,
@@ -257,7 +262,9 @@ class OnboardingViewModel private constructor(
             _uiState.update { current ->
                 current.copy(
                     nousPortal = current.nousPortal.copy(
-                        errorMessage = "Nous Portal login client is unavailable in this configuration.",
+                        errorNotice = HubNotice.error(
+                            message = "Nous Portal sign-in isn't available in this configuration.",
+                        ),
                     ),
                 )
             }
@@ -271,7 +278,7 @@ class OnboardingViewModel private constructor(
                 nousPortal = current.nousPortal.copy(
                     isStartingLogin = true,
                     activeDeviceCode = null,
-                    errorMessage = null,
+                    errorNotice = null,
                 ),
             )
         }
@@ -284,7 +291,7 @@ class OnboardingViewModel private constructor(
                         nousPortal = current.nousPortal.copy(
                             isStartingLogin = true,
                             activeDeviceCode = deviceCode,
-                            errorMessage = null,
+                            errorNotice = null,
                         ),
                     )
                 }
@@ -305,7 +312,11 @@ class OnboardingViewModel private constructor(
                         nousPortal = current.nousPortal.copy(
                             isStartingLogin = false,
                             activeDeviceCode = null,
-                            errorMessage = err.message ?: "Nous Portal sign-in failed.",
+                            errorNotice = mapOnboardingError(
+                                throwable = err,
+                                fallbackMessage = "Couldn't sign in with Nous Portal. Please try again.",
+                                retryAction = ::startNousPortalSignIn,
+                            ),
                         ),
                     )
                 }
@@ -331,8 +342,16 @@ class OnboardingViewModel private constructor(
                 nousPortal = current.nousPortal.copy(
                     isStartingLogin = false,
                     activeDeviceCode = null,
-                    errorMessage = null,
+                    errorNotice = null,
                 ),
+            )
+        }
+    }
+
+    fun dismissNousPortalNotice() {
+        _uiState.update { current ->
+            current.copy(
+                nousPortal = current.nousPortal.copy(errorNotice = null),
             )
         }
     }
@@ -356,7 +375,7 @@ class OnboardingViewModel private constructor(
                         selectedOrgId = org.id,
                         selectedOrgName = org.displayTitle,
                         needsOrgSelection = false,
-                        errorMessage = null,
+                        errorNotice = null,
                     ),
                 )
             }
@@ -383,7 +402,7 @@ class OnboardingViewModel private constructor(
                 current.copy(
                     nousPortal = current.nousPortal.copy(
                         connectingAgentId = agent.id,
-                        errorMessage = null,
+                        errorNotice = null,
                     ),
                 )
             }
@@ -407,7 +426,12 @@ class OnboardingViewModel private constructor(
                             current.copy(
                                 nousPortal = current.nousPortal.copy(
                                     connectingAgentId = null,
-                                    errorMessage = "${target.displayName} is still starting up. Try connecting again in a moment.",
+                                    errorNotice = HubNotice.error(
+                                        message = "${target.displayName} is still starting up. Try connecting again in a moment.",
+                                        recoveryAction = HubRecoveryAction.RETRY,
+                                        actionLabel = "Retry",
+                                        retryAction = { connectNousCloudAgent(agent) },
+                                    ),
                                 ),
                             )
                         }
@@ -427,7 +451,13 @@ class OnboardingViewModel private constructor(
                             current.copy(
                                 nousPortal = current.nousPortal.copy(
                                     connectingAgentId = null,
-                                    errorMessage = validation.message,
+                                    errorNotice = HubNotice.error(
+                                        message = validation.message,
+                                        technicalDetails = "Endpoint rejected (${validation.reason.name})",
+                                        recoveryAction = HubRecoveryAction.RETRY,
+                                        actionLabel = "Retry",
+                                        retryAction = { connectNousCloudAgent(agent) },
+                                    ),
                                 ),
                             )
                         }
@@ -468,10 +498,14 @@ class OnboardingViewModel private constructor(
                         _uiState.update { current ->
                             current.copy(
                                 urlInput = validEndpoint.normalizedBaseUrl,
+                                urlHints = analyzeGatewayUrlInput(validEndpoint.normalizedBaseUrl),
                                 displayNameInput = target.displayName,
                                 nousPortal = current.nousPortal.copy(
                                     connectingAgentId = null,
-                                    errorMessage = "${passResult.message} Probing host for browser sign-in below.",
+                                    errorNotice = HubNotice.info(
+                                        message = "Direct cloud pass isn't supported for this host. Checking the host for browser sign-in below.",
+                                        technicalDetails = GatewayErrorMapper.sanitizeTechnicalDetail(passResult.message),
+                                    ),
                                 ),
                             )
                         }
@@ -485,7 +519,11 @@ class OnboardingViewModel private constructor(
                     current.copy(
                         nousPortal = current.nousPortal.copy(
                             connectingAgentId = null,
-                            errorMessage = err.message ?: "Failed to connect to ${agent.displayName}.",
+                            errorNotice = mapOnboardingError(
+                                throwable = err,
+                                fallbackMessage = "Couldn't connect to ${agent.displayName}. Please try again.",
+                                retryAction = { connectNousCloudAgent(agent) },
+                            ),
                         ),
                     )
                 }
@@ -503,7 +541,7 @@ class OnboardingViewModel private constructor(
                     selectedOrgName = session.orgName ?: current.nousPortal.selectedOrgName,
                     isStartingLogin = false,
                     activeDeviceCode = null,
-                    errorMessage = null,
+                    errorNotice = null,
                 ),
             )
         }
@@ -517,7 +555,7 @@ class OnboardingViewModel private constructor(
             current.copy(
                 nousPortal = current.nousPortal.copy(
                     isLoadingAgents = true,
-                    errorMessage = null,
+                    errorNotice = null,
                 ),
             )
         }
@@ -533,7 +571,7 @@ class OnboardingViewModel private constructor(
                                 needsOrgSelection = true,
                                 availableOrgs = discovery.orgs,
                                 cloudAgents = emptyList(),
-                                errorMessage = null,
+                                errorNotice = null,
                             ),
                         )
                     }
@@ -550,7 +588,7 @@ class OnboardingViewModel private constructor(
                                 needsOrgSelection = false,
                                 isLoadingAgents = false,
                                 cloudAgents = discovery.agents,
-                                errorMessage = null,
+                                errorNotice = null,
                             ),
                         )
                     }
@@ -565,7 +603,11 @@ class OnboardingViewModel private constructor(
                     nousPortal = current.nousPortal.copy(
                         isSignedIn = signedInAfter != null,
                         isLoadingAgents = false,
-                        errorMessage = err.message ?: "Unable to discover Hermes Cloud agents.",
+                        errorNotice = mapOnboardingError(
+                            throwable = err,
+                            fallbackMessage = "Unable to load Hermes Cloud agents. Please try again.",
+                            retryAction = { refreshNousCloudAgents(orgIdOrSlug) },
+                        ),
                     ),
                 )
             }
@@ -582,17 +624,52 @@ class OnboardingViewModel private constructor(
     }
 
     fun onUrlChanged(newUrl: String) {
+        val hints = analyzeGatewayUrlInput(newUrl)
         _uiState.update { current ->
             current.copy(
                 urlInput = newUrl,
+                urlHints = hints,
                 urlError = null,
-                probeError = null,
+                probeNotice = null,
                 statusNotice = null,
                 probedHost = if (current.probedHost?.normalizedBaseUrl != newUrl.trim().trimEnd('/')) {
                     null
                 } else {
                     current.probedHost
                 },
+            )
+        }
+    }
+
+    fun applyUrlSchemeQuickFix(scheme: String) {
+        val normalizedScheme = scheme.trim().lowercase(Locale.ROOT)
+        if (normalizedScheme != "http" && normalizedScheme != "https") return
+        _uiState.update { current ->
+            val trimmed = current.urlInput.trim()
+            if (trimmed.isEmpty()) return@update current
+            val withoutScheme = if ("://" in trimmed) {
+                trimmed.substringAfter("://")
+            } else {
+                trimmed
+            }
+            val authority = withoutScheme.substringBefore('/')
+            val pathSuffix = if ('/' in withoutScheme) "/${withoutScheme.substringAfter('/')}" else ""
+            val formattedAuthority = if (
+                !authority.startsWith("[") &&
+                authority.count { it == ':' } > 1
+            ) {
+                "[$authority]"
+            } else {
+                authority
+            }
+            val updatedUrl = "$normalizedScheme://$formattedAuthority$pathSuffix"
+            current.copy(
+                urlInput = updatedUrl,
+                urlHints = analyzeGatewayUrlInput(updatedUrl),
+                urlError = null,
+                probeNotice = null,
+                statusNotice = null,
+                probedHost = null,
             )
         }
     }
@@ -611,9 +688,23 @@ class OnboardingViewModel private constructor(
                 allowPrivateCleartext = allowed,
                 advancedOptionsExpanded = current.advancedOptionsExpanded || allowed,
                 urlError = null,
-                probeError = null,
+                probeNotice = null,
             )
         }
+    }
+
+    fun onInlineAllowPrivateCleartextChanged(allowed: Boolean) {
+        _uiState.update { current ->
+            current.copy(
+                allowPrivateCleartext = allowed,
+                urlError = null,
+                probeNotice = null,
+            )
+        }
+    }
+
+    fun dismissProbeNotice() {
+        _uiState.update { it.copy(probeNotice = null) }
     }
 
     fun dismissStatusNotice() {
@@ -629,7 +720,7 @@ class OnboardingViewModel private constructor(
         _uiState.update { current ->
             current.copy(
                 urlError = null,
-                probeError = null,
+                probeNotice = null,
                 statusNotice = null,
                 isProbing = true,
                 isSessionTokenSheetOpen = false,
@@ -650,7 +741,7 @@ class OnboardingViewModel private constructor(
                             current.copy(
                                 isProbing = false,
                                 urlError = validation.message,
-                                probeError = null,
+                                probeNotice = null,
                                 probedHost = null,
                                 isSessionTokenSheetOpen = false,
                                 advancedOptionsExpanded = current.advancedOptionsExpanded || revealAdvanced,
@@ -667,7 +758,7 @@ class OnboardingViewModel private constructor(
                             current.copy(
                                 isProbing = false,
                                 probedHost = probe,
-                                probeError = null,
+                                probeNotice = null,
                                 isSessionTokenSheetOpen = probe.providers.isEmpty(),
                                 sessionTokenInput = "",
                                 sessionTokenError = null,
@@ -685,7 +776,15 @@ class OnboardingViewModel private constructor(
                         isProbing = false,
                         probedHost = null,
                         urlError = endpointRejected?.message,
-                        probeError = if (endpointRejected == null) netEx.error.message else null,
+                        probeNotice = if (endpointRejected == null) {
+                            mapOnboardingError(
+                                throwable = netEx,
+                                fallbackMessage = "Couldn't reach the Hermes Gateway host. Check the address and try again.",
+                                retryAction = ::probeHost,
+                            )
+                        } else {
+                            null
+                        },
                     )
                 }
             } catch (unexpected: Throwable) {
@@ -693,7 +792,11 @@ class OnboardingViewModel private constructor(
                     current.copy(
                         isProbing = false,
                         probedHost = null,
-                        probeError = unexpected.message ?: "Unable to reach Hermes Gateway host.",
+                        probeNotice = mapOnboardingError(
+                            throwable = unexpected,
+                            fallbackMessage = "Couldn't reach the Hermes Gateway host. Check the address and try again.",
+                            retryAction = ::probeHost,
+                        ),
                     )
                 }
             }
@@ -713,7 +816,7 @@ class OnboardingViewModel private constructor(
                 activeAuthProvider = provider,
                 lastAttemptedProvider = provider,
                 statusNotice = null,
-                probeError = null,
+                probeNotice = null,
             )
         }
 
@@ -727,7 +830,11 @@ class OnboardingViewModel private constructor(
                         it.copy(
                             isAuthenticating = false,
                             activeAuthProvider = null,
-                            probeError = startEx.message ?: "Failed to bind local 127.0.0.1 PKCE callback port.",
+                            probeNotice = mapOnboardingError(
+                                throwable = startEx,
+                                fallbackMessage = "Couldn't start browser sign-in on this device. Please try again.",
+                                retryAction = { startInteractivePkce(provider) },
+                            ),
                         )
                     }
                     return@launch
@@ -750,7 +857,11 @@ class OnboardingViewModel private constructor(
                         it.copy(
                             isAuthenticating = false,
                             activeAuthProvider = null,
-                            urlError = urlEx.message ?: "Invalid Gateway authorize URL.",
+                            probeNotice = mapOnboardingError(
+                                throwable = urlEx,
+                                fallbackMessage = "Couldn't prepare the gateway sign-in link. Please try again.",
+                                retryAction = { startInteractivePkce(provider) },
+                            ),
                         )
                     }
                     return@launch
@@ -829,7 +940,11 @@ class OnboardingViewModel private constructor(
                     current.copy(
                         isAuthenticating = false,
                         activeAuthProvider = null,
-                        probeError = failure.message ?: "Native PKCE token exchange failed.",
+                        probeNotice = mapOnboardingError(
+                            throwable = failure,
+                            fallbackMessage = "Couldn't finish signing in with this gateway. Please try again.",
+                            retryAction = { startInteractivePkce(provider) },
+                        ),
                     )
                 }
             } finally {
@@ -1045,6 +1160,23 @@ class OnboardingViewModel private constructor(
         }
     }
 
+    private fun mapOnboardingError(
+        throwable: Throwable,
+        fallbackMessage: String,
+        retryAction: () -> Unit,
+    ): HubNotice {
+        val mapped = GatewayErrorMapper.map(
+            throwable = throwable,
+            fallbackMessage = fallbackMessage,
+            retryAction = retryAction,
+        )
+        return mapped.copy(
+            recoveryAction = HubRecoveryAction.RETRY,
+            actionLabel = "Retry",
+            retryAction = retryAction,
+        )
+    }
+
     override fun onCleared() {
         activePkceSession?.close()
         activePkceSession = null
@@ -1080,6 +1212,157 @@ class OnboardingViewModel private constructor(
                 ?.takeIf { it.isNotBlank() }
                 ?: normalizedBaseUrl.substringAfter("://").substringBefore('/')
             return host
+        }
+
+        /**
+         * Pure syntactic analyzer for Gateway URL input. Never performs DNS resolution or network I/O.
+         *
+         * Detects missing URL schemes and private/local host targets:
+         * - Loopback (`localhost`, `*.localhost`, `127.0.0.0/8`, `::1`)
+         * - RFC1918 IPv4 literals (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`)
+         * - Tailscale CGNAT IPv4 literals (`100.64.0.0/10`)
+         * - IPv6 Unique Local literals (`fc00::/7`)
+         * - Local/Tailscale hostnames (`.local`, `.lan`, `.ts.net`)
+         */
+        internal fun analyzeGatewayUrlInput(rawUrl: String): GatewayUrlHints {
+            val trimmed = rawUrl.trim()
+            if (trimmed.isEmpty()) return GatewayUrlHints()
+            if (trimmed.any { it.code <= 0x20 || it.code == 0x7F || it == '\\' }) {
+                return GatewayUrlHints()
+            }
+
+            val lower = trimmed.lowercase(Locale.ROOT)
+            val schemeDelimiter = lower.indexOf("://")
+            val scheme: String?
+            val authority: String
+            val isMissingScheme: Boolean
+
+            if (schemeDelimiter > 0) {
+                scheme = lower.substring(0, schemeDelimiter)
+                if (scheme != "http" && scheme != "https") {
+                    return GatewayUrlHints()
+                }
+                authority = lower.substring(schemeDelimiter + 3)
+                    .substringBefore('/')
+                    .substringBefore('?')
+                    .substringBefore('#')
+                isMissingScheme = false
+            } else {
+                // Avoid flashing quick-fix chips while the user is still typing "http://" or "https://"
+                if ("http://".startsWith(lower) || "https://".startsWith(lower)) {
+                    return GatewayUrlHints()
+                }
+                val candidateAuthority = lower
+                    .substringBefore('/')
+                    .substringBefore('?')
+                    .substringBefore('#')
+                // Reject non-port colon schemes like "ftp:host" or "mailto:user"
+                val colonCount = candidateAuthority.count { it == ':' }
+                if (!candidateAuthority.startsWith("[") && colonCount == 1) {
+                    val afterColon = candidateAuthority.substringAfter(':')
+                    if (afterColon.isNotEmpty() && !afterColon.all { it.isDigit() }) {
+                        return GatewayUrlHints()
+                    }
+                }
+                scheme = null
+                authority = candidateAuthority
+                isMissingScheme = true
+            }
+
+            val host = extractHostSyntactically(authority) ?: return GatewayUrlHints()
+            val isPrivate = isSyntacticallyPrivateHost(host)
+            val looksLikeHost = isPrivate ||
+                '.' in host ||
+                ':' in host ||
+                (!authority.startsWith("[") && authority.count { it == ':' } == 1 && authority.substringAfter(':').isNotEmpty())
+
+            if (isMissingScheme && !looksLikeHost) {
+                return GatewayUrlHints()
+            }
+
+            return GatewayUrlHints(
+                isPrivateHost = isPrivate,
+                isMissingScheme = isMissingScheme,
+                isExplicitHttp = scheme == "http",
+                isExplicitHttps = scheme == "https",
+            )
+        }
+
+        private fun extractHostSyntactically(authority: String): String? {
+            if (authority.isEmpty() || '@' in authority) return null
+            val rawHost = if (authority.startsWith("[")) {
+                val close = authority.indexOf(']')
+                if (close <= 1) return null
+                authority.substring(1, close)
+            } else {
+                val colonCount = authority.count { it == ':' }
+                when {
+                    colonCount == 0 -> authority
+                    colonCount == 1 -> authority.substringBefore(':')
+                    else -> authority // Bare IPv6 literal without brackets (e.g. ::1 or fd00::1)
+                }
+            }
+            return rawHost.trimEnd('.').takeIf { it.isNotEmpty() }
+        }
+
+        internal fun isSyntacticallyPrivateHost(rawHost: String): Boolean {
+            val host = rawHost.trim().lowercase(Locale.ROOT)
+                .removeSurrounding("[", "]")
+                .trimEnd('.')
+            if (host.isEmpty()) return false
+
+            if (host == "localhost" || host.endsWith(".localhost")) return true
+            if (hasPrivateHostnameSuffix(host, ".local") ||
+                hasPrivateHostnameSuffix(host, ".lan") ||
+                hasPrivateHostnameSuffix(host, ".ts.net")
+            ) {
+                return true
+            }
+            if (isPrivateIpv4Literal(host)) return true
+            if (isPrivateIpv6Literal(host)) return true
+            return false
+        }
+
+        private fun hasPrivateHostnameSuffix(host: String, suffix: String): Boolean =
+            host.length > suffix.length && host.endsWith(suffix)
+
+        private fun isPrivateIpv4Literal(host: String): Boolean {
+            val parts = host.split('.')
+            if (parts.size != 4) return false
+            val octets = IntArray(4)
+            for (i in 0 until 4) {
+                val part = parts[i]
+                if (part.isEmpty() || part.length > 3 || !part.all { it in '0'..'9' }) return false
+                val value = part.toIntOrNull() ?: return false
+                if (value !in 0..255) return false
+                octets[i] = value
+            }
+            val b0 = octets[0]
+            val b1 = octets[1]
+            // Loopback: 127.0.0.0/8
+            if (b0 == 127) return true
+            // RFC1918: 10.0.0.0/8
+            if (b0 == 10) return true
+            // RFC1918: 172.16.0.0/12
+            if (b0 == 172 && b1 in 16..31) return true
+            // RFC1918: 192.168.0.0/16
+            if (b0 == 192 && b1 == 168) return true
+            // Tailscale / RFC 6598 CGNAT: 100.64.0.0/10
+            if (b0 == 100 && b1 in 64..127) return true
+            return false
+        }
+
+        private fun isPrivateIpv6Literal(host: String): Boolean {
+            if (':' !in host) return false
+            if (!host.all { it in '0'..'9' || it in 'a'..'f' || it == ':' }) return false
+            if (host == "::1" || host == "0:0:0:0:0:0:0:1") return true
+            val firstSegment = host.substringBefore(':')
+            if (firstSegment.length == 4) {
+                val firstValue = firstSegment.toIntOrNull(16) ?: return false
+                // IPv6 ULA: fc00::/7 (fc00..fdff)
+                if (firstValue in 0xFC00..0xFDFF) return true
+            }
+            return false
         }
     }
 }
