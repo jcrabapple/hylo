@@ -10,24 +10,12 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -38,10 +26,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
@@ -62,16 +48,16 @@ import app.pixelmark.hylo.core.database.prefs.LastActiveSessionRecord
 import app.pixelmark.hylo.core.database.prefs.UserPreferences
 import app.pixelmark.hylo.core.designsystem.color.PaletteSource
 import app.pixelmark.hylo.core.designsystem.component.HyloContainedLoadingIndicator
-import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.theme.HyloExpressiveTheme
 import app.pixelmark.hylo.core.network.ConnectionStatus
+import app.pixelmark.hylo.core.network.HermesGatewayRestClient
 import app.pixelmark.hylo.system.intent.HyloSystemAction
 import app.pixelmark.hylo.system.intent.HyloSystemIntents
-import app.pixelmark.hylo.system.intent.StartNewChatSource
 import app.pixelmark.hylo.system.notifications.HyloLiveUpdateManager
 import app.pixelmark.hylo.system.notifications.InboxPushTransport
 import app.pixelmark.hylo.ui.agents.AgentsStudioViewModel
 import app.pixelmark.hylo.ui.chat.AuthenticatedGatewayMediaLoader
+import app.pixelmark.hylo.ui.chat.CachedSharedFileSpec
 import app.pixelmark.hylo.ui.chat.CameraCaptureStorage
 import app.pixelmark.hylo.ui.chat.ChatLinkPreviewRepository
 import app.pixelmark.hylo.ui.chat.ChatThreadViewModel
@@ -79,6 +65,9 @@ import app.pixelmark.hylo.ui.chat.ChatsHubViewModel
 import app.pixelmark.hylo.ui.chat.LocalChatLinkPreviewFetcher
 import app.pixelmark.hylo.ui.chat.LocalGatewayMediaLoader
 import app.pixelmark.hylo.ui.chat.LocalLinkPreviewImageLoader
+import app.pixelmark.hylo.ui.chat.ShareTargetPickerSheet
+import app.pixelmark.hylo.ui.chat.ShareTargetSelection
+import app.pixelmark.hylo.ui.chat.copySharedFileUrisToCache
 import app.pixelmark.hylo.ui.host.ConfigSubMode
 import app.pixelmark.hylo.ui.host.HostControlTab
 import app.pixelmark.hylo.ui.host.HostControlViewModel
@@ -300,6 +289,7 @@ fun HyloAppRoot(
                 val routinesViewModel: RoutinesViewModel = hiltViewModel()
                 val hermesInboxViewModel: HermesInboxViewModel = hiltViewModel()
                 val hostControlViewModel: HostControlViewModel = hiltViewModel()
+                val chatsHubState by chatsHubViewModel.uiState.collectAsStateWithLifecycle()
                 val hermesInboxState by hermesInboxViewModel.uiState.collectAsStateWithLifecycle()
                 var pendingInboxPairUri by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -418,33 +408,82 @@ fun HyloAppRoot(
                             val appContext = context.applicationContext
                             // Flush any unsent draft from the currently open chat before switching.
                             chatThreadViewModel.flushCurrentDraft()
-                            chatsHubViewModel.createNewChat(
-                                profileOverride = action.profileOverride,
-                                onError = {
-                                    cleanupCachedShareImages(appContext, action.cachedImagePaths)
-                                },
-                            ) { machineId, profileName, snapshot ->
-                                chatThreadViewModel.openCreatedSession(
-                                    machineId = machineId,
-                                    profileName = profileName,
-                                    snapshot = snapshot,
-                                    draftTextOverride = action.initialText,
+                            val cachedFileSpecs = action.cachedFilePaths.map { path ->
+                                CachedSharedFileSpec(
+                                    path = path,
+                                    displayName = action.cachedFileDisplayNames[path] ?: File(path).name,
+                                    mimeType = action.cachedFileMimeTypes[path] ?: "application/octet-stream",
                                 )
-                                if (!action.initialText.isNullOrBlank()) {
-                                    chatThreadViewModel.flushCurrentDraft()
-                                    if (action.textWasTruncated) {
-                                        Toast.makeText(
-                                            appContext,
-                                            "Selection trimmed to 16 KB",
-                                            Toast.LENGTH_SHORT,
-                                        ).show()
-                                    }
+                            }
+                            val targetSessionId = action.targetSessionId?.takeIf { it.isNotBlank() }
+                            if (targetSessionId != null) {
+                                val targetMachineId = action.targetMachineId?.takeIf { it.isNotBlank() }
+                                    ?: deckState.primaryMachine?.machineId.orEmpty()
+                                val targetProfile = action.targetProfileName?.takeIf { it.isNotBlank() }
+                                    ?: deckState.activeProfileName
+                                chatThreadViewModel.openExistingSession(
+                                    machineId = targetMachineId,
+                                    profileName = targetProfile,
+                                    sessionId = targetSessionId,
+                                    fallbackTitle = action.targetSessionTitle,
+                                    fallbackModel = action.targetSessionModel,
+                                    appendedDraftText = action.initialText,
+                                )
+                                if (!action.initialText.isNullOrBlank() && action.textWasTruncated) {
+                                    Toast.makeText(
+                                        appContext,
+                                        "Selection trimmed to 16 KB",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
                                 }
                                 action.cachedImagePaths.forEach { path ->
                                     chatThreadViewModel.attachCameraPhoto(File(path))
                                 }
                                 if (action.sharedImageUris.isNotEmpty()) {
                                     chatThreadViewModel.attachPhotos(action.sharedImageUris)
+                                }
+                                if (cachedFileSpecs.isNotEmpty()) {
+                                    chatThreadViewModel.attachCachedFiles(cachedFileSpecs)
+                                }
+                                if (action.sharedFileUris.isNotEmpty()) {
+                                    chatThreadViewModel.attachFiles(action.sharedFileUris)
+                                }
+                            } else {
+                                chatsHubViewModel.createNewChat(
+                                    profileOverride = action.profileOverride,
+                                    onError = {
+                                        cleanupCachedShareImages(appContext, action.cachedImagePaths)
+                                        cleanupCachedShareFiles(appContext, action.cachedFilePaths)
+                                    },
+                                ) { machineId, profileName, snapshot ->
+                                    chatThreadViewModel.openCreatedSession(
+                                        machineId = machineId,
+                                        profileName = profileName,
+                                        snapshot = snapshot,
+                                        draftTextOverride = action.initialText,
+                                    )
+                                    if (!action.initialText.isNullOrBlank()) {
+                                        chatThreadViewModel.flushCurrentDraft()
+                                        if (action.textWasTruncated) {
+                                            Toast.makeText(
+                                                appContext,
+                                                "Selection trimmed to 16 KB",
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                        }
+                                    }
+                                    action.cachedImagePaths.forEach { path ->
+                                        chatThreadViewModel.attachCameraPhoto(File(path))
+                                    }
+                                    if (action.sharedImageUris.isNotEmpty()) {
+                                        chatThreadViewModel.attachPhotos(action.sharedImageUris)
+                                    }
+                                    if (cachedFileSpecs.isNotEmpty()) {
+                                        chatThreadViewModel.attachCachedFiles(cachedFileSpecs)
+                                    }
+                                    if (action.sharedFileUris.isNotEmpty()) {
+                                        chatThreadViewModel.attachFiles(action.sharedFileUris)
+                                    }
                                 }
                             }
                             studioDeckViewModel.consumeSystemAction(event.eventId)
@@ -508,127 +547,108 @@ fun HyloAppRoot(
                 }
                 if (shareConfirmationEvent != null) {
                     val shareAction = shareConfirmationEvent.action as HyloSystemAction.StartNewChat
-                    var selectedProfile by remember(shareConfirmationEvent.eventId) {
-                        mutableStateOf(
-                            shareAction.profileOverride?.takeIf { it.isNotBlank() }
-                                ?: deckState.activeProfileName,
-                        )
+                    var isConfirmingShare by remember(shareConfirmationEvent.eventId) {
+                        mutableStateOf(false)
                     }
-                    val dialogTitle = if (shareAction.source == StartNewChatSource.PROCESS_TEXT) {
-                        "Ask @$selectedProfile"
-                    } else {
-                        "Share to a new chat with @$selectedProfile?"
-                    }
-                    AlertDialog(
-                        onDismissRequest = {
+                    ShareTargetPickerSheet(
+                        action = shareAction,
+                        profiles = deckState.profiles,
+                        activeProfileName = deckState.activeProfileName,
+                        pinnedSessions = chatsHubState.pinnedSessions,
+                        sessions = chatsHubState.sessions,
+                        isConnected = deckState.connectionStatus is ConnectionStatus.Connected,
+                        isConfirming = isConfirmingShare,
+                        onDismiss = {
                             studioDeckViewModel.consumeSystemAction(shareConfirmationEvent.eventId)
                         },
-                        title = {
-                            Text(dialogTitle)
-                        },
-                        text = {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (!shareAction.initialText.isNullOrBlank()) {
-                                    Text(
-                                        text = shareAction.initialText,
-                                        maxLines = 4,
-                                        overflow = TextOverflow.Ellipsis,
+                        onConfirm = { targetSelection ->
+                            if (isConfirmingShare) return@ShareTargetPickerSheet
+                            isConfirmingShare = true
+                            val appContext = context.applicationContext
+                            coroutineScope.launch {
+                                val (cachedImagePaths, remainingImageUris) = if (shareAction.sharedImageUris.isNotEmpty()) {
+                                    copySharedImageUrisToCache(
+                                        context = appContext,
+                                        uris = shareAction.sharedImageUris,
                                     )
+                                } else {
+                                    emptyList<String>() to emptyList()
                                 }
-                                if (shareAction.textWasTruncated) {
-                                    Text(
-                                        text = "Trimmed to 16 KB to fit the composer draft.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                val fileCacheResult = if (shareAction.sharedFileUris.isNotEmpty()) {
+                                    copySharedFileUrisToCache(
+                                        context = appContext,
+                                        uris = shareAction.sharedFileUris,
+                                        maxBytes = HermesGatewayRestClient.MAX_CHAT_FILE_UPLOAD_BYTES,
                                     )
+                                } else {
+                                    app.pixelmark.hylo.ui.chat.SharedFileCacheResult()
                                 }
-                                if (deckState.profiles.size > 1) {
-                                    Text(
-                                        text = "Target agent",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        deckState.profiles.forEach { profile ->
-                                            FilterChip(
-                                                selected = profile.profileName == selectedProfile,
-                                                onClick = { selectedProfile = profile.profileName },
-                                                label = { Text(profile.displayLabel()) },
-                                                modifier = Modifier
-                                                    .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
-                                                    .testTag("incoming_chat_profile_chip_${profile.profileName}"),
-                                            )
-                                        }
+
+                                if (fileCacheResult.oversizedFileNames.isNotEmpty()) {
+                                    val limitMiB = HermesGatewayRestClient.MAX_CHAT_FILE_UPLOAD_BYTES / (1024L * 1024L)
+                                    val noticeText = if (fileCacheResult.oversizedFileNames.size == 1) {
+                                        "${fileCacheResult.oversizedFileNames.first()} exceeds the $limitMiB MiB upload limit"
+                                    } else {
+                                        "${fileCacheResult.oversizedFileNames.size} files exceed the $limitMiB MiB upload limit"
                                     }
+                                    Toast.makeText(appContext, noticeText, Toast.LENGTH_LONG).show()
+                                } else if (fileCacheResult.failedCount > 0 && fileCacheResult.cachedFiles.isEmpty()) {
+                                    Toast.makeText(
+                                        appContext,
+                                        "Unable to read shared file",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
                                 }
-                                if (shareAction.sharedImageUris.isNotEmpty()) {
-                                    val count = shareAction.sharedImageUris.size
-                                    Text(
-                                        text = if (count == 1) {
-                                            "1 shared image attached"
-                                        } else {
-                                            "$count shared images attached"
-                                        },
+
+                                studioDeckViewModel.consumeSystemAction(shareConfirmationEvent.eventId)
+
+                                val hasPayload = !shareAction.initialText.isNullOrBlank() ||
+                                    cachedImagePaths.isNotEmpty() ||
+                                    remainingImageUris.isNotEmpty() ||
+                                    fileCacheResult.cachedFiles.isNotEmpty()
+                                if (!hasPayload) {
+                                    return@launch
+                                }
+
+                                val cachedFilePaths = fileCacheResult.cachedFiles.map { it.path }
+                                val cachedFileNames = fileCacheResult.cachedFiles.associate { it.path to it.displayName }
+                                val cachedFileMimes = fileCacheResult.cachedFiles.associate { it.path to it.mimeType }
+
+                                val routedAction = when (targetSelection) {
+                                    is ShareTargetSelection.NewChat -> shareAction.copy(
+                                        sharedImageUris = remainingImageUris,
+                                        cachedImagePaths = cachedImagePaths,
+                                        sharedFileUris = emptyList(),
+                                        cachedFilePaths = cachedFilePaths,
+                                        cachedFileDisplayNames = cachedFileNames,
+                                        cachedFileMimeTypes = cachedFileMimes,
+                                        profileOverride = targetSelection.profileName,
+                                        targetMachineId = null,
+                                        targetProfileName = null,
+                                        targetSessionId = null,
+                                        targetSessionTitle = "",
+                                        targetSessionModel = "",
+                                        requiresConfirmation = false,
+                                    )
+                                    is ShareTargetSelection.ExistingChat -> shareAction.copy(
+                                        sharedImageUris = remainingImageUris,
+                                        cachedImagePaths = cachedImagePaths,
+                                        sharedFileUris = emptyList(),
+                                        cachedFilePaths = cachedFilePaths,
+                                        cachedFileDisplayNames = cachedFileNames,
+                                        cachedFileMimeTypes = cachedFileMimes,
+                                        targetMachineId = targetSelection.session.machineId,
+                                        targetProfileName = targetSelection.session.profileName,
+                                        targetSessionId = targetSelection.session.sessionId,
+                                        targetSessionTitle = targetSelection.session.title,
+                                        targetSessionModel = targetSelection.session.model,
+                                        requiresConfirmation = false,
                                     )
                                 }
-                                if (shareAction.droppedImageCount > 0) {
-                                    Text(
-                                        text = "${shareAction.droppedImageCount} additional image(s) skipped (max ${HyloSystemIntents.MAX_SHARED_IMAGES})",
-                                        style = MaterialTheme.typography.bodySmall,
-                                    )
-                                }
-                                if (deckState.connectionStatus !is ConnectionStatus.Connected) {
-                                    Text(
-                                        text = "Connecting to host — chat will open automatically once connected.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                    )
-                                }
-                            }
-                        },
-                        confirmButton = {
-                            Button(
-                                onClick = {
-                                    studioDeckViewModel.consumeSystemAction(shareConfirmationEvent.eventId)
-                                    val appContext = context.applicationContext
-                                    coroutineScope.launch {
-                                        val (cachedPaths, remainingUris) = if (shareAction.sharedImageUris.isNotEmpty()) {
-                                            copySharedImageUrisToCache(
-                                                context = appContext,
-                                                uris = shareAction.sharedImageUris,
-                                            )
-                                        } else {
-                                            emptyList<String>() to emptyList()
-                                        }
-                                        // Re-queue without confirmation so LaunchedEffect opens the chat
-                                        // immediately if connected or as soon as connection establishes.
-                                        studioDeckViewModel.submitSystemAction(
-                                            shareAction.copy(
-                                                sharedImageUris = remainingUris,
-                                                cachedImagePaths = cachedPaths,
-                                                profileOverride = selectedProfile,
-                                                requiresConfirmation = false,
-                                            ),
-                                        )
-                                    }
-                                },
-                                modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
-                            ) {
-                                Text("Start chat")
-                            }
-                        },
-                        dismissButton = {
-                            TextButton(
-                                onClick = {
-                                    studioDeckViewModel.consumeSystemAction(shareConfirmationEvent.eventId)
-                                },
-                                modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
-                            ) {
-                                Text("Cancel")
+
+                                // Re-queue without confirmation so LaunchedEffect opens the selected chat
+                                // immediately if connected or as soon as connection establishes.
+                                studioDeckViewModel.submitSystemAction(routedAction)
                             }
                         },
                     )
@@ -725,6 +745,22 @@ internal fun cleanupCachedShareImages(
     scope.launch(ioDispatcher) {
         pathsCopy.forEach { path ->
             CameraCaptureStorage.deleteIfInsideCameraCaptureDir(appContext, path)
+        }
+    }
+}
+
+internal fun cleanupCachedShareFiles(
+    context: Context,
+    paths: List<String>,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    scope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher),
+) {
+    if (paths.isEmpty()) return
+    val appContext = context.applicationContext
+    val pathsCopy = paths.toList()
+    scope.launch(ioDispatcher) {
+        pathsCopy.forEach { path ->
+            CameraCaptureStorage.deleteIfInsideSharedMediaDir(appContext, path)
         }
     }
 }

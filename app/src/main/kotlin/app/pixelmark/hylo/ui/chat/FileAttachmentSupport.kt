@@ -12,6 +12,8 @@ import app.pixelmark.hylo.core.network.HermesGatewayRestClient
 import app.pixelmark.hylo.system.intent.isSafeExternalContentUri
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.IOException
 import java.util.Locale
 import java.util.UUID
@@ -57,6 +59,13 @@ object CameraCaptureStorage {
         targetCanonical.path.startsWith(basePath)
     }.getOrDefault(false)
 
+    fun isInsideSharedMediaDir(context: Context, file: File): Boolean = runCatching {
+        val baseCanonical = sharedMediaDir(context).canonicalFile
+        val targetCanonical = file.canonicalFile
+        val basePath = baseCanonical.path.let { if (it.endsWith(File.separator)) it else it + File.separator }
+        targetCanonical.path.startsWith(basePath)
+    }.getOrDefault(false)
+
     fun deleteIfInsideCameraCaptureDir(context: Context, pathOrUri: String?) {
         if (pathOrUri.isNullOrBlank()) return
         val candidateFile = when {
@@ -71,12 +80,34 @@ object CameraCaptureStorage {
         }
     }
 
+    fun deleteIfInsideSharedMediaDir(context: Context, pathOrUri: String?) {
+        if (pathOrUri.isNullOrBlank()) return
+        val candidateFile = when {
+            pathOrUri.startsWith("file://", ignoreCase = true) -> {
+                pathOrUri.toUri().path?.let(::File)
+            }
+            pathOrUri.startsWith("/") -> File(pathOrUri)
+            else -> null
+        } ?: return
+        if (isInsideSharedMediaDir(context, candidateFile)) {
+            runCatching { candidateFile.delete() }
+        }
+    }
+
     suspend fun deleteIfInsideCameraCaptureDir(
         context: Context,
         pathOrUri: String?,
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     ) = withContext(ioDispatcher) {
         deleteIfInsideCameraCaptureDir(context, pathOrUri)
+    }
+
+    suspend fun deleteIfInsideSharedMediaDir(
+        context: Context,
+        pathOrUri: String?,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ) = withContext(ioDispatcher) {
+        deleteIfInsideSharedMediaDir(context, pathOrUri)
     }
 
     fun pruneStaleCameraCaptures(
@@ -124,19 +155,43 @@ data class EncodedFileAttachment(
         "EncodedFileAttachment(displayName=$displayName, mime=$mime, sizeBytes=$sizeBytes)"
 }
 
+data class CachedSharedFileSpec(
+    val path: String,
+    val displayName: String,
+    val mimeType: String,
+)
+
+data class SharedFileCacheResult(
+    val cachedFiles: List<CachedSharedFileSpec> = emptyList(),
+    val oversizedFileNames: List<String> = emptyList(),
+    val failedCount: Int = 0,
+)
+
+data class SharedAttachmentPreviewMeta(
+    val displayName: String,
+    val mimeType: String,
+    val sizeBytes: Long?,
+    val isImage: Boolean,
+)
+
 fun interface FileAttachmentReader {
     suspend fun read(uri: Uri): EncodedFileAttachment
 }
 
+fun interface CachedFileAttachmentReader {
+    suspend fun readCachedFile(spec: CachedSharedFileSpec): EncodedFileAttachment
+}
+
 /**
- * Reads document URIs selected through Android SAF (`content://`) into bounded memory buffers
- * matching the Hermes gateway `/api/chat/file-upload` 16 MiB cap.
+ * Reads document URIs selected through Android SAF (`content://`) or cached shared files inside
+ * `cacheDir/shared_media/` into bounded memory buffers matching the Hermes gateway
+ * `/api/chat/file-upload` 16 MiB cap.
  */
 class AndroidFileAttachmentReader(
     private val context: Context,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val maxBytes: Long = HermesGatewayRestClient.MAX_CHAT_FILE_UPLOAD_BYTES,
-) : FileAttachmentReader {
+) : FileAttachmentReader, CachedFileAttachmentReader {
 
     override suspend fun read(uri: Uri): EncodedFileAttachment = withContext(ioDispatcher) {
         if (!isSafeExternalContentUri(context, uri)) {
@@ -204,20 +259,214 @@ class AndroidFileAttachmentReader(
         )
     }
 
-    private fun sanitizeAttachmentFilename(raw: String?, mime: String): String {
-        val base = raw
-            ?.replace('\\', '_')
-            ?.replace('/', '_')
-            ?.replace("\u0000", "")
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
-        if (base != null) return base.take(120)
-        return if (mime.equals("application/pdf", ignoreCase = true)) {
-            "document.pdf"
+    override suspend fun readCachedFile(spec: CachedSharedFileSpec): EncodedFileAttachment = withContext(ioDispatcher) {
+        val file = File(spec.path)
+        if (!CameraCaptureStorage.isInsideSharedMediaDir(context, file) || !file.isFile) {
+            throw IOException("Cached shared file is unavailable")
+        }
+        val fileLen = file.length()
+        if (fileLen > maxBytes) {
+            throw IOException("File exceeds ${maxBytes / (1024L * 1024L)} MiB limit")
+        }
+        val rawBytes = FileInputStream(file).use { input ->
+            val out = ByteArrayOutputStream()
+            val buffer = ByteArray(64 * 1024)
+            var total = 0L
+            while (true) {
+                val readCount = input.read(buffer)
+                if (readCount <= 0) break
+                total += readCount
+                if (total > maxBytes) {
+                    throw IOException("File exceeds ${maxBytes / (1024L * 1024L)} MiB limit")
+                }
+                out.write(buffer, 0, readCount)
+            }
+            out.toByteArray()
+        }
+        if (rawBytes.isEmpty()) {
+            throw IOException("Selected file is empty")
+        }
+        val mime = spec.mimeType.trim().takeIf { it.isNotEmpty() } ?: "application/octet-stream"
+        val cleanName = sanitizeAttachmentFilename(spec.displayName, mime)
+        EncodedFileAttachment(
+            displayName = cleanName,
+            mime = mime,
+            bytes = rawBytes,
+            sizeBytes = rawBytes.size.toLong(),
+        )
+    }
+}
+
+internal fun sanitizeAttachmentFilename(raw: String?, mime: String): String {
+    val base = raw
+        ?.replace('\\', '_')
+        ?.replace('/', '_')
+        ?.replace("\u0000", "")
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+    if (base != null) return base.take(120)
+    val normalizedMime = mime.substringBefore(';').trim().lowercase(Locale.ROOT)
+    return when {
+        normalizedMime == "application/pdf" -> "document.pdf"
+        normalizedMime == "application/json" -> "data.json"
+        normalizedMime.startsWith("audio/") -> "audio"
+        normalizedMime.startsWith("text/") -> "document.txt"
+        normalizedMime.startsWith("image/") -> "image.jpg"
+        else -> "attachment"
+    }
+}
+
+private class SharedFileSizeLimitExceededException : IOException("Shared file exceeds size limit")
+
+internal suspend fun copySharedFileUrisToCache(
+    context: Context,
+    uris: List<Uri>,
+    maxBytes: Long = HermesGatewayRestClient.MAX_CHAT_FILE_UPLOAD_BYTES,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+): SharedFileCacheResult = withContext(ioDispatcher) {
+    if (uris.isEmpty()) return@withContext SharedFileCacheResult()
+    val sharedDir = CameraCaptureStorage.sharedMediaDir(context)
+    val resolver = context.contentResolver
+    val cachedFiles = mutableListOf<CachedSharedFileSpec>()
+    val oversizedFileNames = mutableListOf<String>()
+    var failedCount = 0
+
+    for (uri in uris) {
+        if (!isSafeExternalContentUri(context, uri)) {
+            failedCount += 1
+            continue
+        }
+        var resolvedName: String? = null
+        var declaredSize: Long? = null
+        runCatching {
+            resolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (nameIdx >= 0) {
+                        resolvedName = cursor.getString(nameIdx)?.trim()?.takeIf { it.isNotEmpty() }
+                    }
+                    val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                        declaredSize = cursor.getLong(sizeIdx).takeIf { it >= 0L }
+                    }
+                }
+            }
+        }
+        val mime = resolver.getType(uri)?.trim()?.takeIf { it.isNotEmpty() }
+            ?: "application/octet-stream"
+        val cleanName = sanitizeAttachmentFilename(
+            resolvedName ?: uri.lastPathSegment?.substringAfterLast('/'),
+            mime,
+        )
+        val knownSize = declaredSize
+        if (knownSize != null && knownSize > maxBytes) {
+            oversizedFileNames += cleanName
+            continue
+        }
+
+        val ext = cleanName.substringAfterLast('.', "").take(10).takeIf { it.isNotBlank() }
+        val suffix = UUID.randomUUID().toString().replace("-", "").take(8)
+        val fileName = if (ext != null) {
+            "hylo_share_file_${System.currentTimeMillis()}_$suffix.$ext"
         } else {
-            "attachment"
+            "hylo_share_file_${System.currentTimeMillis()}_$suffix"
+        }
+        val destFile = File(sharedDir, fileName)
+        var sizeExceeded = false
+        val copied = try {
+            resolver.openInputStream(uri)?.use { input ->
+                val buffer = ByteArray(64 * 1024)
+                var total = 0L
+                FileOutputStream(destFile).use { output ->
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        total += read
+                        if (total > maxBytes) {
+                            throw SharedFileSizeLimitExceededException()
+                        }
+                        output.write(buffer, 0, read)
+                    }
+                }
+                total > 0L
+            } ?: false
+        } catch (_: SharedFileSizeLimitExceededException) {
+            sizeExceeded = true
+            false
+        } catch (_: Throwable) {
+            false
+        }
+
+        if (copied) {
+            cachedFiles += CachedSharedFileSpec(
+                path = destFile.absolutePath,
+                displayName = cleanName,
+                mimeType = mime,
+            )
+        } else {
+            runCatching { destFile.delete() }
+            if (sizeExceeded) {
+                oversizedFileNames += cleanName
+            } else {
+                failedCount += 1
+            }
         }
     }
+
+    SharedFileCacheResult(
+        cachedFiles = cachedFiles,
+        oversizedFileNames = oversizedFileNames,
+        failedCount = failedCount,
+    )
+}
+
+internal suspend fun querySharedUriPreviewMeta(
+    context: Context,
+    uri: Uri,
+    isImage: Boolean,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+): SharedAttachmentPreviewMeta = withContext(ioDispatcher) {
+    val resolver = context.contentResolver
+    var resolvedName: String? = null
+    var declaredSize: Long? = null
+    runCatching {
+        resolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (nameIdx >= 0) {
+                    resolvedName = cursor.getString(nameIdx)?.trim()?.takeIf { it.isNotEmpty() }
+                }
+                val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                    declaredSize = cursor.getLong(sizeIdx).takeIf { it >= 0L }
+                }
+            }
+        }
+    }
+    val mime = resolver.getType(uri)?.trim()?.takeIf { it.isNotEmpty() }
+        ?: if (isImage) "image/*" else "application/octet-stream"
+    val cleanName = sanitizeAttachmentFilename(
+        resolvedName ?: uri.lastPathSegment?.substringAfterLast('/'),
+        mime,
+    )
+    SharedAttachmentPreviewMeta(
+        displayName = cleanName,
+        mimeType = mime,
+        sizeBytes = declaredSize,
+        isImage = isImage,
+    )
 }
 
 internal fun formatAttachmentByteSize(bytes: Long): String = when {

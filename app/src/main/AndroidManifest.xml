@@ -56,11 +56,15 @@
                     android:host="pair"
                     android:scheme="hermesinbox" />
             </intent-filter>
-            <!-- Android Share Sheet targets: share text, URLs, or images directly into Hylo -->
+            <!-- Android Share Sheet targets: share text, URLs, images, documents, or audio directly into Hylo -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
+                <data android:mimeType="text/*" />
+                <data android:mimeType="application/pdf" />
+                <data android:mimeType="application/json" />
+                <data android:mimeType="audio/*" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
@@ -71,6 +75,10 @@
                 <action android:name="android.intent.action.SEND_MULTIPLE" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="image/*" />
+                <data android:mimeType="application/pdf" />
+                <data android:mimeType="text/*" />
+                <data android:mimeType="application/json" />
+                <data android:mimeType="audio/*" />
             </intent-filter>
             <!-- Android Text-Selection Menu ("Ask Hylo") — strictly read-only, zero new permissions -->
             <intent-filter android:label="@string/process_text_ask_hylo">

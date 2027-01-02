@@ -1360,11 +1360,55 @@ class Wave5SystemIntegrationTest {
         assertEquals("Subject\nBody text", textAction?.initialText)
         assertTrue(textAction?.requiresConfirmation == true)
 
+        val pdfUri = Uri.parse("content://external.provider/report.pdf")
         val pdfShare = Intent(Intent.ACTION_SEND).apply {
             type = "application/pdf"
-            putExtra(Intent.EXTRA_STREAM, Uri.parse("content://external.provider/report.pdf"))
+            putExtra(Intent.EXTRA_STREAM, pdfUri)
         }
-        assertNull(HyloSystemIntents.parseSystemAction(context, pdfShare))
+        val pdfAction = HyloSystemIntents.parseSystemAction(context, pdfShare) as? HyloSystemAction.StartNewChat
+        assertNotNull(pdfAction)
+        assertEquals(listOf(pdfUri), pdfAction?.sharedFileUris)
+        assertTrue(pdfAction?.sharedImageUris?.isEmpty() == true)
+        assertTrue(pdfAction?.requiresConfirmation == true)
+
+        val textFileUri = Uri.parse("content://external.provider/notes.md")
+        val textFileShare = Intent(Intent.ACTION_SEND).apply {
+            type = "text/markdown"
+            putExtra(Intent.EXTRA_STREAM, textFileUri)
+        }
+        val textFileAction = HyloSystemIntents.parseSystemAction(context, textFileShare) as? HyloSystemAction.StartNewChat
+        assertNotNull(textFileAction)
+        assertEquals(listOf(textFileUri), textFileAction?.sharedFileUris)
+
+        val jsonUri = Uri.parse("content://external.provider/config.json")
+        val jsonShare = Intent(Intent.ACTION_SEND).apply {
+            type = "application/json"
+            putExtra(Intent.EXTRA_STREAM, jsonUri)
+        }
+        val jsonAction = HyloSystemIntents.parseSystemAction(context, jsonShare) as? HyloSystemAction.StartNewChat
+        assertNotNull(jsonAction)
+        assertEquals(listOf(jsonUri), jsonAction?.sharedFileUris)
+
+        val audioUri = Uri.parse("content://external.provider/voice.m4a")
+        val audioShare = Intent(Intent.ACTION_SEND).apply {
+            type = "audio/mp4"
+            putExtra(Intent.EXTRA_STREAM, audioUri)
+        }
+        val audioAction = HyloSystemIntents.parseSystemAction(context, audioShare) as? HyloSystemAction.StartNewChat
+        assertNotNull(audioAction)
+        assertEquals(listOf(audioUri), audioAction?.sharedFileUris)
+
+        val unsupportedShare = Intent(Intent.ACTION_SEND).apply {
+            type = "application/zip"
+            putExtra(Intent.EXTRA_STREAM, Uri.parse("content://external.provider/archive.zip"))
+        }
+        assertNull(HyloSystemIntents.parseSystemAction(context, unsupportedShare))
+
+        val internalPdfShare = Intent(Intent.ACTION_SEND).apply {
+            type = "application/pdf"
+            putExtra(Intent.EXTRA_STREAM, Uri.parse("content://${context.packageName}.fileprovider/private.pdf"))
+        }
+        assertNull(HyloSystemIntents.parseSystemAction(context, internalPdfShare))
 
         val sixImages = ArrayList(
             (1..6).map { Uri.parse("content://external.provider/img/$it.jpg") },
@@ -1377,6 +1421,18 @@ class Wave5SystemIntegrationTest {
         assertNotNull(multiAction)
         assertEquals(HyloSystemIntents.MAX_SHARED_IMAGES, multiAction?.sharedImageUris?.size)
         assertEquals(2, multiAction?.droppedImageCount)
+
+        val fivePdfs = ArrayList(
+            (1..5).map { Uri.parse("content://external.provider/doc/$it.pdf") },
+        )
+        val multiPdfShare = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+            type = "application/pdf"
+            putParcelableArrayListExtra(Intent.EXTRA_STREAM, fivePdfs)
+        }
+        val multiPdfAction = HyloSystemIntents.parseSystemAction(context, multiPdfShare) as? HyloSystemAction.StartNewChat
+        assertNotNull(multiPdfAction)
+        assertEquals(HyloSystemIntents.MAX_SHARED_IMAGES, multiPdfAction?.sharedFileUris?.size)
+        assertEquals(1, multiPdfAction?.droppedFileCount)
     }
 
     @Test
