@@ -7,6 +7,10 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import app.pixelmark.hylo.core.designsystem.color.HyloColorTokens
+import app.pixelmark.hylo.core.designsystem.color.HyloPaletteEngine
+import app.pixelmark.hylo.core.designsystem.color.HyloSemanticColors
+import app.pixelmark.hylo.core.designsystem.color.LocalHyloSemanticColors
 import com.materialkolor.hct.Hct
 import com.materialkolor.ktx.toColor
 import com.materialkolor.ktx.toHct
@@ -17,8 +21,8 @@ import com.materialkolor.ktx.toHct
  *
  * - Categorical `chartSeries` inherits the active Agent's HCT `primary`, `tertiary`, and `secondary`
  *   followed by `+140°`, `+215°`, and `+290°` HCT rotations clamped outside the `350°..18°` red error wedge.
- * - Semantic `good` (`148°`), `warn` (`44°`), and `bad` (`colorScheme.error`, `#BA1A1A`) remain invariant
- *   and unmistakable across all 8 Agent seeds (`CopperSpark`, `OchreSignal`, `IrisRelay`, etc.).
+ * - Semantic `good`, `warn`, and `bad` roles reuse [HyloSemanticColors] from `:core:designsystem`
+ *   so GenUI surfaces stay harmonized with chat, inbox, and AMOLED themes across all 8 Agent seeds.
  */
 @Immutable
 data class GenUiColorPalette(
@@ -47,7 +51,14 @@ data class GenUiColorPalette(
         private const val ERROR_RED_WEDGE_LOW_END: Double = 18.0
         private const val ERROR_RED_WEDGE_HIGH_START: Double = 350.0
 
-        fun fromColorScheme(colorScheme: ColorScheme): GenUiColorPalette {
+        fun fromColorScheme(
+            colorScheme: ColorScheme,
+            semanticColors: HyloSemanticColors = HyloPaletteEngine.buildSemanticColors(
+                colorScheme = colorScheme,
+                darkTheme = colorScheme.surface.luminance() < 0.5f,
+                amoledBlack = colorScheme.surface == HyloColorTokens.AmoledSurface,
+            ),
+        ): GenUiColorPalette {
             val dark = colorScheme.surface.luminance() < 0.5f
             val primaryHct = colorScheme.primary.toHct()
 
@@ -70,14 +81,6 @@ data class GenUiColorPalette(
                 tone = if (dark) 74.0 else 46.0,
             )
 
-            val good = Hct.from(148.0, 46.0, if (dark) 76.0 else 36.0).toColor()
-            val goodContainer = Hct.from(148.0, 32.0, if (dark) 20.0 else 92.0).toColor()
-            val onGoodContainer = Hct.from(148.0, 40.0, if (dark) 90.0 else 18.0).toColor()
-
-            val warn = Hct.from(44.0, 54.0, if (dark) 80.0 else 40.0).toColor()
-            val warnContainer = Hct.from(44.0, 36.0, if (dark) 22.0 else 92.0).toColor()
-            val onWarnContainer = Hct.from(44.0, 44.0, if (dark) 92.0 else 18.0).toColor()
-
             return GenUiColorPalette(
                 isDark = dark,
                 chartSeries = listOf(
@@ -88,15 +91,15 @@ data class GenUiColorPalette(
                     series5,
                     series6,
                 ),
-                good = good,
-                goodContainer = goodContainer,
-                onGoodContainer = onGoodContainer,
-                warn = warn,
-                warnContainer = warnContainer,
-                onWarnContainer = onWarnContainer,
-                bad = colorScheme.error,
-                badContainer = colorScheme.errorContainer,
-                onBadContainer = colorScheme.onErrorContainer,
+                good = semanticColors.success,
+                goodContainer = semanticColors.successContainer,
+                onGoodContainer = semanticColors.onSuccessContainer,
+                warn = semanticColors.warning,
+                warnContainer = semanticColors.warningContainer,
+                onWarnContainer = semanticColors.onWarningContainer,
+                bad = semanticColors.error,
+                badContainer = semanticColors.errorContainer,
+                onBadContainer = semanticColors.onErrorContainer,
                 info = colorScheme.primary,
                 infoContainer = colorScheme.primaryContainer,
                 onInfoContainer = colorScheme.onPrimaryContainer,
@@ -133,6 +136,10 @@ data class GenUiColorPalette(
 @Composable
 fun rememberGenUiColorPalette(
     colorScheme: ColorScheme = MaterialTheme.colorScheme,
-): GenUiColorPalette = remember(colorScheme) {
-    GenUiColorPalette.fromColorScheme(colorScheme)
+    semanticColors: HyloSemanticColors = LocalHyloSemanticColors.current,
+): GenUiColorPalette = remember(colorScheme, semanticColors) {
+    GenUiColorPalette.fromColorScheme(
+        colorScheme = colorScheme,
+        semanticColors = semanticColors,
+    )
 }

@@ -219,6 +219,7 @@ class HyloPaletteContrastTest {
                 val containerPairs = listOf(
                     "successContainer" to (semantic.onSuccessContainer to semantic.successContainer),
                     "warningContainer" to (semantic.onWarningContainer to semantic.warningContainer),
+                    "errorContainer" to (semantic.onErrorContainer to semantic.errorContainer),
                     "diffAddedContainer" to (semantic.onDiffAddedContainer to semantic.diffAddedContainer),
                     "diffRemovedContainer" to (semantic.onDiffRemovedContainer to semantic.diffRemovedContainer),
                 )
@@ -233,6 +234,7 @@ class HyloPaletteContrastTest {
                 val onAccentPairs = listOf(
                     "onSuccess/success" to (semantic.onSuccess to semantic.success),
                     "onWarning/warning" to (semantic.onWarning to semantic.warning),
+                    "onError/error" to (semantic.onError to semantic.error),
                 )
                 for ((role, pair) in onAccentPairs) {
                     val ratio = contrastRatio(pair.first, pair.second)
@@ -255,6 +257,7 @@ class HyloPaletteContrastTest {
                     "success" to semantic.success,
                     "warning" to semantic.warning,
                     "link" to semantic.link,
+                    "muted" to semantic.muted,
                 )
                 for ((fgName, fg) in surfaceForegrounds) {
                     for ((bgName, bg) in surfaces) {

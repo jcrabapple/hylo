@@ -24,6 +24,8 @@ import app.pixelmark.hylo.core.designsystem.color.rememberHyloSyntaxPalette
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.motion.LocalHyloCalmerMotion
 import app.pixelmark.hylo.core.designsystem.shape.HyloShapes
+import app.pixelmark.hylo.core.designsystem.spacing.HyloSpacing
+import app.pixelmark.hylo.core.designsystem.spacing.LocalHyloSpacingProvider
 import app.pixelmark.hylo.core.designsystem.type.HyloTypography
 
 /**
@@ -42,6 +44,7 @@ fun HyloExpressiveTheme(
     animatePaletteTransition: Boolean = true,
     shapes: Shapes = HyloShapes,
     typography: Typography? = null,
+    spacing: HyloSpacing = HyloSpacing.Default,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
@@ -100,6 +103,7 @@ fun HyloExpressiveTheme(
             CompositionLocalProvider(
                 LocalContentColor provides colorScheme.onSurface,
                 LocalHyloSemanticColorsProvider provides semanticColors,
+                LocalHyloSpacingProvider provides spacing,
                 content = content,
             )
         }
@@ -225,11 +229,16 @@ private fun animateHyloSemanticColors(
     val onWarning by animateColorAsState(target.onWarning, effectsSpec, label = "hylo_semantic_onWarning")
     val warningContainer by animateColorAsState(target.warningContainer, effectsSpec, label = "hylo_semantic_warningContainer")
     val onWarningContainer by animateColorAsState(target.onWarningContainer, effectsSpec, label = "hylo_semantic_onWarningContainer")
+    val error by animateColorAsState(target.error, effectsSpec, label = "hylo_semantic_error")
+    val onError by animateColorAsState(target.onError, effectsSpec, label = "hylo_semantic_onError")
+    val errorContainer by animateColorAsState(target.errorContainer, effectsSpec, label = "hylo_semantic_errorContainer")
+    val onErrorContainer by animateColorAsState(target.onErrorContainer, effectsSpec, label = "hylo_semantic_onErrorContainer")
     val diffAddedContainer by animateColorAsState(target.diffAddedContainer, effectsSpec, label = "hylo_semantic_diffAddedContainer")
     val onDiffAddedContainer by animateColorAsState(target.onDiffAddedContainer, effectsSpec, label = "hylo_semantic_onDiffAddedContainer")
     val diffRemovedContainer by animateColorAsState(target.diffRemovedContainer, effectsSpec, label = "hylo_semantic_diffRemovedContainer")
     val onDiffRemovedContainer by animateColorAsState(target.onDiffRemovedContainer, effectsSpec, label = "hylo_semantic_onDiffRemovedContainer")
     val link by animateColorAsState(target.link, effectsSpec, label = "hylo_semantic_link")
+    val muted by animateColorAsState(target.muted, effectsSpec, label = "hylo_semantic_muted")
 
     return HyloSemanticColors(
         success = success,
@@ -240,10 +249,15 @@ private fun animateHyloSemanticColors(
         onWarning = onWarning,
         warningContainer = warningContainer,
         onWarningContainer = onWarningContainer,
+        error = error,
+        onError = onError,
+        errorContainer = errorContainer,
+        onErrorContainer = onErrorContainer,
         diffAddedContainer = diffAddedContainer,
         onDiffAddedContainer = onDiffAddedContainer,
         diffRemovedContainer = diffRemovedContainer,
         onDiffRemovedContainer = onDiffRemovedContainer,
         link = link,
+        muted = muted,
     )
 }

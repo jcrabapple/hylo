@@ -617,7 +617,7 @@ fun HyloSegmentedDropdownMenu(
         shadowElevation = 0.dp,
     ) {
         Surface(
-            shape = RoundedCornerShape(20.dp),
+            shape = HyloShapeTokens.LargeIncreased,
             color = MaterialTheme.colorScheme.surfaceContainer,
             contentColor = MaterialTheme.colorScheme.onSurface,
             border = if (isDarkSurface) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
@@ -626,7 +626,7 @@ fun HyloSegmentedDropdownMenu(
             Column(
                 modifier = Modifier
                     .padding(4.dp)
-                    .clip(RoundedCornerShape(16.dp)),
+                    .clip(HyloShapeTokens.Large),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
                 content = content,
             )
@@ -717,7 +717,7 @@ fun HyloCenteredSegmentedMenu(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp)),
+                        .clip(HyloShapeTokens.Large),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                     content = content,
                 )
@@ -740,7 +740,7 @@ fun HyloSegmentedMenuItem(
     val fgColor = if (isDestructive) scheme.error else scheme.onSurface
 
     Surface(
-        shape = HyloShapeTokens.ExtraSmall,
+        shape = HyloShapeTokens.Small,
         color = scheme.surfaceContainerHigh,
         contentColor = fgColor,
         modifier = Modifier.fillMaxWidth(),

@@ -353,11 +353,16 @@ object HyloPaletteEngine {
                 onWarning = onWarning,
                 warningContainer = warningContainer,
                 onWarningContainer = onWarningContainer,
+                error = colorScheme.error,
+                onError = colorScheme.onError,
+                errorContainer = colorScheme.errorContainer,
+                onErrorContainer = colorScheme.onErrorContainer,
                 diffAddedContainer = diffAddedContainer,
                 onDiffAddedContainer = onDiffAddedContainer,
                 diffRemovedContainer = diffRemovedContainer,
                 onDiffRemovedContainer = onDiffRemovedContainer,
                 link = link,
+                muted = colorScheme.onSurfaceVariant,
             )
         } else {
             val containerBaseTone = if (amoledBlack) 17.0 else 20.0
@@ -487,11 +492,16 @@ object HyloPaletteEngine {
                 onWarning = onWarning,
                 warningContainer = warningContainer,
                 onWarningContainer = onWarningContainer,
+                error = colorScheme.error,
+                onError = colorScheme.onError,
+                errorContainer = colorScheme.errorContainer,
+                onErrorContainer = colorScheme.onErrorContainer,
                 diffAddedContainer = diffAddedContainer,
                 onDiffAddedContainer = onDiffAddedContainer,
                 diffRemovedContainer = diffRemovedContainer,
                 onDiffRemovedContainer = onDiffRemovedContainer,
                 link = link,
+                muted = colorScheme.onSurfaceVariant,
             )
         }
     }
