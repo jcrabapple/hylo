@@ -19,11 +19,13 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -175,7 +177,9 @@ fun ModelRoutingStudioPane(
     }
 
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("routing_studio_list"),
         contentPadding = PaddingValues(
             start = 16.dp,
             top = 12.dp,
@@ -521,6 +525,17 @@ fun ModelRoutingStudioPane(
                                                     overflow = TextOverflow.Ellipsis,
                                                 )
                                             }
+                                            if (isCustomized) {
+                                                TextButton(
+                                                    onClick = { viewModel.resetAuxiliaryModel(slot.task) },
+                                                    enabled = !uiState.isSavingModels,
+                                                    modifier = Modifier
+                                                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                                        .testTag("routing_aux_reset_${slot.task}"),
+                                                ) {
+                                                    Text("Reset")
+                                                }
+                                            }
                                             TextButton(
                                                 onClick = {
                                                     pickerTargetScopeName = "auxiliary"
@@ -781,6 +796,16 @@ fun ModelRoutingStudioPane(
                             }
                         }
 
+                        val moaMissingEnabledRef = moaEnabled && moaReferenceModels.none { it.enabled }
+                        if (moaMissingEnabledRef) {
+                            Text(
+                                text = "Add at least one enabled reference model before enabling synthesis.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.testTag("routing_moa_validation_error"),
+                            )
+                        }
+
                         Button(
                             onClick = {
                                 viewModel.saveMoaConfig(
@@ -795,7 +820,7 @@ fun ModelRoutingStudioPane(
                                     degradedPolicy = moaDegradedPolicy,
                                 )
                             },
-                            enabled = !uiState.isSavingModels,
+                            enabled = !uiState.isSavingModels && !moaMissingEnabledRef,
                             shape = HyloShapeTokens.Full,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1453,9 +1478,8 @@ internal fun RoutingModelPickerSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
+                .padding(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
@@ -1503,34 +1527,63 @@ internal fun RoutingModelPickerSheet(
                 }
             }
             val needle = query.trim().lowercase()
-            providers.forEach { provider ->
-                val allModels = (provider.featuredModels.orEmpty() + provider.models).distinct()
-                    .filter { needle.isEmpty() || it.lowercase().contains(needle) || provider.name.lowercase().contains(needle) }
-                if (allModels.isNotEmpty()) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = provider.name.ifBlank { provider.slug },
-                            style = MaterialTheme.typography.labelLargeEmphasized,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        if (provider.slug.equals("nous", ignoreCase = true)) {
-                            Surface(
-                                shape = HyloShapeTokens.ExtraSmall,
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            ) {
-                                Text(
-                                    text = "Subscription",
-                                    style = MaterialTheme.typography.labelSmallEmphasized,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                )
+            val filteredSections = remember(providers, needle) {
+                providers.mapNotNull { provider ->
+                    val allModels = (provider.featuredModels.orEmpty() + provider.models).distinct()
+                        .filter {
+                            needle.isEmpty() ||
+                                it.lowercase().contains(needle) ||
+                                provider.name.lowercase().contains(needle) ||
+                                provider.slug.lowercase().contains(needle)
+                        }
+                    if (allModels.isEmpty()) null else provider to allModels
+                }
+            }
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 460.dp)
+                    .testTag("routing_model_picker_list"),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                filteredSections.forEach { (provider, allModels) ->
+                    item(key = "hdr_${provider.slug}") {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp),
+                        ) {
+                            Text(
+                                text = provider.name.ifBlank { provider.slug },
+                                style = MaterialTheme.typography.labelLargeEmphasized,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Text(
+                                text = "(${allModels.size})",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = HyloMonoFontFamily),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (provider.slug.equals("nous", ignoreCase = true)) {
+                                Surface(
+                                    shape = HyloShapeTokens.ExtraSmall,
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                ) {
+                                    Text(
+                                        text = "Subscription",
+                                        style = MaterialTheme.typography.labelSmallEmphasized,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    )
+                                }
                             }
                         }
                     }
-                    allModels.take(12).forEach { modelId ->
+                    items(
+                        items = allModels,
+                        key = { modelId -> "opt_${provider.slug}_$modelId" },
+                    ) { modelId ->
                         OutlinedButton(
                             onClick = {
                                 haptics(HyloHapticEvent.TICK)

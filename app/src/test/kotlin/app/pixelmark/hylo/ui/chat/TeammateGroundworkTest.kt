@@ -376,15 +376,15 @@ class TeammateGroundworkTest {
                     hubVm.uiState.value.sessions.any { it.sessionId == "sess-research-other" }
             }
 
-            // 2. Refresh roster returning canonical session with source="bot" + external/group sessions:
-            // canonical session stays visible; Discord & Group: rooms remain hidden by default.
+            // 2. Refresh roster returning canonical session with source="bot" + external channel + group sessions:
+            // canonical and external channel (tagged Discord) stay visible inside owning teammate; Group: rooms stay hidden.
             sessionListMode.set("bot_source")
             hubVm.refreshRoster()
-            awaitCondition("bot-source canonical stays visible while discord and group stay hidden") {
+            awaitCondition("bot-source canonical and tagged discord channel stay visible while group stays hidden") {
                 val sessions = hubVm.uiState.value.sessions
                 val ids = sessions.map { it.sessionId }
                 sessions.any { it.sessionId == "sess-research-canon" && it.source == "bot" } &&
-                    "sess-discord-1" !in ids &&
+                    "sess-discord-1" in ids &&
                     "sess-group-1" !in ids &&
                     !hubVm.uiState.value.isLoading &&
                     !hubVm.uiState.value.isManualRefreshing
@@ -394,23 +394,36 @@ class TeammateGroundworkTest {
             }
             assertEquals("bot", savedCanon?.source)
             assertEquals("Bot Chat", savedCanon?.title)
+            assertEquals(
+                "Discord",
+                SessionCategoryClassifier.externalChannelLabel("discord", "sess-discord-1"),
+            )
 
             // 3. Visible in Bot Mode botGroups and Bot Mode drill-down
             hubVm.setAppModeOverrideForTesting(AppExperienceMode.BOT_FIRST)
-            awaitCondition("canonical visible in Bot Mode botGroups") {
+            awaitCondition("canonical and discord visible in Bot Mode botGroups while group stays hidden") {
                 val researchGroup = hubVm.uiState.value.botGroups.firstOrNull { it.profile.profileName == "research" }
                 researchGroup != null &&
                     researchGroup.recentSessions.any { it.sessionId == "sess-research-canon" } &&
-                    researchGroup.recentSessions.none { it.sessionId == "sess-discord-1" || it.sessionId == "sess-group-1" }
+                    researchGroup.recentSessions.any { it.sessionId == "sess-discord-1" } &&
+                    researchGroup.recentSessions.none { it.sessionId == "sess-group-1" }
             }
 
             hubVm.focusBotSessions("research")
-            awaitCondition("canonical visible in Bot Mode drill-down") {
+            awaitCondition("canonical and discord visible in Bot Mode drill-down") {
                 val ids = hubVm.uiState.value.sessions.map { it.sessionId }
                 "sess-research-canon" in ids &&
-                    "sess-discord-1" !in ids &&
+                    "sess-discord-1" in ids &&
                     "sess-group-1" !in ids
             }
+
+            // Channels-only filter isolates external channel threads cleanly
+            hubVm.toggleShowChannelsOnly()
+            awaitCondition("channels-only filter isolates discord session") {
+                val ids = hubVm.uiState.value.sessions.map { it.sessionId }
+                ids == listOf("sess-discord-1")
+            }
+            hubVm.toggleShowChannelsOnly()
 
             // 4. Deleting the canonical session removes it from Room and clears canonicalSessionId
             val deleted = AtomicReference<String?>(null)

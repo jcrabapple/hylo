@@ -21,6 +21,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import app.pixelmark.hylo.core.database.entity.InboxItemEntity
+import app.pixelmark.hylo.core.database.entity.InboxItemListRow
 import app.pixelmark.hylo.core.database.entity.InboxServerEntity
 import app.pixelmark.hylo.core.designsystem.theme.HyloExpressiveTheme
 import app.pixelmark.hylo.core.network.inbox.HermesInboxJson
@@ -711,5 +712,95 @@ class InboxReaderAndHtmlSecurityTest {
             .performClick()
         assertEquals("ops:g-1", toggledGroup)
         composeTestRule.onAllNodesWithText("Back from snooze")[0].assertIsDisplayed()
+    }
+
+    @Test
+    fun darkModeHtmlAdapter_remapsLegacyAttributesHexAlphaAndHsl() {
+        val legacyHtml = """
+            <html>
+            <head>
+              <style>
+                .alpha-card { background: #ffffffff; }
+                .hsl-card { background-color: hsl(0, 0%, 98%); }
+              </style>
+            </head>
+            <body>
+              <table><tr><td bgcolor="#ffffff"><font color="#111111">Legacy row</font></td></tr></table>
+            </body>
+            </html>
+        """.trimIndent()
+
+        val adapted = DarkModeHtmlAdapter.adapt(legacyHtml)
+
+        assertFalse(adapted.contains("#ffffff", ignoreCase = true))
+        assertFalse(adapted.contains("#ffffffff", ignoreCase = true))
+        assertFalse(adapted.contains("#111111", ignoreCase = true))
+        assertFalse(adapted.contains("hsl(0, 0%, 98%)", ignoreCase = true))
+        assertTrue(adapted.contains("#12151E", ignoreCase = true))
+        assertTrue(adapted.contains("#EAECEF", ignoreCase = true))
+    }
+
+    @Test
+    fun inboxItemActionResolver_suppressesDuplicateCreateKanbanOnKanbanListRows() {
+        val kanbanSourceRow = InboxItemListRow(
+            machineId = "m-1",
+            remoteId = 501L,
+            source = "kanban",
+            category = "task_update",
+            title = "Card moved to review",
+            summary = "Moved by @coder",
+        )
+        val kanbanCategoryRow = InboxItemListRow(
+            machineId = "m-1",
+            remoteId = 502L,
+            source = "webhook",
+            category = "kanban",
+            title = "Board event",
+            summary = "Task updated",
+        )
+        val cronRow = InboxItemListRow(
+            machineId = "m-1",
+            remoteId = 503L,
+            source = "cron",
+            category = "digest",
+            title = "Morning Brief",
+            summary = "Daily summary",
+        )
+
+        val sourceActions = InboxItemActionResolver.resolve(kanbanSourceRow)
+        val categoryActions = InboxItemActionResolver.resolve(kanbanCategoryRow)
+        val cronActions = InboxItemActionResolver.resolve(cronRow)
+
+        assertTrue(sourceActions.none { it is InboxItemAction.CreateKanbanCard })
+        assertTrue(categoryActions.none { it is InboxItemAction.CreateKanbanCard })
+        assertTrue(cronActions.any { it is InboxItemAction.CreateKanbanCard })
+    }
+
+    @Test
+    fun inboxItemReaderScreen_expiredSnoozeDoesNotRenderSnoozedBanner() {
+        val expiredItem = InboxItemEntity(
+            machineId = "m-1",
+            remoteId = 601L,
+            source = "cron",
+            lane = InboxItemEntity.LANE_RESULTS,
+            title = "Expired Snooze Report",
+            summary = "Should not show Snoozed badge.",
+            body = "Report body.",
+            snoozedUntilEpochSec = 1_000.0,
+            hasFullBody = true,
+        )
+
+        composeTestRule.setContent {
+            HyloExpressiveTheme {
+                InboxItemReaderScreen(
+                    item = expiredItem,
+                    showBackButton = true,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag(InboxReaderTestTags.READER_ROOT).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Snoozed", substring = true).assertDoesNotExist()
     }
 }

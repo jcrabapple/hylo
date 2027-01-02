@@ -360,7 +360,6 @@ internal fun DraftSkillReviewSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 10.dp)
                 .testTag(RoutinesTestTags.DRAFT_SKILL_SHEET),

@@ -1086,11 +1086,23 @@ class Wave3AgentsAndCapabilitiesTest {
             .performScrollTo()
             .performClick()
 
-        // Choose plain-language failure policy, enable synthesis, and save
+        // Choose plain-language failure policy and enable synthesis; with only a disabled
+        // reference model remaining, validation prevents saving until an enabled model is added
         composeTestRule.onNodeWithTag("${AgentsStudioTestTags.MODELS_MOA_POLICY_PREFIX}silent")
             .performScrollTo()
             .performClick()
         composeTestRule.onNodeWithTag(AgentsStudioTestTags.MODELS_MOA_TOGGLE)
+            .performScrollTo()
+            .performClick()
+        composeTestRule.onNodeWithTag("routing_moa_validation_error")
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        // Add an enabled reference model so synthesis can be saved while keeping claude-opus-4-6 disabled
+        composeTestRule.onNodeWithTag(AgentsStudioTestTags.MODELS_MOA_ADD_REF_BUTTON)
+            .performScrollTo()
+            .performClick()
+        composeTestRule.onNodeWithTag("routing_model_opt_anthropic_claude-sonnet-4-6")
             .performScrollTo()
             .performClick()
         composeTestRule.onNodeWithTag(AgentsStudioTestTags.MODELS_MOA_SAVE_BUTTON)
