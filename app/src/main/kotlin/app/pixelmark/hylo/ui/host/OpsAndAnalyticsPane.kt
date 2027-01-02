@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.DataUsage
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.HealthAndSafety
+import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SystemUpdate
@@ -77,6 +78,7 @@ internal fun OpsAndAnalyticsPane(
     viewModel: HostControlViewModel,
     onOpenMachineSheet: () -> Unit,
     onRequestAddMachine: () -> Unit,
+    onOpenConnectionDiagnostics: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.fillMaxSize()) {
@@ -112,6 +114,7 @@ internal fun OpsAndAnalyticsPane(
                 viewModel = viewModel,
                 onOpenMachineSheet = onOpenMachineSheet,
                 onRequestAddMachine = onRequestAddMachine,
+                onOpenConnectionDiagnostics = onOpenConnectionDiagnostics,
             )
         }
     }
@@ -472,6 +475,7 @@ private fun MaintenanceAndControlsSubPane(
     viewModel: HostControlViewModel,
     onOpenMachineSheet: () -> Unit,
     onRequestAddMachine: () -> Unit,
+    onOpenConnectionDiagnostics: () -> Unit,
 ) {
     val update = uiState.updateCheck
     var showApplyUpdateConfirm by remember { mutableStateOf(false) }
@@ -535,6 +539,19 @@ private fun MaintenanceAndControlsSubPane(
                             Icon(Icons.Rounded.Security, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Security Audit")
+                        }
+                        FilledTonalButton(
+                            onClick = {
+                                haptics(HyloHapticEvent.TAP)
+                                onOpenConnectionDiagnostics()
+                            },
+                            enabled = true,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.testTag(HostControlTestTags.OPS_TEST_CONNECTION_BUTTON),
+                        ) {
+                            Icon(Icons.Rounded.NetworkCheck, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Test Connection")
                         }
                     }
                 }
