@@ -114,15 +114,15 @@ class Phase5CSystemSettingsUiTest {
 
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag(AppSettingsTestTags.MENU_LIST)
-            .performScrollToNode(hasTestTag(HostControlTestTags.APP_ANDROID16_ROW))
-        composeTestRule.onNodeWithTag(HostControlTestTags.APP_ANDROID16_ROW).performClick()
+            .performScrollToNode(hasTestTag(HostControlTestTags.APP_NOTIFICATIONS_ROW))
+        composeTestRule.onNodeWithTag(HostControlTestTags.APP_NOTIFICATIONS_ROW).performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag(HostControlTestTags.ANDROID16_SYSTEM_SCREEN).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(HostControlTestTags.NOTIFICATIONS_SETTINGS_SCREEN).assertIsDisplayed()
 
         // 1. Keep teammate alerts live: ON persists and starts foreground keep-alive service on FOSS,
-        //    while Play flavor hides the toggle and explains periodic sync continues.
+        //    while Play flavor omits the row entirely.
         if (BuildConfig.ENABLE_KEEP_ALIVE_FGS) {
-            composeTestRule.onNodeWithTag(HostControlTestTags.ANDROID16_SYSTEM_SCREEN)
+            composeTestRule.onNodeWithTag(HostControlTestTags.NOTIFICATIONS_SETTINGS_SCREEN)
                 .performScrollToNode(hasTestTag(HostControlTestTags.APP_KEEP_ALERTS_LIVE_SWITCH))
             composeTestRule.onNodeWithTag(HostControlTestTags.APP_KEEP_ALERTS_LIVE_SWITCH).performClick()
             waitUntil {
@@ -151,13 +151,11 @@ class Phase5CSystemSettingsUiTest {
             assertNotNull("Expected keep-alive service stop intent", stopped)
             assertTrue(stopped.component!!.className.endsWith("HyloTeammateKeepAliveService"))
         } else {
-            composeTestRule.onNodeWithTag(HostControlTestTags.ANDROID16_SYSTEM_SCREEN)
-                .performScrollToNode(hasTestTag(HostControlTestTags.APP_KEEP_ALERTS_LIVE_UNAVAILABLE_ROW))
-            composeTestRule.onNodeWithTag(HostControlTestTags.APP_KEEP_ALERTS_LIVE_UNAVAILABLE_ROW).assertIsDisplayed()
+            composeTestRule.onNodeWithTag(HostControlTestTags.APP_KEEP_ALERTS_LIVE_UNAVAILABLE_ROW).assertDoesNotExist()
             composeTestRule.onNodeWithTag(HostControlTestTags.APP_KEEP_ALERTS_LIVE_SWITCH).assertDoesNotExist()
         }
         // 2. Background widget & inbox sync: OFF cancels WorkManager periodic sync immediately.
-        composeTestRule.onNodeWithTag(HostControlTestTags.ANDROID16_SYSTEM_SCREEN)
+        composeTestRule.onNodeWithTag(HostControlTestTags.NOTIFICATIONS_SETTINGS_SCREEN)
             .performScrollToNode(hasTestTag(HostControlTestTags.APP_BACKGROUND_SYNC_SWITCH))
         composeTestRule.onNodeWithTag(HostControlTestTags.APP_BACKGROUND_SYNC_SWITCH).performClick()
         waitUntil {
@@ -212,13 +210,14 @@ class Phase5CSystemSettingsUiTest {
         }
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag(AppSettingsTestTags.MENU_LIST)
-            .performScrollToNode(hasTestTag(HostControlTestTags.APP_ANDROID16_ROW))
-        composeTestRule.onNodeWithTag(HostControlTestTags.APP_ANDROID16_ROW).performClick()
+            .performScrollToNode(hasTestTag(HostControlTestTags.APP_HOME_WIDGETS_ROW))
+        composeTestRule.onNodeWithTag(HostControlTestTags.APP_HOME_WIDGETS_ROW).performClick()
         composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag(HostControlTestTags.HOME_WIDGETS_SCREEN).assertIsDisplayed()
 
         // Scroll once to bring the entire HOME SCREEN segmented card into the viewport,
         // then compare boundsInRoot.top in the same frame so vertical order is measured accurately.
-        composeTestRule.onNodeWithTag(HostControlTestTags.ANDROID16_SYSTEM_SCREEN)
+        composeTestRule.onNodeWithTag(HostControlTestTags.HOME_WIDGETS_SCREEN)
             .performScrollToNode(hasTestTag(HostControlTestTags.APP_PIN_RECENT_CHATS_WIDGET_ROW))
         val orderedTags = listOf(
             HostControlTestTags.APP_PIN_TEAMMATES_WIDGET_ROW,
@@ -234,6 +233,14 @@ class Phase5CSystemSettingsUiTest {
             "Expected HOME SCREEN widget rows ordered Teammates, Living Brief, Quick Studio, Recent Chats, got tops=$topPositions",
             topPositions.zipWithNext().all { (a, b) -> a < b },
         )
+
+        // Tapping a widget row when launcher pinning is unsupported shows fallback snackbar
+        composeTestRule.onNodeWithTag(HostControlTestTags.APP_PIN_TEAMMATES_WIDGET_ROW).performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText(
+            "Your launcher does not support in-app widget pinning.",
+            substring = true,
+        ).assertIsDisplayed()
     }
 
     @Test
@@ -272,12 +279,12 @@ class Phase5CSystemSettingsUiTest {
 
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag(AppSettingsTestTags.MENU_LIST)
-            .performScrollToNode(hasTestTag(HostControlTestTags.APP_ANDROID16_ROW))
-        composeTestRule.onNodeWithTag(HostControlTestTags.APP_ANDROID16_ROW).performClick()
+            .performScrollToNode(hasTestTag(HostControlTestTags.APP_NOTIFICATIONS_ROW))
+        composeTestRule.onNodeWithTag(HostControlTestTags.APP_NOTIFICATIONS_ROW).performClick()
         composeTestRule.waitForIdle()
 
         if (BuildConfig.ENABLE_KEEP_ALIVE_FGS) {
-            composeTestRule.onNodeWithTag(HostControlTestTags.ANDROID16_SYSTEM_SCREEN)
+            composeTestRule.onNodeWithTag(HostControlTestTags.NOTIFICATIONS_SETTINGS_SCREEN)
                 .performScrollToNode(hasTestTag(HostControlTestTags.APP_KEEP_ALERTS_LIVE_SWITCH))
             composeTestRule.onNodeWithTag(HostControlTestTags.APP_KEEP_ALERTS_LIVE_SWITCH).performClick()
 

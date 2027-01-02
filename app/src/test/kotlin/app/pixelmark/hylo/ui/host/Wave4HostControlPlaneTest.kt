@@ -561,14 +561,17 @@ class Wave4HostControlPlaneTest {
         )
 
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag(HostControlTestTags.APP_BATTERY_OPTIMIZATION_ROW).assertIsDisplayed()
-        composeTestRule.onNodeWithText("Recommended: open App Info", substring = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(HostControlTestTags.APP_BATTERY_OPTIMIZATION_ROW).assertDoesNotExist()
+        composeTestRule.onNodeWithTag(HostControlTestTags.APP_ANDROID16_ROW).assertDoesNotExist()
 
-        // Drill into Android 16 System screen and verify Background Reliability section
-        composeTestRule.onNodeWithTag(HostControlTestTags.APP_ANDROID16_ROW).performClick()
+        // Drill into Notifications & background screen and verify Background Reliability section
+        composeTestRule.onNodeWithTag(HostControlTestTags.APP_NOTIFICATIONS_ROW).performClick()
         composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag(HostControlTestTags.NOTIFICATIONS_SETTINGS_SCREEN)
+            .performScrollToNode(hasTestTag(HostControlTestTags.APP_SYSTEM_BATTERY_OPTIMIZATION_ROW))
         composeTestRule.onNodeWithText("BACKGROUND RELIABILITY").assertIsDisplayed()
         composeTestRule.onNodeWithTag(HostControlTestTags.APP_SYSTEM_BATTERY_OPTIMIZATION_ROW).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Recommended: open App Info", substring = true).assertIsDisplayed()
 
         // Simulate user granting unrestricted battery optimization and returning (ON_RESUME)
         Shadows.shadowOf(powerManager).setIgnoringBatteryOptimizations(context.packageName, true)
@@ -579,7 +582,7 @@ class Wave4HostControlPlaneTest {
         composeTestRule.onNodeWithText("Unrestricted", substring = true).assertIsDisplayed()
         composeTestRule.onNodeWithTag(HostControlTestTags.CONFIG_CATEGORY_BACK).performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithText("Unrestricted", substring = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(HostControlTestTags.APP_BATTERY_OPTIMIZATION_ROW).assertDoesNotExist()
     }
 
     private fun createHostDispatcher(): Dispatcher = object : Dispatcher() {

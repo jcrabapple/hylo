@@ -2,13 +2,9 @@
 
 package app.pixelmark.hylo.ui.settings
 
-import android.Manifest
-import android.os.Build
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -48,10 +44,8 @@ import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.SmartToy
-import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -70,7 +64,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -92,9 +85,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.pixelmark.hylo.BuildConfig
 import app.pixelmark.hylo.core.database.prefs.AppExperienceMode
 import app.pixelmark.hylo.core.database.prefs.ChatStyle
@@ -116,7 +106,6 @@ import app.pixelmark.hylo.core.designsystem.motion.rememberHyloHaptics
 import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
 import app.pixelmark.hylo.core.protocol.CronJobItem
 import app.pixelmark.hylo.core.protocol.EventTriggerItem
-import app.pixelmark.hylo.system.notifications.HyloLiveUpdateManager
 import app.pixelmark.hylo.system.widget.HyloWidgetUpdater
 import app.pixelmark.hylo.ui.host.ChatSettingsAction
 import app.pixelmark.hylo.ui.host.HostControlTestTags
@@ -127,7 +116,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 enum class AppSettingsSubScreen {
-    ANDROID_16_SYSTEM,
+    HOME_WIDGETS,
     CHAT,
     NOTIFICATIONS,
     ABOUT,
@@ -166,8 +155,6 @@ fun AppSettingsScreen(
     onExitDemoClick: () -> Unit = {},
 ) {
     val haptics = rememberHyloHaptics()
-    val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
     val calmerMotion = LocalHyloCalmerMotion.current
 
     var localSubScreen by rememberSaveable { mutableStateOf(initialSubScreen) }
@@ -181,20 +168,6 @@ fun AppSettingsScreen(
     }
     var showAppModeSheet by rememberSaveable { mutableStateOf(false) }
     var showUserProfileSheet by rememberSaveable { mutableStateOf(false) }
-
-    var batteryOptimizationIgnored by remember(context) {
-        mutableStateOf(HyloLiveUpdateManager.isIgnoringBatteryOptimizations(context))
-    }
-    DisposableEffect(lifecycleOwner, context) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                batteryOptimizationIgnored =
-                    HyloLiveUpdateManager.isIgnoringBatteryOptimizations(context)
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
 
     var categoryBackProgress by remember { mutableFloatStateOf(0f) }
     var categoryBackEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
@@ -267,10 +240,8 @@ fun AppSettingsScreen(
                 .fillMaxWidth(),
         ) { subScreen ->
             when (subScreen) {
-                AppSettingsSubScreen.ANDROID_16_SYSTEM -> {
-                    Android16SystemSubScreen(
-                        userPreferences = userPreferences,
-                        onSystemReliabilityAction = onSystemReliabilityAction,
+                AppSettingsSubScreen.HOME_WIDGETS -> {
+                    HomeWidgetsSubScreen(
                         onBack = {
                             haptics(HyloHapticEvent.TICK)
                             setSubScreen(null)
@@ -309,6 +280,7 @@ fun AppSettingsScreen(
                                 )
                             }
                         },
+                        onSystemReliabilityAction = onSystemReliabilityAction,
                         onBack = {
                             haptics(HyloHapticEvent.TICK)
                             setSubScreen(null)
@@ -415,13 +387,9 @@ fun AppSettingsScreen(
                             item(key = "app_settings_group") {
                                 AppSettingsGroup(
                                     appMode = userPreferences.appMode,
-                                    batteryOptimizationIgnored = batteryOptimizationIgnored,
                                     userPreferences = userPreferences,
                                     onOpenAppModeSheet = { showAppModeSheet = true },
                                     onOpenAppearanceSheet = onOpenAppearanceSheet,
-                                    onOpenAndroid16System = {
-                                        setSubScreen(AppSettingsSubScreen.ANDROID_16_SYSTEM)
-                                    },
                                     onOpenChatSettings = {
                                         setSubScreen(AppSettingsSubScreen.CHAT)
                                     },
@@ -429,11 +397,11 @@ fun AppSettingsScreen(
                                         onRefreshNotificationRoutines()
                                         setSubScreen(AppSettingsSubScreen.NOTIFICATIONS)
                                     },
+                                    onOpenHomeWidgets = {
+                                        setSubScreen(AppSettingsSubScreen.HOME_WIDGETS)
+                                    },
                                     onOpenAbout = {
                                         setSubScreen(AppSettingsSubScreen.ABOUT)
-                                    },
-                                    onOpenBatteryOptimizationSettings = {
-                                        HyloLiveUpdateManager.openBatteryOptimizationSettings(context)
                                     },
                                 )
                             }
@@ -475,15 +443,13 @@ fun AppSettingsScreen(
 @Composable
 internal fun AppSettingsGroup(
     appMode: AppExperienceMode,
-    batteryOptimizationIgnored: Boolean,
     userPreferences: UserPreferences,
     onOpenAppModeSheet: () -> Unit,
     onOpenAppearanceSheet: () -> Unit,
-    onOpenAndroid16System: () -> Unit,
     onOpenChatSettings: () -> Unit,
     onOpenNotifications: () -> Unit,
+    onOpenHomeWidgets: () -> Unit,
     onOpenAbout: () -> Unit,
-    onOpenBatteryOptimizationSettings: () -> Unit,
 ) {
     val haptics = rememberHyloHaptics()
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -494,7 +460,7 @@ internal fun AppSettingsGroup(
             modifier = Modifier.padding(start = 4.dp),
         )
         HyloSegmentedListGroup {
-            val rowCount = 7
+            val rowCount = 6
             AppSettingsNavigationRow(
                 index = 0,
                 count = rowCount,
@@ -525,29 +491,6 @@ internal fun AppSettingsGroup(
                 },
                 modifier = Modifier.testTag(HostControlTestTags.APP_APPEARANCE_ROW),
             )
-            AppSettingsNavigationRow(
-                index = 2,
-                count = rowCount,
-                categoryKey = "updates",
-                icon = Icons.Rounded.NotificationsActive,
-                title = "Android 16 System",
-                subtitle = "Live Updates, alerts & home widgets",
-                onClick = {
-                    haptics(HyloHapticEvent.TICK)
-                    onOpenAndroid16System()
-                },
-                modifier = Modifier.testTag(HostControlTestTags.APP_ANDROID16_ROW),
-            )
-            BatteryOptimizationSettingsRow(
-                index = 3,
-                count = rowCount,
-                batteryOptimizationIgnored = batteryOptimizationIgnored,
-                onClick = {
-                    haptics(HyloHapticEvent.TICK)
-                    onOpenBatteryOptimizationSettings()
-                },
-                modifier = Modifier.testTag(HostControlTestTags.APP_BATTERY_OPTIMIZATION_ROW),
-            )
             val chatStyleSummary = if (userPreferences.chatStyle == ChatStyle.BUBBLES) {
                 "Bubbles"
             } else {
@@ -559,7 +502,7 @@ internal fun AppSettingsGroup(
                 "Full replies"
             }
             AppSettingsNavigationRow(
-                index = 4,
+                index = 2,
                 count = rowCount,
                 categoryKey = "general",
                 icon = Icons.Rounded.Forum,
@@ -572,11 +515,11 @@ internal fun AppSettingsGroup(
                 modifier = Modifier.testTag(HostControlTestTags.APP_CHAT_SETTINGS_ROW),
             )
             AppSettingsNavigationRow(
-                index = 5,
+                index = 3,
                 count = rowCount,
                 categoryKey = "updates",
                 icon = Icons.Rounded.Notifications,
-                title = "Notifications",
+                title = "Notifications & background",
                 subtitle = formatNotificationSettingsSummary(userPreferences),
                 onClick = {
                     haptics(HyloHapticEvent.TICK)
@@ -585,7 +528,20 @@ internal fun AppSettingsGroup(
                 modifier = Modifier.testTag(HostControlTestTags.APP_NOTIFICATIONS_ROW),
             )
             AppSettingsNavigationRow(
-                index = 6,
+                index = 4,
+                count = rowCount,
+                categoryKey = "updates",
+                icon = Icons.Rounded.Widgets,
+                title = "Home screen widgets",
+                subtitle = "Pin Teammates, Living Brief, Quick Studio & Recent Chats",
+                onClick = {
+                    haptics(HyloHapticEvent.TICK)
+                    onOpenHomeWidgets()
+                },
+                modifier = Modifier.testTag(HostControlTestTags.APP_HOME_WIDGETS_ROW),
+            )
+            AppSettingsNavigationRow(
+                index = 5,
                 count = rowCount,
                 categoryKey = "display",
                 icon = Icons.Rounded.Info,
@@ -661,41 +617,16 @@ internal fun AppSettingsSwitchRow(
 }
 
 @Composable
-internal fun Android16SystemSubScreen(
-    userPreferences: UserPreferences,
-    onSystemReliabilityAction: (SystemReliabilityAction) -> Unit,
+internal fun HomeWidgetsSubScreen(
     onBack: () -> Unit,
     calmerMotion: Boolean,
     categoryBackEdge: Int,
     categoryBackProgress: Float,
 ) {
     val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
     val haptics = rememberHyloHaptics()
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
-    var notificationsGranted by remember {
-        mutableStateOf(HyloLiveUpdateManager.canPostNotifications(context))
-    }
-    var batteryOptimizationIgnored by remember(context) {
-        mutableStateOf(HyloLiveUpdateManager.isIgnoringBatteryOptimizations(context))
-    }
-    DisposableEffect(lifecycleOwner, context) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                notificationsGranted = HyloLiveUpdateManager.canPostNotifications(context)
-                batteryOptimizationIgnored =
-                    HyloLiveUpdateManager.isIgnoringBatteryOptimizations(context)
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-    val notifPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        notificationsGranted = granted
-    }
 
     val showPinFallback: () -> Unit = {
         coroutineScope.launch {
@@ -703,13 +634,6 @@ internal fun Android16SystemSubScreen(
                 "Your launcher does not support in-app widget pinning. Long-press your home screen and choose Widgets -> Hylo.",
             )
         }
-    }
-
-    val keepLiveSubtitle = if (userPreferences.keepTeammateAlertsLiveEnabled) {
-        val base = "Active · Low-priority notification keeps teammate alerts and browser handoffs instant in the background."
-        if (!batteryOptimizationIgnored) "$base (Unrestricted battery above recommended.)" else base
-    } else {
-        "Runs a quiet low-priority notification to keep the gateway socket open for instant approvals, browser handoffs, and routine alerts."
     }
 
     val detailScale = if (calmerMotion) 1f else 1f - 0.06f * categoryBackProgress
@@ -758,7 +682,7 @@ internal fun Android16SystemSubScreen(
                     }
                     HyloCategoryIconBadge(
                         categoryKey = "updates",
-                        icon = Icons.Rounded.NotificationsActive,
+                        icon = Icons.Rounded.Widgets,
                         size = 34.dp,
                     )
                     Column(
@@ -768,14 +692,14 @@ internal fun Android16SystemSubScreen(
                         verticalArrangement = Arrangement.spacedBy(1.dp),
                     ) {
                         Text(
-                            text = "Android 16 System",
+                            text = "Home screen widgets",
                             style = MaterialTheme.typography.titleLargeEmphasized,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = "Live Updates, alerts & home widgets",
+                            text = "Pin Hylo widgets to your launcher",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -787,7 +711,7 @@ internal fun Android16SystemSubScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .testTag(HostControlTestTags.ANDROID16_SYSTEM_SCREEN),
+                    .testTag(HostControlTestTags.HOME_WIDGETS_SCREEN),
                 contentPadding = PaddingValues(
                     start = 16.dp,
                     top = 8.dp,
@@ -796,130 +720,7 @@ internal fun Android16SystemSubScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                item(key = "android16_notifications") {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "NOTIFICATIONS & LIVE UPDATES",
-                            style = MaterialTheme.typography.labelSmallEmphasized,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(start = 4.dp),
-                        )
-                        HyloSegmentedListGroup {
-                            if (!notificationsGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                AppSettingsNavigationRow(
-                                    index = 0,
-                                    count = 2,
-                                    categoryKey = "security",
-                                    icon = Icons.Rounded.NotificationsActive,
-                                    title = "Enable Notifications",
-                                    subtitle = "Allow Android 16 Live Updates and background approval alerts",
-                                    onClick = {
-                                        haptics(HyloHapticEvent.TICK)
-                                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                    },
-                                )
-                            } else {
-                                AppSettingsNavigationRow(
-                                    index = 0,
-                                    count = 2,
-                                    categoryKey = "security",
-                                    icon = Icons.Rounded.NotificationsActive,
-                                    title = "Notifications",
-                                    subtitle = "Enabled for Live Updates and background approval alerts",
-                                    onClick = null,
-                                    trailingIcon = Icons.Rounded.Check,
-                                    trailingTint = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                            AppSettingsNavigationRow(
-                                index = 1,
-                                count = 2,
-                                categoryKey = "updates",
-                                icon = Icons.Rounded.NotificationsActive,
-                                title = "Live Updates Settings",
-                                subtitle = "Manage promoted Live Updates in Android system settings",
-                                onClick = {
-                                    haptics(HyloHapticEvent.TICK)
-                                    runCatching {
-                                        context.startActivity(
-                                            HyloLiveUpdateManager.buildPromotedNotificationsSettingsIntent(context),
-                                        )
-                                    }
-                                },
-                                modifier = Modifier.testTag(HostControlTestTags.APP_LIVE_UPDATES_ROW),
-                            )
-                        }
-                    }
-                }
-
-                item(key = "android16_reliability") {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "BACKGROUND RELIABILITY",
-                            style = MaterialTheme.typography.labelSmallEmphasized,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(start = 4.dp),
-                        )
-                        HyloSegmentedListGroup {
-                            BatteryOptimizationSettingsRow(
-                                index = 0,
-                                count = 3,
-                                batteryOptimizationIgnored = batteryOptimizationIgnored,
-                                onClick = {
-                                    haptics(HyloHapticEvent.TICK)
-                                    HyloLiveUpdateManager.openBatteryOptimizationSettings(context)
-                                },
-                                modifier = Modifier.testTag(HostControlTestTags.APP_SYSTEM_BATTERY_OPTIMIZATION_ROW),
-                            )
-                            if (BuildConfig.ENABLE_KEEP_ALIVE_FGS) {
-                                AppSettingsSwitchRow(
-                                    index = 1,
-                                    count = 3,
-                                    categoryKey = "updates",
-                                    icon = Icons.Rounded.NotificationsActive,
-                                    title = "Keep teammate alerts live",
-                                    subtitle = keepLiveSubtitle,
-                                    checked = userPreferences.keepTeammateAlertsLiveEnabled,
-                                    onCheckedChange = { next ->
-                                        onSystemReliabilityAction(
-                                            SystemReliabilityAction.SetKeepTeammateAlertsLive(next),
-                                        )
-                                    },
-                                    testTag = HostControlTestTags.APP_KEEP_ALERTS_LIVE_SWITCH,
-                                )
-                            } else {
-                                AppSettingsNavigationRow(
-                                    index = 1,
-                                    count = 3,
-                                    categoryKey = "updates",
-                                    icon = Icons.Rounded.NotificationsActive,
-                                    title = "Keep teammate alerts live",
-                                    subtitle = "Unavailable in Google Play builds. Background widget & inbox sync below keeps alerts updated periodically.",
-                                    onClick = null,
-                                    trailingIcon = null,
-                                    modifier = Modifier.testTag(HostControlTestTags.APP_KEEP_ALERTS_LIVE_UNAVAILABLE_ROW),
-                                )
-                            }
-                            AppSettingsSwitchRow(
-                                index = 2,
-                                count = 3,
-                                categoryKey = "sessions",
-                                icon = Icons.Rounded.Sync,
-                                title = "Background widget & inbox sync",
-                                subtitle = "Refreshes pinned Living Brief widgets and routine inbox roughly every 15 minutes when idle.",
-                                checked = userPreferences.backgroundPeriodicSyncEnabled,
-                                onCheckedChange = { next ->
-                                    onSystemReliabilityAction(
-                                        SystemReliabilityAction.SetBackgroundPeriodicSyncEnabled(next),
-                                    )
-                                },
-                                testTag = HostControlTestTags.APP_BACKGROUND_SYNC_SWITCH,
-                            )
-                        }
-                    }
-                }
-
-                item(key = "android16_widgets") {
+                item(key = "home_widgets_section") {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
                             text = "HOME SCREEN",
@@ -996,7 +797,7 @@ internal fun Android16SystemSubScreen(
 }
 
 @Composable
-private fun BatteryOptimizationSettingsRow(
+internal fun BatteryOptimizationSettingsRow(
     index: Int,
     count: Int,
     batteryOptimizationIgnored: Boolean,

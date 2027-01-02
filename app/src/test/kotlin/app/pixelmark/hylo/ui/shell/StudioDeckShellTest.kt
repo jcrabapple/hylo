@@ -1167,10 +1167,10 @@ class StudioDeckShellTest {
         }
 
         composeTestRule.runOnIdle {
-            viewModel.openSettings(AppSettingsSubScreen.ANDROID_16_SYSTEM)
+            viewModel.openSettings(AppSettingsSubScreen.NOTIFICATIONS)
         }
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag(HostControlTestTags.ANDROID16_SYSTEM_SCREEN).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(HostControlTestTags.NOTIFICATIONS_SETTINGS_SCREEN).assertIsDisplayed()
 
         // Switching hub via rail closes Settings, resets subScreen, and clears error state
         viewModel.applySystemReliabilityAction(

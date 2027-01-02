@@ -2,6 +2,7 @@ package app.pixelmark.hylo.ui.settings
 
 import android.content.Context
 import android.os.Looper
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.assertHasClickAction
@@ -22,6 +23,7 @@ import androidx.test.core.app.ApplicationProvider
 import app.pixelmark.hylo.core.database.HyloDatabase
 import app.pixelmark.hylo.core.database.prefs.AppExperienceMode
 import app.pixelmark.hylo.core.database.prefs.HyloPreferencesRepository
+import app.pixelmark.hylo.core.database.prefs.UserPreferences
 import app.pixelmark.hylo.core.designsystem.theme.HyloExpressiveTheme
 import app.pixelmark.hylo.core.network.ConnectionStatus
 import app.pixelmark.hylo.ui.host.HostControlTestTags
@@ -151,17 +153,18 @@ class AppSettingsScreenTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag(AppSettingsTestTags.ROOT).assertIsDisplayed()
 
-        // Duplicate top-level link previews toggle is removed
+        // Duplicate top-level link previews toggle, Android 16 System, and top-level Battery optimization are removed
         composeTestRule.onNodeWithTag(HostControlTestTags.APP_LINK_PREVIEWS_SWITCH).assertDoesNotExist()
+        composeTestRule.onNodeWithTag(HostControlTestTags.APP_ANDROID16_ROW).assertDoesNotExist()
+        composeTestRule.onNodeWithTag(HostControlTestTags.APP_BATTERY_OPTIMIZATION_ROW).assertDoesNotExist()
 
-        // All 7 local settings entries are accessible without a connected host
+        // All 6 local settings entries are accessible without a connected host
         val expectedRows = listOf(
             HostControlTestTags.APP_MODE_ROW,
-            HostControlTestTags.APP_CHAT_SETTINGS_ROW,
             HostControlTestTags.APP_APPEARANCE_ROW,
-            HostControlTestTags.APP_BATTERY_OPTIMIZATION_ROW,
+            HostControlTestTags.APP_CHAT_SETTINGS_ROW,
             HostControlTestTags.APP_NOTIFICATIONS_ROW,
-            HostControlTestTags.APP_ANDROID16_ROW,
+            HostControlTestTags.APP_HOME_WIDGETS_ROW,
             HostControlTestTags.APP_ABOUT_ROW,
         )
         expectedRows.forEach { tag ->
@@ -169,6 +172,19 @@ class AppSettingsScreenTest {
                 .performScrollToNode(hasTestTag(tag))
             composeTestRule.onNodeWithTag(tag).assertIsDisplayed()
         }
+
+        // On API 34 (< 36), Live Updates Settings row is absent inside Notifications & background
+        composeTestRule.onNodeWithTag(AppSettingsTestTags.MENU_LIST)
+            .performScrollToNode(hasTestTag(HostControlTestTags.APP_NOTIFICATIONS_ROW))
+        composeTestRule.onNodeWithTag(HostControlTestTags.APP_NOTIFICATIONS_ROW).performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag(HostControlTestTags.NOTIFICATIONS_SETTINGS_SCREEN).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(HostControlTestTags.NOTIFICATIONS_SETTINGS_SCREEN)
+            .performScrollToNode(hasTestTag(HostControlTestTags.APP_SYSTEM_BATTERY_OPTIMIZATION_ROW))
+        composeTestRule.onNodeWithTag(HostControlTestTags.APP_SYSTEM_BATTERY_OPTIMIZATION_ROW).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(HostControlTestTags.APP_LIVE_UPDATES_ROW).assertDoesNotExist()
+        composeTestRule.onNodeWithTag(HostControlTestTags.CONFIG_CATEGORY_BACK).performClick()
+        composeTestRule.waitForIdle()
 
         // AppearanceSheet no longer has duplicate Link previews toggle
         composeTestRule.onNodeWithTag(AppSettingsTestTags.MENU_LIST)
@@ -276,6 +292,39 @@ class AppSettingsScreenTest {
         composeTestRule.onNodeWithTag(AppSettingsTestTags.ROOT).assertDoesNotExist()
         assertEquals(TopLevelDestination.ROUTINES, viewModel.uiState.value.currentDestination)
         assertEquals(AppExperienceMode.CLASSIC, viewModel.uiState.value.preferences.appMode)
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w360dp-h800dp")
+    fun api36_notificationsAndBackground_showsLiveUpdatesSettingsAndOpensPromotedIntent() {
+        composeTestRule.setContent {
+            HyloExpressiveTheme(darkTheme = false) {
+                AppSettingsScreen(
+                    userPreferences = UserPreferences(),
+                    onBack = {},
+                    onOpenAppearanceSheet = {},
+                    onAppModeChange = {},
+                    onChatSettingsAction = {},
+                    onNotificationSettingsAction = {},
+                    onSystemReliabilityAction = {},
+                    initialSubScreen = AppSettingsSubScreen.NOTIFICATIONS,
+                )
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag(HostControlTestTags.NOTIFICATIONS_SETTINGS_SCREEN)
+            .performScrollToNode(hasTestTag(HostControlTestTags.APP_LIVE_UPDATES_ROW))
+        composeTestRule.onNodeWithTag(HostControlTestTags.APP_LIVE_UPDATES_ROW)
+            .assertIsDisplayed()
+            .performClick()
+        composeTestRule.waitForIdle()
+
+        val startedIntent = Shadows.shadowOf(composeTestRule.activity).nextStartedActivity
+        assertEquals(
+            Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS,
+            startedIntent?.action,
+        )
     }
 
     private fun waitUntil(timeoutMs: Long = 5_000L, condition: () -> Boolean) {
