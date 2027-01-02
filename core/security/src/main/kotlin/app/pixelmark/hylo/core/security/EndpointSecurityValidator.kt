@@ -101,6 +101,12 @@ class EndpointSecurityValidator(
 
         val schemeDelimiterIndex = trimmed.indexOf("://")
         if (schemeDelimiterIndex <= 0) {
+            if (HOST_PORT_REGEX.matches(trimmed)) {
+                return EndpointValidationResult.Invalid(
+                    reason = EndpointRejectionReason.INVALID_SYNTAX,
+                    message = "Include http:// (for LAN/Tailscale) or https:// before $trimmed.",
+                )
+            }
             val hasColonScheme = trimmed.indexOf(':') > 0
             return if (hasColonScheme) {
                 EndpointValidationResult.Invalid(
@@ -308,6 +314,8 @@ class EndpointSecurityValidator(
     }
 
     companion object {
+        private val HOST_PORT_REGEX = Regex("""^(?:\[[0-9a-fA-F:]+\]|[A-Za-z0-9.-]+):\d{1,5}(?:/.*)?$""")
+
         fun withNetworkBlockGuard(
             isNetworkBlocked: () -> Boolean,
             dnsResolver: DnsResolver = DnsResolver { host ->

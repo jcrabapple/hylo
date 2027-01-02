@@ -2127,7 +2127,7 @@ private fun MarkdownFencedCodeCard(
                         onClick = {
                             val clipboard =
                                 context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            clipboard?.setPrimaryClip(ClipData.newPlainText("Code block", code))
+                            clipboard?.setPrimaryClip(ClipData.newPlainText("Code block", code.replace("\u200B", "")))
                             copied = true
                         },
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
@@ -2693,7 +2693,7 @@ private fun copyPlainTextToClipboard(
 ) {
     val clipboard = context.getSystemService(ClipboardManager::class.java)
         ?: (context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
-    clipboard?.setPrimaryClip(ClipData.newPlainText(label, text))
+    clipboard?.setPrimaryClip(ClipData.newPlainText(label, text.replace("\u200B", "")))
 }
 
 @Composable

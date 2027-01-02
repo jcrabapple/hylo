@@ -130,8 +130,9 @@ class HyloLatexMathTest {
         composeTestRule.onNodeWithTag("math_copy_matrix").assertIsDisplayed()
         composeTestRule.onNodeWithContentDescription("Math formula: $quadratic").assertIsDisplayed()
         composeTestRule.onNodeWithContentDescription("Math formula: $matrix").assertIsDisplayed()
-        composeTestRule.onNodeWithText("∑", substring = true).assertIsDisplayed()
-        composeTestRule.onNodeWithText("α", substring = true).assertIsDisplayed()
+        // HyloMathBlockCard clears fragmented descendant glyph semantics so TalkBack reads only the formula description.
+        composeTestRule.onNodeWithText("∑", substring = true).assertDoesNotExist()
+        composeTestRule.onNodeWithText("α", substring = true).assertDoesNotExist()
         composeTestRule.onNodeWithText("Inline: Ω", substring = true).assertIsDisplayed()
     }
 

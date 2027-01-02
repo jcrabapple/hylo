@@ -3,6 +3,7 @@
 package app.pixelmark.hylo.ui.onboarding
 
 import android.app.Activity
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -30,6 +32,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardActions
@@ -51,6 +54,8 @@ import androidx.compose.material.icons.filled.Password
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Wifi
@@ -367,13 +372,20 @@ internal fun OnboardingContent(
             }
         },
     ) { innerPadding ->
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
+                .then(if (onNavigateBack != null) Modifier.navigationBarsPadding() else Modifier)
+                .imePadding(),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 560.dp)
+                .fillMaxWidth()
                 .verticalScroll(scrollState)
-                .navigationBarsPadding()
-                .imePadding()
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
@@ -398,6 +410,22 @@ internal fun OnboardingContent(
                 onConnectAgent = onConnectNousCloudAgent,
                 onCopyDeviceCode = onCopyNousDeviceCode,
             )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                HorizontalDivider(modifier = Modifier.weight(1f))
+                Text(
+                    text = "OR SELF-HOSTED GATEWAY",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                HorizontalDivider(modifier = Modifier.weight(1f))
+            }
 
             GatewayEndpointFormCard(
                 uiState = uiState,
@@ -465,6 +493,7 @@ internal fun OnboardingContent(
                 }
             }
         }
+        }
     }
 
     if (uiState.isSessionTokenSheetOpen) {
@@ -497,8 +526,7 @@ private fun OnboardingDemoDock(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .imePadding(),
+                .navigationBarsPadding(),
         ) {
             HorizontalDivider(
                 thickness = 1.dp,
@@ -634,11 +662,11 @@ private fun GatewayEndpointFormCard(
     modifier: Modifier = Modifier,
 ) {
     val urlError = uiState.urlError
+    val context = LocalContext.current
     val isBusy = uiState.isProbing || uiState.isAuthenticating
     val hints = uiState.urlHints
     val showInlineLocalHttpSwitch = hints.isPrivateHost &&
-        (hints.isMissingScheme || hints.isExplicitHttp) &&
-        !uiState.advancedOptionsExpanded
+        (hints.isMissingScheme || hints.isExplicitHttp)
     val showContextualUrlCard = hints.isMissingScheme || showInlineLocalHttpSwitch
 
     Surface(
@@ -666,9 +694,48 @@ private fun GatewayEndpointFormCard(
                 label = { Text("Gateway URL") },
                 placeholder = {
                     Text(
-                        text = "https://hermes.example.com",
+                        text = "https://hermes.example.com or http://100.x.y.z:9120",
                         fontFamily = HyloMonoFontFamily,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
+                },
+                trailingIcon = {
+                    if (uiState.urlInput.isBlank()) {
+                        IconButton(
+                            onClick = {
+                                val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                val pasted = manager?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
+                                if (!pasted.isNullOrEmpty()) {
+                                    onUrlChanged(pasted)
+                                }
+                            },
+                            enabled = !uiState.isProbing && !uiState.isAuthenticating,
+                            modifier = Modifier.defaultMinSize(
+                                minWidth = HyloMotion.MinimumTouchTarget,
+                                minHeight = HyloMotion.MinimumTouchTarget,
+                            ),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentPaste,
+                                contentDescription = "Paste gateway URL",
+                            )
+                        }
+                    } else {
+                        IconButton(
+                            onClick = { onUrlChanged("") },
+                            enabled = !uiState.isProbing && !uiState.isAuthenticating,
+                            modifier = Modifier.defaultMinSize(
+                                minWidth = HyloMotion.MinimumTouchTarget,
+                                minHeight = HyloMotion.MinimumTouchTarget,
+                            ),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Clear gateway URL",
+                            )
+                        }
+                    }
                 },
                 textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = HyloMonoFontFamily),
                 singleLine = true,
@@ -1084,6 +1151,24 @@ private fun ProbedAuthSection(
                     Text(
                         text = "Cancel sign-in",
                         style = MaterialTheme.typography.labelLargeEmphasized,
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                TextButton(
+                    onClick = onOpenSessionTokenSheet,
+                    enabled = !isAuthenticating,
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                        .testTag(OnboardingTestTags.OPEN_SESSION_TOKEN_SHEET_BUTTON),
+                ) {
+                    Text(
+                        text = "Use a Deployment Session Token instead",
+                        style = MaterialTheme.typography.labelLarge,
                     )
                 }
             }

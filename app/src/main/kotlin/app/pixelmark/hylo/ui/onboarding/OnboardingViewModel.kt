@@ -625,6 +625,7 @@ class OnboardingViewModel private constructor(
 
     fun onUrlChanged(newUrl: String) {
         val hints = analyzeGatewayUrlInput(newUrl)
+        val autoExpandAdvanced = looksLikeLanOrTailscaleUrl(newUrl)
         _uiState.update { current ->
             current.copy(
                 urlInput = newUrl,
@@ -632,6 +633,7 @@ class OnboardingViewModel private constructor(
                 urlError = null,
                 probeNotice = null,
                 statusNotice = null,
+                advancedOptionsExpanded = current.advancedOptionsExpanded || autoExpandAdvanced,
                 probedHost = if (current.probedHost?.normalizedBaseUrl != newUrl.trim().trimEnd('/')) {
                     null
                 } else {
@@ -724,6 +726,8 @@ class OnboardingViewModel private constructor(
                 statusNotice = null,
                 isProbing = true,
                 isSessionTokenSheetOpen = false,
+                advancedOptionsExpanded = current.advancedOptionsExpanded ||
+                    looksLikeLanOrTailscaleUrl(snapshot.urlInput),
             )
         }
 
@@ -1364,5 +1368,25 @@ class OnboardingViewModel private constructor(
             }
             return false
         }
+
+        internal fun looksLikeLanOrTailscaleUrl(rawUrl: String): Boolean {
+            val lower = rawUrl.trim().lowercase()
+            if (lower.isEmpty()) return false
+            if (lower.startsWith("http://")) return true
+            val withoutScheme = lower.substringAfter("://").substringBefore('/')
+            val hostPart = withoutScheme.removeSurrounding("[", "]").substringBefore(':')
+            return hostPart == "localhost" ||
+                hostPart.startsWith("127.") ||
+                hostPart.startsWith("10.") ||
+                hostPart.startsWith("192.168.") ||
+                PRIVATE_172_REGEX.containsMatchIn(hostPart) ||
+                TAILSCALE_CGNAT_REGEX.containsMatchIn(hostPart) ||
+                hostPart.endsWith(".ts.net") ||
+                hostPart.endsWith(".local") ||
+                withoutScheme.contains(":9120")
+        }
+
+        private val PRIVATE_172_REGEX = Regex("""^172\.(1[6-9]|2\d|3[01])\.""")
+        private val TAILSCALE_CGNAT_REGEX = Regex("""^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.""")
     }
 }
