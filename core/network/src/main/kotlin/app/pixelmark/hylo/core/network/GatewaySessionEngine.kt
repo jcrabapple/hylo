@@ -512,12 +512,12 @@ class GatewaySessionEngine(
         paramsSerializer: KSerializer<Req>,
         resultSerializer: KSerializer<Res>,
         timeoutMs: Long = rpcTimeoutMs,
-    ): Res {
+    ): Res = withContext(ioDispatcher) {
         val activeSession = connectedSessionRef.get()
         if (activeSession == null || activeSession.machineId != machineId) {
             throw IOException("Gateway WebSocket is not connected for machine '$machineId'.")
         }
-        return sendTypedRpc(
+        sendTypedRpc(
             machineId = machineId,
             webSocket = activeSession.webSocket,
             socketContext = activeSession.socketContext,
@@ -538,7 +538,7 @@ class GatewaySessionEngine(
         machineId: String,
         sessionId: String,
         profile: String? = null,
-    ): SessionCatchUpOutcome {
+    ): SessionCatchUpOutcome = withContext(ioDispatcher) {
         val activeSession = connectedSessionRef.get()
         if (activeSession == null || activeSession.machineId != machineId) {
             throw IOException("Gateway WebSocket is not connected for machine '$machineId'.")
@@ -551,7 +551,7 @@ class GatewaySessionEngine(
             lastSeen = previousWatermark?.lastSequence ?: 0L,
             replayEpoch = previousWatermark?.replayEpoch?.takeIf { it.isNotBlank() },
         )
-        return try {
+        try {
             sendRawRpcWithPostHold(
                 machineId = machineId,
                 webSocket = activeSession.webSocket,
@@ -1198,13 +1198,15 @@ class GatewaySessionEngine(
                 val readyPayload = awaitOnIo(rpcTimeoutMs) {
                     socketContext.readyDeferred.await()
                 }
-                val handshakeOutcome = performAuthorityHandshake(
-                    machine = machine,
-                    normalizedBaseUrl = validEndpoint.normalizedBaseUrl,
-                    webSocket = webSocket,
-                    socketContext = socketContext,
-                    readyPayload = readyPayload,
-                )
+                val handshakeOutcome = withContext(ioDispatcher) {
+                    performAuthorityHandshake(
+                        machine = machine,
+                        normalizedBaseUrl = validEndpoint.normalizedBaseUrl,
+                        webSocket = webSocket,
+                        socketContext = socketContext,
+                        readyPayload = readyPayload,
+                    )
+                }
 
                 reconnectAttempt = 0
                 refreshedAfter4401 = false
@@ -2558,13 +2560,15 @@ class GatewaySessionEngine(
                 delay(pingIntervalMs)
                 if (socketContext.disconnectDeferred.isCompleted) break
                 try {
-                    val pingResponse = sendRawRpc(
-                        webSocket = webSocket,
-                        socketContext = socketContext,
-                        method = GatewayMethods.PING,
-                        params = EmptyRpcParams(),
-                        paramsSerializer = EmptyRpcParams.serializer(),
-                    )
+                    val pingResponse = withContext(ioDispatcher) {
+                        sendRawRpc(
+                            webSocket = webSocket,
+                            socketContext = socketContext,
+                            method = GatewayMethods.PING,
+                            params = EmptyRpcParams(),
+                            paramsSerializer = EmptyRpcParams.serializer(),
+                        )
+                    }
                     val err = pingResponse.error
                     if (err != null && err.code != JsonRpcErrorCodes.METHOD_NOT_FOUND) {
                         throw GatewayRpcException(GatewayMethods.PING, err)
@@ -2773,7 +2777,7 @@ class GatewaySessionEngine(
         }
 
         return try {
-            awaitOnIo(timeoutMs) {
+            awaitWithRpcTimeout(timeoutMs) {
                 responseDeferred.await()
             }
         } finally {
@@ -2810,18 +2814,23 @@ class GatewaySessionEngine(
         }
     }
 
+    private suspend fun <T> awaitWithRpcTimeout(
+        timeoutMs: Long,
+        block: suspend () -> T,
+    ): T = try {
+        withTimeout(timeoutMs) {
+            block()
+        }
+    } catch (_: TimeoutCancellationException) {
+        currentCoroutineContext().ensureActive()
+        throw IOException("RPC timeout")
+    }
+
     private suspend fun <T> awaitOnIo(
         timeoutMs: Long,
         block: suspend () -> T,
     ): T = withContext(ioDispatcher) {
-        try {
-            withTimeout(timeoutMs) {
-                block()
-            }
-        } catch (_: TimeoutCancellationException) {
-            ensureActive()
-            throw IOException("RPC timeout")
-        }
+        awaitWithRpcTimeout(timeoutMs, block)
     }
 
     private fun scheduleBackoff(
