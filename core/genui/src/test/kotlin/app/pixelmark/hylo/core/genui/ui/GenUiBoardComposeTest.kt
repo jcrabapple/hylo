@@ -13,6 +13,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
@@ -26,6 +28,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -55,6 +58,8 @@ import app.pixelmark.hylo.core.genui.state.GenUiBoardStateHolder
 import app.pixelmark.hylo.core.genui.state.GenUiGatewayTarget
 import app.pixelmark.hylo.core.genui.state.GenUiLivingBoardRegistry
 import app.pixelmark.hylo.core.genui.state.LivingBoardOccurrence
+import app.pixelmark.hylo.core.network.GatewayNetworkError
+import app.pixelmark.hylo.core.network.GatewayNetworkException
 import app.pixelmark.hylo.core.network.HermesGatewayRestClient
 import app.pixelmark.hylo.core.network.TokenRefreshCoordinator
 import app.pixelmark.hylo.core.protocol.GenUiAckResponse
@@ -762,5 +767,215 @@ class GenUiBoardComposeTest {
             }
         }
         composeTestRule.waitForIdle()
+    }
+
+    @Test
+    fun boardHost_unavailableRetryButtonDisablesAndShowsRetryingUntilRecovered() {
+        val retryGate = CompletableDeferred<GenUiBoardResponse>()
+        var attempts = 0
+        val dataSource = object : GenUiBoardDataSource {
+            override suspend fun getBoard(target: GenUiGatewayTarget, blockId: String, version: Int?): GenUiBoardResponse {
+                return if (++attempts == 1) {
+                    throw GatewayNetworkException(GatewayNetworkError.Timeout("Timed out"))
+                } else {
+                    retryGate.await()
+                }
+            }
+
+            override suspend fun getBoardState(target: GenUiGatewayTarget, blockId: String) = GenUiBoardStatePayload()
+            override suspend fun putBoardState(target: GenUiGatewayTarget, blockId: String, state: JsonObject) = GenUiAckResponse(true)
+            override suspend fun getBoardVersions(target: GenUiGatewayTarget, blockId: String) = GenUiVersionsResponse()
+            override suspend fun getBoardMarkdown(target: GenUiGatewayTarget, blockId: String, version: Int?) = GenUiMarkdownResponse("")
+        }
+        val repository = GenUiBoardRepository(
+            dataSource = dataSource,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+            statePutDebounceMs = 0L,
+        )
+        val registry = GenUiLivingBoardRegistry()
+
+        composeTestRule.setContent {
+            HyloExpressiveTheme {
+                GenUiBoardHost(
+                    blockId = "f1f2f3f4",
+                    sessionId = "sess-retry",
+                    occurrenceKey = "turn_1",
+                    target = testTarget,
+                    repository = repository,
+                    livingRegistry = registry,
+                    onSendPrompt = {},
+                )
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Request timed out. Check your connection and retry.").assertExists()
+        composeTestRule.onNodeWithTag("genui_retry_f1f2f3f4").assertIsEnabled()
+        composeTestRule.onNodeWithText("Retry").assertExists()
+
+        // Tap Retry -> button disables and switches label to "Retrying..."
+        composeTestRule.onNodeWithTag("genui_retry_f1f2f3f4").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("genui_retry_f1f2f3f4").assertIsNotEnabled()
+        composeTestRule.onNodeWithText("Retrying...").assertExists()
+
+        // Complete retry -> board recovers to Ready
+        retryGate.complete(decodeBoard("""{"version":1,"blocks":[{"type":"heading","text":"Recovered Board"}]}"""))
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Recovered Board").assertExists()
+    }
+
+    @Test
+    fun boardHost_versionSwitchShowsRefreshingIndicatorAndDisablesVersionBadge() {
+        val version1Gate = CompletableDeferred<GenUiBoardResponse>()
+        val dataSource = object : GenUiBoardDataSource {
+            override suspend fun getBoard(target: GenUiGatewayTarget, blockId: String, version: Int?): GenUiBoardResponse {
+                if (version == 1) return version1Gate.await()
+                return decodeBoard("""{"version":2,"blocks":[{"type":"heading","text":"Version Two"}]}""")
+            }
+
+            override suspend fun getBoardState(target: GenUiGatewayTarget, blockId: String) = GenUiBoardStatePayload()
+            override suspend fun putBoardState(target: GenUiGatewayTarget, blockId: String, state: JsonObject) = GenUiAckResponse(true)
+            override suspend fun getBoardVersions(target: GenUiGatewayTarget, blockId: String) = GenUiVersionsResponse(
+                versions = listOf(
+                    GenUiVersionEntry(version = 1, current = false),
+                    GenUiVersionEntry(version = 2, current = true),
+                ),
+            )
+            override suspend fun getBoardMarkdown(target: GenUiGatewayTarget, blockId: String, version: Int?) = GenUiMarkdownResponse("")
+        }
+        val repository = GenUiBoardRepository(
+            dataSource = dataSource,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+            statePutDebounceMs = 0L,
+        )
+        val registry = GenUiLivingBoardRegistry()
+
+        composeTestRule.setContent {
+            HyloExpressiveTheme {
+                GenUiBoardHost(
+                    blockId = "a2b3c4d5",
+                    sessionId = "sess-ver",
+                    occurrenceKey = "turn_1",
+                    target = testTarget,
+                    repository = repository,
+                    livingRegistry = registry,
+                    onSendPrompt = {},
+                )
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Version Two").assertExists()
+        composeTestRule.onNodeWithTag("genui_version_badge_a2b3c4d5").assertIsEnabled().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("v1").performClick()
+        composeTestRule.waitForIdle()
+
+        // While v1 fetch is in flight, badge is disabled and compact spinner is shown
+        composeTestRule.onNodeWithTag("genui_version_badge_a2b3c4d5").assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("genui_refreshing_a2b3c4d5").assertExists()
+
+        // Complete v1 fetch -> spinner clears, badge re-enables, and v1 content renders
+        version1Gate.complete(decodeBoard("""{"version":1,"blocks":[{"type":"heading","text":"Version One"}]}"""))
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Version One").assertExists()
+        composeTestRule.onNodeWithTag("genui_version_badge_a2b3c4d5").assertIsEnabled()
+        composeTestRule.onNodeWithTag("genui_refreshing_a2b3c4d5").assertDoesNotExist()
+    }
+
+    @Test
+    fun boardHost_copyMarkdownShowsCopiedAndFailedFeedbackAndSupportsCompactOverflow() {
+        var markdownResult: String? = "# Exported Board"
+        val copiedPayloads = CopyOnWriteArrayList<String>()
+        val dataSource = object : GenUiBoardDataSource {
+            override suspend fun getBoard(target: GenUiGatewayTarget, blockId: String, version: Int?) =
+                decodeBoard("""{"version":2,"blocks":[{"type":"heading","text":"Launch Readiness"}]}""")
+            override suspend fun getBoardState(target: GenUiGatewayTarget, blockId: String) = GenUiBoardStatePayload()
+            override suspend fun putBoardState(target: GenUiGatewayTarget, blockId: String, state: JsonObject) = GenUiAckResponse(true)
+            override suspend fun getBoardVersions(target: GenUiGatewayTarget, blockId: String) = GenUiVersionsResponse(
+                versions = listOf(
+                    GenUiVersionEntry(version = 1, current = false),
+                    GenUiVersionEntry(version = 2, current = true),
+                ),
+            )
+            override suspend fun getBoardMarkdown(target: GenUiGatewayTarget, blockId: String, version: Int?): GenUiMarkdownResponse {
+                val md = markdownResult ?: throw IOException("export failed")
+                return GenUiMarkdownResponse(markdown = md)
+            }
+        }
+        val repository = GenUiBoardRepository(
+            dataSource = dataSource,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+            statePutDebounceMs = 0L,
+        )
+        val registry = GenUiLivingBoardRegistry()
+
+        composeTestRule.setContent {
+            HyloExpressiveTheme {
+                Column {
+                    // Wide board with inline Copy icon
+                    GenUiBoardHost(
+                        blockId = "11223344",
+                        sessionId = "sess-copy-wide",
+                        occurrenceKey = "turn_wide",
+                        target = testTarget,
+                        repository = repository,
+                        livingRegistry = registry,
+                        onSendPrompt = {},
+                        onCopyMarkdown = { copiedPayloads += it },
+                    )
+                    // Compact < 420dp board with overflow menu where Copy is folded inside overflow
+                    Box(modifier = Modifier.width(320.dp)) {
+                        GenUiBoardHost(
+                            blockId = "55667788",
+                            sessionId = "sess-copy-compact",
+                            occurrenceKey = "turn_compact",
+                            target = testTarget,
+                            repository = repository,
+                            livingRegistry = registry,
+                            onSendPrompt = {},
+                            onCopyMarkdown = { copiedPayloads += it },
+                            onPinToToday = {},
+                        )
+                    }
+                }
+            }
+        }
+
+        composeTestRule.waitForIdle()
+
+        // 1. Inline Copy success -> displays "Copied", then resets after 2s
+        composeTestRule.onNodeWithTag("genui_copy_markdown_11223344").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("genui_copy_status_11223344").assertExists()
+        composeTestRule.onNodeWithText("Copied").assertExists()
+        assertEquals(listOf("# Exported Board"), copiedPayloads.toList())
+
+        composeTestRule.mainClock.advanceTimeBy(2_100L)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("genui_copy_status_11223344").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("genui_copy_markdown_11223344").assertExists()
+
+        // 2. Inline Copy failure -> displays "Copy failed", then resets after 2s
+        markdownResult = null
+        composeTestRule.onNodeWithTag("genui_copy_markdown_11223344").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("genui_copy_status_11223344").assertExists()
+        composeTestRule.onNodeWithText("Copy failed").assertExists()
+
+        composeTestRule.mainClock.advanceTimeBy(2_100L)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("genui_copy_status_11223344").assertDoesNotExist()
+
+        // 3. Compact width overflow Copy -> still shows inline "Copied" confirmation in footer
+        markdownResult = "# Compact Export"
+        composeTestRule.onNodeWithTag("genui_more_55667788").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("genui_copy_markdown_55667788").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("genui_copy_status_55667788").assertExists()
+        composeTestRule.onNodeWithText("Copied").assertExists()
+        assertEquals(listOf("# Exported Board", "# Compact Export"), copiedPayloads.toList())
     }
 }

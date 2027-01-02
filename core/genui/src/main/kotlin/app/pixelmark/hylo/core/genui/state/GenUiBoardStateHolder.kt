@@ -35,6 +35,7 @@ sealed interface GenUiBoardLoadState {
         val viewingVersion: Int? = null,
         val availableVersions: List<GenUiVersionEntry> = emptyList(),
         val isUpdatedInPlace: Boolean = board.version > 1,
+        val isRefreshing: Boolean = false,
     ) : GenUiBoardLoadState {
         val displayedVersion: Int
             get() = viewingVersion ?: board.version
@@ -46,11 +47,13 @@ sealed interface GenUiBoardLoadState {
         val version: Int = 1,
         val viewingVersion: Int? = null,
         val availableVersions: List<GenUiVersionEntry> = emptyList(),
+        val isRefreshing: Boolean = false,
     ) : GenUiBoardLoadState
 
     @Immutable
     data class Unavailable(
         val message: String = "Board unavailable",
+        val isRetrying: Boolean = false,
     ) : GenUiBoardLoadState
 }
 

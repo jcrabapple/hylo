@@ -20,6 +20,8 @@ import app.pixelmark.hylo.core.genui.model.GenUiTabSpec
 import app.pixelmark.hylo.core.genui.model.ParsedGenUiBoard
 import app.pixelmark.hylo.core.genui.parser.GenUiBlockParser
 import app.pixelmark.hylo.core.genui.parser.GenUiDirectiveParser
+import app.pixelmark.hylo.core.network.GatewayNetworkError
+import app.pixelmark.hylo.core.network.GatewayNetworkException
 import app.pixelmark.hylo.core.network.HermesGatewayRestClient
 import app.pixelmark.hylo.core.protocol.GenUiAckResponse
 import app.pixelmark.hylo.core.protocol.GenUiBoardResponse
@@ -269,8 +271,21 @@ class GenUiBoardRepository(
         val loadGen = loadGenerations.computeIfAbsent(holderKey) { AtomicLong(0L) }.incrementAndGet()
         fun isSuperseded(): Boolean = loadGenerations[holderKey]?.get() != loadGen
 
-        if (currentState is GenUiBoardLoadState.Unavailable && !forceRefresh && version == null) {
-            holder.updateLoadState(GenUiBoardLoadState.Loading)
+        when (currentState) {
+            is GenUiBoardLoadState.Unavailable -> {
+                if (!forceRefresh && version == null) {
+                    holder.updateLoadState(GenUiBoardLoadState.Loading)
+                } else {
+                    holder.updateLoadState(currentState.copy(isRetrying = true))
+                }
+            }
+            is GenUiBoardLoadState.Ready -> {
+                holder.updateLoadState(currentState.copy(isRefreshing = true))
+            }
+            is GenUiBoardLoadState.MarkdownFallback -> {
+                holder.updateLoadState(currentState.copy(isRefreshing = true))
+            }
+            GenUiBoardLoadState.Loading -> Unit
         }
 
         val previousLatestVersion = (currentState as? GenUiBoardLoadState.Ready)?.latestVersion ?: 1
@@ -349,7 +364,9 @@ class GenUiBoardRepository(
                     }
                     if (parsed.supportedBlocks.isEmpty()) {
                         stateDeferred.cancel()
-                        holder.updateLoadState(GenUiBoardLoadState.Unavailable("Board unavailable"))
+                        holder.updateLoadState(
+                            GenUiBoardLoadState.Unavailable("This board has no supported content."),
+                        )
                         return@coroutineScope
                     }
                 }
@@ -387,22 +404,39 @@ class GenUiBoardRepository(
                 )
             }
         } catch (cancelled: CancellationException) {
+            if (!isSuperseded()) {
+                resetInFlightFlags(holder)
+            }
             throw cancelled
-        } catch (_: Throwable) {
+        } catch (error: Throwable) {
             if (isSuperseded()) return holder
             val mdFallback = tryFetchMarkdown(target, normalizedId, version)
             if (isSuperseded()) return holder
             val latestState = holder.loadState.value
             if (!mdFallback.isNullOrBlank()) {
+                val preservedVersions = when (latestState) {
+                    is GenUiBoardLoadState.Ready -> latestState.availableVersions
+                    is GenUiBoardLoadState.MarkdownFallback -> latestState.availableVersions
+                    else -> emptyList()
+                }
                 holder.updateLoadState(
                     GenUiBoardLoadState.MarkdownFallback(
                         markdown = mdFallback,
                         version = previousLatestVersion,
                         viewingVersion = version,
+                        availableVersions = preservedVersions,
+                        isRefreshing = false,
                     ),
                 )
-            } else if (latestState !is GenUiBoardLoadState.Ready) {
-                holder.updateLoadState(GenUiBoardLoadState.Unavailable("Board unavailable"))
+            } else if (latestState is GenUiBoardLoadState.Ready) {
+                holder.updateLoadState(latestState.copy(isRefreshing = false))
+            } else {
+                holder.updateLoadState(
+                    GenUiBoardLoadState.Unavailable(
+                        message = mapBoardErrorMessage(error),
+                        isRetrying = false,
+                    ),
+                )
             }
         }
 
@@ -796,6 +830,49 @@ class GenUiBoardRepository(
         }
         pendingPutJobs[key] = job
         job.invokeOnCompletion { pendingPutJobs.remove(key, job) }
+    }
+
+    private fun resetInFlightFlags(holder: GenUiBoardStateHolder) {
+        when (val state = holder.loadState.value) {
+            is GenUiBoardLoadState.Ready -> if (state.isRefreshing) {
+                holder.updateLoadState(state.copy(isRefreshing = false))
+            }
+            is GenUiBoardLoadState.MarkdownFallback -> if (state.isRefreshing) {
+                holder.updateLoadState(state.copy(isRefreshing = false))
+            }
+            is GenUiBoardLoadState.Unavailable -> if (state.isRetrying) {
+                holder.updateLoadState(state.copy(isRetrying = false))
+            }
+            GenUiBoardLoadState.Loading -> Unit
+        }
+    }
+
+    private fun mapBoardErrorMessage(error: Throwable): String {
+        val networkError = (error as? GatewayNetworkException)?.error ?: return "Couldn't load board. Retry in a moment."
+        return when (networkError) {
+            is GatewayNetworkError.SessionExpired ->
+                "Session expired. Sign in again to view this board."
+            is GatewayNetworkError.Timeout ->
+                "Request timed out. Check your connection and retry."
+            is GatewayNetworkError.Unreachable,
+            is GatewayNetworkError.DnsFailure,
+            ->
+                "Couldn't reach the gateway. Check your connection and retry."
+            is GatewayNetworkError.TlsFailure ->
+                "Secure connection failed. Check the gateway certificate and retry."
+            is GatewayNetworkError.EndpointRejected,
+            is GatewayNetworkError.RedirectRefused,
+            ->
+                "Gateway connection was rejected. Check your gateway settings."
+            is GatewayNetworkError.HttpStatus -> when (networkError.statusCode) {
+                404 -> "Board not found."
+                401, 403 -> "Session expired. Sign in again to view this board."
+                in 500..599 -> "Gateway error (${networkError.statusCode}). Retry in a moment."
+                else -> "Couldn't load board (HTTP ${networkError.statusCode})."
+            }
+            is GatewayNetworkError.MalformedResponse ->
+                "Couldn't read board response. Retry in a moment."
+        }
     }
 
     private suspend fun tryFetchMarkdown(
