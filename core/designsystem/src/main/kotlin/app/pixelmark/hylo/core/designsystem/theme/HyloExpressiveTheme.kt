@@ -18,7 +18,9 @@ import androidx.compose.ui.platform.LocalContext
 import app.pixelmark.hylo.core.designsystem.color.HyloPaletteEngine
 import app.pixelmark.hylo.core.designsystem.color.HyloSemanticColors
 import app.pixelmark.hylo.core.designsystem.color.LocalHyloSemanticColorsProvider
+import app.pixelmark.hylo.core.designsystem.color.LocalHyloSyntaxPalette
 import app.pixelmark.hylo.core.designsystem.color.PaletteSource
+import app.pixelmark.hylo.core.designsystem.color.rememberHyloSyntaxPalette
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.motion.LocalHyloCalmerMotion
 import app.pixelmark.hylo.core.designsystem.shape.HyloShapes
@@ -59,6 +61,7 @@ fun HyloExpressiveTheme(
         darkTheme = darkTheme,
         amoledBlack = amoledBlack,
     )
+    val syntaxPalette = rememberHyloSyntaxPalette(targetColorScheme)
     val colorScheme = if (animatePaletteTransition) {
         animateHyloColorScheme(
             target = targetColorScheme,
@@ -84,7 +87,10 @@ fun HyloExpressiveTheme(
     }
     val resolvedTypography = typography ?: HyloTypography.rememberTypography()
 
-    CompositionLocalProvider(LocalHyloCalmerMotion provides effectiveCalmerMotion) {
+    CompositionLocalProvider(
+        LocalHyloCalmerMotion provides effectiveCalmerMotion,
+        LocalHyloSyntaxPalette provides syntaxPalette,
+    ) {
         MaterialExpressiveTheme(
             colorScheme = colorScheme,
             motionScheme = motionScheme,

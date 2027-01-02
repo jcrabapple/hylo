@@ -322,7 +322,7 @@ class ChatThreadViewModel internal constructor(
         photoAttachmentEncoder = AndroidPhotoAttachmentEncoder(context),
         restClient = restClient,
         fileAttachmentReader = AndroidFileAttachmentReader(context),
-        cameraCaptureCleanup = { CameraCaptureStorage.deleteIfInsideCameraCaptureDir(context, it) },
+        cameraCaptureCleanup = { CameraCaptureStorage.deleteIfInsideCameraCaptureDir(context.applicationContext, it) },
         browserStreamClientFactory = browserStreamClientFactory,
         chatDraftsRepository = chatDraftsRepository,
         preferencesRepository = preferencesRepository,
@@ -332,6 +332,18 @@ class ChatThreadViewModel internal constructor(
         sessionSyncCoordinator = sessionSyncCoordinator,
         sessionTranscriptCacheDao = sessionTranscriptCacheDao,
     )
+
+    private val fallbackCleanupScope: CoroutineScope by lazy {
+        CoroutineScope(SupervisorJob() + ioDispatcher)
+    }
+
+    private fun dispatchCameraCaptureCleanup(path: String?) {
+        if (path.isNullOrBlank()) return
+        val targetScope = draftPersistScope ?: fallbackCleanupScope
+        targetScope.launch(ioDispatcher) {
+            cameraCaptureCleanup(path)
+        }
+    }
 
     private val syncOriginId: String = UUID.randomUUID().toString()
     private val workingState = MutableStateFlow(ActiveThreadWorkingState())
@@ -419,7 +431,7 @@ class ChatThreadViewModel internal constructor(
         attachmentsBySession.entries.filter { it.value.isEmpty() }.map { it.key }.forEach {
             attachmentsBySession.remove(it)
         }
-        abandonedPreviews.forEach(cameraCaptureCleanup)
+        abandonedPreviews.forEach(::dispatchCameraCaptureCleanup)
         sessionScopeJob = SupervisorJob(viewModelScope.coroutineContext[Job])
         sessionScope = CoroutineScope(viewModelScope.coroutineContext + sessionScopeJob)
     }
@@ -2143,7 +2155,7 @@ class ChatThreadViewModel internal constructor(
                     notice = null,
                 )
             }
-            previewPathsToCleanup.forEach(cameraCaptureCleanup)
+            previewPathsToCleanup.forEach(::dispatchCameraCaptureCleanup)
         }
 
         viewModelScope.launch {
@@ -2309,7 +2321,7 @@ class ChatThreadViewModel internal constructor(
                     notice = state.notice?.takeUnless { n -> n.isError },
                 )
             }
-            consumedPreviews.forEach(cameraCaptureCleanup)
+            consumedPreviews.forEach(::dispatchCameraCaptureCleanup)
         } else {
             workingState.update { state ->
                 if (state.machineId != machineId || state.activeSessionId != sid) return@update state
@@ -2849,7 +2861,7 @@ class ChatThreadViewModel internal constructor(
         val previewUri = Uri.fromFile(file).toString()
         val encoder = cameraCaptureEncoder
         if (encoder == null) {
-            cameraCaptureCleanup(previewUri)
+            dispatchCameraCaptureCleanup(previewUri)
             workingState.update {
                 it.copy(
                     notice = HubNotice.error("Camera capture is unavailable on this client"),
@@ -2859,7 +2871,7 @@ class ChatThreadViewModel internal constructor(
         }
         val remainingSlots = (MAX_DRAFT_ATTACHMENTS - cur.draftAttachments.size).coerceAtLeast(0)
         if (remainingSlots == 0) {
-            cameraCaptureCleanup(previewUri)
+            dispatchCameraCaptureCleanup(previewUri)
             workingState.update {
                 it.copy(notice = HubNotice.error("A prompt can carry at most $MAX_DRAFT_ATTACHMENTS images"))
             }
@@ -2874,7 +2886,7 @@ class ChatThreadViewModel internal constructor(
             initialMime = "image/jpeg",
             previewUriString = previewUri,
             encodeBlock = { encoder.encodeCameraCapture(file) },
-            onErrorCleanup = { cameraCaptureCleanup(previewUri) },
+            onErrorCleanup = { dispatchCameraCaptureCleanup(previewUri) },
         )
     }
 
@@ -3122,7 +3134,7 @@ class ChatThreadViewModel internal constructor(
                 )
             }
         }
-        cameraCaptureCleanup(target.previewUriString)
+        dispatchCameraCaptureCleanup(target.previewUriString)
         val remotePath = target.remoteAttachment?.path
         val machineId = cur.machineId
         val profileName = cur.profileName
@@ -6954,7 +6966,7 @@ class ChatThreadViewModel internal constructor(
             list.mapNotNullTo(previewPaths) { it.previewUriString }
         }
         workingState.value.draftAttachments.mapNotNullTo(previewPaths) { it.previewUriString }
-        previewPaths.forEach(cameraCaptureCleanup)
+        previewPaths.forEach(::dispatchCameraCaptureCleanup)
         attachmentsBySession.clear()
         draftsBySession.clear()
         super.onCleared()

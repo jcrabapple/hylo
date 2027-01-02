@@ -752,10 +752,19 @@ interface HermesInboxDao {
     suspend fun mergeSyncedItemsPage(
         machineId: String,
         remoteIds: List<Long>,
+        protectedIds: Set<Long> = emptySet(),
         transform: (pendingIds: Set<Long>, existingByRemoteId: Map<Long, InboxItemEntity>) -> List<InboxItemEntity>,
     ) {
         if (remoteIds.isEmpty()) return
-        val pendingIds = collectAllPendingItemIds(machineId)
+        val dbPendingIds = collectAllPendingItemIds(machineId)
+        val pendingIds = if (protectedIds.isEmpty()) {
+            dbPendingIds
+        } else {
+            HashSet<Long>(dbPendingIds.size + protectedIds.size).apply {
+                addAll(dbPendingIds)
+                addAll(protectedIds)
+            }
+        }
         val existingByRemoteId = getItemsByRemoteIds(machineId, remoteIds).associateBy { it.remoteId }
         val mapped = transform(pendingIds, existingByRemoteId)
         if (mapped.isNotEmpty()) {

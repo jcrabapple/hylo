@@ -87,6 +87,194 @@ internal fun buildMinimapMarkers(
     }
 }
 
+/**
+ * Incrementally maintains [MinimapMarker] lists for a conversation timeline.
+ *
+ * Unchanged turns that keep the exact same immutable [TimelineItem] instance reference at a given
+ * `itemKey` reuse their cached `previewLabel` without re-running [buildMinimapPreviewLabel] or
+ * [MINIMAP_WHITESPACE_REGEX]. When `headerOffset`, effective star state, turn count, turn order,
+ * and computed marker fields are unchanged, the previous `List<MinimapMarker>` reference is
+ * returned directly, and keys no longer present in `timeline` are evicted immediately.
+ */
+internal class MinimapMarkerCache(
+    private val previewLabelComputer: ((TimelineItem) -> String)? = null,
+) {
+    private class CacheEntry(
+        val item: TimelineItem,
+        val previewLabel: String,
+        var lastSeenGeneration: Long = 0L,
+    )
+
+    private val lock = Any()
+    private val entries = HashMap<String, CacheEntry>()
+    private var generation: Long = 0L
+    private var lastTimeline: List<TimelineItem>? = null
+    private var lastHeaderOffset: Int = 0
+    private var lastStarredMessageIds: Set<String> = emptySet()
+    private var lastMessageIdsByItemKey: Map<String, String> = emptyMap()
+    private var lastMarkers: List<MinimapMarker> = emptyList()
+
+    fun resolve(
+        timeline: List<TimelineItem>,
+        headerOffset: Int = 0,
+        starredMessageIds: Set<String> = emptySet(),
+        messageIdsByItemKey: Map<String, String> = computeTimelineMessageIds(timeline),
+    ): List<MinimapMarker> = synchronized(lock) {
+        if (
+            timeline === lastTimeline &&
+            headerOffset == lastHeaderOffset &&
+            starredMessageIds === lastStarredMessageIds &&
+            messageIdsByItemKey === lastMessageIdsByItemKey
+        ) {
+            return lastMarkers
+        }
+
+        var navigableCount = 0
+        for (i in timeline.indices) {
+            val item = timeline[i]
+            if (item is TimelineItem.UserMessage || item is TimelineItem.AssistantTurn) {
+                navigableCount++
+            }
+        }
+        if (navigableCount < MINIMAP_MIN_TURNS) {
+            entries.clear()
+            lastTimeline = timeline
+            lastHeaderOffset = headerOffset
+            lastStarredMessageIds = starredMessageIds
+            lastMessageIdsByItemKey = messageIdsByItemKey
+            lastMarkers = emptyList()
+            return emptyList()
+        }
+
+        val currentGen = ++generation
+        val prevMarkers = lastMarkers
+        val canComparePrev = prevMarkers.size == navigableCount
+        var nextMarkers: ArrayList<MinimapMarker>? = if (canComparePrev) null else ArrayList(navigableCount)
+        val denom = (navigableCount - 1).coerceAtLeast(1).toFloat()
+        var navIdx = 0
+
+        for (timelineIndex in timeline.indices) {
+            val item = timeline[timelineIndex]
+            if (item !is TimelineItem.UserMessage && item !is TimelineItem.AssistantTurn) continue
+
+            val key = item.itemKey
+            val cached = entries[key]
+            val entry = if (cached != null && cached.item === item) {
+                cached.lastSeenGeneration = currentGen
+                cached
+            } else {
+                CacheEntry(
+                    item = item,
+                    previewLabel = computePreviewLabel(item),
+                    lastSeenGeneration = currentGen,
+                ).also { entries[key] = it }
+            }
+
+            val listIndex = headerOffset + timelineIndex
+            val fraction = (navIdx.toFloat() / denom).coerceIn(0f, 1f)
+            val isUser = item is TimelineItem.UserMessage
+            val isStarred = messageIdsByItemKey[key]?.let { it in starredMessageIds } ?: false
+            val turnNumber = navIdx + 1
+            val previewLabel = entry.previewLabel
+
+            if (canComparePrev) {
+                val prev = prevMarkers[navIdx]
+                val matchesPrev =
+                    prev.timelineIndex == timelineIndex &&
+                        prev.listIndex == listIndex &&
+                        prev.fraction == fraction &&
+                        prev.isUser == isUser &&
+                        prev.isStarred == isStarred &&
+                        prev.turnNumber == turnNumber &&
+                        prev.previewLabel == previewLabel
+                if (nextMarkers == null) {
+                    if (!matchesPrev) {
+                        val allocated = ArrayList<MinimapMarker>(navigableCount)
+                        for (j in 0 until navIdx) {
+                            allocated.add(prevMarkers[j])
+                        }
+                        allocated.add(
+                            MinimapMarker(
+                                timelineIndex = timelineIndex,
+                                listIndex = listIndex,
+                                fraction = fraction,
+                                isUser = isUser,
+                                isStarred = isStarred,
+                                turnNumber = turnNumber,
+                                previewLabel = previewLabel,
+                            ),
+                        )
+                        nextMarkers = allocated
+                    }
+                } else {
+                    nextMarkers.add(
+                        if (matchesPrev) {
+                            prev
+                        } else {
+                            MinimapMarker(
+                                timelineIndex = timelineIndex,
+                                listIndex = listIndex,
+                                fraction = fraction,
+                                isUser = isUser,
+                                isStarred = isStarred,
+                                turnNumber = turnNumber,
+                                previewLabel = previewLabel,
+                            )
+                        },
+                    )
+                }
+            } else {
+                nextMarkers!!.add(
+                    MinimapMarker(
+                        timelineIndex = timelineIndex,
+                        listIndex = listIndex,
+                        fraction = fraction,
+                        isUser = isUser,
+                        isStarred = isStarred,
+                        turnNumber = turnNumber,
+                        previewLabel = previewLabel,
+                    ),
+                )
+            }
+            navIdx++
+        }
+
+        if (entries.size > navigableCount) {
+            val iterator = entries.values.iterator()
+            while (iterator.hasNext()) {
+                if (iterator.next().lastSeenGeneration != currentGen) {
+                    iterator.remove()
+                }
+            }
+        }
+
+        val result = nextMarkers ?: prevMarkers
+        lastTimeline = timeline
+        lastHeaderOffset = headerOffset
+        lastStarredMessageIds = starredMessageIds
+        lastMessageIdsByItemKey = messageIdsByItemKey
+        lastMarkers = result
+        return result
+    }
+
+    fun clear() = synchronized(lock) {
+        entries.clear()
+        lastTimeline = null
+        lastHeaderOffset = 0
+        lastStarredMessageIds = emptySet()
+        lastMessageIdsByItemKey = emptyMap()
+        lastMarkers = emptyList()
+    }
+
+    internal fun cachedEntryCountForTesting(): Int = synchronized(lock) { entries.size }
+
+    private fun computePreviewLabel(item: TimelineItem): String {
+        val custom = previewLabelComputer
+        if (custom != null) return custom(item)
+        return buildMinimapPreviewLabel(item)
+    }
+}
+
 internal fun resolveMinimapMarkerForFraction(
     dragFraction: Float,
     markers: List<MinimapMarker>,
@@ -107,7 +295,7 @@ internal fun clampMinimapTargetListIndex(
 
 private val MINIMAP_WHITESPACE_REGEX = Regex("\\s+")
 
-private fun buildMinimapPreviewLabel(item: TimelineItem): String {
+internal fun buildMinimapPreviewLabel(item: TimelineItem): String {
     val raw = when (item) {
         is TimelineItem.UserMessage -> item.text.ifBlank {
             if (item.attachments.isNotEmpty()) "Attachment" else "Message"

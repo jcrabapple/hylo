@@ -43,6 +43,13 @@ object CameraCaptureStorage {
         return file to uri
     }
 
+    suspend fun createTempPhotoCapture(
+        context: Context,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ): Pair<File, Uri> = withContext(ioDispatcher) {
+        createTempPhotoCapture(context)
+    }
+
     fun isInsideCameraCaptureDir(context: Context, file: File): Boolean = runCatching {
         val baseCanonical = cameraCaptureDir(context).canonicalFile
         val targetCanonical = file.canonicalFile
@@ -62,6 +69,14 @@ object CameraCaptureStorage {
         if (isInsideCameraCaptureDir(context, candidateFile)) {
             runCatching { candidateFile.delete() }
         }
+    }
+
+    suspend fun deleteIfInsideCameraCaptureDir(
+        context: Context,
+        pathOrUri: String?,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ) = withContext(ioDispatcher) {
+        deleteIfInsideCameraCaptureDir(context, pathOrUri)
     }
 
     fun pruneStaleCameraCaptures(

@@ -17,6 +17,7 @@ import com.materialkolor.dynamicColorScheme
 import com.materialkolor.hct.Hct
 import com.materialkolor.ktx.toColor
 import com.materialkolor.ktx.toHct
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.max
 import kotlin.math.min
 
@@ -46,6 +47,33 @@ sealed interface PaletteSource {
 object HyloPaletteEngine {
     private const val WCAG_AA_NORMAL: Double = 4.5
     private const val WCAG_AAA_CONTAINER: Double = 7.0
+    internal const val MAX_COLOR_SCHEME_CACHE_ENTRIES: Int = 64
+
+    private data class PaletteCacheKey(
+        val seedArgb: Int,
+        val darkTheme: Boolean,
+        val amoledBlack: Boolean,
+    )
+
+    private val colorSchemeCacheLock = Any()
+    private val colorSchemeCache = object : LinkedHashMap<PaletteCacheKey, ColorScheme>(
+        MAX_COLOR_SCHEME_CACHE_ENTRIES,
+        0.75f,
+        true,
+    ) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<PaletteCacheKey, ColorScheme>?,
+        ): Boolean = size > MAX_COLOR_SCHEME_CACHE_ENTRIES
+    }
+
+    internal val buildColorSchemeComputeCount: AtomicInteger = AtomicInteger(0)
+
+    internal fun clearColorSchemeCacheForTesting() {
+        synchronized(colorSchemeCacheLock) {
+            colorSchemeCache.clear()
+        }
+        buildColorSchemeComputeCount.set(0)
+    }
 
     // Base semantic seed hues in HCT space.
     private const val SUCCESS_BASE_HUE: Double = 145.0
@@ -60,6 +88,31 @@ object HyloPaletteEngine {
         darkTheme: Boolean,
         amoledBlack: Boolean = false,
     ): ColorScheme {
+        val key = PaletteCacheKey(
+            seedArgb = seed.toArgb(),
+            darkTheme = darkTheme,
+            amoledBlack = amoledBlack,
+        )
+        synchronized(colorSchemeCacheLock) {
+            colorSchemeCache[key]
+        }?.let { return it }
+
+        val computed = computeColorScheme(
+            seed = seed,
+            darkTheme = darkTheme,
+            amoledBlack = amoledBlack,
+        )
+        return synchronized(colorSchemeCacheLock) {
+            colorSchemeCache[key] ?: computed.also { colorSchemeCache[key] = it }
+        }
+    }
+
+    private fun computeColorScheme(
+        seed: Color,
+        darkTheme: Boolean,
+        amoledBlack: Boolean,
+    ): ColorScheme {
+        buildColorSchemeComputeCount.incrementAndGet()
         val rawScheme = dynamicColorScheme(
             seedColor = seed,
             isDark = darkTheme,
