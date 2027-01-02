@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 
 package app.pixelmark.hylo.ui.inbox
 
@@ -45,9 +45,12 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -80,8 +83,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
-import app.pixelmark.hylo.core.designsystem.component.HyloGroupedRowContainer
 import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator
+import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedListDefaults
+import app.pixelmark.hylo.core.designsystem.component.hyloSegmentedListItem
 import app.pixelmark.hylo.core.designsystem.motion.HyloHapticEvent
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.motion.LocalHyloCalmerMotion
@@ -353,61 +357,49 @@ internal fun InboxPairingFormContent(
         )
 
         // Opt-in Tailscale / LAN HTTP Switch
-        HyloGroupedRowContainer(
-            index = 0,
-            count = 1,
-            outerRadius = 20.dp,
-            containerColor = colorScheme.surfaceContainer,
-            onClick = if (!isSubmitting) {
-                {
-                    haptics(HyloHapticEvent.TICK)
-                    allowInsecureLanHttp = !allowInsecureLanHttp
-                    localValidationError = null
-                }
-            } else {
-                null
+        SegmentedListItem(
+            checked = allowInsecureLanHttp,
+            onCheckedChange = { checked ->
+                haptics(HyloHapticEvent.TICK)
+                allowInsecureLanHttp = checked
+                localValidationError = null
             },
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
+            enabled = !isSubmitting,
+            shapes = ListItemDefaults.segmentedShapes(index = 0, count = 1),
+            colors = HyloSegmentedListDefaults.colors(
+                containerColor = colorScheme.surfaceContainer,
+            ),
+            leadingContent = {
                 Icon(
                     imageVector = Icons.Rounded.Security,
                     contentDescription = null,
                     tint = if (allowInsecureLanHttp) colorScheme.tertiary else colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(20.dp),
                 )
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = "Allow Tailscale / LAN HTTP",
-                        style = MaterialTheme.typography.titleSmallEmphasized,
-                        color = colorScheme.onSurface,
-                    )
-                    Text(
-                        text = "Permits cleartext HTTP only on RFC1918 LANs (10/8, 172.16/12, 192.168/16), Tailscale CGNAT (100.64/10), and loopback. Public hosts always require HTTPS.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colorScheme.onSurfaceVariant,
-                    )
-                }
+            },
+            supportingContent = {
+                Text(
+                    text = "Permits cleartext HTTP only on RFC1918 LANs (10/8, 172.16/12, 192.168/16), Tailscale CGNAT (100.64/10), and loopback. Public hosts always require HTTPS.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colorScheme.onSurfaceVariant,
+                )
+            },
+            trailingContent = {
                 Switch(
                     checked = allowInsecureLanHttp,
-                    onCheckedChange = { checked ->
-                        haptics(HyloHapticEvent.TICK)
-                        allowInsecureLanHttp = checked
-                        localValidationError = null
-                    },
+                    onCheckedChange = null,
                     enabled = !isSubmitting,
-                    modifier = Modifier.testTag(InboxPairingTestTags.PAIRING_LAN_HTTP_SWITCH),
                 )
-            }
+            },
+            modifier = Modifier
+                .hyloSegmentedListItem(0, 1)
+                .testTag(InboxPairingTestTags.PAIRING_LAN_HTTP_SWITCH),
+        ) {
+            Text(
+                text = "Allow Tailscale / LAN HTTP",
+                style = MaterialTheme.typography.titleSmallEmphasized,
+                color = colorScheme.onSurface,
+            )
         }
 
         // Collapsible Cloudflare Access Headers (HTTPS only)

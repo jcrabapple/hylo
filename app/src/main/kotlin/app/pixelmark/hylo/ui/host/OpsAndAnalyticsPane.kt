@@ -61,7 +61,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.pixelmark.hylo.core.designsystem.component.HyloConnectedButtonGroup
 import app.pixelmark.hylo.core.designsystem.component.HyloExpandableSection
-import app.pixelmark.hylo.core.designsystem.component.HyloGroupedRowContainer
+import app.pixelmark.hylo.core.designsystem.component.HyloRichSegmentedCard
 import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedCardItem
 import app.pixelmark.hylo.core.designsystem.component.LocalHyloFloatingBarInset
 import app.pixelmark.hylo.core.designsystem.motion.HyloHapticEvent
@@ -214,11 +214,9 @@ private fun AnalyticsSubPane(
                     val sessionsText = "${formatHostInt(row.sessions)} ${if (row.sessions == 1) "session" else "sessions"}"
                     val callsText = "${formatHostInt(row.apiCalls)} ${if (row.apiCalls == 1) "call" else "calls"}"
                     val rowCost = if (row.actualCost > 0.0) row.actualCost else row.estimatedCost
-                    HyloGroupedRowContainer(
+                    HyloRichSegmentedCard(
                         index = idx,
                         count = topModels.size,
-                        outerRadius = 20.dp,
-                        innerRadius = 6.dp,
                         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                     ) {
                         Column(

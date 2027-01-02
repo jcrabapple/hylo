@@ -130,7 +130,7 @@ import app.pixelmark.hylo.core.database.prefs.InboxSortOrder
 import app.pixelmark.hylo.core.designsystem.component.AgentPolygonAvatar
 import app.pixelmark.hylo.core.designsystem.component.AgentPolygonBadge
 import app.pixelmark.hylo.core.designsystem.component.AgentShapeId
-import app.pixelmark.hylo.core.designsystem.component.HyloGroupedRowContainer
+import app.pixelmark.hylo.core.designsystem.component.HyloRichSegmentedCard
 import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedDropdownMenu
 import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedMenuItem
 import app.pixelmark.hylo.core.designsystem.component.LocalHyloFloatingBarInset
@@ -2053,8 +2053,6 @@ private fun SwipeableInboxItemCard(
     val cardShape = HyloShapeTokens.segmentedItemShape(
         index = index,
         count = count,
-        outerRadius = 22.dp,
-        innerRadius = 6.dp,
     )
 
     SwipeToDismissBox(
@@ -2188,11 +2186,9 @@ private fun SwipeableInboxItemCard(
                     },
                 ),
         ) {
-            HyloGroupedRowContainer(
+            HyloRichSegmentedCard(
                 index = index,
                 count = count,
-                outerRadius = 22.dp,
-                innerRadius = 6.dp,
                 containerColor = containerColor,
                 contentColor = colorScheme.onSurface,
                 modifier = Modifier

@@ -119,7 +119,7 @@ import app.pixelmark.hylo.ui.settings.formatRoutineAlertBadgeLabel
 import app.pixelmark.hylo.ui.settings.routineAlertBadgeStyle
 import app.pixelmark.hylo.core.designsystem.component.AgentShapeId
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
-import app.pixelmark.hylo.core.designsystem.component.HyloGroupedRowContainer
+import app.pixelmark.hylo.core.designsystem.component.HyloRichSegmentedCard
 import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator
 import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedDropdownMenu
 import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedMenuItem
@@ -811,11 +811,9 @@ internal fun CronRoutinesPane(
                             modifier = Modifier.padding(bottom = 5.dp),
                         )
                         uiState.savedTemplates.forEachIndexed { index, template ->
-                            HyloGroupedRowContainer(
+                            HyloRichSegmentedCard(
                                 index = index,
                                 count = uiState.savedTemplates.size,
-                                outerRadius = 22.dp,
-                                innerRadius = 6.dp,
                                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                                 modifier = Modifier.testTag("${RoutinesTestTags.SAVED_TEMPLATE_CARD_PREFIX}${template.id}"),
                             ) {
@@ -1003,8 +1001,6 @@ internal fun CronRoutinesPane(
                         val triggerCardShape = HyloShapeTokens.segmentedItemShape(
                             index = idx,
                             count = filteredTriggers.size,
-                            outerRadius = 22.dp,
-                            innerRadius = 6.dp,
                         )
                         Box(
                             modifier = if (isSelected) {
@@ -1698,15 +1694,11 @@ private fun CronJobCard(
     val cardShape = HyloShapeTokens.segmentedItemShape(
         index = index,
         count = count,
-        outerRadius = 22.dp,
-        innerRadius = 6.dp,
     )
 
-    HyloGroupedRowContainer(
+    HyloRichSegmentedCard(
         index = index,
         count = count,
-        outerRadius = 22.dp,
-        innerRadius = 6.dp,
         containerColor = if (isSelected) {
             MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
         } else {
@@ -2602,11 +2594,9 @@ internal fun BlueprintsGalleryPane(
                 items = uiState.filteredBlueprints,
                 key = { idx, blueprint -> "${blueprint.key}#$idx" },
             ) { idx, blueprint ->
-                HyloGroupedRowContainer(
+                HyloRichSegmentedCard(
                     index = idx,
                     count = uiState.filteredBlueprints.size,
-                    outerRadius = 20.dp,
-                    innerRadius = 6.dp,
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                     modifier = Modifier.testTag("${RoutinesTestTags.BLUEPRINT_CARD_PREFIX}${blueprint.key}"),
                 ) {

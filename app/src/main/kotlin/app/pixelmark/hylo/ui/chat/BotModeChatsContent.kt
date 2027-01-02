@@ -67,8 +67,10 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -110,8 +112,9 @@ import app.pixelmark.hylo.core.designsystem.component.AgentShapeId
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
 import app.pixelmark.hylo.core.designsystem.component.HyloConnectedButtonGroup
 import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator
-import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedCardGroup
-import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedCardItem
+import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedListDefaults
+import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedListGroup
+import app.pixelmark.hylo.core.designsystem.component.hyloSegmentedListItem
 import app.pixelmark.hylo.core.designsystem.component.LocalHyloFloatingBarInset
 import app.pixelmark.hylo.core.designsystem.motion.HyloHapticEvent
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
@@ -1167,42 +1170,42 @@ private fun BotActionSheet(
                 }
             }
 
-            HyloSegmentedCardGroup {
-                HyloSegmentedCardItem {
-                    BotActionRow(
-                        icon = Icons.Rounded.AddComment,
-                        title = "New session",
-                        onClick = onNewSession,
-                    )
-                }
-                HyloSegmentedCardItem {
-                    BotActionRow(
-                        icon = Icons.Rounded.Forum,
-                        title = "All sessions (${group.totalSessionCount})",
-                        onClick = onAllSessions,
-                    )
-                }
-                HyloSegmentedCardItem {
-                    BotActionRow(
-                        icon = Icons.Rounded.Schedule,
-                        title = "View routines",
-                        onClick = onViewRoutines,
-                    )
-                }
-                HyloSegmentedCardItem {
-                    BotActionRow(
-                        icon = Icons.Rounded.PushPin,
-                        title = if (profile.isPinned) "Unpin bot" else "Pin bot",
-                        onClick = onTogglePin,
-                    )
-                }
-                HyloSegmentedCardItem {
-                    BotActionRow(
-                        icon = if (profile.isHidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
-                        title = if (profile.isHidden) "Unhide bot" else "Hide bot",
-                        onClick = onToggleHide,
-                    )
-                }
+            HyloSegmentedListGroup {
+                BotActionRow(
+                    icon = Icons.Rounded.AddComment,
+                    title = "New session",
+                    onClick = onNewSession,
+                    index = 0,
+                    count = 5,
+                )
+                BotActionRow(
+                    icon = Icons.Rounded.Forum,
+                    title = "All sessions (${group.totalSessionCount})",
+                    onClick = onAllSessions,
+                    index = 1,
+                    count = 5,
+                )
+                BotActionRow(
+                    icon = Icons.Rounded.Schedule,
+                    title = "View routines",
+                    onClick = onViewRoutines,
+                    index = 2,
+                    count = 5,
+                )
+                BotActionRow(
+                    icon = Icons.Rounded.PushPin,
+                    title = if (profile.isPinned) "Unpin bot" else "Pin bot",
+                    onClick = onTogglePin,
+                    index = 3,
+                    count = 5,
+                )
+                BotActionRow(
+                    icon = if (profile.isHidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                    title = if (profile.isHidden) "Unhide bot" else "Hide bot",
+                    onClick = onToggleHide,
+                    index = 4,
+                    count = 5,
+                )
             }
             Spacer(modifier = Modifier.height(12.dp))
         }
@@ -1214,23 +1217,27 @@ private fun BotActionRow(
     icon: ImageVector,
     title: String,
     onClick: () -> Unit,
+    index: Int,
+    count: Int,
     tint: Color = MaterialTheme.colorScheme.onSurface,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(role = Role.Button, onClick = onClick)
-            .defaultMinSize(minHeight = 52.dp)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    SegmentedListItem(
+        onClick = onClick,
+        shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
+        colors = HyloSegmentedListDefaults.colors(),
+        leadingContent = {
+            Icon(imageVector = icon, contentDescription = null, tint = tint)
+        },
+        modifier = Modifier.hyloSegmentedListItem(
+            index = index,
+            count = count,
+            minHeight = 52.dp,
+        ),
     ) {
-        Icon(imageVector = icon, contentDescription = null, tint = tint)
         Text(
             text = title,
             style = MaterialTheme.typography.bodyLarge,
             color = tint,
-            modifier = Modifier.weight(1f),
         )
     }
 }
@@ -1276,43 +1283,43 @@ private fun BotModeFilterSheet(
                 },
             )
 
-            HyloSegmentedCardGroup {
-                HyloSegmentedCardItem {
-                    FilterSwitchRow(
-                        icon = Icons.Rounded.Visibility,
-                        title = "Show hidden bots",
-                        subtitle = if (uiState.hiddenBotCount > 0) "${uiState.hiddenBotCount} hidden" else "None hidden",
-                        checked = uiState.showHiddenBots,
-                        onCheckedChange = { onToggleShowHiddenBots() },
-                    )
-                }
-                HyloSegmentedCardItem {
-                    FilterSwitchRow(
-                        icon = Icons.Rounded.NotificationsActive,
-                        title = "Unread & attention only",
-                        subtitle = "Focus on bots with new activity or pending approvals",
-                        checked = uiState.showAttentionOnly,
-                        onCheckedChange = { onToggleShowAttentionOnly() },
-                    )
-                }
-                HyloSegmentedCardItem {
-                    FilterSwitchRow(
-                        icon = Icons.Rounded.Schedule,
-                        title = "Show cron sessions",
-                        subtitle = "Include scheduled routine runs under each bot",
-                        checked = uiState.showCronSessions,
-                        onCheckedChange = { onToggleShowCronSessions() },
-                    )
-                }
-                HyloSegmentedCardItem {
-                    FilterSwitchRow(
-                        icon = Icons.Rounded.Archive,
-                        title = "Show archived sessions",
-                        subtitle = "Browse archived threads under each bot",
-                        checked = uiState.showArchivedSessions,
-                        onCheckedChange = { onToggleShowArchivedSessions() },
-                    )
-                }
+            HyloSegmentedListGroup {
+                FilterSwitchRow(
+                    icon = Icons.Rounded.Visibility,
+                    title = "Show hidden bots",
+                    subtitle = if (uiState.hiddenBotCount > 0) "${uiState.hiddenBotCount} hidden" else "None hidden",
+                    checked = uiState.showHiddenBots,
+                    onCheckedChange = { onToggleShowHiddenBots() },
+                    index = 0,
+                    count = 4,
+                )
+                FilterSwitchRow(
+                    icon = Icons.Rounded.NotificationsActive,
+                    title = "Unread & attention only",
+                    subtitle = "Focus on bots with new activity or pending approvals",
+                    checked = uiState.showAttentionOnly,
+                    onCheckedChange = { onToggleShowAttentionOnly() },
+                    index = 1,
+                    count = 4,
+                )
+                FilterSwitchRow(
+                    icon = Icons.Rounded.Schedule,
+                    title = "Show cron sessions",
+                    subtitle = "Include scheduled routine runs under each bot",
+                    checked = uiState.showCronSessions,
+                    onCheckedChange = { onToggleShowCronSessions() },
+                    index = 2,
+                    count = 4,
+                )
+                FilterSwitchRow(
+                    icon = Icons.Rounded.Archive,
+                    title = "Show archived sessions",
+                    subtitle = "Browse archived threads under each bot",
+                    checked = uiState.showArchivedSessions,
+                    onCheckedChange = { onToggleShowArchivedSessions() },
+                    index = 3,
+                    count = 4,
+                )
             }
 
             Row(
@@ -1428,33 +1435,41 @@ private fun FilterSwitchRow(
     subtitle: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
+    index: Int,
+    count: Int,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(role = Role.Switch) { onCheckedChange(!checked) }
-            .defaultMinSize(minHeight = 56.dp)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Column(modifier = Modifier.weight(1f)) {
-            Text(text = title, style = MaterialTheme.typography.titleSmallEmphasized)
+    SegmentedListItem(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
+        colors = HyloSegmentedListDefaults.colors(),
+        leadingContent = {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+        supportingContent = {
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        }
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-        )
+        },
+        trailingContent = {
+            Switch(
+                checked = checked,
+                onCheckedChange = null,
+            )
+        },
+        modifier = Modifier.hyloSegmentedListItem(
+            index = index,
+            count = count,
+            minHeight = 56.dp,
+        ),
+    ) {
+        Text(text = title, style = MaterialTheme.typography.titleSmallEmphasized)
     }
 }
 
@@ -1584,43 +1599,43 @@ private fun BotSessionQuickActionSheet(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            HyloSegmentedCardGroup {
-                HyloSegmentedCardItem {
-                    BotActionRow(
-                        icon = if (session.isPinned) Icons.Rounded.Check else Icons.Rounded.PushPin,
-                        title = if (session.isPinned) "Unpin session" else "Pin session",
-                        onClick = onTogglePin,
-                    )
-                }
-                HyloSegmentedCardItem {
-                    BotActionRow(
-                        icon = Icons.Rounded.FolderOpen,
-                        title = "Folder & tags",
-                        onClick = onOrganize,
-                    )
-                }
-                HyloSegmentedCardItem {
-                    BotActionRow(
-                        icon = Icons.Rounded.Edit,
-                        title = "Rename session",
-                        onClick = onRename,
-                    )
-                }
-                HyloSegmentedCardItem {
-                    BotActionRow(
-                        icon = if (session.isArchived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
-                        title = if (session.isArchived) "Restore session" else "Archive session",
-                        onClick = onArchiveOrRestore,
-                    )
-                }
-                HyloSegmentedCardItem {
-                    BotActionRow(
-                        icon = Icons.Rounded.DeleteOutline,
-                        title = "Delete session",
-                        onClick = onDelete,
-                        tint = MaterialTheme.colorScheme.error,
-                    )
-                }
+            HyloSegmentedListGroup {
+                BotActionRow(
+                    icon = if (session.isPinned) Icons.Rounded.Check else Icons.Rounded.PushPin,
+                    title = if (session.isPinned) "Unpin session" else "Pin session",
+                    onClick = onTogglePin,
+                    index = 0,
+                    count = 5,
+                )
+                BotActionRow(
+                    icon = Icons.Rounded.FolderOpen,
+                    title = "Folder & tags",
+                    onClick = onOrganize,
+                    index = 1,
+                    count = 5,
+                )
+                BotActionRow(
+                    icon = Icons.Rounded.Edit,
+                    title = "Rename session",
+                    onClick = onRename,
+                    index = 2,
+                    count = 5,
+                )
+                BotActionRow(
+                    icon = if (session.isArchived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
+                    title = if (session.isArchived) "Restore session" else "Archive session",
+                    onClick = onArchiveOrRestore,
+                    index = 3,
+                    count = 5,
+                )
+                BotActionRow(
+                    icon = Icons.Rounded.DeleteOutline,
+                    title = "Delete session",
+                    onClick = onDelete,
+                    index = 4,
+                    count = 5,
+                    tint = MaterialTheme.colorScheme.error,
+                )
             }
             Spacer(modifier = Modifier.height(12.dp))
         }

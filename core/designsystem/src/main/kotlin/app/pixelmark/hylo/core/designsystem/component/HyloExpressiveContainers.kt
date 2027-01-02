@@ -13,6 +13,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,6 +42,8 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItemColors
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.ModalBottomSheet
@@ -102,14 +105,92 @@ private fun ColorScheme.amoledHairline(): BorderStroke? =
     if (isAmoledBlack()) BorderStroke(1.dp, outlineVariant) else null
 
 /**
- * M3 Expressive grouped tonal container (`24.dp` outer corners, `2.dp` gaps between inner rows,
- * hairline borders only on AMOLED Pure-Black surfaces).
+ * Shared defaults for native Material 3 [androidx.compose.material3.SegmentedListItem] stacks
+ * (`2.dp` vertical gaps, `16.dp` outer corners, `4.dp` inner seams, and `48.dp` min touch height).
+ */
+object HyloSegmentedListDefaults {
+    val Spacing: Dp = 2.dp
+
+    @Composable
+    fun colors(
+        containerColor: Color = MaterialTheme.colorScheme.surfaceContainer,
+        contentColor: Color = contentColorFor(containerColor).takeOrElse { MaterialTheme.colorScheme.onSurface },
+        supportingContentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+        leadingContentColor: Color = contentColor,
+        trailingContentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+        selectedContainerColor: Color = MaterialTheme.colorScheme.primaryContainer,
+        selectedContentColor: Color = MaterialTheme.colorScheme.onPrimaryContainer,
+        selectedLeadingContentColor: Color = selectedContentColor,
+        selectedTrailingContentColor: Color = selectedContentColor,
+        selectedSupportingContentColor: Color = selectedContentColor,
+    ): ListItemColors = ListItemDefaults.segmentedColors(
+        containerColor = containerColor,
+        contentColor = contentColor,
+        supportingContentColor = supportingContentColor,
+        leadingContentColor = leadingContentColor,
+        trailingContentColor = trailingContentColor,
+        selectedContainerColor = selectedContainerColor,
+        selectedContentColor = selectedContentColor,
+        selectedLeadingContentColor = selectedLeadingContentColor,
+        selectedTrailingContentColor = selectedTrailingContentColor,
+        selectedSupportingContentColor = selectedSupportingContentColor,
+    )
+}
+
+/**
+ * Vertical stack for native Material 3 [androidx.compose.material3.SegmentedListItem] rows
+ * preserving Hylo's `2.dp` inter-item gap.
+ */
+@Composable
+fun HyloSegmentedListGroup(
+    modifier: Modifier = Modifier,
+    spacing: Dp = HyloSegmentedListDefaults.Spacing,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(spacing),
+        content = content,
+    )
+}
+
+/**
+ * Standard modifier for native Material 3 [androidx.compose.material3.SegmentedListItem] rows:
+ * full width, `48.dp` minimum touch height ([HyloMotion.MinimumTouchTarget]), and a `1.dp`
+ * `outlineVariant` hairline border on AMOLED Pure-Black surfaces.
+ */
+fun Modifier.hyloSegmentedListItem(
+    index: Int,
+    count: Int,
+    minHeight: Dp = HyloMotion.MinimumTouchTarget,
+): Modifier = composed {
+    val scheme = MaterialTheme.colorScheme
+    val hairlineModifier = if (scheme.isAmoledBlack()) {
+        Modifier.border(
+            width = 1.dp,
+            color = scheme.outlineVariant,
+            shape = HyloShapeTokens.segmentedItemShape(index = index, count = count),
+        )
+    } else {
+        Modifier
+    }
+    this
+        .fillMaxWidth()
+        .defaultMinSize(minHeight = minHeight)
+        .then(hairlineModifier)
+}
+
+/**
+ * M3 Expressive grouped tonal container for rich multi-control cards that cannot fit native
+ * `SegmentedListItem` slots (`16.dp` [HyloShapeTokens.LargeRadius] outer corners by default, or
+ * `20.dp` [HyloShapeTokens.LargeIncreasedRadius] for standalone callout cards; `4.dp`
+ * [HyloShapeTokens.ExtraSmall] inner seams; `2.dp` gaps; hairline borders on AMOLED Pure-Black).
  */
 @Composable
 fun HyloSegmentedCardGroup(
     modifier: Modifier = Modifier,
-    outerRadius: Dp = 24.dp,
-    spacing: Dp = 2.dp,
+    outerRadius: Dp = HyloShapeTokens.LargeRadius,
+    spacing: Dp = HyloSegmentedListDefaults.Spacing,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Surface(
@@ -127,6 +208,11 @@ fun HyloSegmentedCardGroup(
     }
 }
 
+/**
+ * Rich multi-control card segment inside [HyloSegmentedCardGroup] with `4.dp`
+ * ([HyloShapeTokens.ExtraSmall]) inner seams. Standard interactive list rows should use native
+ * Material 3 `SegmentedListItem` instead.
+ */
 @Composable
 fun HyloSegmentedCardItem(
     modifier: Modifier = Modifier,
@@ -160,16 +246,17 @@ fun HyloSegmentedCardItem(
 }
 
 /**
- * Standalone M3E segmented item container for `LazyColumn` sequences using index-based outer/inner
- * corner compression (`24.dp` outer corners, `4.dp` inner seams).
+ * Standalone M3E rich-card container for `LazyColumn` sequences of multi-control cards that cannot
+ * fit native `SegmentedListItem` slots. Uses index-based outer/inner corner compression aligned to
+ * [HyloShapeTokens] (`16.dp` outer corners, `4.dp` inner seams) and AMOLED hairlines.
  */
 @Composable
-fun HyloGroupedRowContainer(
+fun HyloRichSegmentedCard(
     index: Int,
     count: Int,
     modifier: Modifier = Modifier,
-    outerRadius: Dp = 24.dp,
-    innerRadius: Dp = 4.dp,
+    outerRadius: Dp = HyloShapeTokens.LargeRadius,
+    innerRadius: Dp = HyloShapeTokens.ExtraSmallRadius,
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainer,
     contentColor: Color = contentColorFor(containerColor).takeOrElse { MaterialTheme.colorScheme.onSurface },
     onClick: (() -> Unit)? = null,
@@ -206,6 +293,43 @@ fun HyloGroupedRowContainer(
             Column(modifier = Modifier.fillMaxWidth(), content = content)
         }
     }
+}
+
+/**
+ * Deprecated wrapper superseded by native Material 3 `SegmentedListItem` (for standard interactive
+ * rows) and [HyloRichSegmentedCard] (for rich multi-control `LazyColumn` cards).
+ */
+@Deprecated(
+    message = "Use native Material 3 SegmentedListItem for standard interactive rows, or HyloRichSegmentedCard for rich multi-control LazyColumn cards.",
+    replaceWith = ReplaceWith(
+        "HyloRichSegmentedCard(index = index, count = count, modifier = modifier, outerRadius = outerRadius, innerRadius = innerRadius, containerColor = containerColor, contentColor = contentColor, onClick = onClick, enabled = enabled, content = content)",
+    ),
+)
+@Composable
+fun HyloGroupedRowContainer(
+    index: Int,
+    count: Int,
+    modifier: Modifier = Modifier,
+    outerRadius: Dp = HyloShapeTokens.LargeRadius,
+    innerRadius: Dp = HyloShapeTokens.ExtraSmallRadius,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainer,
+    contentColor: Color = contentColorFor(containerColor).takeOrElse { MaterialTheme.colorScheme.onSurface },
+    onClick: (() -> Unit)? = null,
+    enabled: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    HyloRichSegmentedCard(
+        index = index,
+        count = count,
+        modifier = modifier,
+        outerRadius = outerRadius,
+        innerRadius = innerRadius,
+        containerColor = containerColor,
+        contentColor = contentColor,
+        onClick = onClick,
+        enabled = enabled,
+        content = content,
+    )
 }
 
 @Composable

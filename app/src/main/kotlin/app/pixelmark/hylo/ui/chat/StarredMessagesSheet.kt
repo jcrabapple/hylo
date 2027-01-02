@@ -25,7 +25,9 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -43,8 +45,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.pixelmark.hylo.core.database.prefs.StarredMessageRecord
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
-import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedCardGroup
-import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedCardItem
+import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedListDefaults
+import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedListGroup
+import app.pixelmark.hylo.core.designsystem.component.hyloSegmentedListItem
 import app.pixelmark.hylo.core.designsystem.motion.HyloHapticEvent
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.motion.rememberHyloHaptics
@@ -130,8 +133,8 @@ fun StarredMessagesSheet(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     item(key = "starred_group") {
-                        HyloSegmentedCardGroup {
-                            favorites.forEach { record ->
+                        HyloSegmentedListGroup {
+                            favorites.forEachIndexed { index, record ->
                                 val itemKey = "${record.machineId}::${record.profileName}::${record.sessionId}::${record.messageId}"
                                 val isLoaded = isMessageLoadedInCurrentThread?.invoke(record) ?: false
                                 val isExpanded = expandedKeys[itemKey] == true
@@ -141,19 +144,13 @@ fun StarredMessagesSheet(
                                 } else {
                                     "Assistant"
                                 }
-                                HyloSegmentedCardItem {
+                                val canJump = isLoaded && onJumpToMessage != null
+                                val itemModifier = Modifier
+                                    .hyloSegmentedListItem(index = index, count = favorites.size)
+                                    .testTag("${ChatTestTags.CHAT_STARRED_ITEM_PREFIX}${record.messageId}")
+                                val itemContent: @Composable () -> Unit = {
                                     Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable(
-                                                enabled = isLoaded && onJumpToMessage != null,
-                                                role = Role.Button,
-                                            ) {
-                                                haptics(HyloHapticEvent.TICK)
-                                                onJumpToMessage?.invoke(record)
-                                            }
-                                            .padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 6.dp)
-                                            .testTag("${ChatTestTags.CHAT_STARRED_ITEM_PREFIX}${record.messageId}"),
+                                        modifier = Modifier.fillMaxWidth(),
                                         verticalArrangement = Arrangement.spacedBy(4.dp),
                                     ) {
                                         Row(
@@ -216,14 +213,11 @@ fun StarredMessagesSheet(
                                             color = colorScheme.onSurface,
                                             maxLines = if (isExpanded) 1 else 3,
                                             overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.padding(end = 10.dp),
                                         )
 
                                         if (!isLoaded || onOpenSession != null || isExpanded) {
                                             Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(end = 6.dp),
+                                                modifier = Modifier.fillMaxWidth(),
                                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                             ) {
@@ -284,7 +278,7 @@ fun StarredMessagesSheet(
                                             Column(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .padding(end = 10.dp, bottom = 8.dp),
+                                                    .padding(bottom = 4.dp),
                                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                                             ) {
                                                 HorizontalDivider(
@@ -297,6 +291,31 @@ fun StarredMessagesSheet(
                                             }
                                         }
                                     }
+                                }
+                                if (canJump) {
+                                    SegmentedListItem(
+                                        onClick = {
+                                            haptics(HyloHapticEvent.TICK)
+                                            onJumpToMessage?.invoke(record)
+                                        },
+                                        shapes = ListItemDefaults.segmentedShapes(
+                                            index = index,
+                                            count = favorites.size,
+                                        ),
+                                        colors = HyloSegmentedListDefaults.colors(),
+                                        modifier = itemModifier,
+                                        content = itemContent,
+                                    )
+                                } else {
+                                    SegmentedListItem(
+                                        shapes = ListItemDefaults.segmentedShapes(
+                                            index = index,
+                                            count = favorites.size,
+                                        ),
+                                        colors = HyloSegmentedListDefaults.colors(),
+                                        modifier = itemModifier,
+                                        content = itemContent,
+                                    )
                                 }
                             }
                         }

@@ -41,9 +41,11 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -73,8 +75,9 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.pixelmark.hylo.core.database.prefs.UserProfile
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
-import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedCardGroup
-import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedCardItem
+import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedListDefaults
+import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedListGroup
+import app.pixelmark.hylo.core.designsystem.component.hyloSegmentedListItem
 import app.pixelmark.hylo.core.designsystem.motion.HyloHapticEvent
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.motion.rememberHyloHaptics
@@ -117,56 +120,57 @@ internal fun UserProfileSettingsCard(
             color = colorScheme.primary,
             modifier = Modifier.padding(start = 4.dp),
         )
-        HyloSegmentedCardGroup {
-            HyloSegmentedCardItem {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 68.dp)
-                        .clickable(role = Role.Button) {
-                            haptics(HyloHapticEvent.TICK)
-                            onClick()
-                        }
-                        .padding(horizontal = 14.dp, vertical = 12.dp)
-                        .testTag(UserProfileTestTags.PROFILE_CARD),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
+        HyloSegmentedListGroup {
+            SegmentedListItem(
+                onClick = {
+                    haptics(HyloHapticEvent.TICK)
+                    onClick()
+                },
+                shapes = ListItemDefaults.segmentedShapes(index = 0, count = 1),
+                colors = HyloSegmentedListDefaults.colors(),
+                leadingContent = {
                     UserProfileAvatar(
                         avatarFilePath = userProfile.avatarFilePath,
                         size = 46.dp,
                         containerColor = colorScheme.primaryContainer,
                         contentColor = colorScheme.onPrimaryContainer,
                     )
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text(
-                            text = userProfile.resolvedDisplayName,
-                            style = MaterialTheme.typography.titleMediumEmphasized,
-                            color = colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = if (isCustomized) {
-                                "Shown on your messages in chat · Tap to edit"
-                            } else {
-                                "Customize your name and profile picture"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                },
+                supportingContent = {
+                    Text(
+                        text = if (isCustomized) {
+                            "Shown on your messages in chat · Tap to edit"
+                        } else {
+                            "Customize your name and profile picture"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                trailingContent = {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                         contentDescription = null,
                         tint = colorScheme.onSurfaceVariant,
                     )
-                }
+                },
+                modifier = Modifier
+                    .hyloSegmentedListItem(
+                        index = 0,
+                        count = 1,
+                        minHeight = 68.dp,
+                    )
+                    .testTag(UserProfileTestTags.PROFILE_CARD),
+            ) {
+                Text(
+                    text = userProfile.resolvedDisplayName,
+                    style = MaterialTheme.typography.titleMediumEmphasized,
+                    color = colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
