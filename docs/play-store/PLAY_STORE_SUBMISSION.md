@@ -1,4 +1,4 @@
-# Hylo Play Store Submission Guide (`v1.23.0` / `versionCode 46`)
+# Hylo Play Store Submission Guide (`v1.24.0` / `versionCode 47`)
 
 *Package ID:* `app.pixelmark.hylo`  
 *Target SDK:* Android 16 (API 36), Min SDK: Android 10 (API 29), Compile SDK: Android 17 (API 37)<br>
@@ -23,7 +23,7 @@
 3. **16 KB Page Size Alignment (Android 15+ Play requirement):**
    - Verify with `zipalign -c -P 16 -v 4` on **both** `app/build/outputs/apk/play/release/app-play-release.apk` and `app/build/outputs/apk/foss/release/app-foss-release.apk`; all 64-bit native `.so` libraries bundled (`libandroidx.graphics.path.so`, `libdatastore_shared_counter.so`, `libsqliteJni.so` for `arm64-v8a` and `x86_64`) must report `0x4000` (16 KB) `PT_LOAD` ELF alignment.
 4. **Update Screenshots (`docs/screenshots/`):**
-   - Capture fresh `>= 1080px` portrait phone screenshots (2+ required, 4–8 recommended) showing the `v1.23.0` onboarding `"Try demo"` flow, Chats Hub / Bot Mode, Unified Inbox, Agents Studio, Routines/Kanban, and Host tabs before uploading.
+   - Capture fresh `>= 1080px` portrait phone screenshots (2+ required, 4–8 recommended) showing the `v1.24.0` onboarding `"Try demo"` flow and all 5 top-level tabs (`Chats`, `Inbox`, `Agents`, `Routines`, and `Host`) before uploading.
 
 ---
 
@@ -51,10 +51,11 @@
   Privacy & Security First
   Hylo includes zero third-party analytics, ads, or trackers. Tokens are encrypted at rest in the Android Keystore, cloud backups of local data are disabled, and HTTPS/WSS is enforced by default (with explicit opt-in required for private LAN or Tailscale hosts).
   ```
-- **What's New (`v1.23.0` Release Notes):**
+- **What's New (`v1.24.0` Release Notes):**
   ```text
-  • Material 3 Expressive polish: native SegmentedListItem stacks, morphing pull-to-refresh, HCT-harmonized semantic colors, smooth 48-role theme transitions, unified typography/shape scales, and 48dp touch targets.
-  • Major speedups: indexed Hermes Inbox SQL queries with lightweight list rows, frame-paced 16ms streaming delta batching, background RPC and avatar/camera I/O offloading, parallel bulk actions, and concurrent multi-profile roster sync.
+  • First-class Hermes Agent companion upgrades: top-level Inbox tab (optional hide toggle) with unread/attention badges, tagged multi-channel sessions, drag-only conversation minimap, and hardened on-device Read Aloud TTS.
+  • Power-user workflows: editable MEMORY.md & USER.md, uncapped model routing with editable MoA & auxiliary reset, Visual Cron Schedule Builder, universal */* Share Sheet with quick intents & hylo://connect pairing, inline subagent steering, checkpoint diff preview, and instant network-handoff reconnect.
+  • Reliability & polish: fixed LAN/Tailscale Inbox HTTP + IPv6 MagicDNS + DND/schedule sync, improved dark-mode HTML & heatmap contrast, IME/rotation/Kanban layout fixes, and TalkBack accessibility upgrades.
   ```
 
 ---
