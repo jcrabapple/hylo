@@ -1,5 +1,6 @@
 package app.pixelmark.hylo.core.network.inbox
 
+import app.pixelmark.hylo.core.network.withCleartextPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.KSerializer
@@ -30,7 +31,16 @@ data class InboxServerConfig(
     val cfAccessClientId: String? = null,
     val cfAccessClientSecret: String? = null,
     val allowInsecureLanHttp: Boolean = false,
-)
+) {
+    override fun toString(): String = buildString {
+        append("InboxServerConfig(baseUrl=").append(baseUrl)
+        append(", bearerToken=").append(if (bearerToken.isNullOrBlank()) "null" else "<redacted>")
+        append(", cfAccessClientId=").append(if (cfAccessClientId.isNullOrBlank()) "null" else cfAccessClientId)
+        append(", cfAccessClientSecret=").append(if (cfAccessClientSecret.isNullOrBlank()) "null" else "<redacted>")
+        append(", allowInsecureLanHttp=").append(allowInsecureLanHttp)
+        append(')')
+    }
+}
 
 /**
  * Typed exception hierarchy for Hermes Inbox REST and SSE operations.
@@ -290,6 +300,27 @@ class HermesInboxApiClient(
         serverConfig = serverConfig,
     )
 
+    suspend fun setDnd(
+        request: InboxDndRequest,
+        serverConfig: InboxServerConfig? = null,
+    ): InboxOkResponse = postJson(
+        pathSegments = listOf("api", "rules", "dnd"),
+        bodyJson = request.toJsonObject().toString(),
+        serializer = InboxOkResponse.serializer(),
+        serverConfig = serverConfig,
+    )
+
+    suspend fun updateSchedule(
+        scheduleId: Int,
+        request: InboxScheduleUpdateRequest,
+        serverConfig: InboxServerConfig? = null,
+    ): InboxOkResponse = postJson(
+        pathSegments = listOf("api", "rules", "schedules", scheduleId.toString()),
+        bodyJson = request.toJsonObject().toString(),
+        serializer = InboxOkResponse.serializer(),
+        serverConfig = serverConfig,
+    )
+
     suspend fun flushDigest(
         serverConfig: InboxServerConfig? = null,
     ): InboxDigestFlushResponse = postJson(
@@ -405,7 +436,9 @@ class HermesInboxApiClient(
             )
         }
 
-        val builder = Request.Builder().url(url)
+        val builder = Request.Builder()
+            .url(url)
+            .withCleartextPolicy(resolvedConfig.allowInsecureLanHttp)
         resolvedConfig.bearerToken?.takeIf { it.isNotBlank() }?.let { token ->
             builder.header("Authorization", "Bearer $token")
         }
@@ -497,7 +530,7 @@ class HermesInboxApiClient(
                     override fun onResponse(call: Call, response: Response) {
                         try {
                             response.use { resp ->
-                                val raw = resp.body?.string().orEmpty()
+                                val raw = readBoundedUtf8(resp, MAX_INBOX_JSON_BYTES)
                                 if (continuation.isActive) {
                                     continuation.resume(Triple(resp.code, resp.message, raw))
                                 }
@@ -511,6 +544,27 @@ class HermesInboxApiClient(
                 },
             )
         }
+
+    companion object {
+        internal const val MAX_INBOX_JSON_BYTES: Int = 4 * 1024 * 1024
+    }
+}
+
+internal fun readBoundedUtf8(response: Response, maxBytes: Int): String {
+    val body = response.body ?: return ""
+    val source = body.source()
+    val buffer = okio.Buffer()
+    var total = 0L
+    val chunkSize = 8_192L
+    while (true) {
+        val read = source.read(buffer, chunkSize)
+        if (read == -1L) break
+        total += read
+        if (total > maxBytes) {
+            throw IOException("Hermes Inbox response exceeded ${maxBytes / (1024 * 1024)} MiB limit")
+        }
+    }
+    return buffer.readUtf8()
 }
 
 internal fun mapInboxNetworkException(throwable: Throwable): HermesInboxApiException {

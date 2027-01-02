@@ -21,6 +21,7 @@ object JsonRpcErrorCodes {
     const val METHOD_NOT_FOUND: Int = -32601
     const val INVALID_PARAMS: Int = -32602
     const val INTERNAL_ERROR: Int = -32603
+    const val NOT_SHOWN: Int = 4404
 }
 
 object GatewayMethods {

@@ -129,16 +129,19 @@ class DemoModeController internal constructor(
             liveUpdateManager?.clearMachineState(machineId)
             genUiBoardRepository.clearMachine(machineId)
 
-            database.withTransaction {
+            val hasRemainingRealMachines = database.withTransaction {
                 wipeDemoRoomRows()
+                database.machineDao().listMachines().any { it.machineId != machineId }
             }
 
             chatDraftsRepository.clearDraftsForMachine(machineId)
             messageFavoritesRepository.clearForMachine(machineId)
             preferencesRepository.clearLastActiveSession(machineId)
-            preferencesRepository.clearPinnedTodayBoard()
-            preferencesRepository.clearAllChatDisplayOverrides()
-            preferencesRepository.clearAllRoutineAlertOverrides()
+            if (!hasRemainingRealMachines) {
+                preferencesRepository.clearPinnedTodayBoard()
+                preferencesRepository.clearAllChatDisplayOverrides()
+                preferencesRepository.clearAllRoutineAlertOverrides()
+            }
 
             appContext?.let { ctx ->
                 WidgetInboxCache.clearMachine(ctx, machineId)
@@ -173,6 +176,6 @@ class DemoModeController internal constructor(
         database.pendingSubmissionDao().deleteAllForMachine(machineId)
         database.sessionSummaryDao().deleteAllForMachine(machineId)
         database.agentProfileDao().deleteAllForMachine(machineId)
-        database.machineDao().deleteById(machineId)
+        database.machineDao().deleteAndPromoteNextPrimary(machineId)
     }
 }

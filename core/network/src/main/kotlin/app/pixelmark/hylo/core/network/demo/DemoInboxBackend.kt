@@ -40,6 +40,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 import okhttp3.HttpUrl
 import javax.inject.Inject
@@ -93,6 +94,7 @@ class DemoInboxBackend @Inject constructor() {
     private var currentRev: Long = 10L
     private var rulesVersion: Int = 1
     private var muteAllUntil: Double? = null
+    private var dndHard: Boolean = false
     private val items = LinkedHashMap<Long, DemoInboxRecord>()
     private val jobRules = LinkedHashMap<Pair<String, String>, InboxJobRuleDto>()
     private val jobs = LinkedHashMap<Pair<String, String>, InboxJobDto>()
@@ -596,6 +598,7 @@ class DemoInboxBackend @Inject constructor() {
             currentRev = 10L
             rulesVersion = 1
             muteAllUntil = null
+            dndHard = false
         }
     }
 
@@ -974,9 +977,56 @@ class DemoInboxBackend @Inject constructor() {
                 schedules = schedules.toList(),
                 jobs = jobRules.values.toList(),
                 muteAllUntil = muteAllUntil,
-                dnd = InboxDndStateDto(until = muteAllUntil, hard = false),
+                dnd = InboxDndStateDto(until = muteAllUntil, hard = dndHard),
             )
             return@synchronized 200 to HermesInboxJson.encodeToString(InboxRulesResponse.serializer(), resp)
+        }
+
+        // /api/rules/dnd
+        if (upperMethod == "POST" && segments == listOf("api", "rules", "dnd")) {
+            val bodyObj = parseJsonObjectOrNull(requestBodyUtf8)
+            val hardElem = bodyObj?.get("hard")
+            if (hardElem is JsonPrimitive && hardElem.booleanOrNull != null) {
+                dndHard = hardElem.booleanOrNull == true
+            }
+            if (bodyObj != null && bodyObj.containsKey("until")) {
+                val untilElem = bodyObj["until"]
+                muteAllUntil = when {
+                    untilElem is JsonNull -> null
+                    untilElem is JsonPrimitive -> untilElem.doubleOrNull
+                    else -> muteAllUntil
+                }
+            }
+            rulesVersion++
+            return@synchronized 200 to HermesInboxJson.encodeToString(
+                InboxOkResponse.serializer(),
+                InboxOkResponse(ok = true, version = rulesVersion, muteAllUntil = muteAllUntil),
+            )
+        }
+
+        // /api/rules/schedules/{id}
+        if (upperMethod == "POST" && segments.size == 4 && segments[0] == "api" && segments[1] == "rules" && segments[2] == "schedules") {
+            val targetId = segments[3].toIntOrNull()
+            val bodyObj = parseJsonObjectOrNull(requestBodyUtf8)
+            if (targetId != null && bodyObj != null) {
+                val idx = schedules.indexOfFirst { it.id == targetId }
+                if (idx >= 0) {
+                    val cur = schedules[idx]
+                    schedules[idx] = cur.copy(
+                        enabled = (bodyObj["enabled"] as? JsonPrimitive)?.booleanOrNull ?: cur.enabled,
+                        startMin = (bodyObj["start_min"] as? JsonPrimitive)?.intOrNull ?: cur.startMin,
+                        endMin = (bodyObj["end_min"] as? JsonPrimitive)?.intOrNull ?: cur.endMin,
+                        days = (bodyObj["days"] as? JsonPrimitive)?.intOrNull ?: cur.days,
+                        tz = (bodyObj["tz"] as? JsonPrimitive)?.content ?: cur.tz,
+                        name = (bodyObj["name"] as? JsonPrimitive)?.content ?: cur.name,
+                    )
+                }
+                rulesVersion++
+            }
+            return@synchronized 200 to HermesInboxJson.encodeToString(
+                InboxOkResponse.serializer(),
+                InboxOkResponse(ok = true, version = rulesVersion),
+            )
         }
 
         // /api/rules/global

@@ -2225,4 +2225,86 @@ class GatewaySessionEngineTest {
             engineScope.cancel()
         }
     }
+
+    @Test
+    fun unsupportedServerRequest_returns4404WhenDeclinesNotShownAnd32601Otherwise() = runTest {
+        suspend fun runWithDeclinesNotShown(declinesNotShown: Boolean): Int {
+            val machine = seedMachine()
+            val errorCodes = CopyOnWriteArrayList<Int>()
+            val listener = object : ServerWsListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    super.onOpen(webSocket, response)
+                    webSocket.send(
+                        """{"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{"resumed_handshake":false}}}""",
+                    )
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    val frame = parseJson(text)
+                    val id = frame["id"]?.jsonPrimitive?.content
+                    val method = frame["method"]?.jsonPrimitive?.content
+                    if (id != null && method != null) {
+                        when (method) {
+                            GatewayMethods.CLIENT_CAPABILITIES -> webSocket.send(
+                                """{"jsonrpc":"2.0","id":"$id","result":{"server_requests":[],"declines_not_shown":$declinesNotShown}}""",
+                            )
+                            GatewayMethods.RUNTIME_DESCRIBE -> webSocket.send(
+                                """{"jsonrpc":"2.0","id":"$id","result":{"instance_id":"inst-1","profile_id":"default","authority_epoch":1,"capabilities":[]}}""",
+                            )
+                            GatewayMethods.PROFILES_LIST -> {
+                                webSocket.send(
+                                    """{"jsonrpc":"2.0","id":"$id","result":{"profiles":[{"name":"default","display_name":"Hermes","is_default":true}]}}""",
+                                )
+                                webSocket.send(
+                                    """{"jsonrpc":"2.0","id":"srq-unsup-$declinesNotShown","method":"desktop.magic_widget","params":{"session_id":"s-1"}}""",
+                                )
+                            }
+                        }
+                    } else if (id == "srq-unsup-$declinesNotShown") {
+                        frame["error"]?.jsonObject?.get("code")?.jsonPrimitive?.content?.toIntOrNull()?.let {
+                            errorCodes += it
+                        }
+                    }
+                }
+            }
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                    "/api/auth/ws-ticket" -> MockResponse()
+                        .setResponseCode(200)
+                        .setHeader("Content-Type", "application/json")
+                        .setBody("""{"ticket":"wst_unsup","ttl_seconds":30}""")
+                    "/api/ws" -> MockResponse()
+                        .setHeader("Sec-WebSocket-Protocol", HERMES_GATEWAY_SUBPROTOCOL)
+                        .withWebSocketUpgrade(listener)
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+
+            val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            val engine = GatewaySessionEngine(
+                okHttpClient = okHttpClient,
+                restClient = restClient,
+                tokenRefreshCoordinator = refreshCoordinator,
+                endpointSecurityValidator = validator,
+                credentialVault = credentialVault,
+                machineDao = machineDao,
+                agentProfileDao = agentProfileDao,
+                scope = engineScope,
+            )
+            return try {
+                engine.connect(machine.machineId)
+                val deadline = System.currentTimeMillis() + 5_000L
+                while (errorCodes.isEmpty() && System.currentTimeMillis() < deadline) {
+                    Thread.sleep(20)
+                }
+                errorCodes.firstOrNull() ?: error("Timed out waiting for unsupported server request error response")
+            } finally {
+                engine.disconnect()
+                engineScope.cancel()
+            }
+        }
+
+        assertEquals(app.pixelmark.hylo.core.protocol.JsonRpcErrorCodes.NOT_SHOWN, runWithDeclinesNotShown(true))
+        assertEquals(app.pixelmark.hylo.core.protocol.JsonRpcErrorCodes.METHOD_NOT_FOUND, runWithDeclinesNotShown(false))
+    }
 }

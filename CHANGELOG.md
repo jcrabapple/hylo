@@ -2,6 +2,44 @@
 
 All notable changes to Hylo are documented in this file.
 
+## [1.24.0] - 2027-01-02
+
+Minor release delivering a three-wave Hermes Agent Android experience upgrade covering top-level Inbox navigation, multi-channel session visibility, mobile layout/IME/rotation polish, contrast and TalkBack accessibility improvements, power-user memory/routing/cron/share/subagent workflows, and core reliability fixes.
+
+### Added
+- **Top-Level Inbox Hub & Navigation Badges (`TopLevelDestination`, `HyloInboxHubHost`, `StudioDeckShell`, `AppSettingsScreen`)**:
+  - Promoted Hermes Inbox to a top-level navigation tab with an opt-in Settings toggle to hide it, plus unread/attention badges across bottom bar and wide navigation rail items.
+- **Editable Built-in Memory Files (`HostControlViewModel`, `RuntimeAndMemoryPane`, `DemoGatewayBackend`)**:
+  - Added tappable `MEMORY.md` and `USER.md` cards opening a sticky-header Markdown editor with inline dirty-draft discard protection and HTTP 404 create-on-save support, plus profile-scoped `"Reset Memory"` target selection.
+- **Visual Cron Schedule Builder (`CronScheduleVisualBuilder`, `CronRoutinesPane`, `RoutinesViewModel`)**:
+  - Added a `Visual | Expression` schedule editor supporting Interval, Daily, and Weekly modes with weekday chips, time presets, `-1h/+1h` & `-15m/+15m` controls, live human-readable preview, `@profile` selector on create, and preserved/editable `model` & `workdir` on existing jobs.
+- **Universal `*/*` Share Sheet, Quick Intents & `hylo://connect` (`AndroidManifest`, `HyloSystemIntents`, `MainActivity`)**:
+  - Expanded `ACTION_SEND` / `ACTION_SEND_MULTIPLE` to accept safe external `content://` files alongside images (capped at 4 each, rejecting internal package URIs), added `New chat` vs `Active chat` destination selection and quick-intent chips (`As-is`, `Summarize`, `Explain`, `Review`, `Extract tasks`), and added `hylo://connect?url=...` gateway pairing prefill.
+- **Subagent Steering, Checkpoint Diff Preview, Context Focus & Network Reconnect (`ChatThreadViewModel`, `ChatSubagentTimeline`, `ChatThreadScreen`, `HyloNetworkMonitor`, `GatewaySessionEngine`)**:
+  - Added inline `subagent.steer` messaging and child-session jumping in `SubagentInspectorSheet`, `rollback.diff` preview + `"Include manual user edits"` toggle in `CheckpointsSheet`, optional compression focus instructions in `ContextBreakdownSheet`, live `statusCaption` pill with polite announcements, and debounced `ConnectivityManager.NetworkCallback` reconnect on network recovery or Wi-Fi/cellular/Tailscale handoffs.
+
+### Changed
+- **Multi-Channel Bot Sessions & Remote Archive Sync (`ChatsHubViewModel`, `ChatsHubScreen`, `SessionAndPromptModels`)**:
+  - Kept external channel sessions (Telegram, Discord, Slack, WhatsApp, etc.) visible inside their owning teammate with channel tags and a Channels filter, and synced server-reported `archived` state from `session.list` rows.
+- **Uncapped Model Routing & Editable MoA (`ModelRoutingStudioPane`, `AgentsStudioViewModel`, `ChatModelEffortSheet`)**:
+  - Removed the 12-item truncation in `RoutingModelPickerSheet` using a bounded `LazyColumn` with provider counts, added `"Reset"` to Auto on customized auxiliary slots, made MoA reference models editable (add, toggle, remove, validation when enabling MoA with zero enabled references), and added `"Show all N models"` expansion past 40 items in the chat model picker.
+- **Drag-Only Conversation Minimap & Hardened On-Device TTS (`ConversationMinimapRail`, `HyloLocalTtsController`, `SpeechMarkdownSanitizer`)**:
+  - Narrowed the conversation minimap to a drag-only `14.dp` rail with a Settings visibility toggle and hardened on-device Read Aloud TTS with `AudioFocusRequest`, pause/resume, deferred synchronous `onInit`, and richer LaTeX/table speech sanitization.
+- **Full-Height SOUL/SKILL Editors & Adaptive Layouts (`AgentsStudioScreen`, `CapabilitiesStudioPane`, `LiveBrowserSheet`, `KanbanBoardPane`, `HermesInboxWorkspace`, `OnboardingScreen`, `GenUiCoreAndBoardHost`, `HtmlPreviewCard`)**:
+  - Upgraded `SOUL.md` and `SKILL.md` editors with sticky actions, discard confirmation, and `autoCorrectEnabled = false`; fixed bottom-sheet and dialog IME insets; preserved rotation state for `LiveBrowserSheet`, Learning Graph, and Env key drafts (keeping SEC-03 secrets out of `SavedState`); tightened Kanban single-board chrome; auto-loaded full Inbox detail on wide screens; moved `LiveBrowserSheet` hand-back confirmation inside the `FLAG_SECURE` window; and raised snackbar clearances above selection/jump/reader docks.
+
+### Fixed
+- **Hermes Inbox Networking & Sync (`HermesInboxRepository`, `HermesInboxApiClient`, `HermesInboxSseClient`, `InboxTailscaleSecurityPolicy`, `DemoInboxBackend`)**:
+  - Fixed `http://` LAN/Tailscale DI cleartext tagging, IPv6 MagicDNS validation, Hard DND targeting `/api/rules/dnd`, and quiet-hours/digest schedule server sync.
+- **Gateway Protocol, Data Integrity & Cleanup (`GatewaySessionEngine`, `ServerRequestsModels`, `SessionAndPromptModels`, `ChatThreadViewModel`, `HostControlViewModel`, `EndpointSecurityValidator`, `DemoModeController`, `StudioDeckViewModel`, `RuntimeAndMemoryPane`)**:
+  - Replied with `4404` `NOT_SHOWN` for unowned live server requests, parsed canonical `schedule`/`schedule_edit` approvals, fixed transcript image-only user reload and rewind branch targeting, removed inline-code `\u200B` copy/find corruption, added config schema input validation, fixed `:9120` `host:port` onboarding parsing, fixed Demo/removeMachine cleanup and primary promotion, fixed expired snooze display and duplicate Kanban actions on list rows, and resolved `liveProcessOutputs` by numeric `pid`.
+- **Contrast, Dark-Mode HTML & Visual Parity (`GenUiDataBlocks`, `SafeHtmlAndDarkModeAdapter`, `AgentsStudioScreen`, `GroupRoomsStage`, `ArtifactSegmentedToggle`, `ExpressivePrimitives`)**:
+  - Enforced WCAG AA (`>= 4.5:1`) composited contrast on GenUI heatmap cells across Light/Dark/AMOLED themes, extended `DarkModeHtmlAdapter` to handle `bgcolor=`, `<font color=>`, `#RGBA`/`#RRGGBBAA`, and `hsl()`/`hsla()` with WebView pinch-to-zoom, honored custom agent pigments/shapes and `Calmer Motion`, and fixed `ArtifactSegmentedToggle` selected ink.
+
+### Accessibility
+- **TalkBack Actions, Math Semantics & Touch Targets (`GenUiChartCanvas`, `GenUiInteractiveAndPlanBlocks`, `HermesInboxWorkspace`, `HyloLatexMath`, `VoiceDictationBar`, `ChatSettingsSubScreen`)**:
+  - Added `CustomAccessibilityAction`s and `stateDescription` on GenUI charts and Inbox item cards, labeled GenUI form/parameter fields and sliders, switched 2D math block cards to `clearAndSetSemantics` so TalkBack announces only the formula description, added `Role.Button` + `OnClick` semantics on `VoiceMicTriggerButton`, and removed redundant switch-row descriptions.
+
 ## [1.23.0] - 2027-01-01
 
 Minor release bringing comprehensive Material 3 Expressive design-system alignment, HCT-harmonized semantic color tokens, accessibility touch-target fixes, and ten major performance and concurrency optimizations across Hermes Inbox, chat streaming, Gateway RPCs, Room queries, and GenUI formulas (`#30`–`#48`).

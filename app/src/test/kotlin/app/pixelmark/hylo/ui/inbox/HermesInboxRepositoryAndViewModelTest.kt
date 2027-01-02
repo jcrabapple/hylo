@@ -10,6 +10,7 @@ import app.pixelmark.hylo.core.database.dao.MachineDao
 import app.pixelmark.hylo.core.database.entity.InboxItemEntity
 import app.pixelmark.hylo.core.database.entity.InboxJobRuleEntity
 import app.pixelmark.hylo.core.database.entity.InboxPendingMutationEntity
+import app.pixelmark.hylo.core.database.entity.InboxScheduleEntity
 import app.pixelmark.hylo.core.database.entity.InboxServerEntity
 import app.pixelmark.hylo.core.database.entity.MachineEntity
 import app.pixelmark.hylo.core.network.inbox.HermesInboxApiClient
@@ -2301,5 +2302,115 @@ class HermesInboxRepositoryAndViewModelTest {
             collector.cancel()
             bgExecutor.shutdownNow()
         }
+    }
+
+    @Test
+    fun setHardDnd_postsToDndEndpointAndNeverGlobalRules() = runTest {
+        seedPrimaryMachine("m-dnd")
+        vault.saveInboxDeviceToken("m-dnd", "hi_dev_dnd")
+        inboxDao.upsertServer(
+            InboxServerEntity(
+                machineId = "m-dnd",
+                serverUrl = serverBaseUrl(),
+                deviceId = "dev-dnd",
+                deviceName = "Pixel",
+                allowInsecureLanHttp = true,
+                dndHard = false,
+            ),
+        )
+        val recordedPaths = mutableListOf<String>()
+        val recordedBodies = mutableListOf<String>()
+        mockServer.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                recordedPaths.add(request.path.orEmpty())
+                recordedBodies.add(request.body.readUtf8())
+                return MockResponse().setResponseCode(200).setBody("""{"ok":true,"version":2}""")
+            }
+        }
+
+        val res = repository.setHardDnd("m-dnd", enabled = true)
+        assertTrue(res.isSuccess)
+        assertEquals(listOf("/api/rules/dnd"), recordedPaths)
+        assertTrue(recordedBodies.single().contains("\"hard\":true"))
+        assertEquals(true, inboxDao.getServer("m-dnd")?.dndHard)
+    }
+
+    @Test
+    fun updateSchedules_postsChangedSchedulesAndRollsBackOnServerError() = runTest {
+        seedPrimaryMachine("m-sched")
+        vault.saveInboxDeviceToken("m-sched", "hi_dev_sched")
+        inboxDao.upsertServer(
+            InboxServerEntity(
+                machineId = "m-sched",
+                serverUrl = serverBaseUrl(),
+                deviceId = "dev-sched",
+                deviceName = "Pixel",
+                allowInsecureLanHttp = true,
+            ),
+        )
+        val original = InboxScheduleEntity(
+            machineId = "m-sched",
+            scheduleId = 7,
+            kind = InboxScheduleEntity.KIND_QUIET_HOURS,
+            label = "Night Quiet",
+            enabled = true,
+            startMinute = 1320,
+            endMinute = 420,
+            weekdayMask = 31,
+            timezone = "America/New_York",
+        )
+        inboxDao.replaceSchedules("m-sched", listOf(original))
+
+        val hitPaths = mutableListOf<String>()
+        var failNext = false
+        mockServer.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                hitPaths.add(request.path.orEmpty())
+                return if (failNext) {
+                    MockResponse().setResponseCode(500).setBody("""{"error":"boom"}""")
+                } else {
+                    MockResponse().setResponseCode(200).setBody("""{"ok":true,"version":3}""")
+                }
+            }
+        }
+
+        val updated = original.copy(enabled = false)
+        assertTrue(repository.updateSchedules("m-sched", listOf(updated)).isSuccess)
+        assertEquals(listOf("/api/rules/schedules/7"), hitPaths)
+        assertEquals(false, inboxDao.observeSchedules("m-sched").first().single().enabled)
+
+        failNext = true
+        val revertedAttempt = original.copy(enabled = true)
+        assertTrue(repository.updateSchedules("m-sched", listOf(revertedAttempt)).isFailure)
+        assertEquals(false, inboxDao.observeSchedules("m-sched").first().single().enabled)
+    }
+
+    @Test
+    fun outboxBulkSnooze_clockSkew400DoesNotDisableBulkSnoozeSupport() = runTest {
+        seedPrimaryMachine("m-skew")
+        vault.saveInboxDeviceToken("m-skew", "hi_dev_skew")
+        inboxDao.upsertServer(
+            InboxServerEntity(
+                machineId = "m-skew",
+                serverUrl = serverBaseUrl(),
+                deviceId = "dev-skew",
+                deviceName = "Pixel",
+                allowInsecureLanHttp = true,
+                supportsBulkSnooze = null,
+            ),
+        )
+        inboxDao.upsertItems(
+            listOf(
+                InboxItemEntity(machineId = "m-skew", remoteId = 21L, source = "cron", title = "A", tsEpochSec = 100.0),
+            ),
+        )
+        mockServer.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                MockResponse().setResponseCode(400).setBody("""{"error":"snoozed_until must be in the future"}""")
+        }
+
+        val futureSec = (System.currentTimeMillis() / 1_000.0) + 3_600.0
+        repository.bulkMutateItems("m-skew", listOf(21L), "snooze", snoozedUntilEpochSec = futureSec)
+        assertNull(inboxDao.getServer("m-skew")?.supportsBulkSnooze)
     }
 }

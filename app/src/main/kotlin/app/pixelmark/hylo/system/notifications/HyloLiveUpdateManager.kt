@@ -1896,6 +1896,15 @@ class HyloLiveUpdateManager private constructor(
             ids
         }
         removedIds.forEach { notificationManager.cancel(it) }
+        val shortcutPrefix = "hylo_bubble:${sanitizeShortcutSegment(machineId)}:"
+        runCatching {
+            val staleShortcutIds = ShortcutManagerCompat.getDynamicShortcuts(context)
+                .mapNotNull { it.id }
+                .filter { it.startsWith(shortcutPrefix) }
+            if (staleShortcutIds.isNotEmpty()) {
+                ShortcutManagerCompat.removeDynamicShortcuts(context, staleShortcutIds)
+            }
+        }
     }
 
     fun clearLiveUpdate() {

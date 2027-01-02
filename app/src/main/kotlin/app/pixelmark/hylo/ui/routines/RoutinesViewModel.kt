@@ -341,6 +341,16 @@ class RoutinesViewModel private constructor(
         tabRefreshJob = viewModelScope.launch { refreshActiveTab(machine) }
     }
 
+    fun requestInboxRefresh(
+        silent: Boolean = false,
+        forceArchivedSync: Boolean = false,
+    ) {
+        if (currentMachine == null) return
+        viewModelScope.launch {
+            refreshInbox(silent = silent, forceArchivedSync = forceArchivedSync)
+        }
+    }
+
     fun clearBanner() {
         _state.update { it.copy(notice = null) }
     }
@@ -974,6 +984,8 @@ class RoutinesViewModel private constructor(
         schedule: String,
         prompt: String,
         deliver: String,
+        model: String? = null,
+        workdir: String? = null,
         onComplete: () -> Unit = {},
     ) {
         val machine = currentMachine ?: return
@@ -986,6 +998,14 @@ class RoutinesViewModel private constructor(
                     if (schedule.isNotBlank()) put("schedule", JsonPrimitive(schedule.trim()))
                     put("prompt", JsonPrimitive(prompt.trim()))
                     if (deliver.isNotBlank()) put("deliver", JsonPrimitive(deliver.trim()))
+                    val trimmedModel = model?.trim()
+                    if (!trimmedModel.isNullOrEmpty() || (model != null && !job.model.isNullOrBlank())) {
+                        put("model", JsonPrimitive(trimmedModel.orEmpty()))
+                    }
+                    val trimmedWorkdir = workdir?.trim()
+                    if (!trimmedWorkdir.isNullOrEmpty() || (workdir != null && !job.workdir.isNullOrBlank())) {
+                        put("workdir", JsonPrimitive(trimmedWorkdir.orEmpty()))
+                    }
                 }
                 val updated = restClient.updateCronJob(
                     machine = machine,
@@ -1012,7 +1032,18 @@ class RoutinesViewModel private constructor(
                         notice = GatewayErrorMapper.map(
                             throwable = err,
                             fallbackMessage = "Could not update routine.",
-                            retryAction = { updateCronRoutine(job, name, schedule, prompt, deliver, onComplete) },
+                            retryAction = {
+                                updateCronRoutine(
+                                    job = job,
+                                    name = name,
+                                    schedule = schedule,
+                                    prompt = prompt,
+                                    deliver = deliver,
+                                    model = model,
+                                    workdir = workdir,
+                                    onComplete = onComplete,
+                                )
+                            },
                         ),
                     )
                 }

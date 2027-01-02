@@ -873,7 +873,14 @@ data class McpServerConfigItem(
     val source: String = "config",
     val plugin: String? = null,
     val description: String? = null,
-)
+) {
+    override fun toString(): String {
+        val redactedEnv = env.keys.associateWith { "<redacted>" }
+        return "McpServerConfigItem(name=$name, transport=$transport, url=$url, command=$command, " +
+            "args=$args, env=$redactedEnv, auth=$auth, enabled=$enabled, source=$source, " +
+            "plugin=$plugin, description=$description)"
+    }
+}
 
 @Serializable
 data class McpServersListResponse(

@@ -1098,4 +1098,67 @@ class OnboardingScreenTest {
         assertNotNull(savedMachine)
         assertEquals("corp-client-cert-2", savedMachine?.clientCertAlias)
     }
+
+    @Test
+    fun lanOrTailscaleUrlAutoExpandsAdvancedOptions_andSessionTokenFallbackStaysVisibleWithOAuthProviders() {
+        val viewModel = buildViewModel()
+        assertEquals(false, viewModel.uiState.value.advancedOptionsExpanded)
+
+        viewModel.onUrlChanged("100.64.1.5:9120")
+        assertTrue(viewModel.uiState.value.advancedOptionsExpanded)
+
+        val viewModel2 = buildViewModel()
+        viewModel2.onUrlChanged("http://192.168.1.50:9120")
+        assertTrue(viewModel2.uiState.value.advancedOptionsExpanded)
+
+        val probe = app.pixelmark.hylo.core.network.GatewayHostProbe(
+            normalizedBaseUrl = "https://hermes.example",
+            status = app.pixelmark.hylo.core.protocol.GatewayStatusResponse(
+                version = "0.9.4",
+                gatewayRunning = true,
+                gatewayState = "ready",
+                authRequired = true,
+            ),
+            providers = listOf(
+                app.pixelmark.hylo.core.protocol.AuthProviderDescriptor(
+                    name = "nous",
+                    displayName = "Nous",
+                    supportsPassword = false,
+                ),
+            ),
+        )
+        var tokenSheetOpened = false
+        composeTestRule.setContent {
+            HyloExpressiveTheme(animatePaletteTransition = false) {
+                OnboardingContent(
+                    uiState = OnboardingUiState(
+                        urlInput = "https://hermes.example",
+                        probedHost = probe,
+                    ),
+                    snackbarHostState = androidx.compose.material3.SnackbarHostState(),
+                    onUrlChanged = {},
+                    onDisplayNameChanged = {},
+                    onToggleAdvancedOptions = {},
+                    onAllowPrivateCleartextChanged = {},
+                    onCheckHost = {},
+                    onSelectProvider = {},
+                    onCancelPkce = {},
+                    onOpenSessionTokenSheet = { tokenSheetOpened = true },
+                    onDismissSessionTokenSheet = {},
+                    onSessionTokenChanged = {},
+                    onToggleSessionTokenVisibility = {},
+                    onVerifySessionToken = {},
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule
+            .onNodeWithTag(OnboardingTestTags.OPEN_SESSION_TOKEN_SHEET_BUTTON)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        assertTrue(tokenSheetOpened)
+    }
 }

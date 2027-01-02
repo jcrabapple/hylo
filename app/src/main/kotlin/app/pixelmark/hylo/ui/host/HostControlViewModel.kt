@@ -1802,6 +1802,107 @@ class HostControlViewModel private constructor(
         _state.update { it.copy(openedLearningNode = null) }
     }
 
+    fun openBuiltinMemoryFile(filename: String) {
+        val cleanName = filename.trim()
+        if (cleanName != "MEMORY.md" && cleanName != "USER.md") return
+        val machine = currentMachine ?: return
+        viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, notice = null) }
+            try {
+                val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
+                val rawConfigPath = try {
+                    restClient.getRawConfigYaml(machine, profile).path
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    ""
+                }
+                val baseDir = rawConfigPath.trim().trimEnd('/').let { cfg ->
+                    val slash = cfg.lastIndexOf('/')
+                    if (slash > 0) cfg.substring(0, slash) else "~/.hermes"
+                }
+                val targetPath = "$baseDir/memories/$cleanName"
+                val content = try {
+                    restClient.readFsTextFile(machine, path = targetPath, profile = profile).text
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (err: Throwable) {
+                    val httpStatus = (err as? GatewayNetworkException)?.error as? GatewayNetworkError.HttpStatus
+                    if (httpStatus != null && httpStatus.statusCode == 404) {
+                        ""
+                    } else {
+                        throw err
+                    }
+                }
+                _state.update(epoch) {
+                    it.copy(
+                        isBusy = false,
+                        openedMemoryFile = OpenedMemoryFile(
+                            filename = cleanName,
+                            path = targetPath,
+                            content = content,
+                        ),
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
+                _state.update(epoch) {
+                    it.copy(
+                        isBusy = false,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Could not load $cleanName.",
+                            retryAction = { openBuiltinMemoryFile(cleanName) },
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun saveBuiltinMemoryFile(filename: String, path: String, content: String) {
+        val machine = currentMachine ?: return
+        viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
+            _state.update(epoch) { it.copy(isBusy = true, notice = null) }
+            try {
+                val profile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
+                restClient.writeFsTextFile(machine, path = path, content = content, profile = profile)
+                _state.update(epoch) {
+                    it.copy(
+                        isBusy = false,
+                        openedMemoryFile = OpenedMemoryFile(
+                            filename = filename,
+                            path = path,
+                            content = content,
+                        ),
+                        notice = HubNotice.info("Saved $filename"),
+                    )
+                }
+                refreshMemory(machine, silent = true)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
+                _state.update(epoch) {
+                    it.copy(
+                        isBusy = false,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Could not save $filename.",
+                            retryAction = { saveBuiltinMemoryFile(filename, path, content) },
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun closeBuiltinMemoryFile() {
+        _state.update { it.copy(openedMemoryFile = null) }
+    }
+
     fun saveLearningNode(nodeId: String, content: String) {
         val machine = currentMachine ?: return
         viewModelScope.launch {
@@ -2590,29 +2691,66 @@ class HostControlViewModel private constructor(
             return current
         }
 
-        fun parseConfigFieldValue(type: String, rawText: String): JsonElement {
+        fun validateConfigFieldValue(type: String, rawText: String): Result<JsonElement> {
             val trimmed = rawText.trim()
             return when (type.lowercase()) {
-                "bool", "boolean" -> JsonPrimitive(trimmed.equals("true", ignoreCase = true))
-                "int", "integer" -> trimmed.toLongOrNull()?.let { JsonPrimitive(it) } ?: JsonPrimitive(trimmed)
-                "float", "number" -> trimmed.toDoubleOrNull()?.let { JsonPrimitive(it) } ?: JsonPrimitive(trimmed)
-                "list", "array", "object", "dict", "json" -> {
+                "bool", "boolean" -> when (trimmed.lowercase()) {
+                    "true" -> Result.success(JsonPrimitive(true))
+                    "false" -> Result.success(JsonPrimitive(false))
+                    else -> Result.failure(IllegalArgumentException("Enter true or false."))
+                }
+                "int", "integer" -> trimmed.toLongOrNull()
+                    ?.let { Result.success(JsonPrimitive(it)) }
+                    ?: Result.failure(IllegalArgumentException("Enter a valid integer."))
+                "float", "number" -> trimmed.toDoubleOrNull()
+                    ?.takeIf { it.isFinite() }
+                    ?.let { Result.success(JsonPrimitive(it)) }
+                    ?: Result.failure(IllegalArgumentException("Enter a valid finite number."))
+                "list", "array" -> {
                     if (trimmed.isEmpty()) {
-                        JsonPrimitive("")
+                        Result.success(kotlinx.serialization.json.JsonArray(emptyList()))
                     } else {
-                        runCatching { HyloJson.parseToJsonElement(trimmed) }.getOrElse { JsonPrimitive(rawText) }
+                        val parsed = runCatching { HyloJson.parseToJsonElement(trimmed) }.getOrNull()
+                        if (parsed is kotlinx.serialization.json.JsonArray) {
+                            Result.success(parsed)
+                        } else {
+                            Result.failure(IllegalArgumentException("Enter a valid JSON array (e.g. [\"a\", \"b\"])."))
+                        }
+                    }
+                }
+                "object", "dict" -> {
+                    if (trimmed.isEmpty()) {
+                        Result.success(JsonObject(emptyMap()))
+                    } else {
+                        val parsed = runCatching { HyloJson.parseToJsonElement(trimmed) }.getOrNull()
+                        if (parsed is JsonObject) {
+                            Result.success(parsed)
+                        } else {
+                            Result.failure(IllegalArgumentException("Enter a valid JSON object (e.g. {\"key\": \"value\"})."))
+                        }
+                    }
+                }
+                "json" -> {
+                    if (trimmed.isEmpty()) {
+                        Result.success(JsonObject(emptyMap()))
+                    } else {
+                        runCatching { HyloJson.parseToJsonElement(trimmed) }
+                            .recoverCatching { throw IllegalArgumentException("Enter valid JSON.") }
                     }
                 }
                 else -> {
                     if ((trimmed.startsWith("[") && trimmed.endsWith("]")) ||
                         (trimmed.startsWith("{") && trimmed.endsWith("}"))
                     ) {
-                        runCatching { HyloJson.parseToJsonElement(trimmed) }.getOrElse { JsonPrimitive(rawText) }
+                        Result.success(runCatching { HyloJson.parseToJsonElement(trimmed) }.getOrElse { JsonPrimitive(rawText) })
                     } else {
-                        JsonPrimitive(rawText)
+                        Result.success(JsonPrimitive(rawText))
                     }
                 }
             }
         }
+
+        fun parseConfigFieldValue(type: String, rawText: String): JsonElement =
+            validateConfigFieldValue(type, rawText).getOrElse { JsonPrimitive(rawText.trim()) }
     }
 }

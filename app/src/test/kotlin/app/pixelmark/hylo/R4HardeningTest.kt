@@ -36,6 +36,7 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.app.NotificationCompat
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.ListenableWorker
 import androidx.work.testing.TestListenableWorkerBuilder
@@ -993,64 +994,71 @@ class R4HardeningTest {
         )
 
         // 1. Cold start: blank primaryMachineId or empty availableProfiles returns false for OpenTeammate & OpenLivingBoard
-        assertFalse(
-            routePhaseFiveAction(
-                action = HyloSystemAction.OpenTeammate("m-1", "coder", "canon-coder"),
-                primaryMachineId = "",
-                availableProfiles = emptyList(),
-                deck = deck,
-                chatsHub = hub,
-                chatThread = thread,
-                agents = agents,
-            ),
-        )
-        assertFalse(
-            routePhaseFiveAction(
-                action = HyloSystemAction.OpenTeammate("m-1", "coder", "canon-coder"),
-                primaryMachineId = "m-1",
-                availableProfiles = emptyList(),
-                deck = deck,
-                chatsHub = hub,
-                chatThread = thread,
-                agents = agents,
-            ),
-        )
-        assertFalse(
-            routePhaseFiveAction(
-                action = HyloSystemAction.OpenLivingBoard("m-1", "coder", "b-1", isTodayBoard = true),
-                primaryMachineId = "m-1",
-                availableProfiles = emptyList(),
-                deck = deck,
-                chatsHub = hub,
-                chatThread = thread,
-                agents = agents,
-            ),
-        )
-
-        // 2. Cross-machine OpenBrowserHandoff switches primaryMachine instead of dialing m-1
-        assertFalse(
-            routePhaseFiveAction(
-                action = HyloSystemAction.OpenBrowserHandoff(
-                    machineId = "m-2",
-                    profileName = "coder",
-                    sessionId = "sess-m2",
-                    requestId = "req-m2",
-                    browserSessionId = "bs-m2",
+        try {
+            assertFalse(
+                routePhaseFiveAction(
+                    action = HyloSystemAction.OpenTeammate("m-1", "coder", "canon-coder"),
+                    primaryMachineId = "",
+                    availableProfiles = emptyList(),
+                    deck = deck,
+                    chatsHub = hub,
+                    chatThread = thread,
+                    agents = agents,
                 ),
-                primaryMachineId = "m-1",
-                availableProfiles = listOf(profile),
-                deck = deck,
-                chatsHub = hub,
-                chatThread = thread,
-                agents = agents,
-            ),
-        )
-        assertNull("Must not open m-2 session while primary machine is still m-1", thread.uiState.value.activeSessionId)
-        composeTestRule.waitUntil(3_000L) {
-            Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-            switchedMachines.contains("m-2")
+            )
+            assertFalse(
+                routePhaseFiveAction(
+                    action = HyloSystemAction.OpenTeammate("m-1", "coder", "canon-coder"),
+                    primaryMachineId = "m-1",
+                    availableProfiles = emptyList(),
+                    deck = deck,
+                    chatsHub = hub,
+                    chatThread = thread,
+                    agents = agents,
+                ),
+            )
+            assertFalse(
+                routePhaseFiveAction(
+                    action = HyloSystemAction.OpenLivingBoard("m-1", "coder", "b-1", isTodayBoard = true),
+                    primaryMachineId = "m-1",
+                    availableProfiles = emptyList(),
+                    deck = deck,
+                    chatsHub = hub,
+                    chatThread = thread,
+                    agents = agents,
+                ),
+            )
+
+            // 2. Cross-machine OpenBrowserHandoff switches primaryMachine instead of dialing m-1
+            assertFalse(
+                routePhaseFiveAction(
+                    action = HyloSystemAction.OpenBrowserHandoff(
+                        machineId = "m-2",
+                        profileName = "coder",
+                        sessionId = "sess-m2",
+                        requestId = "req-m2",
+                        browserSessionId = "bs-m2",
+                    ),
+                    primaryMachineId = "m-1",
+                    availableProfiles = listOf(profile),
+                    deck = deck,
+                    chatsHub = hub,
+                    chatThread = thread,
+                    agents = agents,
+                ),
+            )
+            assertNull("Must not open m-2 session while primary machine is still m-1", thread.uiState.value.activeSessionId)
+            composeTestRule.waitUntil(3_000L) {
+                Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                switchedMachines.contains("m-2")
+            }
+            assertTrue("Cross-machine OpenBrowserHandoff must switch primaryMachine to m-2", switchedMachines.contains("m-2"))
+        } finally {
+            deck.viewModelScope.cancel()
+            hub.viewModelScope.cancel()
+            thread.viewModelScope.cancel()
+            agents.viewModelScope.cancel()
         }
-        assertTrue("Cross-machine OpenBrowserHandoff must switch primaryMachine to m-2", switchedMachines.contains("m-2"))
     }
 
     @Test

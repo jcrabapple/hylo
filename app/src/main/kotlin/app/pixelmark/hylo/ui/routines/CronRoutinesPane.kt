@@ -1249,13 +1249,14 @@ internal fun CronRoutinesPane(
             initialSchedule = pendingDraft?.schedule.orEmpty().ifBlank { "every 1h" },
             initialPrompt = pendingDraft?.prompt.orEmpty(),
             initialProfileName = pendingDraft?.profileName.orEmpty(),
+            availableProfiles = uiState.profiles,
             deliveryTargets = uiState.deliveryTargets.map { it.id }.ifEmpty { listOf("local", "inbox") },
             isBusy = uiState.isBusy,
             onDismiss = {
                 isCreateSheetOpen = false
                 if (pendingDraft != null) viewModel.consumePendingCronDraft()
             },
-            onSave = { name, schedule, prompt, deliver, model, workdir ->
+            onSave = { name, schedule, prompt, deliver, model, workdir, profileOverride ->
                 viewModel.createCronRoutine(
                     name = name,
                     schedule = schedule,
@@ -1263,7 +1264,7 @@ internal fun CronRoutinesPane(
                     deliver = deliver,
                     model = model,
                     workdir = workdir,
-                    profileOverride = pendingDraft?.profileName,
+                    profileOverride = profileOverride ?: pendingDraft?.profileName,
                     onComplete = {
                         isCreateSheetOpen = false
                         if (pendingDraft != null) viewModel.consumePendingCronDraft()
@@ -1291,16 +1292,19 @@ internal fun CronRoutinesPane(
     editingJob?.let { job ->
         CronJobEditorSheet(
             existingJob = job,
+            availableProfiles = uiState.profiles,
             deliveryTargets = uiState.deliveryTargets.map { it.id }.ifEmpty { listOf("local", "inbox") },
             isBusy = uiState.isBusy,
             onDismiss = { editingJobKey = null },
-            onSave = { name, schedule, prompt, deliver, _, _ ->
+            onSave = { name, schedule, prompt, deliver, model, workdir, _ ->
                 viewModel.updateCronRoutine(
                     job = job,
                     name = name,
                     schedule = schedule,
                     prompt = prompt,
                     deliver = deliver,
+                    model = model,
+                    workdir = workdir,
                     onComplete = { editingJobKey = null },
                 )
             },
@@ -2169,27 +2173,49 @@ private fun CronJobCard(
 }
 
 @Composable
-private fun CronJobEditorSheet(
+internal fun CronJobEditorSheet(
     existingJob: CronJobItem?,
     deliveryTargets: List<String>,
     isBusy: Boolean,
     onDismiss: () -> Unit,
-    onSave: (name: String, schedule: String, prompt: String, deliver: String, model: String?, workdir: String?) -> Unit,
+    onSave: (
+        name: String,
+        schedule: String,
+        prompt: String,
+        deliver: String,
+        model: String?,
+        workdir: String?,
+        profileOverride: String?,
+    ) -> Unit,
     initialName: String = "",
     initialSchedule: String = "every 1h",
     initialPrompt: String = "",
     initialProfileName: String = "",
+    availableProfiles: List<app.pixelmark.hylo.core.database.entity.AgentProfileEntity> = emptyList(),
 ) {
     val draftKey = existingJob?.id ?: "new:$initialName:$initialPrompt:$initialProfileName"
     var name by rememberSaveable(draftKey) { mutableStateOf(existingJob?.name ?: initialName) }
     var schedule by rememberSaveable(draftKey) {
         mutableStateOf(existingJob?.scheduleDisplay.orEmpty().ifBlank { initialSchedule.ifBlank { "every 1h" } })
     }
+    var useVisualSchedule by rememberSaveable(draftKey) {
+        mutableStateOf(parseCronToVisual(schedule) != null)
+    }
     var prompt by rememberSaveable(draftKey) { mutableStateOf(existingJob?.prompt ?: initialPrompt) }
     var deliver by rememberSaveable(draftKey) { mutableStateOf(existingJob?.deliverDisplay ?: "local") }
     var model by rememberSaveable(draftKey) { mutableStateOf(existingJob?.model.orEmpty()) }
     var workdir by rememberSaveable(draftKey) { mutableStateOf(existingJob?.workdir.orEmpty()) }
-    var showAdvanced by rememberSaveable(draftKey) { mutableStateOf(false) }
+    var selectedProfile by rememberSaveable(draftKey) {
+        mutableStateOf(
+            initialProfileName.ifBlank {
+                availableProfiles.firstOrNull { it.isActiveOnHost }?.profileName
+                    ?: availableProfiles.firstOrNull()?.profileName.orEmpty()
+            },
+        )
+    }
+    var showAdvanced by rememberSaveable(draftKey) {
+        mutableStateOf(!existingJob?.model.isNullOrBlank() || !existingJob?.workdir.isNullOrBlank())
+    }
     val (channelTargets, teammateTargets) = remember(deliveryTargets) {
         partitionDeliveryTargets(deliveryTargets)
     }
@@ -2214,7 +2240,30 @@ private fun CronJobEditorSheet(
                 text = if (existingJob == null) "New Cron Routine" else "Edit Routine",
                 style = MaterialTheme.typography.titleLargeEmphasized,
             )
-            if (existingJob == null && initialProfileName.isNotBlank()) {
+            if (existingJob == null && availableProfiles.size > 1) {
+                Text(
+                    text = "Agent Profile",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    availableProfiles.forEach { profile ->
+                        FilterChip(
+                            selected = selectedProfile == profile.profileName,
+                            onClick = { selectedProfile = profile.profileName },
+                            label = { Text("@${profile.profileName}", maxLines = 1, softWrap = false) },
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                                .testTag("cron_profile_chip_${profile.profileName}"),
+                        )
+                    }
+                }
+            } else if (existingJob == null && initialProfileName.isNotBlank()) {
                 Text(
                     text = "Target agent profile: @$initialProfileName",
                     style = MaterialTheme.typography.bodySmall,
@@ -2232,6 +2281,43 @@ private fun CronJobEditorSheet(
                     .testTag(RoutinesTestTags.CRON_SHEET_NAME),
             )
 
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FilterChip(
+                    selected = useVisualSchedule,
+                    onClick = {
+                        useVisualSchedule = true
+                        if (parseCronToVisual(schedule) == null) {
+                            schedule = buildVisualCronExpression(VisualCronDraft(CronVisualMode.DAILY))
+                        }
+                    },
+                    label = { Text("Visual", maxLines = 1, softWrap = false) },
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                        .testTag("cron_schedule_mode_visual"),
+                )
+                FilterChip(
+                    selected = !useVisualSchedule,
+                    onClick = { useVisualSchedule = false },
+                    label = { Text("Expression", maxLines = 1, softWrap = false) },
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                        .testTag("cron_schedule_mode_raw"),
+                )
+            }
+
+            if (useVisualSchedule) {
+                val visualDraft = parseCronToVisual(schedule) ?: VisualCronDraft(CronVisualMode.DAILY)
+                CronScheduleVisualBuilder(
+                    draft = visualDraft,
+                    expression = schedule,
+                    onDraftChanged = { updated -> schedule = buildVisualCronExpression(updated) },
+                )
+            }
+
             OutlinedTextField(
                 value = schedule,
                 onValueChange = { schedule = it },
@@ -2242,32 +2328,6 @@ private fun CronJobEditorSheet(
                     .fillMaxWidth()
                     .testTag(RoutinesTestTags.CRON_SHEET_SCHEDULE),
             )
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                listOf(
-                    "Every 30m" to "every 30m",
-                    "Every 2h" to "every 2h",
-                    "Daily 9 AM" to "0 9 * * *",
-                    "Weekdays 9 AM" to "0 9 * * 1-5",
-                ).forEach { (presetLabel, presetExpr) ->
-                    FilterChip(
-                        selected = schedule.trim() == presetExpr,
-                        onClick = { schedule = presetExpr },
-                        label = {
-                            Text(
-                                text = presetLabel,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                        },
-                    )
-                }
-            }
 
             OutlinedTextField(
                 value = prompt,
@@ -2322,31 +2382,30 @@ private fun CronJobEditorSheet(
                 }
             }
 
-            if (existingJob == null) {
-                TextButton(
-                    onClick = { showAdvanced = !showAdvanced },
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
-                ) {
-                    Text(
-                        if (showAdvanced) "Hide advanced options" else "Advanced options (model & workdir)",
-                    )
-                }
-                if (showAdvanced) {
-                    OutlinedTextField(
-                        value = model,
-                        onValueChange = { model = it },
-                        label = { Text("Model Override (optional)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = workdir,
-                        onValueChange = { workdir = it },
-                        label = { Text("Working Directory (optional)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+            TextButton(
+                onClick = { showAdvanced = !showAdvanced },
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                modifier = Modifier.defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget),
+            ) {
+                Text(
+                    if (showAdvanced) "Hide advanced options" else "Advanced options (model & workdir)",
+                )
+            }
+            if (showAdvanced) {
+                OutlinedTextField(
+                    value = model,
+                    onValueChange = { model = it },
+                    label = { Text("Model Override (optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = workdir,
+                    onValueChange = { workdir = it },
+                    label = { Text("Working Directory (optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
 
             Row(
@@ -2361,7 +2420,8 @@ private fun CronJobEditorSheet(
                 Button(
                     onClick = {
                         haptics(HyloHapticEvent.CONFIRM)
-                        onSave(name, schedule, prompt, deliver, model, workdir)
+                        val profileChoice = selectedProfile.takeIf { existingJob == null && it.isNotBlank() }
+                        onSave(name, schedule, prompt, deliver, model, workdir, profileChoice)
                     },
                     enabled = !isBusy && schedule.isNotBlank() && (existingJob != null || prompt.isNotBlank()),
                     modifier = Modifier.testTag(RoutinesTestTags.CRON_SHEET_SUBMIT),
