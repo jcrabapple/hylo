@@ -107,6 +107,7 @@ class HyloBackgroundSyncWorker(
 
         val isExplicitInboxFlush = tags.contains(InboxSyncTrigger.TAG_MUTATION_FLUSH) ||
             tags.contains(InboxSyncTrigger.TAG_DELTA_SYNC)
+        val isGatewayWakeSync = tags.contains(InboxSyncTrigger.TAG_GATEWAY_WAKE_SYNC)
 
         val prefs = runCatching { entryPoint.preferencesRepository().preferences.first() }.getOrNull()
             ?: return Result.success()
@@ -129,7 +130,7 @@ class HyloBackgroundSyncWorker(
             }
         }
 
-        if (!prefs.backgroundPeriodicSyncEnabled) return Result.success()
+        if (!prefs.backgroundPeriodicSyncEnabled && !isGatewayWakeSync) return Result.success()
 
         val profiles = runCatching {
             entryPoint.agentProfileDao().getProfilesForMachine(machine.machineId)
@@ -149,22 +150,41 @@ class HyloBackgroundSyncWorker(
                 engine.connectionState.value is ConnectionStatus.Connected &&
                 engine.activeMachineId.value == machine.machineId
             ) {
+                val liveUpdateManager = if (isGatewayWakeSync) resolveLiveUpdateManager() else null
+                if (liveUpdateManager != null) {
+                    runCatching {
+                        liveUpdateManager.syncApprovalAlerts(engine.pendingServerRequests.value)
+                    }
+                    runCatching {
+                        liveUpdateManager.syncConnectionAlerts(engine.pendingConnectionOperations.value)
+                    }
+                }
                 val existingCounts = WidgetInboxCache.readCounts(applicationContext, machine.machineId)
                 val unreadCounts = LinkedHashMap<String, Int>()
                 var anyInboxSuccess = false
                 for (name in profileNames.take(12)) {
-                    val fetchedCount = try {
+                    val fetchedResult = try {
                         engine.sendRpc<InboxListParams, InboxListResult>(
                             machineId = machine.machineId,
                             method = GatewayMethods.INBOX_LIST,
                             params = InboxListParams(profile = name, limit = 20),
-                        ).unreadCount.also { anyInboxSuccess = true }
+                        ).also { anyInboxSuccess = true }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: Throwable) {
-                        existingCounts[name] ?: 0
+                        null
                     }
+                    val fetchedCount = fetchedResult?.unreadCount ?: (existingCounts[name] ?: 0)
                     if (fetchedCount > 0) unreadCounts[name] = fetchedCount
+                    if (liveUpdateManager != null && fetchedResult != null && fetchedResult.items.isNotEmpty()) {
+                        runCatching {
+                            liveUpdateManager.postGatewayWakeUnreadReplies(
+                                machineId = machine.machineId,
+                                profileName = name,
+                                items = fetchedResult.items,
+                            )
+                        }
+                    }
                 }
                 if (anyInboxSuccess) {
                     WidgetInboxCache.updateCounts(applicationContext, machine.machineId, unreadCounts)
@@ -217,14 +237,19 @@ class HyloBackgroundSyncWorker(
         }
     }
 
-    private fun resolveAppInForeground(): Boolean {
-        isAppInForegroundOverride?.let { return it.invoke() }
+    private fun resolveLiveUpdateManager(): HyloLiveUpdateManager? {
+        liveUpdateManagerOverride?.let { return it }
         return runCatching {
             EntryPointAccessors.fromApplication(
                 applicationContext.applicationContext,
                 HyloForegroundStateEntryPoint::class.java,
-            ).liveUpdateManager().isAppInForeground()
-        }.getOrDefault(false)
+            ).liveUpdateManager()
+        }.getOrNull()
+    }
+
+    private fun resolveAppInForeground(): Boolean {
+        isAppInForegroundOverride?.let { return it.invoke() }
+        return resolveLiveUpdateManager()?.isAppInForeground() ?: false
     }
 
     private suspend fun ensureConnected(engine: GatewaySessionEngine, machine: MachineEntity) {
@@ -259,5 +284,8 @@ class HyloBackgroundSyncWorker(
 
         @Volatile
         internal var isAppInForegroundOverride: (() -> Boolean)? = null
+
+        @Volatile
+        internal var liveUpdateManagerOverride: HyloLiveUpdateManager? = null
     }
 }

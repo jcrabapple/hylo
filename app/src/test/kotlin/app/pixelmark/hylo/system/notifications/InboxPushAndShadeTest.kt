@@ -186,42 +186,26 @@ class InboxPushAndShadeTest {
     }
 
     @Test
-    fun flavorManifestAndTransport_isolateUnifiedPushStrictlyToFoss() {
+    fun flavorManifestAndTransport_enableUnifiedPushAcrossBothPlayAndFoss() {
         val appDir = locateAppModuleDir()
         val mainManifest = File(appDir, "src/main/AndroidManifest.xml").readText()
         val fossManifest = File(appDir, "src/foss/AndroidManifest.xml").readText()
         val playManifest = File(appDir, "src/play/AndroidManifest.xml").readText()
 
-        assertTrue(fossManifest.contains("org.unifiedpush.android.distributor.REGISTER"))
-        assertTrue(fossManifest.contains("FossUnifiedPushReceiver"))
-        assertTrue(fossManifest.contains("org.unifiedpush.android.connector.NEW_ENDPOINT"))
-        assertTrue(fossManifest.contains("org.unifiedpush.android.connector.MESSAGE"))
-        assertTrue(fossManifest.contains("org.unifiedpush.android.connector.UNREGISTERED"))
-        assertTrue(fossManifest.contains("org.unifiedpush.android.connector.REGISTRATION_FAILED"))
+        assertTrue(mainManifest.contains("org.unifiedpush.android.distributor.REGISTER"))
+        assertTrue(mainManifest.contains("HyloUnifiedPushReceiver"))
+        assertTrue(mainManifest.contains("org.unifiedpush.android.connector.NEW_ENDPOINT"))
+        assertTrue(mainManifest.contains("org.unifiedpush.android.connector.MESSAGE"))
+        assertTrue(mainManifest.contains("org.unifiedpush.android.connector.UNREGISTERED"))
+        assertTrue(mainManifest.contains("org.unifiedpush.android.connector.REGISTRATION_FAILED"))
 
-        assertFalse(playManifest.contains("unifiedpush"))
+        assertFalse(fossManifest.contains("FossUnifiedPushReceiver"))
         assertFalse(playManifest.contains("FossUnifiedPushReceiver"))
-        assertFalse(mainManifest.contains("unifiedpush"))
-        assertFalse(mainManifest.contains("FossUnifiedPushReceiver"))
+        assertTrue(playManifest.contains("android.permission.FOREGROUND_SERVICE"))
+        assertTrue(playManifest.contains("tools:node=\"remove\""))
 
-        when (BuildConfig.FLAVOR) {
-            "foss" -> {
-                val transport = Class.forName(
-                    "app.pixelmark.hylo.system.notifications.FossUnifiedPushTransport",
-                ).getDeclaredConstructor().newInstance() as InboxPushTransport
-                assertTrue(transport.isSupported)
-            }
-
-            "play" -> {
-                val transport = Class.forName(
-                    "app.pixelmark.hylo.system.notifications.PlayInboxPushTransport",
-                ).getDeclaredConstructor().newInstance() as InboxPushTransport
-                assertFalse(transport.isSupported)
-                assertTrue(transport.findInstalledDistributors(context).isEmpty())
-                assertNull(transport.readConfiguredDistributor(context))
-                assertFalse(transport.registerDistributor(context, MACHINE_ID, "io.heckel.ntfy"))
-            }
-        }
+        val transport: InboxPushTransport = HyloUnifiedPushTransport()
+        assertTrue("UnifiedPush must be supported on ${BuildConfig.FLAVOR}", transport.isSupported)
     }
 
     @Test

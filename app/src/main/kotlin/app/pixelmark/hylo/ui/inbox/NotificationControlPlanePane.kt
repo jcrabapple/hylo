@@ -1462,6 +1462,82 @@ fun InboxConnectionAndPushCard(
                         Spacer(modifier = Modifier.size(8.dp))
                         Text("Pair Hermes Inbox", style = MaterialTheme.typography.labelLargeEmphasized)
                     }
+
+                    if (isFossFlavor) {
+                        HorizontalDivider(color = scheme.outlineVariant)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "UnifiedPush Distributor",
+                                style = MaterialTheme.typography.labelLargeEmphasized,
+                                color = scheme.onSurface,
+                            )
+                            if (installedDistributors.isEmpty()) {
+                                Text(
+                                    text = "No UnifiedPush distributor installed. Install ntfy for Doze-safe encrypted push (background sync stays active).",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = scheme.onSurfaceVariant,
+                                )
+                            } else {
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    installedDistributors.forEach { pkg ->
+                                        val isSelected = pkg == activeDistributor
+                                        FilterChip(
+                                            selected = isSelected,
+                                            onClick = {
+                                                haptics(HyloHapticEvent.TICK)
+                                                onSelectDistributor(pkg)
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = pkg,
+                                                    style = MaterialTheme.typography.labelMedium.copy(
+                                                        fontFamily = HyloMonoFontFamily,
+                                                    ),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            },
+                                            leadingIcon = if (isSelected) {
+                                                {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Check,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(16.dp),
+                                                    )
+                                                }
+                                            } else {
+                                                null
+                                            },
+                                            shape = HyloShapeTokens.Full,
+                                            modifier = Modifier.defaultMinSize(
+                                                minWidth = HyloMotion.MinimumTouchTarget,
+                                                minHeight = HyloMotion.MinimumTouchTarget,
+                                            ),
+                                        )
+                                    }
+                                }
+                            }
+                            if (pushRegistered) {
+                                OutlinedButton(
+                                    onClick = {
+                                        haptics(HyloHapticEvent.TICK)
+                                        onDisablePush()
+                                    },
+                                    shape = HyloShapeTokens.Full,
+                                    modifier = Modifier.defaultMinSize(
+                                        minWidth = HyloMotion.MinimumTouchTarget,
+                                        minHeight = HyloMotion.MinimumTouchTarget,
+                                    ),
+                                ) {
+                                    Text("Disable Push", style = MaterialTheme.typography.labelLargeEmphasized)
+                                }
+                            }
+                        }
+                    }
                 } else {
                     val statusMeta = buildString {
                         if (server.deviceName.isNotBlank()) {

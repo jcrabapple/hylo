@@ -34,10 +34,11 @@ import kotlinx.coroutines.CancellationException
 import java.security.MessageDigest
 
 /**
- * Flavor-isolated Hermes Inbox push transport contract.
+ * Shared UnifiedPush transport contract used across both `foss` and `play` flavors.
  *
- * - `foss`: backed by [FossUnifiedPushTransport] (UnifiedPush distributor broadcasts + RFC 8291 E2EE).
- * - `play`: backed by [PlayInboxPushTransport] (`isSupported = false`, zero broadcast receivers).
+ * Backed by [HyloUnifiedPushTransport] (zero-GMS UnifiedPush distributor broadcasts +
+ * RFC 8291 `aes128gcm` E2EE + 49-byte HMAC-SHA256 wake-tickle frames for Hermes Gateway
+ * and Hermes Inbox).
  */
 interface InboxPushTransport {
     val isSupported: Boolean
@@ -127,8 +128,10 @@ object InboxUnifiedPushValidator {
 object InboxSyncTrigger {
     const val TAG_MUTATION_FLUSH: String = "hylo_inbox_mutation_flush"
     const val TAG_DELTA_SYNC: String = "hylo_inbox_delta_sync"
+    const val TAG_GATEWAY_WAKE_SYNC: String = "hylo_gateway_wake_sync"
     const val UNIQUE_WORK_MUTATION_FLUSH: String = "hylo_inbox_mutation_flush"
     const val UNIQUE_WORK_DELTA_SYNC: String = "hylo_inbox_delta_sync"
+    const val UNIQUE_WORK_GATEWAY_WAKE_SYNC: String = "hylo_gateway_wake_sync"
     const val KEY_MACHINE_ID: String = "machine_id"
     const val KEY_INBOX_TRIGGER: String = "inbox_trigger"
 
@@ -137,6 +140,9 @@ object InboxSyncTrigger {
 
     @Volatile
     var onEnqueueDeltaSync: ((Context, String) -> Unit)? = null
+
+    @Volatile
+    var onEnqueueGatewayWakeSync: ((Context, String) -> Unit)? = null
 
     fun enqueueMutationFlush(context: Context, machineId: String) {
         if (DemoModeConstants.isDemoMachineId(machineId)) return
@@ -164,6 +170,26 @@ object InboxSyncTrigger {
             context = context,
             uniqueWorkName = UNIQUE_WORK_DELTA_SYNC,
             tag = TAG_DELTA_SYNC,
+            machineId = machineId,
+        )
+    }
+
+    /**
+     * Enqueues an expedited one-shot [HyloBackgroundSyncWorker] run in response to a verified
+     * 49-byte Hermes Gateway wake-tickle frame so pending approvals and unread replies are
+     * fetched from [GatewaySessionEngine] and posted via [HyloLiveUpdateManager].
+     */
+    fun enqueueGatewayWakeSync(context: Context, machineId: String) {
+        if (DemoModeConstants.isDemoMachineId(machineId)) return
+        val hook = onEnqueueGatewayWakeSync
+        if (hook != null) {
+            runCatching { hook.invoke(context.applicationContext, machineId) }
+            return
+        }
+        enqueueOneShotWork(
+            context = context,
+            uniqueWorkName = UNIQUE_WORK_GATEWAY_WAKE_SYNC,
+            tag = TAG_GATEWAY_WAKE_SYNC,
             machineId = machineId,
         )
     }

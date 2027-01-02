@@ -25,6 +25,7 @@ import app.pixelmark.hylo.core.database.entity.InboxServerEntity
 import app.pixelmark.hylo.core.database.prefs.InboxSortOrder
 import app.pixelmark.hylo.core.network.inbox.InboxJobRuleUpdateRequest
 import app.pixelmark.hylo.core.protocol.CronJobItem
+import app.pixelmark.hylo.system.notifications.HyloUnifiedPushTransport
 import app.pixelmark.hylo.system.notifications.InboxNotificationChannels
 import app.pixelmark.hylo.system.notifications.InboxPushTransport
 import kotlinx.coroutines.CoroutineDispatcher
@@ -45,6 +46,7 @@ data class InboxSystemStatusSnapshot(
     val installedDistributors: List<String> = emptyList(),
     val configuredDistributor: String? = null,
     val blockedChannels: List<InboxNotificationChannels.Spec> = emptyList(),
+    val pushRegistered: Boolean = false,
 )
 
 internal fun loadInboxSystemStatusSnapshot(
@@ -58,6 +60,7 @@ internal fun loadInboxSystemStatusSnapshot(
         installedDistributors = activePushTransport?.findInstalledDistributors(context).orEmpty(),
         configuredDistributor = activePushTransport?.readConfiguredDistributor(context),
         blockedChannels = detectBlockedChannels(context),
+        pushRegistered = activePushTransport != null && HyloUnifiedPushTransport.isPushRegistered(context),
     )
 }
 
@@ -72,6 +75,7 @@ data class InboxHubBindings(
     val installedDistributors: List<String> = emptyList(),
     val activeDistributor: String? = null,
     val blockedChannels: List<InboxNotificationChannels.Spec> = emptyList(),
+    val pushRegistered: Boolean = false,
     val onSelectLane: (InboxWorkspaceLane) -> Unit = {},
     val onSelectFilter: (InboxWorkspaceFilter) -> Unit = {},
     val onSelectDigestCategory: (String?) -> Unit = {},
@@ -357,6 +361,7 @@ private fun assembleInboxHubBindings(
         installedDistributors = systemStatus.installedDistributors,
         activeDistributor = activeDist,
         blockedChannels = systemStatus.blockedChannels,
+        pushRegistered = uiState.server?.pushEnabled == true || systemStatus.pushRegistered,
         onSelectLane = callbacks.onSelectLane,
         onSelectFilter = callbacks.onSelectFilter,
         onSelectDigestCategory = callbacks.onSelectDigestCategory,
