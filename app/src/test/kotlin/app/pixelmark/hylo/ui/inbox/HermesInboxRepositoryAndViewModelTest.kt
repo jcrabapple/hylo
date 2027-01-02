@@ -1848,6 +1848,274 @@ class HermesInboxRepositoryAndViewModelTest {
     }
 
     @Test
+    fun observeItems_sqlFilteringAndSearchMatchExactLegacySemanticsAcrossAllLanesFiltersProfilesAndQueries() = runTest {
+        seedPrimaryMachine("m-sql-eq")
+        val now = fakeClockMs.get() / 1_000.0
+        inboxDao.upsertItems(
+            listOf(
+                InboxItemEntity(
+                    machineId = "m-sql-eq",
+                    remoteId = 1L,
+                    source = "cron",
+                    lane = InboxItemEntity.LANE_RESULTS,
+                    category = "cron",
+                    title = "Nightly Backup Checksum",
+                    summary = "Verified 120 shards",
+                    body = "Detailed body containing unique_body_needle_alpha",
+                    profileName = "ops",
+                    tsEpochSec = now - 10.0,
+                    read = false,
+                    attention = true,
+                ),
+                InboxItemEntity(
+                    machineId = "m-sql-eq",
+                    remoteId = 2L,
+                    source = "delivery",
+                    lane = InboxItemEntity.LANE_DELIVERY,
+                    category = "reports",
+                    title = "Weekly Cost Report",
+                    summary = "GPU spend stable",
+                    body = "Report body text",
+                    profileName = " OPS ",
+                    tsEpochSec = now - 20.0,
+                    read = true,
+                    starred = true,
+                ),
+                InboxItemEntity(
+                    machineId = "m-sql-eq",
+                    remoteId = 3L,
+                    source = "delivery",
+                    lane = InboxItemEntity.LANE_DELIVERY,
+                    category = "digest",
+                    title = "Morning Digest",
+                    summary = "3 updates",
+                    profileName = "Design",
+                    tsEpochSec = now - 30.0,
+                    read = false,
+                ),
+                InboxItemEntity(
+                    machineId = "m-sql-eq",
+                    remoteId = 4L,
+                    source = "delivery",
+                    lane = InboxItemEntity.LANE_DELIVERY,
+                    category = "",
+                    title = "Fallback Delivery Digest",
+                    summary = "Empty category on delivery source",
+                    profileName = "default",
+                    tsEpochSec = now - 40.0,
+                    read = false,
+                ),
+                InboxItemEntity(
+                    machineId = "m-sql-eq",
+                    remoteId = 5L,
+                    source = "delivery",
+                    lane = InboxItemEntity.LANE_DELIVERY,
+                    category = "briefings",
+                    title = "Executive Briefing",
+                    summary = "Q3 outlook",
+                    profileName = "ops",
+                    tsEpochSec = now - 50.0,
+                    read = false,
+                ),
+                InboxItemEntity(
+                    machineId = "m-sql-eq",
+                    remoteId = 6L,
+                    source = "kanban",
+                    lane = InboxItemEntity.LANE_RESULTS,
+                    category = "kanban",
+                    title = "Unblock Release Card",
+                    summary = "Waiting on review",
+                    profileName = "ops",
+                    tsEpochSec = now - 60.0,
+                    read = false,
+                ),
+                InboxItemEntity(
+                    machineId = "m-sql-eq",
+                    remoteId = 7L,
+                    source = "artifacts",
+                    lane = InboxItemEntity.LANE_RESULTS,
+                    category = "file",
+                    title = "Exported CSV Bundle",
+                    summary = "metrics_2027.csv",
+                    profileName = "design",
+                    tsEpochSec = now - 70.0,
+                    read = false,
+                ),
+                InboxItemEntity(
+                    machineId = "m-sql-eq",
+                    remoteId = 8L,
+                    source = "cron",
+                    lane = InboxItemEntity.LANE_ACTIVITY,
+                    category = "routine",
+                    title = "Heartbeat Cleanup",
+                    summary = "Pruned 4 logs",
+                    profileName = "ops",
+                    tsEpochSec = now - 15.0,
+                    read = false,
+                ),
+                InboxItemEntity(
+                    machineId = "m-sql-eq",
+                    remoteId = 9L,
+                    source = "cron",
+                    lane = InboxItemEntity.LANE_RESULTS,
+                    category = "cron",
+                    title = "Snoozed Future Task",
+                    summary = "Remind later",
+                    profileName = "ops",
+                    tsEpochSec = now - 5.0,
+                    snoozedUntilEpochSec = now + 3_600.0,
+                ),
+                InboxItemEntity(
+                    machineId = "m-sql-eq",
+                    remoteId = 10L,
+                    source = "cron",
+                    lane = InboxItemEntity.LANE_RESULTS,
+                    category = "cron",
+                    title = "Archived Old Run",
+                    summary = "Done",
+                    profileName = "ops",
+                    tsEpochSec = now - 80.0,
+                    archived = true,
+                ),
+            ),
+        )
+
+        // Unified inbox ALL excludes activity, snoozed, archived.
+        assertEquals(
+            listOf(1L, 2L, 3L, 4L, 5L, 6L, 7L),
+            repository.observeItems("m-sql-eq", InboxItemEntity.LANE_RESULTS, HermesInboxRepository.FILTER_ALL).first().map { it.remoteId },
+        )
+        // UNREAD excludes read item 2.
+        assertEquals(
+            listOf(1L, 3L, 4L, 5L, 6L, 7L),
+            repository.observeItems("m-sql-eq", InboxItemEntity.LANE_RESULTS, HermesInboxRepository.FILTER_UNREAD).first().map { it.remoteId },
+        )
+        // ATTENTION returns only item 1.
+        assertEquals(
+            listOf(1L),
+            repository.observeItems("m-sql-eq", InboxItemEntity.LANE_RESULTS, HermesInboxRepository.FILTER_ATTENTION).first().map { it.remoteId },
+        )
+        // KANBAN / FILES / STARRED / SNOOZED / ARCHIVE.
+        assertEquals(
+            listOf(6L),
+            repository.observeItems("m-sql-eq", InboxItemEntity.LANE_RESULTS, HermesInboxRepository.FILTER_KANBAN).first().map { it.remoteId },
+        )
+        assertEquals(
+            listOf(7L),
+            repository.observeItems("m-sql-eq", InboxItemEntity.LANE_RESULTS, HermesInboxRepository.FILTER_FILES).first().map { it.remoteId },
+        )
+        assertEquals(
+            listOf(2L),
+            repository.observeItems("m-sql-eq", InboxItemEntity.LANE_RESULTS, HermesInboxRepository.FILTER_STARRED).first().map { it.remoteId },
+        )
+        assertEquals(
+            listOf(9L),
+            repository.observeItems("m-sql-eq", InboxItemEntity.LANE_RESULTS, HermesInboxRepository.FILTER_SNOOZED).first().map { it.remoteId },
+        )
+        assertEquals(
+            listOf(10L),
+            repository.observeItems("m-sql-eq", InboxItemEntity.LANE_RESULTS, HermesInboxRepository.FILTER_ARCHIVE).first().map { it.remoteId },
+        )
+        // Content-type filters: digest (matches category=digest AND empty category on delivery source), report, briefing, routine.
+        assertEquals(
+            listOf(3L, 4L),
+            repository.observeItems("m-sql-eq", InboxItemEntity.LANE_RESULTS, HermesInboxRepository.FILTER_ALL, typeFilter = HermesInboxRepository.TYPE_DIGEST).first().map { it.remoteId },
+        )
+        assertEquals(
+            listOf(2L),
+            repository.observeItems("m-sql-eq", InboxItemEntity.LANE_RESULTS, HermesInboxRepository.FILTER_ALL, typeFilter = HermesInboxRepository.TYPE_REPORT).first().map { it.remoteId },
+        )
+        assertEquals(
+            listOf(5L),
+            repository.observeItems("m-sql-eq", InboxItemEntity.LANE_RESULTS, HermesInboxRepository.FILTER_ALL, typeFilter = HermesInboxRepository.TYPE_BRIEFING).first().map { it.remoteId },
+        )
+        assertEquals(
+            listOf(1L),
+            repository.observeItems("m-sql-eq", InboxItemEntity.LANE_RESULTS, HermesInboxRepository.FILTER_ALL, typeFilter = HermesInboxRepository.TYPE_ROUTINE).first().map { it.remoteId },
+        )
+        // Digests lane category-only filters (isDigestCategoryOnly: does NOT include empty-category item 4).
+        assertEquals(
+            listOf(3L),
+            repository.observeItems("m-sql-eq", InboxItemEntity.LANE_DELIVERY, HermesInboxRepository.FILTER_DIGESTS).first().map { it.remoteId },
+        )
+        assertEquals(
+            listOf(2L),
+            repository.observeItems("m-sql-eq", InboxItemEntity.LANE_DELIVERY, HermesInboxRepository.FILTER_REPORTS).first().map { it.remoteId },
+        )
+        assertEquals(
+            listOf(5L),
+            repository.observeItems("m-sql-eq", InboxItemEntity.LANE_DELIVERY, HermesInboxRepository.FILTER_BRIEFINGS).first().map { it.remoteId },
+        )
+        // Activity lane returns item 8.
+        assertEquals(
+            listOf(8L),
+            repository.observeItems("m-sql-eq", InboxItemEntity.LANE_ACTIVITY, HermesInboxRepository.FILTER_ALL).first().map { it.remoteId },
+        )
+        // Case-insensitive + whitespace-trimmed profile filter matches both "ops" and " OPS ".
+        assertEquals(
+            listOf(1L, 2L, 5L, 6L),
+            repository.observeItems("m-sql-eq", InboxItemEntity.LANE_RESULTS, HermesInboxRepository.FILTER_ALL, profile = "  OpS ").first().map { it.remoteId },
+        )
+        // Search: FTS4 body match without loading body in list projection.
+        assertEquals(
+            listOf(1L),
+            repository.observeItems("m-sql-eq", InboxItemEntity.LANE_RESULTS, HermesInboxRepository.FILTER_ALL, searchQuery = "unique_body_needle_alpha").first().map { it.remoteId },
+        )
+        // Search: non-prefix substring match on metadata (title "Checksum" -> "hecksum").
+        assertEquals(
+            listOf(1L),
+            repository.observeItems("m-sql-eq", InboxItemEntity.LANE_RESULTS, HermesInboxRepository.FILTER_ALL, searchQuery = "hecksum").first().map { it.remoteId },
+        )
+        // Search: punctuation-only query returns empty without SQL error.
+        assertEquals(
+            emptyList<Long>(),
+            repository.observeItems("m-sql-eq", InboxItemEntity.LANE_RESULTS, HermesInboxRepository.FILTER_ALL, searchQuery = "---").first().map { it.remoteId },
+        )
+    }
+
+    @Test
+    fun viewModel_loadMoreWindowExpandsIncrementallyAndResetsOnFilterOrLaneChange() = runTest {
+        seedPrimaryMachine("m-window")
+        inboxDao.upsertServer(InboxServerEntity(machineId = "m-window", serverUrl = serverBaseUrl(), deviceId = "d-w"))
+        val now = fakeClockMs.get() / 1_000.0
+        inboxDao.upsertItems(
+            (1L..250L).map { id ->
+                InboxItemEntity(
+                    machineId = "m-window",
+                    remoteId = id,
+                    source = "cron",
+                    lane = InboxItemEntity.LANE_RESULTS,
+                    category = "cron",
+                    title = "Window Item $id",
+                    tsEpochSec = now - (300 - id),
+                )
+            },
+        )
+        mockServer.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                MockResponse().setResponseCode(200).setBody("""{"ok":true}""")
+        }
+
+        val viewModel = HermesInboxViewModel(machineDao = machineDao, repository = repository)
+        val collector = backgroundScope.launch { viewModel.uiState.collect {} }
+
+        val initial = viewModel.uiState.first { it.isPaired && it.items.size == 200 }
+        assertTrue("Expected hasMoreItems=true when >200 items exist", initial.hasMoreItems)
+        assertEquals(250L, initial.items.first().remoteId)
+
+        viewModel.loadMoreItems()
+        val expanded = viewModel.uiState.first { it.items.size == 250 }
+        assertFalse("Expected hasMoreItems=false once all 250 items are loaded", expanded.hasMoreItems)
+
+        // Switching filter resets the window back to the default 200-row page.
+        viewModel.selectInboxFilter(InboxFilterChip.UNREAD)
+        val reset = viewModel.uiState.first { it.inboxFilter == InboxFilterChip.UNREAD && it.items.size == 200 }
+        assertTrue(reset.hasMoreItems)
+
+        collector.cancel()
+    }
+
+    @Test
     fun syncNow_stalePageDoesNotOverwriteLocallyFlushedReadFlag() = runBlocking {
         val machineId = "m-stale-race"
         seedPrimaryMachine(machineId)

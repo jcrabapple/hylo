@@ -4,6 +4,7 @@ import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Fts4
+import androidx.room.Ignore
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
@@ -48,6 +49,75 @@ data class InboxServerEntity(
 )
 
 /**
+ * Shared read-only view of lightweight Hermes Inbox list-row fields implemented by both
+ * [InboxItemListRow] (the Room list projection) and [InboxItemEntity] (full item detail row).
+ */
+sealed interface InboxListItem {
+    val localId: Long
+    val machineId: String
+    val remoteId: Long
+    val source: String
+    val lane: String
+    val category: String
+    val title: String
+    val summary: String
+    val status: String
+    val attention: Boolean
+    val groupKey: String
+    val groupLabel: String
+    val profileName: String
+    val tsEpochSec: Double
+    val read: Boolean
+    val starred: Boolean
+    val archived: Boolean
+    val snoozedUntilEpochSec: Double?
+    val costUsd: Double?
+    val tokensIn: Long?
+    val tokensOut: Long?
+    val hasFullBody: Boolean
+    val wokeAtEpochSec: Double?
+    val effectiveSortSec: Double
+    val diffAddedN: Int?
+    val diffRemovedN: Int?
+}
+
+/**
+ * Lightweight Room projection for Hermes Inbox list rows.
+ *
+ * Intentionally omits `body`, `diffJson`, and `extraJson` so list observation queries avoid
+ * transferring large Markdown/HTML bodies and JSON blobs into list memory, while still projecting
+ * `diffAddedN` and `diffRemovedN` for the compact card diff pill.
+ */
+data class InboxItemListRow(
+    override val localId: Long = 0L,
+    override val machineId: String,
+    override val remoteId: Long,
+    override val source: String,
+    override val lane: String = InboxItemEntity.LANE_RESULTS,
+    override val category: String = "",
+    override val title: String,
+    override val summary: String = "",
+    override val status: String = "info",
+    override val attention: Boolean = false,
+    override val groupKey: String = "",
+    override val groupLabel: String = "",
+    override val profileName: String = MachineEntity.DEFAULT_PROFILE_NAME,
+    override val tsEpochSec: Double = 0.0,
+    override val read: Boolean = false,
+    override val starred: Boolean = false,
+    override val archived: Boolean = false,
+    override val snoozedUntilEpochSec: Double? = null,
+    override val costUsd: Double? = null,
+    override val tokensIn: Long? = null,
+    override val tokensOut: Long? = null,
+    override val hasFullBody: Boolean = false,
+    override val wokeAtEpochSec: Double? = null,
+    override val effectiveSortSec: Double = InboxItemEntity.computeEffectiveSortSec(tsEpochSec, wokeAtEpochSec),
+    override val diffAddedN: Int? = null,
+    override val diffRemovedN: Int? = null,
+) : InboxListItem
+
+/**
  * Room per-machine cached Hermes Inbox item.
  *
  * Uses an auto-generated [localId] primary key so [InboxItemFtsEntity] (`@Fts4(contentEntity = ...)`)
@@ -68,45 +138,91 @@ data class InboxServerEntity(
         Index(value = ["machineId", "lane", "archived", "tsEpochSec"]),
         Index(value = ["machineId", "category", "archived", "tsEpochSec"]),
         Index(value = ["machineId", "rev"]),
+        Index(
+            value = ["machineId", "archived", "lane", "effectiveSortSec", "remoteId"],
+            orders = [
+                Index.Order.ASC,
+                Index.Order.ASC,
+                Index.Order.ASC,
+                Index.Order.DESC,
+                Index.Order.DESC,
+            ],
+        ),
+        Index(
+            value = ["machineId", "archived", "effectiveSortSec", "remoteId"],
+            orders = [
+                Index.Order.ASC,
+                Index.Order.ASC,
+                Index.Order.DESC,
+                Index.Order.DESC,
+            ],
+        ),
+        Index(
+            value = ["machineId", "archived", "snoozedUntilEpochSec", "remoteId"],
+            orders = [
+                Index.Order.ASC,
+                Index.Order.ASC,
+                Index.Order.ASC,
+                Index.Order.DESC,
+            ],
+        ),
     ],
 )
 data class InboxItemEntity(
     @PrimaryKey(autoGenerate = true)
-    val localId: Long = 0L,
-    val machineId: String,
-    val remoteId: Long,
-    val source: String,
+    override val localId: Long = 0L,
+    override val machineId: String,
+    override val remoteId: Long,
+    override val source: String,
     val sourceRef: String = "",
-    val lane: String = LANE_RESULTS,
-    val category: String = "",
-    val title: String,
-    val summary: String = "",
+    override val lane: String = LANE_RESULTS,
+    override val category: String = "",
+    override val title: String,
+    override val summary: String = "",
     val body: String? = null,
     val bodyContentType: String = BODY_TYPE_MARKDOWN,
-    val status: String = "info",
-    val attention: Boolean = false,
+    override val status: String = "info",
+    override val attention: Boolean = false,
     val noise: Boolean = false,
-    val groupKey: String = "",
-    val groupLabel: String = "",
-    val profileName: String = MachineEntity.DEFAULT_PROFILE_NAME,
-    val tsEpochSec: Double = 0.0,
-    val read: Boolean = false,
-    val starred: Boolean = false,
-    val archived: Boolean = false,
-    val snoozedUntilEpochSec: Double? = null,
+    override val groupKey: String = "",
+    override val groupLabel: String = "",
+    override val profileName: String = MachineEntity.DEFAULT_PROFILE_NAME,
+    override val tsEpochSec: Double = 0.0,
+    override val read: Boolean = false,
+    override val starred: Boolean = false,
+    override val archived: Boolean = false,
+    override val snoozedUntilEpochSec: Double? = null,
     val model: String? = null,
-    val costUsd: Double? = null,
-    val tokensIn: Long? = null,
-    val tokensOut: Long? = null,
+    override val costUsd: Double? = null,
+    override val tokensIn: Long? = null,
+    override val tokensOut: Long? = null,
     val diffJson: String? = null,
     val extraJson: String = "{}",
     val rev: Long = 0L,
     val touchAtEpochSec: Double = 0.0,
-    val hasFullBody: Boolean = false,
-    val wokeAtEpochSec: Double? = null,
+    override val hasFullBody: Boolean = false,
+    override val wokeAtEpochSec: Double? = null,
     val readAtEpochSec: Double? = null,
     val autoArchiveExempt: Boolean = false,
-) {
+    override val effectiveSortSec: Double = computeEffectiveSortSec(tsEpochSec, wokeAtEpochSec),
+    override val diffAddedN: Int? = extractDiffCountFromJson(diffJson, DIFF_FIELD_ADDED_N),
+    override val diffRemovedN: Int? = extractDiffCountFromJson(diffJson, DIFF_FIELD_REMOVED_N),
+) : InboxListItem {
+    fun withNormalizedEffectiveSortSec(): InboxItemEntity {
+        val computedSort = computeEffectiveSortSec(tsEpochSec, wokeAtEpochSec)
+        val computedAdded = diffAddedN ?: extractDiffCountFromJson(diffJson, DIFF_FIELD_ADDED_N)
+        val computedRemoved = diffRemovedN ?: extractDiffCountFromJson(diffJson, DIFF_FIELD_REMOVED_N)
+        return if (effectiveSortSec == computedSort && diffAddedN == computedAdded && diffRemovedN == computedRemoved) {
+            this
+        } else {
+            copy(
+                effectiveSortSec = computedSort,
+                diffAddedN = computedAdded,
+                diffRemovedN = computedRemoved,
+            )
+        }
+    }
+
     companion object {
         const val LANE_RESULTS: String = "results"
         const val LANE_ACTIVITY: String = "activity"
@@ -115,6 +231,27 @@ data class InboxItemEntity(
         const val BODY_TYPE_MARKDOWN: String = "markdown"
         const val BODY_TYPE_HTML: String = "html"
         const val BODY_TYPE_PLAIN: String = "plain"
+
+        const val DIFF_FIELD_ADDED_N: String = "added_n"
+        const val DIFF_FIELD_REMOVED_N: String = "removed_n"
+
+        private val DIFF_ADDED_REGEX = Regex(""""added_n"\s*:\s*(-?\d+)""")
+        private val DIFF_REMOVED_REGEX = Regex(""""removed_n"\s*:\s*(-?\d+)""")
+
+        fun computeEffectiveSortSec(
+            tsEpochSec: Double,
+            wokeAtEpochSec: Double?,
+        ): Double = maxOf(tsEpochSec, wokeAtEpochSec ?: 0.0)
+
+        fun extractDiffCountFromJson(diffJson: String?, fieldName: String): Int? {
+            if (diffJson.isNullOrBlank()) return null
+            val regex = when (fieldName) {
+                DIFF_FIELD_ADDED_N -> DIFF_ADDED_REGEX
+                DIFF_FIELD_REMOVED_N -> DIFF_REMOVED_REGEX
+                else -> return null
+            }
+            return regex.find(diffJson)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        }
     }
 }
 
