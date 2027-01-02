@@ -124,22 +124,10 @@ internal fun isLongToolOutput(text: String): Boolean =
  * smoothly without bouncing surrounding messages inside `LazyColumn`.
  */
 @Composable
-internal fun chatSmoothExpandEnter(): EnterTransition =
-    if (LocalHyloCalmerMotion.current) {
-        fadeIn(animationSpec = HyloMotion.effectsFast())
-    } else {
-        expandVertically(animationSpec = HyloMotion.effectsDefault()) +
-            fadeIn(animationSpec = HyloMotion.effectsFast())
-    }
+internal fun chatSmoothExpandEnter(): EnterTransition = HyloMotion.accordionEnter()
 
 @Composable
-internal fun chatSmoothExpandExit(): ExitTransition =
-    if (LocalHyloCalmerMotion.current) {
-        fadeOut(animationSpec = HyloMotion.effectsFast())
-    } else {
-        shrinkVertically(animationSpec = HyloMotion.effectsDefault()) +
-            fadeOut(animationSpec = HyloMotion.effectsFast())
-    }
+internal fun chatSmoothExpandExit(): ExitTransition = HyloMotion.accordionExit()
 
 internal fun toolCategoryIcon(name: String): ImageVector {
     val n = name.trim().lowercase(Locale.ROOT)

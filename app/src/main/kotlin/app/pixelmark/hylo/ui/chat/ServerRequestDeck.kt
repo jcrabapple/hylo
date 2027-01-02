@@ -570,7 +570,11 @@ fun ApprovalCard(
                 )
             }
 
-            AnimatedVisibility(visible = alwaysArmed) {
+            AnimatedVisibility(
+                visible = alwaysArmed,
+                enter = HyloMotion.disclosureEnter(),
+                exit = HyloMotion.disclosureExit(),
+            ) {
                 val scopeSummary = remember(params, profileName) {
                     params.standingRuleScopeSummary(profileName)
                 }

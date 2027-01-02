@@ -859,7 +859,11 @@ private fun RuleSimulateSection(
             )
         }
 
-        AnimatedVisibility(visible = expanded) {
+        AnimatedVisibility(
+            visible = expanded,
+            enter = HyloMotion.disclosureEnter(),
+            exit = HyloMotion.disclosureExit(),
+        ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     text = "Check which tier and standing rule would match before running a command, path, host, or tool.",
