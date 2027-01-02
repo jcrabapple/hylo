@@ -253,6 +253,11 @@ object ChatTestTags {
     const val CHAT_DISPLAY_TOGGLE_LINKS = "chat_display_toggle_links"
     const val CHAT_DISPLAY_TOGGLE_MEMORY = "chat_display_toggle_memory"
     const val CHAT_DISPLAY_RESET_DEFAULTS = "chat_display_reset_defaults"
+    const val CHAT_MENU_EXPORT_CHAT = "chat_menu_export_chat"
+    const val CHAT_EXPORT_SHEET = "chat_export_sheet"
+    const val CHAT_EXPORT_FORMAT_PREFIX = "chat_export_format_"
+    const val CHAT_EXPORT_SHARE_BUTTON = "chat_export_share_button"
+    const val CHAT_EXPORT_SAVE_BUTTON = "chat_export_save_button"
 
     const val CHAT_QUEUED_STRIP = "chat_queued_strip"
     const val CHAT_QUEUED_STEER_NOW = "chat_queued_steer_now"
@@ -1528,7 +1533,7 @@ data class ChatThreadUiState(
     val rollbackState: RollbackListResult? = null,
     val isLoadingCheckpoints: Boolean = false,
     val isRestoringCheckpoint: Boolean = false,
-    val exportedMarkdownEvent: SessionExportResult? = null,
+    val exportedTranscriptEvent: ExportedTranscriptEvent? = null,
     val isCanonicalTeammateThread: Boolean = false,
     val routineDeliveries: List<InboxItem> = emptyList(),
     val unreadRoutineCount: Int = 0,

@@ -38,6 +38,8 @@ import app.pixelmark.hylo.core.database.HyloDatabase
 import app.pixelmark.hylo.core.database.entity.MachineEntity
 import app.pixelmark.hylo.core.database.entity.PendingSubmissionEntity
 import app.pixelmark.hylo.core.database.entity.PendingSubmissionStatus
+import app.pixelmark.hylo.core.database.entity.SessionTranscriptCacheEntity
+import app.pixelmark.hylo.core.protocol.StoredTranscriptRow
 import app.pixelmark.hylo.core.genui.state.GenUiBoardRepository
 import app.pixelmark.hylo.core.genui.state.GenUiLivingBoardRegistry
 import app.pixelmark.hylo.core.network.ConnectionStatus
@@ -1115,6 +1117,217 @@ class ChatThreadViewModelTest {
         } finally {
             collector.cancel()
             timerVm.viewModelScope.cancel()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+        }
+    }
+
+    @Test
+    fun exportSession_offlineFromInMemoryTimeline_supportsMarkdownJsonPlainTextAndConsume() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val exportVm = ChatThreadViewModel(
+            machineDao = database.machineDao(),
+            agentProfileDao = database.agentProfileDao(),
+            sessionSummaryDao = database.sessionSummaryDao(),
+            pendingSubmissionDao = database.pendingSubmissionDao(),
+            sessionTranscriptCacheDao = database.sessionTranscriptCacheDao(),
+            gatewaySessionEngine = sessionEngine,
+            genUiBoardRepository = genUiRepo,
+            genUiLivingBoardRegistry = genUiRegistry,
+            photoAttachmentEncoder = AndroidPhotoAttachmentEncoder(context),
+        )
+        val collector = collectorScope.launch {
+            exportVm.uiState.collect { }
+        }
+        try {
+            connectAndAwait()
+            exportVm.openCreatedSession(
+                "m-vm",
+                "default",
+                snapshot("sess-export-mem", running = false).copy(info = CanonicalSnapshotInfo(title = "Sprint Review")),
+            )
+            awaitCondition("session opened") {
+                exportVm.uiState.value.activeSessionId == "sess-export-mem"
+            }
+
+            val ws = trackedSockets.last()
+            ws.send(
+                """{"jsonrpc":"2.0","method":"event","params":{"type":"message.start","seq":1,"session_id":"sess-export-mem","payload":{"turn_id":"t-exp-1","display_text":"What shipped today?"}}}""",
+            )
+            ws.send(
+                """{"jsonrpc":"2.0","method":"event","params":{"type":"message.complete","seq":2,"session_id":"sess-export-mem","payload":{"turn_id":"t-exp-1","text":"Offline multi-format export shipped."}}}""",
+            )
+            awaitCondition("timeline populated") {
+                exportVm.uiState.value.timeline.size >= 2 && !exportVm.uiState.value.isRunning
+            }
+
+            // Disconnect completely so any live RPC would fail.
+            sessionEngine.disconnect()
+            awaitCondition("disconnected") {
+                exportVm.uiState.value.connectionStatus !is ConnectionStatus.Connected
+            }
+
+            // Markdown export offline
+            exportVm.exportSession(format = ChatExportFormat.MARKDOWN, delivery = ChatExportDelivery.SHARE)
+            awaitCondition("markdown exported offline") {
+                exportVm.uiState.value.exportedTranscriptEvent?.format == ChatExportFormat.MARKDOWN
+            }
+            val mdEvent = exportVm.uiState.value.exportedTranscriptEvent!!
+            assertEquals("sprint-review.md", mdEvent.filename)
+            assertEquals("text/markdown", mdEvent.mimeType)
+            assertEquals(ChatExportDelivery.SHARE, mdEvent.delivery)
+            assertTrue(mdEvent.content.contains("## User"))
+            assertTrue(mdEvent.content.contains("What shipped today?"))
+            assertTrue(mdEvent.content.contains("## Assistant"))
+            assertTrue(mdEvent.content.contains("Offline multi-format export shipped."))
+
+            // Consume clears exportedTranscriptEvent
+            exportVm.consumeExportedTranscript()
+            awaitCondition("exported event consumed") {
+                exportVm.uiState.value.exportedTranscriptEvent == null
+            }
+
+            // JSON export offline for SAF save
+            exportVm.exportSession(format = ChatExportFormat.JSON, delivery = ChatExportDelivery.SAVE_TO_DEVICE)
+            awaitCondition("json exported offline") {
+                exportVm.uiState.value.exportedTranscriptEvent?.format == ChatExportFormat.JSON
+            }
+            val jsonEvent = exportVm.uiState.value.exportedTranscriptEvent!!
+            assertEquals("sprint-review.json", jsonEvent.filename)
+            assertEquals("application/json", jsonEvent.mimeType)
+            assertEquals(ChatExportDelivery.SAVE_TO_DEVICE, jsonEvent.delivery)
+            val parsed = HyloJson.decodeFromString(ExportedTranscriptDocument.serializer(), jsonEvent.content)
+            assertEquals("Sprint Review", parsed.title)
+            assertEquals(2, parsed.turns.size)
+            assertEquals("user", parsed.turns[0].role)
+            assertEquals("assistant", parsed.turns[1].role)
+
+            exportVm.consumeExportedTranscript()
+            awaitCondition("json event consumed") {
+                exportVm.uiState.value.exportedTranscriptEvent == null
+            }
+
+            // Plain text export offline
+            exportVm.exportSession(format = ChatExportFormat.PLAIN_TEXT, delivery = ChatExportDelivery.SHARE)
+            awaitCondition("plain text exported offline") {
+                exportVm.uiState.value.exportedTranscriptEvent?.format == ChatExportFormat.PLAIN_TEXT
+            }
+            val txtEvent = exportVm.uiState.value.exportedTranscriptEvent!!
+            assertEquals("sprint-review.txt", txtEvent.filename)
+            assertEquals("text/plain", txtEvent.mimeType)
+            assertTrue(txtEvent.content.contains("User:\nWhat shipped today?"))
+            assertTrue(txtEvent.content.contains("Assistant:\nOffline multi-format export shipped."))
+        } finally {
+            collector.cancel()
+            exportVm.viewModelScope.cancel()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+        }
+    }
+
+    @Test
+    fun exportSession_offlineFallsBackToRoomTranscriptCacheWhenTimelineEmpty() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val exportVm = ChatThreadViewModel(
+            machineDao = database.machineDao(),
+            agentProfileDao = database.agentProfileDao(),
+            sessionSummaryDao = database.sessionSummaryDao(),
+            pendingSubmissionDao = database.pendingSubmissionDao(),
+            sessionTranscriptCacheDao = database.sessionTranscriptCacheDao(),
+            gatewaySessionEngine = sessionEngine,
+            genUiBoardRepository = genUiRepo,
+            genUiLivingBoardRegistry = genUiRegistry,
+            photoAttachmentEncoder = AndroidPhotoAttachmentEncoder(context),
+        )
+        val collector = collectorScope.launch {
+            exportVm.uiState.collect { }
+        }
+        try {
+            // Stay disconnected; open a session with an empty timeline first.
+            exportVm.openCreatedSession(
+                "m-vm",
+                "default",
+                snapshot("sess-cache-only", running = false).copy(info = CanonicalSnapshotInfo(title = "New chat")),
+            )
+            awaitCondition("empty session opened") {
+                exportVm.uiState.value.activeSessionId == "sess-cache-only" &&
+                    exportVm.uiState.value.timeline.isEmpty()
+            }
+
+            // Seed Room session_transcript_cache after open so timeline remains empty and export must read DAO.
+            runBlocking {
+                database.sessionTranscriptCacheDao().upsertAndEvict(
+                    SessionTranscriptCacheEntity.fromRows(
+                        machineId = "m-vm",
+                        profileName = "default",
+                        sessionId = "sess-cache-only",
+                        rows = listOf(
+                            StoredTranscriptRow(rowId = 1L, role = "user", text = "Cached prompt"),
+                            StoredTranscriptRow(rowId = 2L, role = "assistant", text = "Cached reply"),
+                        ),
+                        sessionTitle = "Offline Room Chat",
+                        modelLabel = "claude-sonnet-4",
+                        cachedAtEpochMs = 50_000L,
+                    ),
+                )
+            }
+
+            exportVm.exportSession(format = ChatExportFormat.JSON, delivery = ChatExportDelivery.SHARE)
+            awaitCondition("cached session exported") {
+                exportVm.uiState.value.exportedTranscriptEvent != null
+            }
+            val event = exportVm.uiState.value.exportedTranscriptEvent!!
+            assertEquals("offline-room-chat.json", event.filename)
+            assertEquals("application/json", event.mimeType)
+            val doc = HyloJson.decodeFromString(ExportedTranscriptDocument.serializer(), event.content)
+            assertEquals("Offline Room Chat", doc.title)
+            assertEquals("claude-sonnet-4", doc.model)
+            assertEquals(2, doc.turns.size)
+            assertEquals("Cached prompt", doc.turns[0].text)
+            assertEquals("Cached reply", doc.turns[1].text)
+        } finally {
+            collector.cancel()
+            exportVm.viewModelScope.cancel()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+        }
+    }
+
+    @Test
+    fun exportSession_emptyTimelineAndNoCacheShowsNoticeWithoutEmittingExportEvent() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val exportVm = ChatThreadViewModel(
+            machineDao = database.machineDao(),
+            agentProfileDao = database.agentProfileDao(),
+            sessionSummaryDao = database.sessionSummaryDao(),
+            pendingSubmissionDao = database.pendingSubmissionDao(),
+            sessionTranscriptCacheDao = database.sessionTranscriptCacheDao(),
+            gatewaySessionEngine = sessionEngine,
+            genUiBoardRepository = genUiRepo,
+            genUiLivingBoardRegistry = genUiRegistry,
+            photoAttachmentEncoder = AndroidPhotoAttachmentEncoder(context),
+        )
+        val collector = collectorScope.launch {
+            exportVm.uiState.collect { }
+        }
+        try {
+            exportVm.openCreatedSession(
+                "m-vm",
+                "default",
+                snapshot("sess-empty-export", running = false).copy(info = CanonicalSnapshotInfo(title = "Empty")),
+            )
+            awaitCondition("empty session opened") {
+                exportVm.uiState.value.activeSessionId == "sess-empty-export"
+            }
+
+            exportVm.exportSession(format = ChatExportFormat.MARKDOWN)
+            awaitCondition("empty export notice shown") {
+                exportVm.uiState.value.notice != null
+            }
+            assertNull(exportVm.uiState.value.exportedTranscriptEvent)
+            assertTrue(
+                exportVm.uiState.value.notice!!.message.contains("Nothing to export", ignoreCase = true),
+            )
+        } finally {
+            collector.cancel()
+            exportVm.viewModelScope.cancel()
             Shadows.shadowOf(Looper.getMainLooper()).idle()
         }
     }

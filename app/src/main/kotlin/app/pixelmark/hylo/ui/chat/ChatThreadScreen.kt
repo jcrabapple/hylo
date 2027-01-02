@@ -112,6 +112,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DataUsage
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Error
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -154,6 +155,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Snackbar
@@ -401,8 +403,8 @@ fun ChatThreadScreen(
     onBranchSession: () -> Unit = {},
     onLoadCheckpoints: () -> Unit = {},
     onRestoreCheckpoint: (hash: String, includeUserEdits: Boolean) -> Unit = { _, _ -> },
-    onExportMarkdown: () -> Unit = {},
-    onConsumeExportedMarkdown: () -> Unit = {},
+    onExportSession: (ChatExportFormat, ChatExportDelivery) -> Unit = { _, _ -> },
+    onConsumeExportedTranscript: () -> Unit = {},
     onDismissStatusNotice: () -> Unit = {},
     onReconnect: () -> Unit = {},
     onSignInAgain: () -> Unit = {},
@@ -573,6 +575,8 @@ fun ChatThreadScreen(
     var modelPickerInitialStep by rememberSaveable { mutableStateOf(false) }
     var modelPickerImmediateOnSelect by rememberSaveable { mutableStateOf(false) }
     var showDisplaySettingsSheet by rememberSaveable(uiState.activeSessionId) { mutableStateOf(false) }
+    var showExportChatSheet by rememberSaveable(uiState.activeSessionId) { mutableStateOf(false) }
+    var pendingSaveExport by remember { mutableStateOf<ExportedTranscriptEvent?>(null) }
     var showSaveAsRoutineSheet by rememberSaveable(uiState.activeSessionId) { mutableStateOf(false) }
     var showQuickPhrasesSheet by rememberSaveable(uiState.activeSessionId) { mutableStateOf(false) }
     var showStarredMessagesSheet by rememberSaveable(uiState.activeSessionId) { mutableStateOf(false) }
@@ -630,18 +634,104 @@ fun ChatThreadScreen(
         chatBackdropState.invalidate()
     }
 
-    val exportedMarkdown = uiState.exportedMarkdownEvent
-    LaunchedEffect(exportedMarkdown) {
-        if (exportedMarkdown != null) {
-            val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                type = "text/markdown"
-                putExtra(Intent.EXTRA_SUBJECT, exportedMarkdown.filename.ifBlank { "conversation.md" })
-                putExtra(Intent.EXTRA_TEXT, exportedMarkdown.content)
+    val handleSafSaveResult: (Uri?) -> Unit = { destinationUri ->
+        val pending = pendingSaveExport
+        pendingSaveExport = null
+        if (destinationUri != null && pending != null) {
+            val appContext = context.applicationContext
+            coroutineScope.launch {
+                val saved = withContext(Dispatchers.IO) {
+                    runCatching {
+                        appContext.contentResolver.openOutputStream(destinationUri)?.use { output ->
+                            output.write(pending.content.toByteArray(Charsets.UTF_8))
+                            output.flush()
+                            true
+                        } ?: false
+                    }.getOrDefault(false)
+                }
+                snackbarHostState.showSnackbar(
+                    message = if (saved) {
+                        "Saved ${pending.filename}"
+                    } else {
+                        "Couldn't save ${pending.filename} to device."
+                    },
+                    duration = SnackbarDuration.Short,
+                )
             }
-            runCatching {
-                context.startActivity(Intent.createChooser(sendIntent, "Export conversation"))
+        }
+    }
+    val saveMarkdownDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument(ChatExportFormat.MARKDOWN.mimeType),
+        onResult = handleSafSaveResult,
+    )
+    val saveJsonDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument(ChatExportFormat.JSON.mimeType),
+        onResult = handleSafSaveResult,
+    )
+    val savePlainTextDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument(ChatExportFormat.PLAIN_TEXT.mimeType),
+        onResult = handleSafSaveResult,
+    )
+
+    val exportedTranscript = uiState.exportedTranscriptEvent
+    LaunchedEffect(exportedTranscript) {
+        if (exportedTranscript != null) {
+            when (exportedTranscript.delivery) {
+                ChatExportDelivery.SHARE -> {
+                    val shareUri = withContext(Dispatchers.IO) {
+                        ChatTranscriptExporter.writeExportToShareCache(
+                            context = context.applicationContext,
+                            event = exportedTranscript,
+                        )
+                    }
+                    if (shareUri == null) {
+                        snackbarHostState.showSnackbar(
+                            message = "Couldn't prepare ${exportedTranscript.filename} for sharing.",
+                            duration = SnackbarDuration.Short,
+                        )
+                    } else {
+                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = exportedTranscript.mimeType
+                            putExtra(Intent.EXTRA_STREAM, shareUri)
+                            putExtra(Intent.EXTRA_SUBJECT, exportedTranscript.filename)
+                            putExtra(Intent.EXTRA_TITLE, exportedTranscript.filename)
+                            clipData = ClipData.newRawUri(exportedTranscript.filename, shareUri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        try {
+                            context.startActivity(Intent.createChooser(sendIntent, "Export chat"))
+                        } catch (_: ActivityNotFoundException) {
+                            snackbarHostState.showSnackbar(
+                                message = "No app found to share ${exportedTranscript.filename}.",
+                                duration = SnackbarDuration.Short,
+                            )
+                        } catch (_: Throwable) {
+                            snackbarHostState.showSnackbar(
+                                message = "Couldn't open share sheet for ${exportedTranscript.filename}.",
+                                duration = SnackbarDuration.Short,
+                            )
+                        }
+                    }
+                }
+
+                ChatExportDelivery.SAVE_TO_DEVICE -> {
+                    pendingSaveExport = exportedTranscript
+                    try {
+                        when (exportedTranscript.format) {
+                            ChatExportFormat.MARKDOWN -> saveMarkdownDocumentLauncher.launch(exportedTranscript.filename)
+                            ChatExportFormat.JSON -> saveJsonDocumentLauncher.launch(exportedTranscript.filename)
+                            ChatExportFormat.PLAIN_TEXT -> savePlainTextDocumentLauncher.launch(exportedTranscript.filename)
+                        }
+                    } catch (_: ActivityNotFoundException) {
+                        pendingSaveExport = null
+                        snackbarHostState.showSnackbar(
+                            message = "No file picker available to save ${exportedTranscript.filename}.",
+                            duration = SnackbarDuration.Short,
+                        )
+                    }
+                }
             }
-            onConsumeExportedMarkdown()
+            onConsumeExportedTranscript()
         }
     }
 
@@ -1751,7 +1841,7 @@ fun ChatThreadScreen(
                             onLoadCheckpoints()
                         },
                         onBranchSession = onBranchSession,
-                        onExportMarkdown = onExportMarkdown,
+                        onOpenExportSheet = { showExportChatSheet = true },
                         onOpenAgentSwitcher = onOpenAgentSwitcher,
                         onRequestUndo = { showUndoConfirmDialog = true },
                         onArchiveSession = onArchiveSession,
@@ -2569,6 +2659,17 @@ fun ChatThreadScreen(
         )
     }
 
+    if (showExportChatSheet) {
+        ExportChatFormatSheet(
+            sessionTitle = uiState.sessionTitle,
+            onExport = { format, delivery ->
+                showExportChatSheet = false
+                onExportSession(format, delivery)
+            },
+            onDismiss = { showExportChatSheet = false },
+        )
+    }
+
     if (showSaveAsRoutineSheet) {
         val initialPrompt = remember(uiState.timeline) {
             (uiState.timeline.lastOrNull { it is TimelineItem.UserMessage && it.text.isNotBlank() } as? TimelineItem.UserMessage)
@@ -2957,7 +3058,7 @@ private fun ActiveChatTopBar(
     onOpenUsageDetails: () -> Unit,
     onOpenCheckpoints: () -> Unit,
     onBranchSession: () -> Unit,
-    onExportMarkdown: () -> Unit,
+    onOpenExportSheet: () -> Unit,
     onOpenAgentSwitcher: () -> Unit,
     onRequestUndo: () -> Unit,
     onArchiveSession: () -> Unit,
@@ -3385,12 +3486,15 @@ private fun ActiveChatTopBar(
                     },
                 )
                 HyloSegmentedMenuItem(
-                    text = "Export Markdown",
+                    text = "Export chat",
                     icon = Icons.Rounded.Share,
-                    enabled = uiState.timeline.isNotEmpty(),
+                    enabled = uiState.timeline.isNotEmpty() ||
+                        !uiState.activeSessionId.isNullOrBlank() ||
+                        !uiState.storedSessionId.isNullOrBlank(),
+                    modifier = Modifier.testTag(ChatTestTags.CHAT_MENU_EXPORT_CHAT),
                     onClick = {
                         actionsMenuOpen = false
-                        onExportMarkdown()
+                        onOpenExportSheet()
                     },
                 )
                 HyloSegmentedMenuItem(
@@ -7999,6 +8103,146 @@ private fun ChatDisplaySwitchRow(
             style = MaterialTheme.typography.titleSmallEmphasized,
             color = MaterialTheme.colorScheme.onSurface,
         )
+    }
+}
+
+@Composable
+private fun ExportChatFormatSheet(
+    sessionTitle: String,
+    onExport: (ChatExportFormat, ChatExportDelivery) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val haptics = rememberHyloHaptics()
+    val colorScheme = MaterialTheme.colorScheme
+    var selectedFormat by rememberSaveable { mutableStateOf(ChatExportFormat.MARKDOWN) }
+    val previewFilename = remember(sessionTitle, selectedFormat) {
+        ChatTranscriptExporter.sanitizeFilename(sessionTitle, selectedFormat)
+    }
+    val sheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+    )
+
+    HyloBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 8.dp)
+                .testTag(ChatTestTags.CHAT_EXPORT_SHEET),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = "Export chat",
+                style = MaterialTheme.typography.headlineSmallEmphasized,
+            )
+            Text(
+                text = "Works offline from loaded or cached turns. File: $previewFilename",
+                style = MaterialTheme.typography.bodySmall,
+                color = colorScheme.onSurfaceVariant,
+            )
+
+            val formats = ChatExportFormat.entries
+            HyloSegmentedListGroup {
+                formats.forEachIndexed { index, format ->
+                    val isSelected = selectedFormat == format
+                    val icon = when (format) {
+                        ChatExportFormat.MARKDOWN -> Icons.Rounded.Description
+                        ChatExportFormat.JSON -> Icons.Rounded.Code
+                        ChatExportFormat.PLAIN_TEXT -> Icons.Rounded.Description
+                    }
+                    SegmentedListItem(
+                        checked = isSelected,
+                        onCheckedChange = {
+                            haptics(HyloHapticEvent.TICK)
+                            selectedFormat = format
+                        },
+                        shapes = ListItemDefaults.segmentedShapes(index = index, count = formats.size),
+                        colors = HyloSegmentedListDefaults.colors(),
+                        leadingContent = {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                tint = if (isSelected) colorScheme.primary else colorScheme.onSurfaceVariant,
+                            )
+                        },
+                        supportingContent = {
+                            Text(
+                                text = format.subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colorScheme.onSurfaceVariant,
+                            )
+                        },
+                        trailingContent = {
+                            RadioButton(
+                                selected = isSelected,
+                                onClick = null,
+                            )
+                        },
+                        modifier = Modifier
+                            .hyloSegmentedListItem(index = index, count = formats.size)
+                            .testTag("${ChatTestTags.CHAT_EXPORT_FORMAT_PREFIX}${format.wireFormat}"),
+                    ) {
+                        Text(
+                            text = format.displayName,
+                            style = MaterialTheme.typography.titleSmallEmphasized,
+                            color = colorScheme.onSurface,
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp, bottom = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FilledTonalButton(
+                    onClick = {
+                        haptics(HyloHapticEvent.TAP)
+                        onExport(selectedFormat, ChatExportDelivery.SAVE_TO_DEVICE)
+                    },
+                    shape = HyloShapeTokens.Full,
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                        .testTag(ChatTestTags.CHAT_EXPORT_SAVE_BUTTON),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Download,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Save to device", style = MaterialTheme.typography.labelLargeEmphasized)
+                }
+
+                Button(
+                    onClick = {
+                        haptics(HyloHapticEvent.TAP)
+                        onExport(selectedFormat, ChatExportDelivery.SHARE)
+                    },
+                    shape = HyloShapeTokens.Full,
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                        .testTag(ChatTestTags.CHAT_EXPORT_SHARE_BUTTON),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Share,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Share", style = MaterialTheme.typography.labelLargeEmphasized)
+                }
+            }
+        }
     }
 }
 

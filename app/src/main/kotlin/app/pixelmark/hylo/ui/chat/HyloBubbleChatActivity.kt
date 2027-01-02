@@ -299,8 +299,10 @@ class HyloBubbleChatActivity : ComponentActivity() {
                         onBranchSession = { chatThreadViewModel.branchSession() },
                         onLoadCheckpoints = chatThreadViewModel::loadCheckpoints,
                         onRestoreCheckpoint = chatThreadViewModel::restoreCheckpoint,
-                        onExportMarkdown = chatThreadViewModel::exportSessionMarkdown,
-                        onConsumeExportedMarkdown = chatThreadViewModel::consumeExportedMarkdown,
+                        onExportSession = { format, delivery ->
+                            chatThreadViewModel.exportSession(format = format, delivery = delivery)
+                        },
+                        onConsumeExportedTranscript = chatThreadViewModel::consumeExportedTranscript,
                         onLoadFullToolOutput = chatThreadViewModel::loadFullToolOutput,
                         onDismissStatusNotice = chatThreadViewModel::dismissStatusNotice,
                         onReconnect = {

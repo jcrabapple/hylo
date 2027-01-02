@@ -932,8 +932,10 @@ fun StudioDeckShell(
                 onBranchSession = { compactThreadVm.branchSession() },
                 onLoadCheckpoints = compactThreadVm::loadCheckpoints,
                 onRestoreCheckpoint = compactThreadVm::restoreCheckpoint,
-                onExportMarkdown = compactThreadVm::exportSessionMarkdown,
-                onConsumeExportedMarkdown = compactThreadVm::consumeExportedMarkdown,
+                onExportSession = { format, delivery ->
+                    compactThreadVm.exportSession(format = format, delivery = delivery)
+                },
+                onConsumeExportedTranscript = compactThreadVm::consumeExportedTranscript,
                 onLoadFullToolOutput = compactThreadVm::loadFullToolOutput,
                 onDismissStatusNotice = compactThreadVm::dismissStatusNotice,
                 onReconnect = onReconnect,
@@ -2193,8 +2195,10 @@ private fun StudioWideChatThreadPane(
         onBranchSession = { chatThreadViewModel.branchSession() },
         onLoadCheckpoints = chatThreadViewModel::loadCheckpoints,
         onRestoreCheckpoint = chatThreadViewModel::restoreCheckpoint,
-        onExportMarkdown = chatThreadViewModel::exportSessionMarkdown,
-        onConsumeExportedMarkdown = chatThreadViewModel::consumeExportedMarkdown,
+        onExportSession = { format, delivery ->
+            chatThreadViewModel.exportSession(format = format, delivery = delivery)
+        },
+        onConsumeExportedTranscript = chatThreadViewModel::consumeExportedTranscript,
         onLoadFullToolOutput = chatThreadViewModel::loadFullToolOutput,
         onDismissStatusNotice = chatThreadViewModel::dismissStatusNotice,
         onReconnect = onReconnect,
