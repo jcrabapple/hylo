@@ -381,11 +381,13 @@ class TeammateGroundworkTest {
             sessionListMode.set("bot_source")
             hubVm.refreshRoster()
             awaitCondition("bot-source canonical stays visible while discord and group stay hidden") {
-                val ids = hubVm.uiState.value.sessions.map { it.sessionId }
-                "sess-research-canon" in ids &&
+                val sessions = hubVm.uiState.value.sessions
+                val ids = sessions.map { it.sessionId }
+                sessions.any { it.sessionId == "sess-research-canon" && it.source == "bot" } &&
                     "sess-discord-1" !in ids &&
                     "sess-group-1" !in ids &&
-                    !hubVm.uiState.value.isLoading
+                    !hubVm.uiState.value.isLoading &&
+                    !hubVm.uiState.value.isManualRefreshing
             }
             val savedCanon = runBlocking {
                 database.sessionSummaryDao().getSession(machineId, "research", "sess-research-canon")
