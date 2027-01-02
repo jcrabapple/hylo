@@ -19,8 +19,10 @@ import app.pixelmark.hylo.core.network.inbox.HermesInboxSseClient
 import app.pixelmark.hylo.core.network.inbox.InboxJobRuleUpdateRequest
 import app.pixelmark.hylo.core.protocol.AuthKind
 import app.pixelmark.hylo.core.security.InMemoryCredentialVault
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -29,6 +31,8 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlin.coroutines.CoroutineContext
+import java.util.concurrent.Executors
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonObject
@@ -1841,5 +1845,461 @@ class HermesInboxRepositoryAndViewModelTest {
         assertEquals(false, inboxDao.getItemByRemoteId("m-settle", 98L)?.archived)
 
         collector.cancel()
+    }
+
+    @Test
+    fun observeItems_sqlFilteringAndSearchMatchExactLegacySemanticsAcrossAllLanesFiltersProfilesAndQueries() = runTest {
+        seedPrimaryMachine("m-sql-eq")
+        val now = fakeClockMs.get() / 1_000.0
+        inboxDao.upsertItems(
+            listOf(
+                InboxItemEntity(
+                    machineId = "m-sql-eq",
+                    remoteId = 1L,
+                    source = "cron",
+                    lane = InboxItemEntity.LANE_RESULTS,
+                    category = "cron",
+                    title = "Nightly Backup Checksum",
+                    summary = "Verified 120 shards",
+                    body = "Detailed body containing unique_body_needle_alpha",
+                    profileName = "ops",
+                    tsEpochSec = now - 10.0,
+                    read = false,
+                    attention = true,
+                ),
+                InboxItemEntity(
+                    machineId = "m-sql-eq",
+                    remoteId = 2L,
+                    source = "delivery",
+                    lane = InboxItemEntity.LANE_DELIVERY,
+                    category = "reports",
+                    title = "Weekly Cost Report",
+                    summary = "GPU spend stable",
+                    body = "Report body text",
+                    profileName = " OPS ",
+                    tsEpochSec = now - 20.0,
+                    read = true,
+                    starred = true,
+                ),
+                InboxItemEntity(
+                    machineId = "m-sql-eq",
+                    remoteId = 3L,
+                    source = "delivery",
+                    lane = InboxItemEntity.LANE_DELIVERY,
+                    category = "digest",
+                    title = "Morning Digest",
+                    summary = "3 updates",
+                    profileName = "Design",
+                    tsEpochSec = now - 30.0,
+                    read = false,
+                ),
+                InboxItemEntity(
+                    machineId = "m-sql-eq",
+                    remoteId = 4L,
+                    source = "delivery",
+                    lane = InboxItemEntity.LANE_DELIVERY,
+                    category = "",
+                    title = "Fallback Delivery Digest",
+                    summary = "Empty category on delivery source",
+                    profileName = "default",
+                    tsEpochSec = now - 40.0,
+                    read = false,
+                ),
+                InboxItemEntity(
+                    machineId = "m-sql-eq",
+                    remoteId = 5L,
+                    source = "delivery",
+                    lane = InboxItemEntity.LANE_DELIVERY,
+                    category = "briefings",
+                    title = "Executive Briefing",
+                    summary = "Q3 outlook",
+                    profileName = "ops",
+                    tsEpochSec = now - 50.0,
+                    read = false,
+                ),
+                InboxItemEntity(
+                    machineId = "m-sql-eq",
+                    remoteId = 6L,
+                    source = "kanban",
+                    lane = InboxItemEntity.LANE_RESULTS,
+                    category = "kanban",
+                    title = "Unblock Release Card",
+                    summary = "Waiting on review",
+                    profileName = "ops",
+                    tsEpochSec = now - 60.0,
+                    read = false,
+                ),
+                InboxItemEntity(
+                    machineId = "m-sql-eq",
+                    remoteId = 7L,
+                    source = "artifacts",
+                    lane = InboxItemEntity.LANE_RESULTS,
+                    category = "file",
+                    title = "Exported CSV Bundle",
+                    summary = "metrics_2027.csv",
+                    profileName = "design",
+                    tsEpochSec = now - 70.0,
+                    read = false,
+                ),
+                InboxItemEntity(
+                    machineId = "m-sql-eq",
+                    remoteId = 8L,
+                    source = "cron",
+                    lane = InboxItemEntity.LANE_ACTIVITY,
+                    category = "routine",
+                    title = "Heartbeat Cleanup",
+                    summary = "Pruned 4 logs",
+                    profileName = "ops",
+                    tsEpochSec = now - 15.0,
+                    read = false,
+                ),
+                InboxItemEntity(
+                    machineId = "m-sql-eq",
+                    remoteId = 9L,
+                    source = "cron",
+                    lane = InboxItemEntity.LANE_RESULTS,
+                    category = "cron",
+                    title = "Snoozed Future Task",
+                    summary = "Remind later",
+                    profileName = "ops",
+                    tsEpochSec = now - 5.0,
+                    snoozedUntilEpochSec = now + 3_600.0,
+                ),
+                InboxItemEntity(
+                    machineId = "m-sql-eq",
+                    remoteId = 10L,
+                    source = "cron",
+                    lane = InboxItemEntity.LANE_RESULTS,
+                    category = "cron",
+                    title = "Archived Old Run",
+                    summary = "Done",
+                    profileName = "ops",
+                    tsEpochSec = now - 80.0,
+                    archived = true,
+                ),
+            ),
+        )
+
+        // Unified inbox ALL excludes activity, snoozed, archived.
+        assertEquals(
+            listOf(1L, 2L, 3L, 4L, 5L, 6L, 7L),
+            repository.observeItems("m-sql-eq", InboxItemEntity.LANE_RESULTS, HermesInboxRepository.FILTER_ALL).first().map { it.remoteId },
+        )
+        // UNREAD excludes read item 2.
+        assertEquals(
+            listOf(1L, 3L, 4L, 5L, 6L, 7L),
+            repository.observeItems("m-sql-eq", InboxItemEntity.LANE_RESULTS, HermesInboxRepository.FILTER_UNREAD).first().map { it.remoteId },
+        )
+        // ATTENTION returns only item 1.
+        assertEquals(
+            listOf(1L),
+            repository.observeItems("m-sql-eq", InboxItemEntity.LANE_RESULTS, HermesInboxRepository.FILTER_ATTENTION).first().map { it.remoteId },
+        )
+        // KANBAN / FILES / STARRED / SNOOZED / ARCHIVE.
+        assertEquals(
+            listOf(6L),
+            repository.observeItems("m-sql-eq", InboxItemEntity.LANE_RESULTS, HermesInboxRepository.FILTER_KANBAN).first().map { it.remoteId },
+        )
+        assertEquals(
+            listOf(7L),
+            repository.observeItems("m-sql-eq", InboxItemEntity.LANE_RESULTS, HermesInboxRepository.FILTER_FILES).first().map { it.remoteId },
+        )
+        assertEquals(
+            listOf(2L),
+            repository.observeItems("m-sql-eq", InboxItemEntity.LANE_RESULTS, HermesInboxRepository.FILTER_STARRED).first().map { it.remoteId },
+        )
+        assertEquals(
+            listOf(9L),
+            repository.observeItems("m-sql-eq", InboxItemEntity.LANE_RESULTS, HermesInboxRepository.FILTER_SNOOZED).first().map { it.remoteId },
+        )
+        assertEquals(
+            listOf(10L),
+            repository.observeItems("m-sql-eq", InboxItemEntity.LANE_RESULTS, HermesInboxRepository.FILTER_ARCHIVE).first().map { it.remoteId },
+        )
+        // Content-type filters: digest (matches category=digest AND empty category on delivery source), report, briefing, routine.
+        assertEquals(
+            listOf(3L, 4L),
+            repository.observeItems("m-sql-eq", InboxItemEntity.LANE_RESULTS, HermesInboxRepository.FILTER_ALL, typeFilter = HermesInboxRepository.TYPE_DIGEST).first().map { it.remoteId },
+        )
+        assertEquals(
+            listOf(2L),
+            repository.observeItems("m-sql-eq", InboxItemEntity.LANE_RESULTS, HermesInboxRepository.FILTER_ALL, typeFilter = HermesInboxRepository.TYPE_REPORT).first().map { it.remoteId },
+        )
+        assertEquals(
+            listOf(5L),
+            repository.observeItems("m-sql-eq", InboxItemEntity.LANE_RESULTS, HermesInboxRepository.FILTER_ALL, typeFilter = HermesInboxRepository.TYPE_BRIEFING).first().map { it.remoteId },
+        )
+        assertEquals(
+            listOf(1L),
+            repository.observeItems("m-sql-eq", InboxItemEntity.LANE_RESULTS, HermesInboxRepository.FILTER_ALL, typeFilter = HermesInboxRepository.TYPE_ROUTINE).first().map { it.remoteId },
+        )
+        // Digests lane category-only filters (isDigestCategoryOnly: does NOT include empty-category item 4).
+        assertEquals(
+            listOf(3L),
+            repository.observeItems("m-sql-eq", InboxItemEntity.LANE_DELIVERY, HermesInboxRepository.FILTER_DIGESTS).first().map { it.remoteId },
+        )
+        assertEquals(
+            listOf(2L),
+            repository.observeItems("m-sql-eq", InboxItemEntity.LANE_DELIVERY, HermesInboxRepository.FILTER_REPORTS).first().map { it.remoteId },
+        )
+        assertEquals(
+            listOf(5L),
+            repository.observeItems("m-sql-eq", InboxItemEntity.LANE_DELIVERY, HermesInboxRepository.FILTER_BRIEFINGS).first().map { it.remoteId },
+        )
+        // Activity lane returns item 8.
+        assertEquals(
+            listOf(8L),
+            repository.observeItems("m-sql-eq", InboxItemEntity.LANE_ACTIVITY, HermesInboxRepository.FILTER_ALL).first().map { it.remoteId },
+        )
+        // Case-insensitive + whitespace-trimmed profile filter matches both "ops" and " OPS ".
+        assertEquals(
+            listOf(1L, 2L, 5L, 6L),
+            repository.observeItems("m-sql-eq", InboxItemEntity.LANE_RESULTS, HermesInboxRepository.FILTER_ALL, profile = "  OpS ").first().map { it.remoteId },
+        )
+        // Search: FTS4 body match without loading body in list projection.
+        assertEquals(
+            listOf(1L),
+            repository.observeItems("m-sql-eq", InboxItemEntity.LANE_RESULTS, HermesInboxRepository.FILTER_ALL, searchQuery = "unique_body_needle_alpha").first().map { it.remoteId },
+        )
+        // Search: non-prefix substring match on metadata (title "Checksum" -> "hecksum").
+        assertEquals(
+            listOf(1L),
+            repository.observeItems("m-sql-eq", InboxItemEntity.LANE_RESULTS, HermesInboxRepository.FILTER_ALL, searchQuery = "hecksum").first().map { it.remoteId },
+        )
+        // Search: punctuation-only query returns empty without SQL error.
+        assertEquals(
+            emptyList<Long>(),
+            repository.observeItems("m-sql-eq", InboxItemEntity.LANE_RESULTS, HermesInboxRepository.FILTER_ALL, searchQuery = "---").first().map { it.remoteId },
+        )
+    }
+
+    @Test
+    fun viewModel_loadMoreWindowExpandsIncrementallyAndResetsOnFilterOrLaneChange() = runTest {
+        seedPrimaryMachine("m-window")
+        inboxDao.upsertServer(InboxServerEntity(machineId = "m-window", serverUrl = serverBaseUrl(), deviceId = "d-w"))
+        val now = fakeClockMs.get() / 1_000.0
+        inboxDao.upsertItems(
+            (1L..250L).map { id ->
+                InboxItemEntity(
+                    machineId = "m-window",
+                    remoteId = id,
+                    source = "cron",
+                    lane = InboxItemEntity.LANE_RESULTS,
+                    category = "cron",
+                    title = "Window Item $id",
+                    tsEpochSec = now - (300 - id),
+                )
+            },
+        )
+        mockServer.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                MockResponse().setResponseCode(200).setBody("""{"ok":true}""")
+        }
+
+        val viewModel = HermesInboxViewModel(machineDao = machineDao, repository = repository)
+        val collector = backgroundScope.launch { viewModel.uiState.collect {} }
+
+        val initial = viewModel.uiState.first { it.isPaired && it.items.size == 200 }
+        assertTrue("Expected hasMoreItems=true when >200 items exist", initial.hasMoreItems)
+        assertEquals(250L, initial.items.first().remoteId)
+
+        viewModel.loadMoreItems()
+        val expanded = viewModel.uiState.first { it.items.size == 250 }
+        assertFalse("Expected hasMoreItems=false once all 250 items are loaded", expanded.hasMoreItems)
+
+        // Switching filter resets the window back to the default 200-row page.
+        viewModel.selectInboxFilter(InboxFilterChip.UNREAD)
+        val reset = viewModel.uiState.first { it.inboxFilter == InboxFilterChip.UNREAD && it.items.size == 200 }
+        assertTrue(reset.hasMoreItems)
+
+        collector.cancel()
+    }
+
+    @Test
+    fun syncNow_stalePageDoesNotOverwriteLocallyFlushedReadFlag() = runBlocking {
+        val machineId = "m-stale-race"
+        seedPrimaryMachine(machineId)
+        vault.saveInboxDeviceToken(machineId, "hi_stale_race_token")
+        inboxDao.upsertServer(
+            InboxServerEntity(
+                machineId = machineId,
+                serverUrl = serverBaseUrl(),
+                deviceId = "dev-stale",
+                deviceName = "Stale Test Device",
+                allowInsecureLanHttp = true,
+                lastSyncRev = 0L,
+            ),
+        )
+        inboxDao.upsertItems(
+            listOf(
+                InboxItemEntity(
+                    machineId = machineId,
+                    remoteId = 501L,
+                    source = "cron",
+                    title = "Race Item",
+                    read = false,
+                    tsEpochSec = 1_798_000_000.0,
+                ),
+            ),
+        )
+
+        val syncInFlightLatch = CountDownLatch(1)
+        val releaseSyncPageLatch = CountDownLatch(1)
+
+        mockServer.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when {
+                    path.startsWith("/api/sync") -> {
+                        syncInFlightLatch.countDown()
+                        releaseSyncPageLatch.await(5, TimeUnit.SECONDS)
+                        // Return a stale page where item 501 still has read = 0.
+                        MockResponse().setResponseCode(200).setBody(
+                            """{"items":[{"id":501,"source":"cron","lane":"results","title":"Race Item","summary":"Updated","status":"ok","attention":0,"noise":0,"group_key":"g-1","group_label":"Group 1","profile":"default","ts":1798000000.0,"read":0,"starred":0,"archived":0,"rev":50,"touch_at":1798000000.0,"extra":{}}],"gone":[],"next_rev":50,"more":false,"rules_version":1,"now":1798005000.0}""",
+                        )
+                    }
+                    path.startsWith("/api/items/501") -> MockResponse().setResponseCode(200).setBody("""{"ok":true}""")
+                    path.startsWith("/api/summary") -> MockResponse().setResponseCode(200).setBody(
+                        """{"views":{"inbox":1,"results":1,"activity":0,"attention":0,"attention_total":0,"starred":0,"snoozed":0,"archive":0}}""",
+                    )
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        val syncDeferred = async(Dispatchers.IO) {
+            repository.syncNow(machineId, includeRulesAndEvents = false)
+        }
+
+        assertTrue(
+            "Timed out waiting for GET /api/sync to be in flight",
+            syncInFlightLatch.await(5, TimeUnit.SECONDS),
+        )
+
+        // Flush setItemRead while GET /api/sync is in flight; its outbox row is deleted immediately on 200 OK.
+        val readResult = repository.setItemRead(machineId, 501L, true)
+        assertTrue("Expected setItemRead to succeed, got: ${readResult.exceptionOrNull()}", readResult.isSuccess)
+        assertTrue(
+            "Expected outbox row to be flushed and deleted before stale page merges",
+            inboxDao.getAllPendingMutationsForMachine(machineId).isEmpty(),
+        )
+        assertEquals(true, inboxDao.getItemByRemoteId(machineId, 501L)?.read)
+
+        // Release the stale GET /api/sync page and wait for mergeSyncedItemsPage to complete.
+        releaseSyncPageLatch.countDown()
+        val syncResult = syncDeferred.await()
+        assertTrue("Expected syncNow to succeed, got: ${syncResult.exceptionOrNull()}", syncResult.isSuccess)
+
+        val itemAfterSync = inboxDao.getItemByRemoteId(machineId, 501L)
+        assertNotNull(itemAfterSync)
+        assertEquals(
+            "Stale GET /api/sync page must not overwrite read flag flushed concurrently during delta pass",
+            true,
+            itemAfterSync!!.read,
+        )
+    }
+
+    @Test
+    fun startForegroundSse_viaViewModelScope_executesOnBackgroundDispatcher() = runTest {
+        val machineId = "m-sse-bg-dispatcher"
+        seedPrimaryMachine(machineId)
+        vault.saveInboxDeviceToken(machineId, "hi_bg_sse_token")
+        inboxDao.upsertServer(
+            InboxServerEntity(
+                machineId = machineId,
+                serverUrl = serverBaseUrl(),
+                deviceId = "dev-bg",
+                deviceName = "BG Device",
+                allowInsecureLanHttp = true,
+                lastSyncRev = 1L,
+            ),
+        )
+
+        val syncTriggeredLatch = CountDownLatch(1)
+        val sseCalls = AtomicInteger(0)
+        mockServer.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when {
+                    path.startsWith("/api/events") -> {
+                        if (sseCalls.incrementAndGet() == 1) {
+                            MockResponse()
+                                .setResponseCode(200)
+                                .setHeader("Content-Type", "text/event-stream")
+                                .setBody("event: hello\ndata: {\"rules_version\":1,\"cursor\":10,\"rev\":5,\"now\":1798000000.0}\n\n")
+                        } else {
+                            MockResponse().setResponseCode(401).setBody("""{"error":"stop"}""")
+                        }
+                    }
+                    path.startsWith("/api/sync") -> {
+                        syncTriggeredLatch.countDown()
+                        MockResponse().setResponseCode(200).setBody(
+                            """{"items":[],"gone":[],"next_rev":5,"more":false,"rules_version":1,"now":1798000000.0}""",
+                        )
+                    }
+                    path.startsWith("/api/summary") -> MockResponse().setResponseCode(200).setBody(
+                        """{"views":{"inbox":0,"results":0,"activity":0,"attention":0,"attention_total":0,"starred":0,"snoozed":0,"archive":0}}""",
+                    )
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        val bgExecutor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "test-inbox-sse-bg")
+        }
+        val bgDispatchCount = AtomicInteger(0)
+        val dispatchedThreadNames = CopyOnWriteArrayList<String>()
+        val trackingBgDispatcher = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                bgDispatchCount.incrementAndGet()
+                if (!bgExecutor.isShutdown) {
+                    bgExecutor.execute {
+                        dispatchedThreadNames.add(Thread.currentThread().name)
+                        block.run()
+                    }
+                }
+            }
+        }
+
+        val baseOkHttp = OkHttpClient.Builder()
+            .connectTimeout(3, TimeUnit.SECONDS)
+            .readTimeout(3, TimeUnit.SECONDS)
+            .writeTimeout(3, TimeUnit.SECONDS)
+            .build()
+        val bgRepository = HermesInboxRepository(
+            dao = inboxDao,
+            credentialVault = vault,
+            apiClient = HermesInboxApiClient(baseOkHttpClient = baseOkHttp),
+            sseClient = HermesInboxSseClient(baseOkHttpClient = baseOkHttp, readTimeoutMs = 3_000L),
+            nowEpochMs = { fakeClockMs.get() },
+            backgroundDispatcher = trackingBgDispatcher,
+        )
+
+        val viewModel = HermesInboxViewModel(
+            machineDao = machineDao,
+            repository = bgRepository,
+        )
+        val collector = backgroundScope.launch { viewModel.uiState.collect {} }
+        try {
+            viewModel.uiState.first { it.isPaired }
+            viewModel.onAppForegrounded()
+            assertTrue(
+                "Timed out waiting for Connected SSE event to trigger syncNow on background dispatcher",
+                syncTriggeredLatch.await(5, TimeUnit.SECONDS),
+            )
+            assertTrue(
+                "Expected startForegroundSse to dispatch onto backgroundDispatcher (count=${bgDispatchCount.get()})",
+                bgDispatchCount.get() > 0,
+            )
+            assertTrue(
+                "Expected SSE collection and sync triggers to execute on test-inbox-sse-bg thread, saw: $dispatchedThreadNames",
+                dispatchedThreadNames.any { it == "test-inbox-sse-bg" },
+            )
+        } finally {
+            viewModel.onAppBackgrounded()
+            collector.cancel()
+            bgExecutor.shutdownNow()
+        }
     }
 }

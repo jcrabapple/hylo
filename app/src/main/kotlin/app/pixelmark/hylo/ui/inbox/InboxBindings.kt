@@ -18,6 +18,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.pixelmark.hylo.BuildConfig
 import app.pixelmark.hylo.core.database.entity.InboxItemEntity
 import app.pixelmark.hylo.core.database.entity.InboxJobRuleEntity
+import app.pixelmark.hylo.core.database.entity.InboxListItem
 import app.pixelmark.hylo.core.database.entity.InboxNotificationEventEntity
 import app.pixelmark.hylo.core.database.entity.InboxScheduleEntity
 import app.pixelmark.hylo.core.database.entity.InboxServerEntity
@@ -109,6 +110,7 @@ data class InboxHubBindings(
     val onBulkSetRead: (Boolean) -> Unit = {},
     val onBulkSetArchived: (Boolean) -> Unit = {},
     val onBulkSnooze: (Double?) -> Unit = {},
+    val onLoadMore: () -> Unit = {},
     val pendingPairUri: String? = null,
     val onConsumePendingPairUri: () -> Unit = {},
 ) {
@@ -121,7 +123,7 @@ data class InboxHubBindings(
     val totalUnreadCount: Int
         get() = uiState.unreadInboxCount
 
-    val latestUnreadExplicitItem: InboxItemEntity?
+    val latestUnreadExplicitItem: InboxListItem?
         get() = uiState.latestUnreadExplicitItem
 
     val jobRules: List<InboxJobRuleEntity>
@@ -178,6 +180,7 @@ private class InboxHubCallbacks(
     val onBulkSetRead: (Boolean) -> Unit,
     val onBulkSetArchived: (Boolean) -> Unit,
     val onBulkSnooze: (Double?) -> Unit,
+    val onLoadMore: () -> Unit,
     val onConsumePendingPairUri: () -> Unit,
 )
 
@@ -335,6 +338,7 @@ private fun createInboxHubCallbacks(
     onBulkSetRead = viewModel::bulkSetRead,
     onBulkSetArchived = viewModel::bulkSetArchived,
     onBulkSnooze = viewModel::bulkSnooze,
+    onLoadMore = viewModel::loadMoreItems,
     onConsumePendingPairUri = onConsumePendingPairUri,
 )
 
@@ -391,6 +395,7 @@ private fun assembleInboxHubBindings(
         onBulkSetRead = callbacks.onBulkSetRead,
         onBulkSetArchived = callbacks.onBulkSetArchived,
         onBulkSnooze = callbacks.onBulkSnooze,
+        onLoadMore = callbacks.onLoadMore,
         pendingPairUri = pendingPairUri,
         onConsumePendingPairUri = callbacks.onConsumePendingPairUri,
     )
@@ -595,6 +600,7 @@ internal fun mapToWorkspaceState(
         server = server,
         items = uiState.items,
         feedRows = uiState.feedRows,
+        hasMoreItems = uiState.hasMoreItems,
         selectedItemId = uiState.selectedItem?.remoteId,
         selectedItem = uiState.selectedItem,
         isLoadingFullBody = uiState.isLoadingItemDetail,

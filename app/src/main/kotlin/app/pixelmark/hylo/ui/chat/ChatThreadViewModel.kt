@@ -290,6 +290,7 @@ class ChatThreadViewModel internal constructor(
     private val sessionTranscriptCacheDao: SessionTranscriptCacheDao? = null,
     private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val deltaBatchIntervalMs: Long = DEFAULT_DELTA_BATCH_INTERVAL_MS,
 ) : ViewModel() {
 
     @Inject
@@ -322,7 +323,7 @@ class ChatThreadViewModel internal constructor(
         photoAttachmentEncoder = AndroidPhotoAttachmentEncoder(context),
         restClient = restClient,
         fileAttachmentReader = AndroidFileAttachmentReader(context),
-        cameraCaptureCleanup = { CameraCaptureStorage.deleteIfInsideCameraCaptureDir(context, it) },
+        cameraCaptureCleanup = { CameraCaptureStorage.deleteIfInsideCameraCaptureDir(context.applicationContext, it) },
         browserStreamClientFactory = browserStreamClientFactory,
         chatDraftsRepository = chatDraftsRepository,
         preferencesRepository = preferencesRepository,
@@ -332,6 +333,18 @@ class ChatThreadViewModel internal constructor(
         sessionSyncCoordinator = sessionSyncCoordinator,
         sessionTranscriptCacheDao = sessionTranscriptCacheDao,
     )
+
+    private val fallbackCleanupScope: CoroutineScope by lazy {
+        CoroutineScope(SupervisorJob() + ioDispatcher)
+    }
+
+    private fun dispatchCameraCaptureCleanup(path: String?) {
+        if (path.isNullOrBlank()) return
+        val targetScope = draftPersistScope ?: fallbackCleanupScope
+        targetScope.launch(ioDispatcher) {
+            cameraCaptureCleanup(path)
+        }
+    }
 
     private val syncOriginId: String = UUID.randomUUID().toString()
     private val workingState = MutableStateFlow(ActiveThreadWorkingState())
@@ -355,6 +368,38 @@ class ChatThreadViewModel internal constructor(
     private val messageIdCache = TimelineMessageIdCache()
     private val boardOccurrenceCache = TimelineBoardOccurrenceCache()
 
+    private enum class DeltaKind { PROSE, REASONING }
+
+    private data class DeltaBufferKey(
+        val kind: DeltaKind,
+        val turnId: String?,
+        val segment: Int?,
+    )
+
+    private class PendingDeltaBatch(
+        val sessionId: String,
+    ) {
+        val buffers: LinkedHashMap<DeltaBufferKey, StringBuilder> = LinkedHashMap()
+        var authorityEpoch: Long? = null
+        var executionGeneration: Long? = null
+        var hasContent: Boolean = false
+        var lastDeltaWasReasoning: Boolean = false
+        var activeTurnId: String? = null
+    }
+
+    private val deltaBatchLock = Any()
+    private var pendingDeltaBatch: PendingDeltaBatch? = null
+    private var deltaFlushJob: Job? = null
+    private val deltaFlushCount = AtomicLong(0L)
+    private val timelineCopyCount = AtomicLong(0L)
+
+    private var lastSubmissionIdsTimelineRef: List<TimelineItem>? = null
+    private var lastTimelineSubmissionIds: Set<String> = emptySet()
+    private val submissionIdsComputeCount = AtomicLong(0L)
+    private var lastSessionFavoritesRef: List<StarredMessageRecord>? = null
+    private var lastStarredMessageIds: Set<String> = emptySet()
+    private val starredIdsComputeCount = AtomicLong(0L)
+
     internal var transcriptWorkObserverForTesting: ((operation: String, threadName: String) -> Unit)? = null
 
     internal fun boardOccurrenceResolveCountForTesting(): Int =
@@ -362,6 +407,20 @@ class ChatThreadViewModel internal constructor(
 
     internal fun boardOccurrenceParseCountForTesting(): Int =
         boardOccurrenceCache.turnExtractionCountForTesting()
+
+    internal fun deltaFlushCountForTesting(): Long = deltaFlushCount.get()
+
+    internal fun timelineCopyCountForTesting(): Long = timelineCopyCount.get()
+
+    internal fun submissionIdsComputeCountForTesting(): Long = submissionIdsComputeCount.get()
+
+    internal fun starredIdsComputeCountForTesting(): Long = starredIdsComputeCount.get()
+
+    internal fun messageIdTailFastPathCountForTesting(): Int =
+        messageIdCache.tailFastPathCountForTesting()
+
+    internal fun boardOccurrenceTailFastPathCountForTesting(): Int =
+        boardOccurrenceCache.tailFastPathCountForTesting()
     private val attachmentEncodeSemaphore = Semaphore(1)
     private val outboxRetryCounts = ConcurrentHashMap<String, Int>()
 
@@ -374,8 +433,13 @@ class ChatThreadViewModel internal constructor(
     private var sessionScope: CoroutineScope = CoroutineScope(viewModelScope.coroutineContext + sessionScopeJob)
 
     private fun resetSessionScope() {
+        flushPendingDeltas()
         messageIdCache.clear()
         boardOccurrenceCache.clear()
+        lastSubmissionIdsTimelineRef = null
+        lastTimelineSubmissionIds = emptySet()
+        lastSessionFavoritesRef = null
+        lastStarredMessageIds = emptySet()
         sessionScopeJob.cancel()
         attachmentUploadJobs.values.forEach { it.cancel() }
         attachmentUploadJobs.clear()
@@ -419,7 +483,7 @@ class ChatThreadViewModel internal constructor(
         attachmentsBySession.entries.filter { it.value.isEmpty() }.map { it.key }.forEach {
             attachmentsBySession.remove(it)
         }
-        abandonedPreviews.forEach(cameraCaptureCleanup)
+        abandonedPreviews.forEach(::dispatchCameraCaptureCleanup)
         sessionScopeJob = SupervisorJob(viewModelScope.coroutineContext[Job])
         sessionScope = CoroutineScope(viewModelScope.coroutineContext + sessionScopeJob)
     }
@@ -584,10 +648,9 @@ class ChatThreadViewModel internal constructor(
             }
         }
 
-        val timelineSubmissionIds = work.timeline
-            .mapNotNull { (it as? TimelineItem.UserMessage)?.submissionId }
-            .toSet()
+        val timelineSubmissionIds = resolveTimelineSubmissionIds(work.timeline)
         val messageIdsByItemKey = messageIdCache.resolve(work.timeline)
+        val starredMessageIds = resolveStarredMessageIds(sessionFavorites)
 
         ChatThreadUiState(
             machineId = resolvedMachineId,
@@ -661,7 +724,7 @@ class ChatThreadViewModel internal constructor(
             activeSubagents = work.activeSubagents,
             quickPhrases = quickPhrases,
             armedInstruction = work.armedInstruction,
-            starredMessageIds = sessionFavorites.mapTo(HashSet()) { it.messageId },
+            starredMessageIds = starredMessageIds,
             sessionStarredMessages = sessionFavorites,
             pendingScrollToMessageId = work.pendingScrollToMessageId,
             pendingScrollToRowId = work.pendingScrollToRowId,
@@ -698,7 +761,7 @@ class ChatThreadViewModel internal constructor(
         // Apply live streaming events for the currently open session.
         viewModelScope.launch {
             gatewaySessionEngine.events.collect { envelope ->
-                handleIncomingEventEnvelope(envelope)
+                enqueueOrHandleIncomingEventEnvelope(envelope)
             }
         }
 
@@ -1445,6 +1508,7 @@ class ChatThreadViewModel internal constructor(
 
     fun toggleStarMessage(itemKey: String) {
         val repo = messageFavoritesRepository ?: return
+        flushPendingDeltas()
         val cur = workingState.value
         val machineId = cur.machineId
         val sid = canonicalDraftSessionId(cur.activeSessionId, cur.storedSessionId) ?: return
@@ -1546,6 +1610,7 @@ class ChatThreadViewModel internal constructor(
     }
 
     fun updateFindQuery(query: String) {
+        flushPendingDeltas()
         findDebounceJob?.cancel()
         findDebounceJob = null
         findAutoSearchJob?.cancel()
@@ -2143,7 +2208,7 @@ class ChatThreadViewModel internal constructor(
                     notice = null,
                 )
             }
-            previewPathsToCleanup.forEach(cameraCaptureCleanup)
+            previewPathsToCleanup.forEach(::dispatchCameraCaptureCleanup)
         }
 
         viewModelScope.launch {
@@ -2309,7 +2374,7 @@ class ChatThreadViewModel internal constructor(
                     notice = state.notice?.takeUnless { n -> n.isError },
                 )
             }
-            consumedPreviews.forEach(cameraCaptureCleanup)
+            consumedPreviews.forEach(::dispatchCameraCaptureCleanup)
         } else {
             workingState.update { state ->
                 if (state.machineId != machineId || state.activeSessionId != sid) return@update state
@@ -2849,7 +2914,7 @@ class ChatThreadViewModel internal constructor(
         val previewUri = Uri.fromFile(file).toString()
         val encoder = cameraCaptureEncoder
         if (encoder == null) {
-            cameraCaptureCleanup(previewUri)
+            dispatchCameraCaptureCleanup(previewUri)
             workingState.update {
                 it.copy(
                     notice = HubNotice.error("Camera capture is unavailable on this client"),
@@ -2859,7 +2924,7 @@ class ChatThreadViewModel internal constructor(
         }
         val remainingSlots = (MAX_DRAFT_ATTACHMENTS - cur.draftAttachments.size).coerceAtLeast(0)
         if (remainingSlots == 0) {
-            cameraCaptureCleanup(previewUri)
+            dispatchCameraCaptureCleanup(previewUri)
             workingState.update {
                 it.copy(notice = HubNotice.error("A prompt can carry at most $MAX_DRAFT_ATTACHMENTS images"))
             }
@@ -2874,7 +2939,7 @@ class ChatThreadViewModel internal constructor(
             initialMime = "image/jpeg",
             previewUriString = previewUri,
             encodeBlock = { encoder.encodeCameraCapture(file) },
-            onErrorCleanup = { cameraCaptureCleanup(previewUri) },
+            onErrorCleanup = { dispatchCameraCaptureCleanup(previewUri) },
         )
     }
 
@@ -3122,7 +3187,7 @@ class ChatThreadViewModel internal constructor(
                 )
             }
         }
-        cameraCaptureCleanup(target.previewUriString)
+        dispatchCameraCaptureCleanup(target.previewUriString)
         val remotePath = target.remoteAttachment?.path
         val machineId = cur.machineId
         val profileName = cur.profileName
@@ -4316,6 +4381,199 @@ class ChatThreadViewModel internal constructor(
         }
     }
 
+    private fun resolveTimelineSubmissionIds(timeline: List<TimelineItem>): Set<String> {
+        val prevTimeline = lastSubmissionIdsTimelineRef
+        if (timeline === prevTimeline) return lastTimelineSubmissionIds
+        if (prevTimeline != null &&
+            prevTimeline.sharesPrefixWith(timeline) &&
+            prevTimeline.lastOrNull() !is TimelineItem.UserMessage &&
+            timeline.lastOrNull() !is TimelineItem.UserMessage
+        ) {
+            lastSubmissionIdsTimelineRef = timeline
+            return lastTimelineSubmissionIds
+        }
+        submissionIdsComputeCount.incrementAndGet()
+        val computed = timeline
+            .mapNotNull { (it as? TimelineItem.UserMessage)?.submissionId }
+            .toSet()
+        lastSubmissionIdsTimelineRef = timeline
+        lastTimelineSubmissionIds = computed
+        return computed
+    }
+
+    private fun resolveStarredMessageIds(sessionFavorites: List<StarredMessageRecord>): Set<String> {
+        if (sessionFavorites === lastSessionFavoritesRef) return lastStarredMessageIds
+        starredIdsComputeCount.incrementAndGet()
+        val computed = sessionFavorites.mapTo(HashSet()) { it.messageId }
+        lastSessionFavoritesRef = sessionFavorites
+        lastStarredMessageIds = computed
+        return computed
+    }
+
+    private fun enqueueOrHandleIncomingEventEnvelope(envelope: GatewayEventEnvelope) {
+        val evt = envelope.event
+        val isBatchableEvent = (evt is GatewayEvent.MessageDelta && evt.payload.text != null) ||
+            evt is GatewayEvent.ReasoningDelta ||
+            evt is GatewayEvent.ThinkingDelta
+
+        if (!isBatchableEvent || !envelope.admissionId.isNullOrBlank()) {
+            flushPendingDeltas()
+            handleIncomingEventEnvelope(envelope)
+            return
+        }
+
+        val cur = workingState.value
+        val activeSid = cur.activeSessionId ?: return
+        val envSid = envelope.sessionId
+        val matchesActive = !envSid.isNullOrBlank() &&
+            (envSid == activeSid || envSid == cur.storedSessionId)
+        if (!matchesActive) return
+
+        val kind: DeltaKind
+        val turnId: String?
+        val segment: Int?
+        val text: String
+        when (evt) {
+            is GatewayEvent.MessageDelta -> {
+                kind = DeltaKind.PROSE
+                turnId = evt.payload.turnId?.takeIf { it.isNotBlank() }
+                segment = evt.payload.segment
+                text = evt.payload.text!!
+            }
+            is GatewayEvent.ReasoningDelta -> {
+                kind = DeltaKind.REASONING
+                turnId = null
+                segment = null
+                text = evt.payload.text
+            }
+            is GatewayEvent.ThinkingDelta -> {
+                kind = DeltaKind.REASONING
+                turnId = null
+                segment = null
+                text = evt.payload.text
+            }
+        }
+
+        var needsFlushBeforeAppend = false
+        synchronized(deltaBatchLock) {
+            val existing = pendingDeltaBatch
+            if (existing != null &&
+                (
+                    existing.sessionId != activeSid ||
+                        (turnId != null && existing.activeTurnId != null && existing.activeTurnId != turnId)
+                    )
+            ) {
+                needsFlushBeforeAppend = true
+            }
+        }
+        if (needsFlushBeforeAppend) {
+            flushPendingDeltas()
+        }
+
+        var shouldFlushImmediately = false
+        var shouldScheduleTimer = false
+        synchronized(deltaBatchLock) {
+            val batch = pendingDeltaBatch ?: PendingDeltaBatch(activeSid).also { pendingDeltaBatch = it }
+            val key = DeltaBufferKey(kind = kind, turnId = turnId, segment = segment)
+            val sb = batch.buffers.getOrPut(key) { StringBuilder() }
+            sb.append(text)
+            if (text.isNotEmpty()) {
+                batch.hasContent = true
+            }
+            batch.lastDeltaWasReasoning = (kind == DeltaKind.REASONING)
+            if (turnId != null) {
+                batch.activeTurnId = turnId
+            }
+            envelope.authorityEpoch?.let { batch.authorityEpoch = it }
+            envelope.executionGeneration?.let { batch.executionGeneration = it }
+
+            if (deltaBatchIntervalMs <= 0L) {
+                shouldFlushImmediately = true
+            } else if (deltaFlushJob == null || deltaFlushJob?.isActive != true) {
+                shouldScheduleTimer = true
+                deltaFlushJob = viewModelScope.launch(defaultDispatcher) {
+                    delay(deltaBatchIntervalMs)
+                    flushPendingDeltas(cancelScheduledJob = false)
+                }
+            }
+        }
+
+        if (shouldFlushImmediately && !shouldScheduleTimer) {
+            flushPendingDeltas()
+        }
+    }
+
+    internal fun flushPendingDeltas(cancelScheduledJob: Boolean = true) {
+        val batch: PendingDeltaBatch?
+        val jobToCancel: Job?
+        synchronized(deltaBatchLock) {
+            batch = pendingDeltaBatch
+            pendingDeltaBatch = null
+            jobToCancel = deltaFlushJob
+            deltaFlushJob = null
+        }
+        if (cancelScheduledJob) {
+            jobToCancel?.cancel()
+        }
+        if (batch == null || batch.buffers.isEmpty()) return
+
+        val cur = workingState.value
+        if (cur.activeSessionId != batch.sessionId) return
+
+        deltaFlushCount.incrementAndGet()
+        workingState.update { state ->
+            if (state.activeSessionId != batch.sessionId) return@update state
+            val nextAuthority = batch.authorityEpoch ?: state.authorityEpoch
+            val nextGen = batch.executionGeneration ?: state.executionGeneration
+            val preferredTurnId = batch.activeTurnId
+            val updatedState = state.copy(
+                authorityEpoch = nextAuthority,
+                executionGeneration = nextGen,
+            ).updateActiveStreamingTurn(preferredTurnId = preferredTurnId) { turn ->
+                var currentTurn = turn
+                var reasoningBuilder: StringBuilder? = null
+                for ((key, sb) in batch.buffers) {
+                    val chunk = sb.toString()
+                    when (key.kind) {
+                        DeltaKind.PROSE -> {
+                            val segIdx = key.segment ?: currentTurn.currentProseSegmentIndex()
+                            currentTurn = currentTurn.appendProseDelta(segmentIndex = segIdx, delta = chunk)
+                        }
+                        DeltaKind.REASONING -> {
+                            if (chunk.isNotEmpty()) {
+                                val rb = reasoningBuilder ?: StringBuilder(currentTurn.reasoning.length + chunk.length)
+                                    .append(currentTurn.reasoning)
+                                    .also { reasoningBuilder = it }
+                                rb.append(chunk)
+                            }
+                        }
+                    }
+                }
+                val nextReasoning = reasoningBuilder?.toString() ?: currentTurn.reasoning
+                currentTurn.copy(
+                    reasoning = nextReasoning,
+                    isReasoningStreaming = batch.lastDeltaWasReasoning,
+                )
+            }
+            updatedState.copy(
+                isRunning = true,
+                waitingStartedAtMs = if (batch.hasContent) null else state.waitingStartedAtMs,
+                waitElapsedSeconds = if (batch.hasContent) null else state.waitElapsedSeconds,
+                isTurnStalled = if (batch.hasContent) false else state.isTurnStalled,
+            )
+        }
+
+        val afterEventState = workingState.value
+        if (afterEventState.waitingStartedAtMs != null && afterEventState.isRunning) {
+            startWaitTimerIfNeeded()
+        } else if (waitTimerJob?.isActive == true &&
+            (afterEventState.waitingStartedAtMs == null || !afterEventState.isRunning)
+        ) {
+            waitTimerJob?.cancel()
+            waitTimerJob = null
+        }
+    }
+
     private fun handleIncomingEventEnvelope(envelope: GatewayEventEnvelope) {
         val cur = workingState.value
         val evt = envelope.event
@@ -5308,8 +5566,13 @@ class ChatThreadViewModel internal constructor(
         return if (matchIdx >= 0) {
             val matched = timeline[matchIdx] as TimelineItem.AssistantTurn
             val updated = transform(matched)
-            val nextTimeline = timeline.mapIndexed { idx, item ->
-                if (idx == matchIdx) updated else item
+            val nextTimeline = if (matchIdx == timeline.lastIndex) {
+                timeline.replaceTail(updated)
+            } else {
+                timelineCopyCount.incrementAndGet()
+                timeline.mapIndexed { idx, item ->
+                    if (idx == matchIdx) updated else item
+                }
             }
             copy(timeline = nextTimeline)
         } else {
@@ -5321,6 +5584,7 @@ class ChatThreadViewModel internal constructor(
                     isTurnStreaming = true,
                 ),
             )
+            timelineCopyCount.incrementAndGet()
             copy(timeline = timeline + created)
         }
     }
@@ -6942,6 +7206,11 @@ class ChatThreadViewModel internal constructor(
     }
 
     override fun onCleared() {
+        synchronized(deltaBatchLock) {
+            pendingDeltaBatch = null
+            deltaFlushJob?.cancel()
+            deltaFlushJob = null
+        }
         if (draftPersistJob?.isActive == true) {
             flushCurrentDraft()
         }
@@ -6954,7 +7223,7 @@ class ChatThreadViewModel internal constructor(
             list.mapNotNullTo(previewPaths) { it.previewUriString }
         }
         workingState.value.draftAttachments.mapNotNullTo(previewPaths) { it.previewUriString }
-        previewPaths.forEach(cameraCaptureCleanup)
+        previewPaths.forEach(::dispatchCameraCaptureCleanup)
         attachmentsBySession.clear()
         draftsBySession.clear()
         super.onCleared()
@@ -6974,6 +7243,7 @@ class ChatThreadViewModel internal constructor(
         const val DEFAULT_DRAFT_DEBOUNCE_MS: Long = 300L
         const val DEFAULT_WAIT_STALL_THRESHOLD_SECONDS: Int = 60
         const val DEFAULT_WAIT_TICK_INTERVAL_MS: Long = 1_000L
+        const val DEFAULT_DELTA_BATCH_INTERVAL_MS: Long = 16L
 
         internal fun extractSafeCachedLocalFilePath(previewUriString: String?): String? {
             val raw = previewUriString?.trim()?.takeIf { it.isNotEmpty() } ?: return null
@@ -7443,7 +7713,7 @@ private fun TimelineItem.AssistantTurn.appendProseDelta(
     val updatedParts = if (existingIdx >= 0) {
         parts.toMutableList().apply {
             val target = this[existingIdx] as AssistantTurnPart.ProseSegment
-            this[existingIdx] = target.copy(rawText = target.rawText + delta)
+            this[existingIdx] = target.withAppendedDelta(delta)
         }
     } else {
         parts + AssistantTurnPart.ProseSegment(

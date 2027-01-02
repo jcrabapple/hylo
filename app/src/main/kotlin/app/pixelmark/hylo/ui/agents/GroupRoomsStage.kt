@@ -705,10 +705,10 @@ private fun RoomEventCard(
             val colorScheme = MaterialTheme.colorScheme
             val isDark = colorScheme.surface.luminance() < 0.5f
             val cardShape = RoundedCornerShape(
-                topStart = 6.dp,
-                topEnd = 16.dp,
-                bottomEnd = 16.dp,
-                bottomStart = 6.dp,
+                topStart = HyloShapeTokens.ExtraSmallRadius,
+                topEnd = HyloShapeTokens.LargeRadius,
+                bottomEnd = HyloShapeTokens.LargeRadius,
+                bottomStart = HyloShapeTokens.ExtraSmallRadius,
             )
             val accentRailColor = colorScheme.primary
             Column(

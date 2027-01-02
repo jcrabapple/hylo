@@ -2,6 +2,8 @@ package app.pixelmark.hylo.core.database
 
 import android.content.Context
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.room.Room
+import androidx.room.RoomDatabase
 import androidx.room.useReaderConnection
 import androidx.sqlite.execSQL
 import androidx.test.core.app.ApplicationProvider
@@ -56,6 +58,9 @@ import app.pixelmark.hylo.core.protocol.ProfileCanonicalSession
 import app.pixelmark.hylo.core.protocol.ProfileDescriptor
 import app.pixelmark.hylo.core.protocol.StoredTranscriptRow
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicBoolean
 
 @RunWith(RobolectricTestRunner::class)
 class HyloDatabaseTest {
@@ -1526,6 +1531,259 @@ class HyloDatabaseTest {
 
             cancelAndIgnoreRemainingEvents()
         }
+    }
+
+    @Test
+    fun mergeProfileSync_scansSessionSummariesOnceAndPreservesFolderAndProjectMetadata() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val recording = AtomicBoolean(false)
+        val recordedSql = CopyOnWriteArrayList<String>()
+        val countingDb = Room.inMemoryDatabaseBuilder(context, HyloDatabase::class.java)
+            .addMigrations(
+                HyloDatabase.MIGRATION_1_2,
+                HyloDatabase.MIGRATION_2_3,
+                HyloDatabase.MIGRATION_3_4,
+                HyloDatabase.MIGRATION_4_5,
+                HyloDatabase.MIGRATION_5_6,
+                HyloDatabase.MIGRATION_6_7,
+                HyloDatabase.MIGRATION_7_8,
+                HyloDatabase.MIGRATION_8_9,
+            )
+            .setQueryCallback(
+                RoomDatabase.QueryCallback { sqlQuery, _ ->
+                    if (recording.get()) {
+                        recordedSql.add(sqlQuery)
+                    }
+                },
+                Executor { it.run() },
+            )
+            .allowMainThreadQueries()
+            .build()
+        try {
+            countingDb.machineDao().upsert(sampleMachine("m-scan", "Aurora", isPrimary = true))
+            val orgDao = countingDb.chatOrganizationDao()
+            listOf("folder-work" to "Work", "folder-old" to "Old", "folder-new" to "New").forEachIndexed { idx, (id, name) ->
+                orgDao.upsertFolder(
+                    ChatFolderEntity(
+                        folderId = id,
+                        machineId = "m-scan",
+                        name = name,
+                        sortOrder = idx,
+                        createdAtEpochMs = 1_000L,
+                        updatedAtEpochMs = 1_000L,
+                    ),
+                )
+            }
+            val dao = countingDb.sessionSummaryDao()
+            dao.upsertAllRaw(
+                listOf(
+                    SessionSummaryEntity(
+                        machineId = "m-scan",
+                        profileName = "default",
+                        sessionId = "s-preserve",
+                        title = "Old Title",
+                        preview = "Old Preview",
+                        lastReply = "Old Reply",
+                        model = "gpt-5",
+                        messageCount = 2,
+                        isRunning = false,
+                        isPinned = false,
+                        isArchived = false,
+                        lastActiveAtEpochMs = 10_000L,
+                        updatedAtEpochMs = 10_000L,
+                        folderId = "folder-work",
+                        projectId = "proj-1",
+                        projectName = "Hylo",
+                    ),
+                    SessionSummaryEntity(
+                        machineId = "m-scan",
+                        profileName = "default",
+                        sessionId = "s-override",
+                        title = "Override Me",
+                        preview = "",
+                        lastReply = "",
+                        model = "gpt-5",
+                        messageCount = 1,
+                        isRunning = false,
+                        isPinned = false,
+                        isArchived = false,
+                        lastActiveAtEpochMs = 9_000L,
+                        updatedAtEpochMs = 9_000L,
+                        folderId = "folder-old",
+                        projectId = "proj-old",
+                        projectName = "OldProj",
+                    ),
+                    SessionSummaryEntity(
+                        machineId = "m-scan",
+                        profileName = "default",
+                        sessionId = "s-stale",
+                        title = "Stale Unpinned",
+                        preview = "",
+                        lastReply = "",
+                        model = "gpt-5",
+                        messageCount = 1,
+                        isRunning = false,
+                        isPinned = false,
+                        isArchived = false,
+                        lastActiveAtEpochMs = 8_000L,
+                        updatedAtEpochMs = 8_000L,
+                    ),
+                    SessionSummaryEntity(
+                        machineId = "m-scan",
+                        profileName = "default",
+                        sessionId = "s-protected",
+                        title = "Canonical Protected",
+                        preview = "",
+                        lastReply = "",
+                        model = "gpt-5",
+                        messageCount = 1,
+                        isRunning = false,
+                        isPinned = false,
+                        isArchived = false,
+                        lastActiveAtEpochMs = 7_000L,
+                        updatedAtEpochMs = 7_000L,
+                    ),
+                ),
+            )
+
+            recordedSql.clear()
+            recording.set(true)
+            dao.mergeProfileSync(
+                machineId = "m-scan",
+                profileName = "default",
+                pruneMissing = true,
+                protectedSessionIds = setOf("s-protected"),
+            ) { _ ->
+                listOf(
+                    SessionSummaryEntity(
+                        machineId = "m-scan",
+                        profileName = "default",
+                        sessionId = "s-preserve",
+                        title = "Updated Title",
+                        preview = "Updated Preview",
+                        lastReply = "Updated Reply",
+                        model = "gpt-5",
+                        messageCount = 5,
+                        isRunning = false,
+                        isPinned = false,
+                        isArchived = false,
+                        lastActiveAtEpochMs = 20_000L,
+                        updatedAtEpochMs = 20_000L,
+                        folderId = null,
+                        projectId = null,
+                        projectName = null,
+                    ),
+                    SessionSummaryEntity(
+                        machineId = "m-scan",
+                        profileName = "default",
+                        sessionId = "s-override",
+                        title = "Overridden",
+                        preview = "",
+                        lastReply = "",
+                        model = "gpt-5",
+                        messageCount = 2,
+                        isRunning = false,
+                        isPinned = false,
+                        isArchived = false,
+                        lastActiveAtEpochMs = 19_000L,
+                        updatedAtEpochMs = 19_000L,
+                        folderId = "folder-new",
+                        projectId = "proj-new",
+                        projectName = "NewProj",
+                    ),
+                )
+            }
+            recording.set(false)
+
+            val sessionSelects = recordedSql.count { sql ->
+                sql.trimStart().startsWith("SELECT", ignoreCase = true) &&
+                    sql.contains("session_summaries", ignoreCase = true)
+            }
+            println("MERGE_PROFILE_SYNC_BENCHMARK: sessionSummariesSelects=$sessionSelects (before=2, after=1)")
+            assertEquals("Expected exactly 1 SELECT on session_summaries inside mergeProfileSync", 1, sessionSelects)
+
+            val preserved = dao.getSession("m-scan", "default", "s-preserve")
+            assertNotNull(preserved)
+            assertEquals("Updated Title", preserved?.title)
+            assertEquals("folder-work", preserved?.folderId)
+            assertEquals("proj-1", preserved?.projectId)
+            assertEquals("Hylo", preserved?.projectName)
+
+            val overridden = dao.getSession("m-scan", "default", "s-override")
+            assertEquals("folder-new", overridden?.folderId)
+            assertEquals("proj-new", overridden?.projectId)
+            assertEquals("NewProj", overridden?.projectName)
+
+            assertNull("Stale unpinned row should be pruned", dao.getSession("m-scan", "default", "s-stale"))
+            assertNotNull("Protected row must survive pruning", dao.getSession("m-scan", "default", "s-protected"))
+        } finally {
+            countingDb.close()
+        }
+    }
+
+    @Test
+    fun setArchivedForSessions_batchesPerProfileAndChunksOver500Ids() = runTest {
+        machineDao.upsert(sampleMachine(id = "m-batch", name = "Batch Host", isPrimary = true))
+        val targetRows = (1..520).map { idx ->
+            SessionSummaryEntity(
+                machineId = "m-batch",
+                profileName = "default",
+                sessionId = "s-$idx",
+                title = "Chat $idx",
+                preview = "",
+                lastReply = "",
+                model = "gpt-5",
+                isArchived = false,
+                updatedAtEpochMs = 1_000L,
+            )
+        }
+        val otherProfileRow = SessionSummaryEntity(
+            machineId = "m-batch",
+            profileName = "ops",
+            sessionId = "s-1",
+            title = "Ops Chat 1",
+            preview = "",
+            lastReply = "",
+            model = "gpt-5",
+            isArchived = false,
+            updatedAtEpochMs = 1_000L,
+        )
+        sessionSummaryDao.upsertAll(targetRows + otherProfileRow)
+
+        // Empty list is a safe no-op
+        sessionSummaryDao.setArchivedForSessions(
+            machineId = "m-batch",
+            profileName = "default",
+            sessionIds = emptyList(),
+            isArchived = true,
+            updatedAtEpochMs = 2_000L,
+        )
+        assertEquals(false, sessionSummaryDao.getSession("m-batch", "default", "s-1")?.isArchived)
+
+        // Batch >500 IDs (with duplicates) archives all 520 target rows without touching other profiles
+        sessionSummaryDao.setArchivedForSessions(
+            machineId = "m-batch",
+            profileName = "default",
+            sessionIds = targetRows.map { it.sessionId } + listOf("s-1", "s-520"),
+            isArchived = true,
+            updatedAtEpochMs = 3_000L,
+        )
+        val defaultAfter = sessionSummaryDao.listForProfile("m-batch", "default", includeArchived = true)
+        assertEquals(520, defaultAfter.size)
+        assertTrue(defaultAfter.all { it.isArchived })
+        assertEquals(false, sessionSummaryDao.getSession("m-batch", "ops", "s-1")?.isArchived)
+
+        // Restore a subset
+        sessionSummaryDao.setArchivedForSessions(
+            machineId = "m-batch",
+            profileName = "default",
+            sessionIds = listOf("s-1", "s-520"),
+            isArchived = false,
+            updatedAtEpochMs = 4_000L,
+        )
+        assertEquals(false, sessionSummaryDao.getSession("m-batch", "default", "s-1")?.isArchived)
+        assertEquals(false, sessionSummaryDao.getSession("m-batch", "default", "s-520")?.isArchived)
+        assertEquals(true, sessionSummaryDao.getSession("m-batch", "default", "s-250")?.isArchived)
     }
 
     private fun sampleMachine(

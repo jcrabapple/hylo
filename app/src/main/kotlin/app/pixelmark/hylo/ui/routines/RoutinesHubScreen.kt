@@ -251,6 +251,7 @@ fun RoutinesHubScreen(
                                 onBulkSetRead = inboxBindings.onBulkSetRead,
                                 onBulkSetArchived = inboxBindings.onBulkSetArchived,
                                 onBulkSnooze = inboxBindings.onBulkSnooze,
+                                onLoadMore = inboxBindings.onLoadMore,
                                 onDiscussInChat = { item ->
                                     val prompt = HermesInboxRepository.buildDiscussInChatPrompt(item)
                                     val targetProfile = item.profileName.ifBlank { uiState.activeProfileName }

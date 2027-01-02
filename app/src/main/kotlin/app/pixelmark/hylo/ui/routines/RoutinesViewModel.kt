@@ -7,8 +7,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -1486,7 +1489,7 @@ class RoutinesViewModel private constructor(
         val nowMs = System.currentTimeMillis()
         val updatedByKey = HashMap<Pair<String, String>, Boolean?>(entries.size)
         val entriesByProfile = entries.groupBy { it.profileName.ifBlank { "default" } }
-        var remainingInfoProbes = MAX_SESSION_INFO_PROBES_PER_REFRESH
+        val profilesToSync = ArrayList<Pair<String, List<GatewayInboxEntry>>>()
 
         for ((profileName, profileEntries) in entriesByProfile) {
             if (!isEpochCurrent(epoch)) return
@@ -1497,84 +1500,168 @@ class RoutinesViewModel private constructor(
                 continue
             }
             lastArchivedSyncByProfile[cacheKey] = nowMs
+            profilesToSync.add(profileName to profileEntries)
+        }
 
-            // Tier 1: Room SessionSummaryDao warm cache
-            val cachedById = runCatching {
-                sessionSummaryDao?.listForProfile(machine.machineId, profileName, includeArchived = true)
-                    ?.associate { it.sessionId to it.isArchived }
-                    .orEmpty()
-            }.getOrDefault(emptyMap())
+        if (profilesToSync.isNotEmpty()) {
+            val semaphore = Semaphore(BULK_RPC_CONCURRENCY)
+            val profileResults = coroutineScope {
+                profilesToSync.map { (profileName, _) ->
+                    async {
+                        if (!isEpochCurrent(epoch)) return@async null
+                        // Tier 1: Room SessionSummaryDao warm cache
+                        val cachedById = try {
+                            sessionSummaryDao?.listForProfile(machine.machineId, profileName, includeArchived = true)
+                                ?.associate { it.sessionId to it.isArchived }
+                                .orEmpty()
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Throwable) {
+                            emptyMap()
+                        }
 
-            for (entry in profileEntries) {
-                val cached = cachedById[entry.item.sessionId]
-                updatedByKey[profileName.lowercase() to entry.item.sessionId] = cached ?: entry.isArchived
+                        // Tier 2: canonical session.list(limit=200, scope="stored", picker=true)
+                        val listResult = semaphore.withPermit {
+                            if (!isEpochCurrent(epoch)) return@withPermit null
+                            try {
+                                gatewaySessionEngine.listSessionsWithLegacyFallback(
+                                    machineId = machine.machineId,
+                                    params = CanonicalListParams(
+                                        profile = profileName,
+                                        scope = "stored",
+                                        limit = GATEWAY_INBOX_LIMIT,
+                                        picker = true,
+                                    ),
+                                )
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Throwable) {
+                                null
+                            }
+                        }
+                        Triple(profileName, cachedById, listResult)
+                    }
+                }.awaitAll()
             }
+            if (!isEpochCurrent(epoch)) return
 
-            // Tier 2: canonical session.list(limit=200, scope="stored", picker=true)
-            val listResult = try {
-                gatewaySessionEngine.listSessionsWithLegacyFallback(
-                    machineId = machine.machineId,
-                    params = CanonicalListParams(
-                        profile = profileName,
-                        scope = "stored",
-                        limit = GATEWAY_INBOX_LIMIT,
-                        picker = true,
-                    ),
-                )
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Throwable) {
-                null
-            }
-
-            if (listResult != null) {
-                val storedIds = listResult.sessions.map { it.effectiveSessionId }.toHashSet()
-                val isCompleteList = listResult.sessions.isNotEmpty() &&
-                    listResult.sessions.size < GATEWAY_INBOX_LIMIT &&
-                    listResult.nextCursor.isNullOrBlank()
-                val unpinnedMinTs = listResult.sessions
-                    .filter { it.pinned != true }
-                    .mapNotNull { it.lastActiveAt ?: it.startedAt }
-                    .minOrNull()
+            for (index in profilesToSync.indices) {
+                val (profileName, profileEntries) = profilesToSync[index]
+                val result = profileResults[index] ?: continue
+                val cachedById = result.second
+                val listResult = result.third
+                val lowerProfile = profileName.lowercase()
 
                 for (entry in profileEntries) {
-                    val key = profileName.lowercase() to entry.item.sessionId
-                    when {
-                        entry.item.sessionId in storedIds -> updatedByKey[key] = false
-                        entry.item.running -> updatedByKey[key] = false
-                        isCompleteList -> updatedByKey[key] = true
-                        unpinnedMinTs != null && entry.item.deliveredAt > unpinnedMinTs -> updatedByKey[key] = true
+                    val cached = cachedById[entry.item.sessionId]
+                    updatedByKey[lowerProfile to entry.item.sessionId] = cached ?: entry.isArchived
+                }
+
+                if (listResult != null) {
+                    val storedIds = listResult.sessions.map { it.effectiveSessionId }.toHashSet()
+                    val isCompleteList = listResult.sessions.isNotEmpty() &&
+                        listResult.sessions.size < GATEWAY_INBOX_LIMIT &&
+                        listResult.nextCursor.isNullOrBlank()
+                    val unpinnedMinTs = listResult.sessions
+                        .filter { it.pinned != true }
+                        .mapNotNull { it.lastActiveAt ?: it.startedAt }
+                        .minOrNull()
+
+                    for (entry in profileEntries) {
+                        val key = lowerProfile to entry.item.sessionId
+                        when {
+                            entry.item.sessionId in storedIds -> updatedByKey[key] = false
+                            entry.item.running -> updatedByKey[key] = false
+                            isCompleteList -> updatedByKey[key] = true
+                            unpinnedMinTs != null && entry.item.deliveredAt > unpinnedMinTs -> updatedByKey[key] = true
+                        }
                     }
                 }
             }
 
             // Tier 3: bounded <=6 session.info probes per refresh with -32601 circuit breaker & 4000 profile strip
-            if (machine.machineId !in sessionInfoUnsupportedMachines && remainingInfoProbes > 0) {
-                for (entry in profileEntries) {
-                    if (!isEpochCurrent(epoch)) return
-                    if (remainingInfoProbes <= 0) break
-                    val key = profileName.lowercase() to entry.item.sessionId
-                    if (updatedByKey[key] != null) continue
-                    if (!probedSessionInfoKeysThisEpoch.add(key)) continue
-                    remainingInfoProbes--
-                    val outcome = gatewaySessionEngine.getSessionInfoWithFallback(
-                        machineId = machine.machineId,
-                        sessionId = entry.item.sessionId,
-                        profile = profileName,
-                        omitProfile = machine.machineId in sessionInfoOmitProfileMachines,
-                    )
-                    when (outcome) {
-                        SessionInfoProbeOutcome.MethodNotFound -> {
-                            sessionInfoUnsupportedMachines.add(machine.machineId)
-                            break
-                        }
-                        is SessionInfoProbeOutcome.Found -> {
-                            if (outcome.profileRejected) {
-                                sessionInfoOmitProfileMachines.add(machine.machineId)
+            if (machine.machineId !in sessionInfoUnsupportedMachines) {
+                val probeCandidates = ArrayList<Triple<String, String, Pair<String, String>>>(MAX_SESSION_INFO_PROBES_PER_REFRESH)
+                val seenCandidateKeys = HashSet<Pair<String, String>>()
+                for ((profileName, profileEntries) in profilesToSync) {
+                    if (probeCandidates.size >= MAX_SESSION_INFO_PROBES_PER_REFRESH) break
+                    val lowerProfile = profileName.lowercase()
+                    for (entry in profileEntries) {
+                        if (probeCandidates.size >= MAX_SESSION_INFO_PROBES_PER_REFRESH) break
+                        val key = lowerProfile to entry.item.sessionId
+                        if (updatedByKey[key] != null) continue
+                        if (key in probedSessionInfoKeysThisEpoch) continue
+                        if (!seenCandidateKeys.add(key)) continue
+                        probeCandidates.add(Triple(profileName, entry.item.sessionId, key))
+                    }
+                }
+
+                if (probeCandidates.isNotEmpty() && isEpochCurrent(epoch)) {
+                    // Run the first probe as a canary to detect -32601 (unsupported) or 4000 (omitProfile)
+                    // once before fanning out the remaining bounded probes concurrently.
+                    val first = probeCandidates.first()
+                    if (probedSessionInfoKeysThisEpoch.add(first.third)) {
+                        val firstOutcome = gatewaySessionEngine.getSessionInfoWithFallback(
+                            machineId = machine.machineId,
+                            sessionId = first.second,
+                            profile = first.first,
+                            omitProfile = machine.machineId in sessionInfoOmitProfileMachines,
+                        )
+                        when (firstOutcome) {
+                            SessionInfoProbeOutcome.MethodNotFound -> {
+                                sessionInfoUnsupportedMachines.add(machine.machineId)
                             }
-                            updatedByKey[key] = outcome.result.archived
+                            is SessionInfoProbeOutcome.Found -> {
+                                if (firstOutcome.profileRejected) {
+                                    sessionInfoOmitProfileMachines.add(machine.machineId)
+                                }
+                                updatedByKey[first.third] = firstOutcome.result.archived
+                            }
+                            is SessionInfoProbeOutcome.Failed -> Unit
                         }
-                        is SessionInfoProbeOutcome.Failed -> Unit
+                    }
+
+                    val remainingCandidates = probeCandidates.drop(1)
+                    if (remainingCandidates.isNotEmpty() &&
+                        isEpochCurrent(epoch) &&
+                        machine.machineId !in sessionInfoUnsupportedMachines
+                    ) {
+                        val toProbe = remainingCandidates.filter { probedSessionInfoKeysThisEpoch.add(it.third) }
+                        if (toProbe.isNotEmpty()) {
+                            val omitProfileSnapshot = machine.machineId in sessionInfoOmitProfileMachines
+                            val probeOutcomes = coroutineScope {
+                                toProbe.map { (profileName, sessionId, key) ->
+                                    async {
+                                        semaphore.withPermit {
+                                            if (!isEpochCurrent(epoch) || machine.machineId in sessionInfoUnsupportedMachines) {
+                                                return@withPermit null
+                                            }
+                                            key to gatewaySessionEngine.getSessionInfoWithFallback(
+                                                machineId = machine.machineId,
+                                                sessionId = sessionId,
+                                                profile = profileName,
+                                                omitProfile = omitProfileSnapshot || machine.machineId in sessionInfoOmitProfileMachines,
+                                            )
+                                        }
+                                    }
+                                }.awaitAll()
+                            }
+                            for (pair in probeOutcomes) {
+                                val (key, outcome) = pair ?: continue
+                                when (outcome) {
+                                    SessionInfoProbeOutcome.MethodNotFound -> {
+                                        sessionInfoUnsupportedMachines.add(machine.machineId)
+                                    }
+                                    is SessionInfoProbeOutcome.Found -> {
+                                        if (outcome.profileRejected) {
+                                            sessionInfoOmitProfileMachines.add(machine.machineId)
+                                        }
+                                        updatedByKey[key] = outcome.result.archived
+                                    }
+                                    is SessionInfoProbeOutcome.Failed -> Unit
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1628,17 +1715,27 @@ class RoutinesViewModel private constructor(
                 (it.profileName.lowercase() to it.item.sessionId) to it.item.unread
             }
             val settledOlderCount = toMarkRead.count { it.item.sessionId != entry.item.sessionId }
-            val updatedKeys = HashSet<Pair<String, String>>()
-            for (target in toMarkRead) {
-                val profile = target.profileName.ifBlank { entryProfile }
-                runCatching {
-                    gatewaySessionEngine.sendRpc<InboxReadParams, InboxReadResult>(
-                        machineId = machine.machineId,
-                        method = GatewayMethods.INBOX_READ,
-                        params = InboxReadParams(profile = profile, sessionId = target.item.sessionId, read = true),
-                    )
-                    updatedKeys.add(profile.lowercase() to target.item.sessionId)
-                }
+            val semaphore = Semaphore(BULK_RPC_CONCURRENCY)
+            val updatedKeys = coroutineScope {
+                toMarkRead.map { target ->
+                    val profile = target.profileName.ifBlank { entryProfile }
+                    async {
+                        semaphore.withPermit {
+                            try {
+                                gatewaySessionEngine.sendRpc<InboxReadParams, InboxReadResult>(
+                                    machineId = machine.machineId,
+                                    method = GatewayMethods.INBOX_READ,
+                                    params = InboxReadParams(profile = profile, sessionId = target.item.sessionId, read = true),
+                                )
+                                profile.lowercase() to target.item.sessionId
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Throwable) {
+                                null
+                            }
+                        }
+                    }
+                }.awaitAll().filterNotNull().toHashSet()
             }
             if (updatedKeys.isEmpty()) return@launch
             val undoBatch = if (settledOlderCount > 0) {
@@ -1694,40 +1791,24 @@ class RoutinesViewModel private constructor(
         }
         viewModelScope.launch {
             val epoch = coordinateEpoch.get()
-            val succeeded = ArrayList<GatewayInboxEntry>()
-            val prevUnread = LinkedHashMap<Pair<String, String>, Boolean>()
-            for (entry in actionable) {
-                val profile = entry.profileName.ifBlank {
-                    machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
-                }
-                val ok = gatewaySessionEngine.mutateSessionArchiveWithRetry(
-                    machineId = machine.machineId,
-                    profileName = profile,
-                    sessionId = entry.item.sessionId,
-                    archived = archived,
-                    maxRetries = 3,
-                )
-                if (ok) {
-                    succeeded.add(entry.copy(profileName = profile))
-                    prevUnread[profile.lowercase() to entry.item.sessionId] = entry.item.unread
-                    runCatching {
-                        sessionSummaryDao?.setArchived(
-                            machineId = machine.machineId,
-                            profileName = profile,
-                            sessionId = entry.item.sessionId,
-                            isArchived = archived,
-                        )
-                    }
-                    if (archived && entry.item.unread) {
-                        runCatching {
-                            gatewaySessionEngine.sendRpc<InboxReadParams, InboxReadResult>(
+            val defaultProfile = machine.activeProfileName.takeIf { it.isNotBlank() } ?: "default"
+            val semaphore = Semaphore(BULK_RPC_CONCURRENCY)
+            val succeeded = coroutineScope {
+                actionable.map { entry ->
+                    val profile = entry.profileName.ifBlank { defaultProfile }
+                    async {
+                        val ok = semaphore.withPermit {
+                            gatewaySessionEngine.mutateSessionArchiveWithRetry(
                                 machineId = machine.machineId,
-                                method = GatewayMethods.INBOX_READ,
-                                params = InboxReadParams(profile = profile, sessionId = entry.item.sessionId, read = true),
+                                profileName = profile,
+                                sessionId = entry.item.sessionId,
+                                archived = archived,
+                                maxRetries = 3,
                             )
                         }
+                        if (ok) entry.copy(profileName = profile) else null
                     }
-                }
+                }.awaitAll().filterNotNull()
             }
             if (succeeded.isEmpty()) {
                 _state.update(epoch) {
@@ -1738,6 +1819,58 @@ class RoutinesViewModel private constructor(
                 }
                 return@launch
             }
+            val prevUnread = LinkedHashMap<Pair<String, String>, Boolean>(succeeded.size)
+            for (entry in succeeded) {
+                prevUnread[entry.profileName.lowercase() to entry.item.sessionId] = entry.item.unread
+            }
+
+            coroutineScope {
+                val dao = sessionSummaryDao
+                if (dao != null) {
+                    val nowMs = System.currentTimeMillis()
+                    succeeded.groupBy { it.profileName }.forEach { (profile, rows) ->
+                        launch {
+                            try {
+                                dao.setArchivedForSessions(
+                                    machineId = machine.machineId,
+                                    profileName = profile,
+                                    sessionIds = rows.map { it.item.sessionId },
+                                    isArchived = archived,
+                                    updatedAtEpochMs = nowMs,
+                                )
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Throwable) {
+                                Unit
+                            }
+                        }
+                    }
+                }
+                if (archived) {
+                    succeeded.filter { it.item.unread }.forEach { entry ->
+                        launch {
+                            semaphore.withPermit {
+                                try {
+                                    gatewaySessionEngine.sendRpc<InboxReadParams, InboxReadResult>(
+                                        machineId = machine.machineId,
+                                        method = GatewayMethods.INBOX_READ,
+                                        params = InboxReadParams(
+                                            profile = entry.profileName,
+                                            sessionId = entry.item.sessionId,
+                                            read = true,
+                                        ),
+                                    )
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Throwable) {
+                                    Unit
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             val succeededKeys = succeeded.map { it.profileName.lowercase() to it.item.sessionId }.toHashSet()
             val batch = GatewayInboxUndoBatch.Archived(
                 machineId = machine.machineId,
@@ -1775,20 +1908,34 @@ class RoutinesViewModel private constructor(
         val epoch = coordinateEpoch.get()
         _state.update(epoch) { it.copy(gatewayInboxStatusMessage = null, canUndoGatewayInboxAction = false) }
         viewModelScope.launch {
+            val semaphore = Semaphore(BULK_RPC_CONCURRENCY)
             when (batch) {
                 is GatewayInboxUndoBatch.Read -> {
-                    val restoredUnread = HashMap<Pair<String, String>, Boolean>()
-                    for ((profile, sid) in batch.entries) {
-                        val key = profile.lowercase() to sid
-                        val prevUnread = batch.previousUnreadByKey[key] ?: true
-                        runCatching {
-                            gatewaySessionEngine.sendRpc<InboxReadParams, InboxReadResult>(
-                                machineId = batch.machineId,
-                                method = GatewayMethods.INBOX_READ,
-                                params = InboxReadParams(profile = profile, sessionId = sid, read = !prevUnread),
-                            )
-                            restoredUnread[key] = prevUnread
-                        }
+                    val restoredPairs = coroutineScope {
+                        batch.entries.map { (profile, sid) ->
+                            val key = profile.lowercase() to sid
+                            val prevUnread = batch.previousUnreadByKey[key] ?: true
+                            async {
+                                semaphore.withPermit {
+                                    try {
+                                        gatewaySessionEngine.sendRpc<InboxReadParams, InboxReadResult>(
+                                            machineId = batch.machineId,
+                                            method = GatewayMethods.INBOX_READ,
+                                            params = InboxReadParams(profile = profile, sessionId = sid, read = !prevUnread),
+                                        )
+                                        key to prevUnread
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (_: Throwable) {
+                                        null
+                                    }
+                                }
+                            }
+                        }.awaitAll().filterNotNull()
+                    }
+                    val restoredUnread = HashMap<Pair<String, String>, Boolean>(restoredPairs.size)
+                    for ((key, prevUnread) in restoredPairs) {
+                        restoredUnread[key] = prevUnread
                     }
                     _state.update(epoch) { current ->
                         val nextEntries = current.gatewayInboxEntries.map { existing ->
@@ -1806,29 +1953,65 @@ class RoutinesViewModel private constructor(
                     }
                 }
                 is GatewayInboxUndoBatch.Archived -> {
-                    val restoredKeys = HashSet<Pair<String, String>>()
-                    for ((profile, sid) in batch.entries) {
-                        val key = profile.lowercase() to sid
-                        val ok = gatewaySessionEngine.mutateSessionArchiveWithRetry(
-                            machineId = batch.machineId,
-                            profileName = profile,
-                            sessionId = sid,
-                            archived = batch.previousArchived,
-                            maxRetries = 3,
-                        )
-                        if (ok) {
-                            restoredKeys.add(key)
-                            runCatching {
-                                sessionSummaryDao?.setArchived(batch.machineId, profile, sid, batch.previousArchived)
-                            }
-                            val prevUnread = batch.previousUnreadByKey[key]
-                            if (prevUnread != null) {
-                                runCatching {
-                                    gatewaySessionEngine.sendRpc<InboxReadParams, InboxReadResult>(
+                    val restoredEntries = coroutineScope {
+                        batch.entries.map { (profile, sid) ->
+                            async {
+                                val ok = semaphore.withPermit {
+                                    gatewaySessionEngine.mutateSessionArchiveWithRetry(
                                         machineId = batch.machineId,
-                                        method = GatewayMethods.INBOX_READ,
-                                        params = InboxReadParams(profile = profile, sessionId = sid, read = !prevUnread),
+                                        profileName = profile,
+                                        sessionId = sid,
+                                        archived = batch.previousArchived,
+                                        maxRetries = 3,
                                     )
+                                }
+                                if (ok) profile to sid else null
+                            }
+                        }.awaitAll().filterNotNull()
+                    }
+                    val restoredKeys = restoredEntries.map { (profile, sid) -> profile.lowercase() to sid }.toHashSet()
+                    if (restoredEntries.isNotEmpty()) {
+                        coroutineScope {
+                            val dao = sessionSummaryDao
+                            if (dao != null) {
+                                val nowMs = System.currentTimeMillis()
+                                restoredEntries.groupBy { it.first }.forEach { (profile, rows) ->
+                                    launch {
+                                        try {
+                                            dao.setArchivedForSessions(
+                                                machineId = batch.machineId,
+                                                profileName = profile,
+                                                sessionIds = rows.map { it.second },
+                                                isArchived = batch.previousArchived,
+                                                updatedAtEpochMs = nowMs,
+                                            )
+                                        } catch (cancelled: CancellationException) {
+                                            throw cancelled
+                                        } catch (_: Throwable) {
+                                            Unit
+                                        }
+                                    }
+                                }
+                            }
+                            restoredEntries.forEach { (profile, sid) ->
+                                val key = profile.lowercase() to sid
+                                val prevUnread = batch.previousUnreadByKey[key]
+                                if (prevUnread != null) {
+                                    launch {
+                                        semaphore.withPermit {
+                                            try {
+                                                gatewaySessionEngine.sendRpc<InboxReadParams, InboxReadResult>(
+                                                    machineId = batch.machineId,
+                                                    method = GatewayMethods.INBOX_READ,
+                                                    params = InboxReadParams(profile = profile, sessionId = sid, read = !prevUnread),
+                                                )
+                                            } catch (cancelled: CancellationException) {
+                                                throw cancelled
+                                            } catch (_: Throwable) {
+                                                Unit
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -2912,5 +3095,6 @@ class RoutinesViewModel private constructor(
         const val GATEWAY_INBOX_LIMIT: Int = 200
         const val ARCHIVED_SYNC_TTL_MS: Long = 15_000L
         const val MAX_SESSION_INFO_PROBES_PER_REFRESH: Int = 6
+        const val BULK_RPC_CONCURRENCY: Int = 6
     }
 }

@@ -5,6 +5,8 @@ import androidx.test.core.app.ApplicationProvider
 import app.pixelmark.hylo.core.database.HyloDatabase
 import app.pixelmark.hylo.core.database.entity.MachineEntity
 import app.pixelmark.hylo.core.protocol.AuthKind
+import app.pixelmark.hylo.core.protocol.CanonicalResumeParams
+import app.pixelmark.hylo.core.protocol.CanonicalSnapshot
 import app.pixelmark.hylo.core.protocol.GatewayMethods
 import app.pixelmark.hylo.core.protocol.HyloJson
 import app.pixelmark.hylo.core.protocol.JsonRpcErrorCodes
@@ -15,6 +17,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
@@ -29,6 +32,8 @@ import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -226,5 +231,145 @@ class GatewaySessionMutationsTest {
         assertTrue(found.profileRejected)
         assertEquals(true, found.result.archived)
         assertEquals(listOf(true, false), seenHasProfile)
+    }
+
+    @Test
+    fun mutateSessionWithConflictRetry_usesCachedRevisionFromSnapshotAndMutateResultInSingleRoundTrip() = runBlocking {
+        val seenRevisions = CopyOnWriteArrayList<Long>()
+        val seenGenerations = CopyOnWriteArrayList<Long?>()
+        val mutateCalls = AtomicInteger(0)
+
+        connectWithHandler { ws, id, method, params ->
+            when (method) {
+                GatewayMethods.SESSION_RESUME -> ws.send(
+                    """{"jsonrpc":"2.0","id":"$id","result":{"session_id":"s-cached","revision":7,"execution_generation":3,"info":{"profile_name":"default"}}}""",
+                )
+                GatewayMethods.SESSION_MUTATE -> {
+                    mutateCalls.incrementAndGet()
+                    val expectedRev = params["expected_revision"]?.jsonPrimitive?.longOrNull ?: -1L
+                    val expectedGen = params["expected_generation"]?.jsonPrimitive?.longOrNull
+                    seenRevisions.add(expectedRev)
+                    seenGenerations.add(expectedGen)
+                    val nextRev = expectedRev + 1L
+                    val nextGen = (expectedGen ?: 3L) + 1L
+                    ws.send(
+                        """{"jsonrpc":"2.0","id":"$id","result":{"session_id":"s-cached","operation":"${params["operation"]?.jsonPrimitive?.content}","revision":$nextRev,"execution_generation":$nextGen,"archived":true}}""",
+                    )
+                }
+            }
+        }
+
+        val snapshot = engine.sendRpc<CanonicalResumeParams, CanonicalSnapshot>(
+            machineId = "m-mut",
+            method = GatewayMethods.SESSION_RESUME,
+            params = CanonicalResumeParams(sessionId = "s-cached", profile = "default", omitMessages = true),
+        )
+        assertEquals(7L, snapshot.revision)
+        assertEquals(7L, engine.getCachedSessionRevision("m-mut", "default", "s-cached")?.revision)
+        assertEquals(3L, engine.getCachedSessionRevision("m-mut", "default", "s-cached")?.executionGeneration)
+
+        // First mutation uses cached revision 7 & generation 3 -> completes in 1 RPC without conflict retry
+        val firstResult = engine.mutateSessionWithConflictRetry(
+            machineId = "m-mut",
+            profileName = "default",
+            sessionId = "s-cached",
+            operation = "title",
+            payload = JsonObject(mapOf("title" to JsonPrimitive("Updated"))),
+            includeGeneration = true,
+        )
+        assertEquals(8L, firstResult.revision)
+        assertEquals(1, mutateCalls.get())
+        assertEquals(listOf(7L), seenRevisions)
+        assertEquals(listOf<Long?>(3L), seenGenerations)
+        assertEquals(8L, engine.getCachedSessionRevision("m-mut", "default", "s-cached")?.revision)
+        assertEquals(4L, engine.getCachedSessionRevision("m-mut", "default", "s-cached")?.executionGeneration)
+
+        // Second mutation (archive) with differently cased/padded profile hits normalized cache (rev 8) in 1 RPC
+        val archivedOk = engine.mutateSessionArchiveWithRetry(
+            machineId = "m-mut",
+            profileName = " DEFAULT ",
+            sessionId = "s-cached",
+            archived = true,
+        )
+        assertTrue(archivedOk)
+        assertEquals(2, mutateCalls.get())
+        assertEquals(listOf(7L, 8L), seenRevisions)
+        assertEquals(9L, engine.getCachedSessionRevision("m-mut", "default", "s-cached")?.revision)
+    }
+
+    @Test
+    fun mutateSessionWithConflictRetry_acceptsCallerSuppliedInitialRevisionAndGeneration() = runBlocking {
+        val seenRevisions = CopyOnWriteArrayList<Long>()
+        val seenGenerations = CopyOnWriteArrayList<Long?>()
+
+        connectWithHandler { ws, id, method, params ->
+            if (method == GatewayMethods.SESSION_MUTATE) {
+                seenRevisions.add(params["expected_revision"]?.jsonPrimitive?.longOrNull ?: -1L)
+                seenGenerations.add(params["expected_generation"]?.jsonPrimitive?.longOrNull)
+                ws.send(
+                    """{"jsonrpc":"2.0","id":"$id","result":{"session_id":"s-caller","operation":"pin","revision":13,"execution_generation":6,"pinned":true}}""",
+                )
+            }
+        }
+
+        val res = engine.mutateSessionWithConflictRetry(
+            machineId = "m-mut",
+            profileName = "ops",
+            sessionId = "s-caller",
+            operation = "pin",
+            payload = JsonObject(mapOf("pinned" to JsonPrimitive(true))),
+            includeGeneration = true,
+            initialRevision = 12L,
+            initialGeneration = 5L,
+        )
+        assertEquals(13L, res.revision)
+        assertEquals(listOf(12L), seenRevisions)
+        assertEquals(listOf<Long?>(5L), seenGenerations)
+        assertEquals(13L, engine.getCachedSessionRevision("m-mut", "ops", "s-caller")?.revision)
+    }
+
+    @Test
+    fun mutateSessionWithConflictRetry_staleCachedRevisionRecoversViaRetryAndUpdatesCache() = runBlocking {
+        val seenRevisions = CopyOnWriteArrayList<Long>()
+
+        connectWithHandler { ws, id, method, params ->
+            if (method == GatewayMethods.SESSION_MUTATE) {
+                val expectedRev = params["expected_revision"]?.jsonPrimitive?.longOrNull ?: -1L
+                seenRevisions.add(expectedRev)
+                if (expectedRev != 9L) {
+                    ws.send(
+                        """{"jsonrpc":"2.0","id":"$id","error":{"code":4009,"message":"revision_conflict","data":{"reason":"revision_conflict","revision":9,"execution_generation":2}}}""",
+                    )
+                } else {
+                    ws.send(
+                        """{"jsonrpc":"2.0","id":"$id","result":{"session_id":"s-stale","operation":"archive","revision":10,"execution_generation":2,"archived":true}}""",
+                    )
+                }
+            }
+        }
+
+        // Seed stale revision 4 in cache
+        engine.updateCachedSessionRevision("m-mut", "default", "s-stale", revision = 4L, executionGeneration = 1L)
+
+        val ok = engine.mutateSessionArchiveWithRetry("m-mut", "default", "s-stale", archived = true)
+        assertTrue(ok)
+        assertEquals(listOf(4L, 9L), seenRevisions)
+        assertEquals(10L, engine.getCachedSessionRevision("m-mut", "default", "s-stale")?.revision)
+    }
+
+    @Test
+    fun sessionRevisionCache_clearsOnMachineRemovalAndDisconnect() = runBlocking {
+        engine.updateCachedSessionRevision("m-mut", "default", "s-1", revision = 5L, executionGeneration = 1L)
+        engine.updateCachedSessionRevision("m-other", "ops", "s-2", revision = 8L, executionGeneration = 2L)
+
+        assertNotNull(engine.getCachedSessionRevision("m-mut", "default", "s-1"))
+        assertNotNull(engine.getCachedSessionRevision("m-other", "ops", "s-2"))
+
+        engine.clearMachineWatermarks("m-other")
+        assertNull(engine.getCachedSessionRevision("m-other", "ops", "s-2"))
+        assertNotNull(engine.getCachedSessionRevision("m-mut", "default", "s-1"))
+
+        engine.disconnect()
+        assertNull(engine.getCachedSessionRevision("m-mut", "default", "s-1"))
     }
 }

@@ -970,10 +970,8 @@ fun StudioDeckShell(
                     } else {
                         AnimatedVisibility(
                             visible = uiState.connectionStatus !is ConnectionStatus.Connected,
-                            enter = expandVertically(animationSpec = HyloMotion.spatialDefault()) +
-                                fadeIn(animationSpec = HyloMotion.effectsFast()),
-                            exit = shrinkVertically(animationSpec = HyloMotion.spatialDefault()) +
-                                fadeOut(animationSpec = HyloMotion.effectsFast()),
+                            enter = HyloMotion.disclosureEnter(),
+                            exit = HyloMotion.disclosureExit(),
                         ) {
                             InlineConnectionStatusBanner(
                                 status = lastBannerStatus,
@@ -1298,10 +1296,8 @@ private fun StudioMainWorkspace(
         } else {
             AnimatedVisibility(
                 visible = uiState.connectionStatus !is ConnectionStatus.Connected,
-                enter = expandVertically(animationSpec = HyloMotion.spatialDefault()) +
-                    fadeIn(animationSpec = HyloMotion.effectsFast()),
-                exit = shrinkVertically(animationSpec = HyloMotion.spatialDefault()) +
-                    fadeOut(animationSpec = HyloMotion.effectsFast()),
+                enter = HyloMotion.disclosureEnter(),
+                exit = HyloMotion.disclosureExit(),
             ) {
                 InlineConnectionStatusBanner(
                     status = lastBannerStatus,
@@ -1362,18 +1358,11 @@ private fun StudioMainWorkspace(
                     )
                 }
             }
-            val chatThreadState = if (chatThreadViewModel != null) {
-                val observed by chatThreadViewModel.uiState.collectAsStateWithLifecycle()
-                observed
-            } else {
-                remember { ChatThreadUiState() }
-            }
             StudioChatsHubWorkspace(
                 useWideRail = useWideRail,
                 isExpandedWindow = isExpandedWindow,
                 preferences = uiState.preferences,
                 chatsHubState = chatsHubState,
-                chatThreadState = chatThreadState,
                 chatsHubViewModel = chatsHubViewModel,
                 chatThreadViewModel = chatThreadViewModel,
                 agentsStudioViewModel = agentsStudioViewModel,
@@ -1544,12 +1533,16 @@ private fun StudioMainWorkspace(
     }
 }
 
+private data class WideChatPaneSelection(
+    val activeSessionId: String? = null,
+    val hasActiveSession: Boolean = false,
+)
+
 @Composable
 private fun StudioChatsHubWorkspace(
     useWideRail: Boolean,
     isExpandedWindow: Boolean,
     chatsHubState: ChatsHubUiState,
-    chatThreadState: ChatThreadUiState,
     chatsHubViewModel: ChatsHubViewModel?,
     chatThreadViewModel: ChatThreadViewModel?,
     onOpenAgentSwitcher: () -> Unit,
@@ -1640,9 +1633,32 @@ private fun StudioChatsHubWorkspace(
             )
         }
     }
+    val wideChatSelection = if (useWideRail && chatThreadViewModel != null) {
+        val initialSelection = remember(chatThreadViewModel) {
+            val current = chatThreadViewModel.uiState.value
+            WideChatPaneSelection(
+                activeSessionId = current.activeSessionId,
+                hasActiveSession = current.hasActiveSession,
+            )
+        }
+        remember(chatThreadViewModel) {
+            chatThreadViewModel.uiState
+                .map { state ->
+                    WideChatPaneSelection(
+                        activeSessionId = state.activeSessionId,
+                        hasActiveSession = state.hasActiveSession,
+                    )
+                }
+                .distinctUntilChanged()
+        }.collectAsStateWithLifecycle(initialValue = initialSelection).value
+    } else {
+        WideChatPaneSelection()
+    }
     val onCreateNewChat: (String?) -> Unit = { profileOverride ->
         val hub = chatsHubViewModel
-        val targetMachineId = chatsHubState.machineId.ifBlank { chatThreadState.machineId }
+        val targetMachineId = chatsHubState.machineId.ifBlank {
+            chatThreadViewModel?.uiState?.value?.machineId.orEmpty()
+        }
         val targetProfileName = (profileOverride ?: chatsHubState.activeProfileName)
             .trim()
             .ifBlank { app.pixelmark.hylo.core.database.entity.MachineEntity.DEFAULT_PROFILE_NAME }
@@ -1680,20 +1696,23 @@ private fun StudioChatsHubWorkspace(
     }
     val onArchiveFromRoster: (app.pixelmark.hylo.core.database.entity.SessionSummaryEntity) -> Unit = { session ->
         chatsHubViewModel?.archiveSession(session) { archivedId ->
-            if (chatThreadState.activeSessionId == archivedId || chatThreadState.storedSessionId == archivedId) {
+            val currentThread = chatThreadViewModel?.uiState?.value
+            if (currentThread?.activeSessionId == archivedId || currentThread?.storedSessionId == archivedId) {
                 chatThreadViewModel?.closeActiveSession()
             }
         }
     }
     val onRenameFromRoster: (String, String, String) -> Unit = { sessionId, profileName, newTitle ->
         chatsHubViewModel?.renameSession(sessionId, profileName, newTitle)
-        if (chatThreadState.activeSessionId == sessionId || chatThreadState.storedSessionId == sessionId) {
+        val currentThread = chatThreadViewModel?.uiState?.value
+        if (currentThread?.activeSessionId == sessionId || currentThread?.storedSessionId == sessionId) {
             chatThreadViewModel?.updateLocalTitle(newTitle)
         }
     }
     val onDeleteFromRoster: (String, String) -> Unit = { sessionId, profileName ->
         chatsHubViewModel?.deleteSession(sessionId, profileName) { deletedId ->
-            if (chatThreadState.activeSessionId == deletedId || chatThreadState.storedSessionId == deletedId) {
+            val currentThread = chatThreadViewModel?.uiState?.value
+            if (currentThread?.activeSessionId == deletedId || currentThread?.storedSessionId == deletedId) {
                 chatThreadViewModel?.closeActiveSession()
             }
         }
@@ -1708,7 +1727,8 @@ private fun StudioChatsHubWorkspace(
         )
     }
     val onBulkSessionsClosed: (Set<String>) -> Unit = { closedIds ->
-        if (chatThreadState.activeSessionId in closedIds || chatThreadState.storedSessionId in closedIds) {
+        val currentThread = chatThreadViewModel?.uiState?.value
+        if (currentThread?.activeSessionId in closedIds || currentThread?.storedSessionId in closedIds) {
             chatThreadViewModel?.closeActiveSession()
         }
     }
@@ -1760,7 +1780,7 @@ private fun StudioChatsHubWorkspace(
                 Row(modifier = Modifier.fillMaxSize()) {
                     ChatsHubScreen(
                         uiState = chatsHubState,
-                        selectedSessionId = chatThreadState.activeSessionId,
+                        selectedSessionId = wideChatSelection.activeSessionId,
                         isTwoPaneBench = true,
                         onSearchQueryChanged = { chatsHubViewModel?.onSearchQueryChanged(it) },
                         onClearSearchQuery = { chatsHubViewModel?.clearSearchQuery() },
@@ -1872,174 +1892,23 @@ private fun StudioChatsHubWorkspace(
                             .weight(1f)
                             .fillMaxHeight(),
                     ) {
-                        if (chatThreadState.hasActiveSession && chatThreadViewModel != null) {
-                            val wideSessionKey = chatThreadState.sessionSettingsKey
-                            val wideDisplaySettings = preferences.resolveChatDisplay(wideSessionKey)
-                            val wideDisplayOverrides = wideSessionKey?.let {
-                                preferences.chatDisplayOverrides[it]
-                            } ?: ChatDisplayOverrides()
-                            ChatThreadScreen(
-                                uiState = chatThreadState,
-                                genUiRepository = chatThreadViewModel.genUiBoardRepository,
-                                genUiLivingRegistry = chatThreadViewModel.genUiLivingBoardRegistry,
-                                isExpandedWidth = true,
-                                showBackButton = false,
-                                linkPreviewsEnabled = preferences.linkPreviewsEnabled,
-                                chatStyle = preferences.chatStyle,
-                                dismissKeyboardOnSend = preferences.dismissKeyboardOnSend,
-                                showWorkspaceLocationInHeader = preferences.showWorkspaceLocationInHeader,
-                                streamReplies = preferences.streamReplies,
-                                displaySettings = wideDisplaySettings,
-                                currentDisplayOverrides = wideDisplayOverrides,
-                                onUpdateDisplayOverrides = { overrides ->
-                                    wideSessionKey?.let { onUpdateChatDisplayOverrides(it, overrides) }
-                                },
-                                onResetDisplayOverrides = {
-                                    wideSessionKey?.let { onClearChatDisplayOverrides(it) }
-                                },
-                                onFlushDraft = chatThreadViewModel::flushCurrentDraft,
-                                ttsSpeechRate = preferences.ttsSpeechRate,
-                                ttsVoiceName = preferences.ttsVoiceName,
-                                ttsAutoStopOnDictation = preferences.ttsAutoStopOnDictation,
-                                onApplyQuickPhrase = chatThreadViewModel::applyQuickPhrase,
-                                onClearArmedInstruction = chatThreadViewModel::clearArmedInstruction,
-                                onSaveQuickPhrase = chatThreadViewModel::saveQuickPhrase,
-                                onDeleteQuickPhrase = chatThreadViewModel::deleteQuickPhrase,
-                                onTogglePinQuickPhrase = chatThreadViewModel::togglePinQuickPhrase,
-                                onMoveQuickPhrase = chatThreadViewModel::moveQuickPhrase,
-                                onToggleStarMessage = chatThreadViewModel::toggleStarMessage,
-                                onUnstarMessage = chatThreadViewModel::unstarMessage,
-                                onConsumePendingScrollTarget = chatThreadViewModel::consumePendingScrollTarget,
-                                onOpenFindBar = chatThreadViewModel::openFindBar,
-                                onCloseFindBar = chatThreadViewModel::closeFindBar,
-                                onFindQueryChanged = chatThreadViewModel::updateFindQuery,
-                                onPreviousFindMatch = chatThreadViewModel::stepToPreviousFindMatch,
-                                onNextFindMatch = chatThreadViewModel::stepToNextFindMatch,
-                                canOpenAsBubble = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && preferences.chatBubblesEnabled,
-                                canSaveAsRoutine = routinesViewModel != null,
-                                onSaveTaskAsTemplate = { template -> routinesViewModel?.saveManualTemplate(template) },
-                                onScheduleTaskAsCron = { name, prompt, profileName ->
-                                    routinesViewModel?.stageCronDraft(
-                                        name = name,
-                                        prompt = prompt,
-                                        profileName = profileName,
-                                    )
-                                    onSelectDestination(TopLevelDestination.ROUTINES)
-                                },
-                                onOpenAsBubble = {
-                                    val sid = chatThreadState.storedSessionId ?: chatThreadState.activeSessionId
-                                    if (sid.isNullOrBlank() || chatThreadState.machineId.isBlank()) {
-                                        false
-                                    } else {
-                                        onOpenAsBubble(
-                                            chatThreadState.machineId,
-                                            chatThreadState.profileName,
-                                            sid,
-                                            chatThreadState.sessionTitle,
-                                            chatThreadState.modelLabel,
-                                        )
-                                    }
-                                },
-                                onNavigateBack = chatThreadViewModel::closeActiveSession,
-                                onDraftChanged = chatThreadViewModel::onDraftChanged,
-                                onSendPrompt = chatThreadViewModel::sendPrompt,
-                                onRetryOutbox = chatThreadViewModel::retryPendingOutbox,
-                                onStopTurn = chatThreadViewModel::stopTurn,
-                                onSteerTurn = { chatThreadViewModel.steerTurn() },
-                                onUndoLastTurn = chatThreadViewModel::undoLastTurn,
-                                onLoadOlderTranscript = chatThreadViewModel::loadOlderTranscript,
-                                onRetryLoadTranscript = chatThreadViewModel::retryLoadTranscript,
-                                onSteerQueuedAdmission = chatThreadViewModel::steerQueuedAdmission,
-                                onReplaceQueuedAdmission = chatThreadViewModel::replaceQueuedAdmission,
-                                onResumeHeldQueue = chatThreadViewModel::resumeHeldQueue,
-                                onAttachPhotos = chatThreadViewModel::attachPhotos,
-                                onAttachCameraPhoto = chatThreadViewModel::attachCameraPhoto,
-                                onAttachFiles = chatThreadViewModel::attachFiles,
-                                onOpenRoutineDeliverySession = { sid, title ->
-                                    chatThreadViewModel.openExistingSession(
-                                        machineId = chatThreadState.machineId,
-                                        profileName = chatThreadState.profileName,
-                                        sessionId = sid,
-                                        fallbackTitle = title,
-                                        fallbackModel = chatThreadState.modelLabel,
-                                    )
-                                },
-                                onMarkRoutineDeliveryRead = chatThreadViewModel::markRoutineDeliveryRead,
-                                onMarkAllRoutineDeliveriesRead = chatThreadViewModel::markAllRoutineDeliveriesRead,
-                                onRemoveAttachment = chatThreadViewModel::removeDraftAttachment,
-                                onRenameSession = { newTitle ->
-                                    val sid = chatThreadState.storedSessionId ?: chatThreadState.activeSessionId
-                                    if (!sid.isNullOrBlank()) {
-                                        chatsHubViewModel?.renameSession(sid, chatThreadState.profileName, newTitle)
-                                        chatThreadViewModel.updateLocalTitle(newTitle)
-                                    }
-                                },
-                                onArchiveSession = {
-                                    val sid = chatThreadState.storedSessionId ?: chatThreadState.activeSessionId
-                                    if (!sid.isNullOrBlank()) {
-                                        chatsHubViewModel?.archiveSessionById(
-                                            sessionId = sid,
-                                            profileName = chatThreadState.profileName,
-                                            machineId = chatThreadState.machineId,
-                                        )
-                                    }
-                                    chatThreadViewModel.closeActiveSession()
-                                },
-                                onDeleteSession = {
-                                    val sid = chatThreadState.storedSessionId ?: chatThreadState.activeSessionId
-                                    if (!sid.isNullOrBlank()) {
-                                        chatsHubViewModel?.deleteSession(sid, chatThreadState.profileName)
-                                    }
-                                    chatThreadViewModel.closeActiveSession()
-                                },
-                                onOpenAgentSwitcher = onOpenAgentSwitcher,
-                                onLoadModelOptions = { chatThreadViewModel.loadAvailableModels(refresh = false) },
-                                onRefreshModelOptions = { chatThreadViewModel.loadAvailableModels(refresh = true) },
-                                onSelectSessionModel = chatThreadViewModel::selectSessionModel,
-                                onSelectSessionModelImmediate = chatThreadViewModel::switchModelImmediatelyFromStall,
-                                onTryFallbackModel = chatThreadViewModel::tryFallbackModelNow,
-                                onClearPendingDeferredSwitch = chatThreadViewModel::clearPendingDeferredSwitch,
-                                onSelectReasoningEffort = chatThreadViewModel::selectReasoningEffort,
-                                starredModels = preferences.starredModels,
+                        if (wideChatSelection.hasActiveSession && chatThreadViewModel != null) {
+                            StudioWideChatThreadPane(
+                                chatThreadViewModel = chatThreadViewModel,
+                                chatsHubViewModel = chatsHubViewModel,
+                                agentsStudioViewModel = agentsStudioViewModel,
+                                routinesViewModel = routinesViewModel,
+                                preferences = preferences,
+                                useWideRail = useWideRail,
+                                onSelectDestination = onSelectDestination,
+                                onSelectAgentProfile = onSelectAgentProfile,
+                                onUpdateChatDisplayOverrides = onUpdateChatDisplayOverrides,
+                                onClearChatDisplayOverrides = onClearChatDisplayOverrides,
                                 onToggleStarModel = onToggleStarModel,
-                                onLoadSubagentTail = chatThreadViewModel::loadSubagentTail,
-                                onStopSubagent = chatThreadViewModel::interruptSubagent,
-                                onApplySlashSuggestion = chatThreadViewModel::applySlashSuggestion,
-                                onRewindToUserMessage = { rowId, prefill ->
-                                    chatThreadViewModel.rewindToUserMessage(rowId = rowId, prefillText = prefill)
-                                },
-                                onRegenerateLastTurn = chatThreadViewModel::regenerateLastTurn,
-                                onLoadContextBreakdown = chatThreadViewModel::loadContextBreakdown,
-                                onCompactContext = chatThreadViewModel::compressSession,
-                                onBranchSession = { chatThreadViewModel.branchSession() },
-                                onLoadCheckpoints = chatThreadViewModel::loadCheckpoints,
-                                onRestoreCheckpoint = chatThreadViewModel::restoreCheckpoint,
-                                onExportMarkdown = chatThreadViewModel::exportSessionMarkdown,
-                                onConsumeExportedMarkdown = chatThreadViewModel::consumeExportedMarkdown,
-                                onLoadFullToolOutput = chatThreadViewModel::loadFullToolOutput,
-                                onDismissStatusNotice = chatThreadViewModel::dismissStatusNotice,
+                                onOpenAgentSwitcher = onOpenAgentSwitcher,
+                                onOpenAsBubble = onOpenAsBubble,
                                 onReconnect = onReconnect,
                                 onSignInAgain = onSignInAgain,
-                                onConfirmExpensiveModelSwitch = chatThreadViewModel::confirmPendingExpensiveModelSwitch,
-                                onDismissExpensiveModelSwitch = chatThreadViewModel::dismissPendingExpensiveModelSwitch,
-                                onRespondApproval = chatThreadViewModel::respondApproval,
-                                onRespondClarify = chatThreadViewModel::respondClarify,
-                                onRespondSecret = chatThreadViewModel::respondSecretValue,
-                                onRejectSecret = chatThreadViewModel::rejectSecretRequest,
-                                onRespondBrowserHandoff = chatThreadViewModel::respondBrowserHandoff,
-                                onRespondConnection = chatThreadViewModel::respondConnectionOperation,
-                                onWakeConnection = chatThreadViewModel::wakeAndRefreshConnectionOperation,
-                                browserStreamClientFactory = chatThreadViewModel.browserStreamClientFactory,
-                                pinnedBoards = rememberPinnedBoardsChatBindings(
-                                    chatsHubViewModel = chatsHubViewModel,
-                                    agentsStudioViewModel = agentsStudioViewModel,
-                                    chatThreadState = chatThreadState,
-                                    chatThreadViewModel = chatThreadViewModel,
-                                    useWideRail = useWideRail,
-                                    onSelectDestination = onSelectDestination,
-                                    onSelectAgentProfile = onSelectAgentProfile,
-                                ),
-                                onConsumeBrowserHandoffAutoOpen = chatThreadViewModel::consumeBrowserHandoffAutoOpen,
                                 modifier = Modifier.fillMaxSize(),
                             )
                         } else {
@@ -2155,6 +2024,203 @@ private fun StudioChatsHubWorkspace(
             modifier = modifier.fillMaxSize(),
         )
     }
+}
+
+@Composable
+private fun StudioWideChatThreadPane(
+    chatThreadViewModel: ChatThreadViewModel,
+    chatsHubViewModel: ChatsHubViewModel?,
+    agentsStudioViewModel: AgentsStudioViewModel?,
+    routinesViewModel: RoutinesViewModel?,
+    preferences: app.pixelmark.hylo.core.database.prefs.UserPreferences,
+    useWideRail: Boolean,
+    onSelectDestination: (TopLevelDestination) -> Unit,
+    onSelectAgentProfile: (String) -> Unit,
+    onUpdateChatDisplayOverrides: (String, ChatDisplayOverrides) -> Unit,
+    onClearChatDisplayOverrides: (String) -> Unit,
+    onToggleStarModel: (String) -> Unit,
+    onOpenAgentSwitcher: () -> Unit,
+    onOpenAsBubble: (
+        machineId: String,
+        profileName: String,
+        sessionId: String,
+        title: String,
+        model: String,
+    ) -> Boolean,
+    onReconnect: () -> Unit,
+    onSignInAgain: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val chatThreadState by chatThreadViewModel.uiState.collectAsStateWithLifecycle()
+    val wideSessionKey = chatThreadState.sessionSettingsKey
+    val wideDisplaySettings = preferences.resolveChatDisplay(wideSessionKey)
+    val wideDisplayOverrides = wideSessionKey?.let {
+        preferences.chatDisplayOverrides[it]
+    } ?: ChatDisplayOverrides()
+    ChatThreadScreen(
+        uiState = chatThreadState,
+        genUiRepository = chatThreadViewModel.genUiBoardRepository,
+        genUiLivingRegistry = chatThreadViewModel.genUiLivingBoardRegistry,
+        isExpandedWidth = true,
+        showBackButton = false,
+        linkPreviewsEnabled = preferences.linkPreviewsEnabled,
+        chatStyle = preferences.chatStyle,
+        dismissKeyboardOnSend = preferences.dismissKeyboardOnSend,
+        showWorkspaceLocationInHeader = preferences.showWorkspaceLocationInHeader,
+        streamReplies = preferences.streamReplies,
+        displaySettings = wideDisplaySettings,
+        currentDisplayOverrides = wideDisplayOverrides,
+        onUpdateDisplayOverrides = { overrides ->
+            wideSessionKey?.let { onUpdateChatDisplayOverrides(it, overrides) }
+        },
+        onResetDisplayOverrides = {
+            wideSessionKey?.let { onClearChatDisplayOverrides(it) }
+        },
+        onFlushDraft = chatThreadViewModel::flushCurrentDraft,
+        ttsSpeechRate = preferences.ttsSpeechRate,
+        ttsVoiceName = preferences.ttsVoiceName,
+        ttsAutoStopOnDictation = preferences.ttsAutoStopOnDictation,
+        onApplyQuickPhrase = chatThreadViewModel::applyQuickPhrase,
+        onClearArmedInstruction = chatThreadViewModel::clearArmedInstruction,
+        onSaveQuickPhrase = chatThreadViewModel::saveQuickPhrase,
+        onDeleteQuickPhrase = chatThreadViewModel::deleteQuickPhrase,
+        onTogglePinQuickPhrase = chatThreadViewModel::togglePinQuickPhrase,
+        onMoveQuickPhrase = chatThreadViewModel::moveQuickPhrase,
+        onToggleStarMessage = chatThreadViewModel::toggleStarMessage,
+        onUnstarMessage = chatThreadViewModel::unstarMessage,
+        onConsumePendingScrollTarget = chatThreadViewModel::consumePendingScrollTarget,
+        onOpenFindBar = chatThreadViewModel::openFindBar,
+        onCloseFindBar = chatThreadViewModel::closeFindBar,
+        onFindQueryChanged = chatThreadViewModel::updateFindQuery,
+        onPreviousFindMatch = chatThreadViewModel::stepToPreviousFindMatch,
+        onNextFindMatch = chatThreadViewModel::stepToNextFindMatch,
+        canOpenAsBubble = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && preferences.chatBubblesEnabled,
+        canSaveAsRoutine = routinesViewModel != null,
+        onSaveTaskAsTemplate = { template -> routinesViewModel?.saveManualTemplate(template) },
+        onScheduleTaskAsCron = { name, prompt, profileName ->
+            routinesViewModel?.stageCronDraft(
+                name = name,
+                prompt = prompt,
+                profileName = profileName,
+            )
+            onSelectDestination(TopLevelDestination.ROUTINES)
+        },
+        onOpenAsBubble = {
+            val sid = chatThreadState.storedSessionId ?: chatThreadState.activeSessionId
+            if (sid.isNullOrBlank() || chatThreadState.machineId.isBlank()) {
+                false
+            } else {
+                onOpenAsBubble(
+                    chatThreadState.machineId,
+                    chatThreadState.profileName,
+                    sid,
+                    chatThreadState.sessionTitle,
+                    chatThreadState.modelLabel,
+                )
+            }
+        },
+        onNavigateBack = chatThreadViewModel::closeActiveSession,
+        onDraftChanged = chatThreadViewModel::onDraftChanged,
+        onSendPrompt = chatThreadViewModel::sendPrompt,
+        onRetryOutbox = chatThreadViewModel::retryPendingOutbox,
+        onStopTurn = chatThreadViewModel::stopTurn,
+        onSteerTurn = { chatThreadViewModel.steerTurn() },
+        onUndoLastTurn = chatThreadViewModel::undoLastTurn,
+        onLoadOlderTranscript = chatThreadViewModel::loadOlderTranscript,
+        onRetryLoadTranscript = chatThreadViewModel::retryLoadTranscript,
+        onSteerQueuedAdmission = chatThreadViewModel::steerQueuedAdmission,
+        onReplaceQueuedAdmission = chatThreadViewModel::replaceQueuedAdmission,
+        onResumeHeldQueue = chatThreadViewModel::resumeHeldQueue,
+        onAttachPhotos = chatThreadViewModel::attachPhotos,
+        onAttachCameraPhoto = chatThreadViewModel::attachCameraPhoto,
+        onAttachFiles = chatThreadViewModel::attachFiles,
+        onOpenRoutineDeliverySession = { sid, title ->
+            chatThreadViewModel.openExistingSession(
+                machineId = chatThreadState.machineId,
+                profileName = chatThreadState.profileName,
+                sessionId = sid,
+                fallbackTitle = title,
+                fallbackModel = chatThreadState.modelLabel,
+            )
+        },
+        onMarkRoutineDeliveryRead = chatThreadViewModel::markRoutineDeliveryRead,
+        onMarkAllRoutineDeliveriesRead = chatThreadViewModel::markAllRoutineDeliveriesRead,
+        onRemoveAttachment = chatThreadViewModel::removeDraftAttachment,
+        onRenameSession = { newTitle ->
+            val sid = chatThreadState.storedSessionId ?: chatThreadState.activeSessionId
+            if (!sid.isNullOrBlank()) {
+                chatsHubViewModel?.renameSession(sid, chatThreadState.profileName, newTitle)
+                chatThreadViewModel.updateLocalTitle(newTitle)
+            }
+        },
+        onArchiveSession = {
+            val sid = chatThreadState.storedSessionId ?: chatThreadState.activeSessionId
+            if (!sid.isNullOrBlank()) {
+                chatsHubViewModel?.archiveSessionById(
+                    sessionId = sid,
+                    profileName = chatThreadState.profileName,
+                    machineId = chatThreadState.machineId,
+                )
+            }
+            chatThreadViewModel.closeActiveSession()
+        },
+        onDeleteSession = {
+            val sid = chatThreadState.storedSessionId ?: chatThreadState.activeSessionId
+            if (!sid.isNullOrBlank()) {
+                chatsHubViewModel?.deleteSession(sid, chatThreadState.profileName)
+            }
+            chatThreadViewModel.closeActiveSession()
+        },
+        onOpenAgentSwitcher = onOpenAgentSwitcher,
+        onLoadModelOptions = { chatThreadViewModel.loadAvailableModels(refresh = false) },
+        onRefreshModelOptions = { chatThreadViewModel.loadAvailableModels(refresh = true) },
+        onSelectSessionModel = chatThreadViewModel::selectSessionModel,
+        onSelectSessionModelImmediate = chatThreadViewModel::switchModelImmediatelyFromStall,
+        onTryFallbackModel = chatThreadViewModel::tryFallbackModelNow,
+        onClearPendingDeferredSwitch = chatThreadViewModel::clearPendingDeferredSwitch,
+        onSelectReasoningEffort = chatThreadViewModel::selectReasoningEffort,
+        starredModels = preferences.starredModels,
+        onToggleStarModel = onToggleStarModel,
+        onLoadSubagentTail = chatThreadViewModel::loadSubagentTail,
+        onStopSubagent = chatThreadViewModel::interruptSubagent,
+        onApplySlashSuggestion = chatThreadViewModel::applySlashSuggestion,
+        onRewindToUserMessage = { rowId, prefill ->
+            chatThreadViewModel.rewindToUserMessage(rowId = rowId, prefillText = prefill)
+        },
+        onRegenerateLastTurn = chatThreadViewModel::regenerateLastTurn,
+        onLoadContextBreakdown = chatThreadViewModel::loadContextBreakdown,
+        onCompactContext = chatThreadViewModel::compressSession,
+        onBranchSession = { chatThreadViewModel.branchSession() },
+        onLoadCheckpoints = chatThreadViewModel::loadCheckpoints,
+        onRestoreCheckpoint = chatThreadViewModel::restoreCheckpoint,
+        onExportMarkdown = chatThreadViewModel::exportSessionMarkdown,
+        onConsumeExportedMarkdown = chatThreadViewModel::consumeExportedMarkdown,
+        onLoadFullToolOutput = chatThreadViewModel::loadFullToolOutput,
+        onDismissStatusNotice = chatThreadViewModel::dismissStatusNotice,
+        onReconnect = onReconnect,
+        onSignInAgain = onSignInAgain,
+        onConfirmExpensiveModelSwitch = chatThreadViewModel::confirmPendingExpensiveModelSwitch,
+        onDismissExpensiveModelSwitch = chatThreadViewModel::dismissPendingExpensiveModelSwitch,
+        onRespondApproval = chatThreadViewModel::respondApproval,
+        onRespondClarify = chatThreadViewModel::respondClarify,
+        onRespondSecret = chatThreadViewModel::respondSecretValue,
+        onRejectSecret = chatThreadViewModel::rejectSecretRequest,
+        onRespondBrowserHandoff = chatThreadViewModel::respondBrowserHandoff,
+        onRespondConnection = chatThreadViewModel::respondConnectionOperation,
+        onWakeConnection = chatThreadViewModel::wakeAndRefreshConnectionOperation,
+        browserStreamClientFactory = chatThreadViewModel.browserStreamClientFactory,
+        pinnedBoards = rememberPinnedBoardsChatBindings(
+            chatsHubViewModel = chatsHubViewModel,
+            agentsStudioViewModel = agentsStudioViewModel,
+            chatThreadState = chatThreadState,
+            chatThreadViewModel = chatThreadViewModel,
+            useWideRail = useWideRail,
+            onSelectDestination = onSelectDestination,
+            onSelectAgentProfile = onSelectAgentProfile,
+        ),
+        onConsumeBrowserHandoffAutoOpen = chatThreadViewModel::consumeBrowserHandoffAutoOpen,
+        modifier = modifier,
+    )
 }
 
 @Composable

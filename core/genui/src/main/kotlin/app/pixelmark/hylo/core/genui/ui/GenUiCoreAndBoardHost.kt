@@ -53,8 +53,6 @@ import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -786,12 +784,12 @@ private fun GenUiQuietBoardFooter(
                         }
                     }
 
-                    DropdownMenu(
+                    HyloSegmentedDropdownMenu(
                         expanded = versionMenuOpen,
                         onDismissRequest = { versionMenuOpen = false },
                     ) {
-                        DropdownMenuItem(
-                            text = { Text("Current (v$latestVersion)") },
+                        HyloSegmentedMenuItem(
+                            text = "Current (v$latestVersion)",
                             onClick = {
                                 versionMenuOpen = false
                                 onSelectVersion(null)
@@ -799,8 +797,8 @@ private fun GenUiQuietBoardFooter(
                         )
                         for (ver in availableVersionNumbers) {
                             if (ver != latestVersion) {
-                                DropdownMenuItem(
-                                    text = { Text("v$ver") },
+                                HyloSegmentedMenuItem(
+                                    text = "v$ver",
                                     onClick = {
                                         versionMenuOpen = false
                                         onSelectVersion(ver)

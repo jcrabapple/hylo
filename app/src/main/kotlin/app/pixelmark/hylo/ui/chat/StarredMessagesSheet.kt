@@ -274,7 +274,11 @@ fun StarredMessagesSheet(
                                             }
                                         }
 
-                                        AnimatedVisibility(visible = isExpanded) {
+                                        AnimatedVisibility(
+                                            visible = isExpanded,
+                                            enter = HyloMotion.accordionEnter(),
+                                            exit = HyloMotion.accordionExit(),
+                                        ) {
                                             Column(
                                                 modifier = Modifier
                                                     .fillMaxWidth()

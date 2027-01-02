@@ -740,7 +740,7 @@ fun HyloSegmentedMenuItem(
     val fgColor = if (isDestructive) scheme.error else scheme.onSurface
 
     Surface(
-        shape = RoundedCornerShape(6.dp),
+        shape = HyloShapeTokens.ExtraSmall,
         color = scheme.surfaceContainerHigh,
         contentColor = fgColor,
         modifier = Modifier.fillMaxWidth(),
