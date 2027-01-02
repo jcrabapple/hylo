@@ -255,6 +255,8 @@ object HostControlTestTags {
     const val CONFIG_EDIT_SAVE = "host_config_edit_save"
     const val APP_APPEARANCE_ROW = "host_app_appearance_row"
     const val APP_ANDROID16_ROW = "host_app_android16_row"
+    const val APP_HOME_WIDGETS_ROW = "host_app_home_widgets_row"
+    const val HOME_WIDGETS_SCREEN = "host_home_widgets_screen"
     const val APP_LIVE_UPDATES_ROW = "host_app_live_updates_row"
     const val APP_PIN_WIDGET_ROW = "host_app_pin_widget_row"
     const val APP_PIN_TEAMMATES_WIDGET_ROW = "host_app_pin_teammates_widget_row"

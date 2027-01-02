@@ -390,7 +390,7 @@ fun HyloAppRoot(
                                 app.pixelmark.hylo.system.intent.HyloSystemIntents.ANDROID16_SYSTEM_CATEGORY_KEY
                             ) {
                                 studioDeckViewModel.openSettings(
-                                    app.pixelmark.hylo.ui.settings.AppSettingsSubScreen.ANDROID_16_SYSTEM,
+                                    app.pixelmark.hylo.ui.settings.AppSettingsSubScreen.NOTIFICATIONS,
                                 )
                             } else if (!action.configCategory.isNullOrBlank()) {
                                 hostControlViewModel.selectTab(HostControlTab.CONFIG)

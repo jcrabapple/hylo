@@ -2,8 +2,10 @@
 
 package app.pixelmark.hylo.ui.settings
 
+import app.pixelmark.hylo.BuildConfig
 import app.pixelmark.hylo.ui.host.HostControlTestTags
 import app.pixelmark.hylo.ui.host.NotificationSettingsAction
+import app.pixelmark.hylo.ui.host.SystemReliabilityAction
 
 import android.Manifest
 import android.os.Build
@@ -47,6 +49,7 @@ import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -132,6 +135,7 @@ internal fun NotificationSettingsSubScreen(
     categoryBackEdge: Int,
     categoryBackProgress: Float,
     inboxBindings: InboxHubBindings? = null,
+    onSystemReliabilityAction: (SystemReliabilityAction) -> Unit = {},
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -145,11 +149,16 @@ internal fun NotificationSettingsSubScreen(
     var bubbleStatusLabel by remember {
         mutableStateOf(HyloLiveUpdateManager.bubblePreferenceStatusLabel(context))
     }
+    var batteryOptimizationIgnored by remember(context) {
+        mutableStateOf(HyloLiveUpdateManager.isIgnoringBatteryOptimizations(context))
+    }
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 notificationsGranted = HyloLiveUpdateManager.canPostNotifications(context)
                 bubbleStatusLabel = HyloLiveUpdateManager.bubblePreferenceStatusLabel(context)
+                batteryOptimizationIgnored =
+                    HyloLiveUpdateManager.isIgnoringBatteryOptimizations(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -271,14 +280,14 @@ internal fun NotificationSettingsSubScreen(
                     verticalArrangement = Arrangement.spacedBy(1.dp),
                 ) {
                     Text(
-                        text = "Notifications",
+                        text = "Notifications & background",
                         style = MaterialTheme.typography.titleLargeEmphasized,
                         color = colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "Separate controls for live chats vs routines",
+                        text = "Alerts, permissions & background reliability",
                         style = MaterialTheme.typography.bodySmall,
                         color = colorScheme.onSurfaceVariant,
                     )
@@ -382,6 +391,90 @@ internal fun NotificationSettingsSubScreen(
                                     HyloLiveUpdateManager.openAppBubbleSettings(context)
                                 },
                                 modifier = Modifier.testTag(HostControlTestTags.NOTIF_CHAT_BUBBLES_SYSTEM_ROW),
+                            )
+                        }
+                    }
+                }
+            }
+
+            item(key = "notif_background_reliability_section") {
+                val keepLiveSubtitle = if (preferences.keepTeammateAlertsLiveEnabled) {
+                    val base = "Active · Low-priority notification keeps teammate alerts and browser handoffs instant in the background."
+                    if (!batteryOptimizationIgnored) "$base (Unrestricted battery above recommended.)" else base
+                } else {
+                    "Runs a quiet low-priority notification to keep the gateway socket open for instant approvals, browser handoffs, and routine alerts."
+                }
+                val reliabilityCount = if (BuildConfig.ENABLE_KEEP_ALIVE_FGS) 3 else 2
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    NotificationSectionLabel("BACKGROUND RELIABILITY")
+                    HyloSegmentedListGroup {
+                        BatteryOptimizationSettingsRow(
+                            index = 0,
+                            count = reliabilityCount,
+                            batteryOptimizationIgnored = batteryOptimizationIgnored,
+                            onClick = {
+                                haptics(HyloHapticEvent.TICK)
+                                HyloLiveUpdateManager.openBatteryOptimizationSettings(context)
+                            },
+                            modifier = Modifier.testTag(HostControlTestTags.APP_SYSTEM_BATTERY_OPTIMIZATION_ROW),
+                        )
+                        if (BuildConfig.ENABLE_KEEP_ALIVE_FGS) {
+                            AppSettingsSwitchRow(
+                                index = 1,
+                                count = reliabilityCount,
+                                categoryKey = "updates",
+                                icon = Icons.Rounded.NotificationsActive,
+                                title = "Keep teammate alerts live",
+                                subtitle = keepLiveSubtitle,
+                                checked = preferences.keepTeammateAlertsLiveEnabled,
+                                onCheckedChange = { next ->
+                                    onSystemReliabilityAction(
+                                        SystemReliabilityAction.SetKeepTeammateAlertsLive(next),
+                                    )
+                                },
+                                testTag = HostControlTestTags.APP_KEEP_ALERTS_LIVE_SWITCH,
+                            )
+                        }
+                        AppSettingsSwitchRow(
+                            index = if (BuildConfig.ENABLE_KEEP_ALIVE_FGS) 2 else 1,
+                            count = reliabilityCount,
+                            categoryKey = "sessions",
+                            icon = Icons.Rounded.Sync,
+                            title = "Background widget & inbox sync",
+                            subtitle = "Refreshes pinned Living Brief widgets and routine inbox roughly every 15 minutes when idle.",
+                            checked = preferences.backgroundPeriodicSyncEnabled,
+                            onCheckedChange = { next ->
+                                onSystemReliabilityAction(
+                                    SystemReliabilityAction.SetBackgroundPeriodicSyncEnabled(next),
+                                )
+                            },
+                            testTag = HostControlTestTags.APP_BACKGROUND_SYNC_SWITCH,
+                        )
+                    }
+                }
+            }
+
+            if (Build.VERSION.SDK_INT >= 36) {
+                item(key = "notif_system_alerts_section") {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        NotificationSectionLabel("SYSTEM ALERTS")
+                        HyloSegmentedListGroup {
+                            NotificationNavRow(
+                                categoryKey = "updates",
+                                icon = Icons.Rounded.NotificationsActive,
+                                title = "Live Updates Settings",
+                                subtitle = "Manage promoted Live Updates in Android system settings",
+                                index = 0,
+                                count = 1,
+                                onClick = {
+                                    haptics(HyloHapticEvent.TICK)
+                                    runCatching {
+                                        context.startActivity(
+                                            HyloLiveUpdateManager.buildPromotedNotificationsSettingsIntent(context),
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.testTag(HostControlTestTags.APP_LIVE_UPDATES_ROW),
                             )
                         }
                     }

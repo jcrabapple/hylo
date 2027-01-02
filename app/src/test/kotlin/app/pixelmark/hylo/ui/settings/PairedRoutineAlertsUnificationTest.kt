@@ -318,10 +318,11 @@ class PairedRoutineAlertsUnificationTest {
         assertEquals(InboxJobRuleEntity.MODE_IMMEDIATE, ruleUpdates[0].third.mode)
 
         // 4. Uncached scheduled routine constructs a default draft rule and dispatches onUpdateJobRule
+        val uncachedRowTag = "${HostControlTestTags.NOTIF_ROUTINE_ROW_PREFIX}${RoutineNotificationKey.cron("ops", "job-audit")}"
         composeTestRule.onNodeWithTag(HostControlTestTags.NOTIFICATIONS_SETTINGS_SCREEN)
-            .performScrollToNode(hasTestTag("${HostControlTestTags.NOTIF_ROUTINE_ROW_PREFIX}${RoutineNotificationKey.cron("ops", "job-audit")}"))
-        composeTestRule.onNodeWithText("Failures").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("${HostControlTestTags.NOTIF_ROUTINE_ROW_PREFIX}${RoutineNotificationKey.cron("ops", "job-audit")}")
+            .performScrollToNode(hasTestTag(uncachedRowTag))
+        composeTestRule.onNode(hasTestTag(uncachedRowTag) and hasText("Failures")).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(uncachedRowTag)
             .performClick()
         composeTestRule.onNodeWithTag(JobRuleSheetTestTags.SHEET_ROOT).assertIsDisplayed()
         composeTestRule.onNodeWithTag("${JobRuleSheetTestTags.MODE_OPTION_PREFIX}${InboxJobRuleEntity.MODE_DIGEST}")
