@@ -2817,6 +2817,49 @@ class AgentsStudioViewModel private constructor(
         working.update { it.copy(pendingModelConfirm = null) }
     }
 
+    fun resetAuxiliaryModel(task: String) {
+        viewModelScope.launch {
+            val epoch = coordinateEpoch.get()
+            val machine = resolveMachine() ?: return@launch
+            val profile = activeProfileSlug(machine)
+            working.update(epoch) { it.copy(isSavingModels = true, pendingModelConfirm = null) }
+            try {
+                restClient.setModelAssignment(
+                    machine = machine,
+                    profile = profile,
+                    request = ModelSetRequest(
+                        scope = "auxiliary",
+                        provider = "auto",
+                        model = "auto",
+                        task = task,
+                        confirmExpensiveModel = false,
+                        profile = profile,
+                    ),
+                )
+                refreshModelRouting(forceModelRefresh = false)
+                working.update(epoch) {
+                    it.copy(
+                        isSavingModels = false,
+                        notice = HubNotice.info("Reset ${task.ifBlank { "auxiliary" }} to Auto"),
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
+                working.update(epoch) {
+                    it.copy(
+                        isSavingModels = false,
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Failed to reset auxiliary model.",
+                            retryAction = { resetAuxiliaryModel(task) },
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
     fun saveMoaConfig(
         enabled: Boolean,
         referenceModels: List<MoaModelSlot>,

@@ -235,4 +235,48 @@ class Phase2K4ConversationMinimapTest {
         }
         composeTestRule.onNodeWithTag(ChatTestTags.CHAT_MINIMAP_RAIL, useUnmergedTree = true).assertExists()
     }
+
+    @Test
+    fun chatThreadScreen_hidesMinimapWhenDisabledInSettings() {
+        val longTimeline = buildTurnTimeline(12)
+        composeTestRule.setContent {
+            HyloExpressiveTheme {
+                ChatThreadScreen(
+                    uiState = ChatThreadUiState(
+                        machineId = "m-k4",
+                        profileName = "default",
+                        activeSessionId = "sess-long-off",
+                        timeline = longTimeline,
+                    ),
+                    genUiRepository = GenUiBoardRepository(restClient = restClient, scope = scope),
+                    genUiLivingRegistry = GenUiLivingBoardRegistry(),
+                    isExpandedWidth = false,
+                    showBackButton = true,
+                    showConversationMinimap = false,
+                    onNavigateBack = {},
+                    onDraftChanged = {},
+                    onSendPrompt = { _, _ -> },
+                    onRetryOutbox = {},
+                    onStopTurn = {},
+                    onSteerTurn = {},
+                    onUndoLastTurn = {},
+                    onLoadOlderTranscript = {},
+                    onSteerQueuedAdmission = {},
+                    onReplaceQueuedAdmission = { _, _ -> },
+                    onResumeHeldQueue = {},
+                    onAttachPhotos = {},
+                    onRemoveAttachment = {},
+                    onRenameSession = {},
+                    onArchiveSession = {},
+                    onDeleteSession = {},
+                    onOpenAgentSwitcher = {},
+                    onRespondApproval = { _, _ -> },
+                    onRespondClarify = { _, _ -> },
+                    onRespondSecret = { _, _ -> },
+                    onRejectSecret = {},
+                )
+            }
+        }
+        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_MINIMAP_RAIL, useUnmergedTree = true).assertDoesNotExist()
+    }
 }

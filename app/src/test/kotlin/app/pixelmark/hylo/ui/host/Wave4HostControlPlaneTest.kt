@@ -292,9 +292,9 @@ class Wave4HostControlPlaneTest {
 
         // Destructive "Reset Memory" guard requires explicit AlertDialog confirmation
         composeTestRule.onNodeWithText("Reset Memory").performClick()
-        composeTestRule.onNodeWithText("Reset memory store?").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Reset memory for @default?").assertIsDisplayed()
         composeTestRule.onNodeWithText("Cancel").performClick()
-        composeTestRule.onNodeWithText("Reset memory store?").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Reset memory for @default?").assertDoesNotExist()
     }
 
     @Test

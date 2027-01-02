@@ -146,20 +146,46 @@ internal fun applyFindHighlights(
     query: String,
     highlightStyle: SpanStyle,
 ): AnnotatedString {
-    val needle = query.trim()
-    if (needle.isEmpty() || annotated.text.length < needle.length) return annotated
+    val needle = query.trim().replace("\u200B", "")
+    if (needle.isEmpty() || annotated.text.isEmpty()) return annotated
     val raw = annotated.text
-    var firstMatch = raw.indexOf(needle, startIndex = 0, ignoreCase = true)
+    val hasSoftBreak = '\u200B' in raw
+    val searchText: String
+    val indexMap: IntArray?
+    if (!hasSoftBreak) {
+        if (raw.length < needle.length) return annotated
+        searchText = raw
+        indexMap = null
+    } else {
+        val normalized = StringBuilder(raw.length)
+        val map = IntArray(raw.length)
+        var outLen = 0
+        for (i in raw.indices) {
+            val ch = raw[i]
+            if (ch != '\u200B') {
+                normalized.append(ch)
+                map[outLen++] = i
+            }
+        }
+        if (outLen < needle.length) return annotated
+        searchText = normalized.toString()
+        indexMap = map
+    }
+
+    val firstMatch = searchText.indexOf(needle, startIndex = 0, ignoreCase = true)
     if (firstMatch < 0) return annotated
 
     return buildAnnotatedString {
         append(annotated)
         var start = firstMatch
-        while (start >= 0 && start <= raw.length - needle.length) {
-            addStyle(highlightStyle, start, start + needle.length)
-            val nextStart = start + needle.length
-            start = if (nextStart <= raw.length - needle.length) {
-                raw.indexOf(needle, startIndex = nextStart, ignoreCase = true)
+        while (start >= 0 && start <= searchText.length - needle.length) {
+            val matchEnd = start + needle.length
+            val rawStart = indexMap?.get(start) ?: start
+            val rawEnd = if (indexMap != null) indexMap[matchEnd - 1] + 1 else matchEnd
+            addStyle(highlightStyle, rawStart, rawEnd)
+            val nextStart = matchEnd
+            start = if (nextStart <= searchText.length - needle.length) {
+                searchText.indexOf(needle, startIndex = nextStart, ignoreCase = true)
             } else {
                 -1
             }

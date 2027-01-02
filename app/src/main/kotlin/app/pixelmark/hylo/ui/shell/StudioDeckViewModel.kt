@@ -10,6 +10,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -96,6 +97,9 @@ class StudioDeckViewModel internal constructor(
     private val messageFavoritesRepository: MessageFavoritesRepository? = null,
     private val startKeepAliveService: (Context) -> Boolean = HyloTeammateKeepAliveService::start,
     private val demoModeController: DemoModeController? = null,
+    private val pendingAttentionCountFlow: Flow<Int> = flowOf(0),
+    private val onUnpairInboxServer: (suspend (String) -> Unit)? = null,
+    private val onDisableInboxPush: ((String) -> Unit)? = null,
 ) : ViewModel() {
 
     @Inject
@@ -111,6 +115,8 @@ class StudioDeckViewModel internal constructor(
         credentialVault: CredentialVault,
         liveUpdateManager: HyloLiveUpdateManager,
         demoModeController: DemoModeController,
+        hermesInboxRepository: app.pixelmark.hylo.ui.inbox.HermesInboxRepository,
+        inboxPushTransport: app.pixelmark.hylo.system.notifications.InboxPushTransport,
         savedStateHandle: SavedStateHandle,
     ) : this(
         machineDao = machineDao,
@@ -120,7 +126,10 @@ class StudioDeckViewModel internal constructor(
         connectAction = { machineId -> gatewaySessionEngine.connect(machineId = machineId, force = false) },
         reconnectAction = { gatewaySessionEngine.reconnect() },
         disconnectAction = { gatewaySessionEngine.disconnect() },
-        onClearMachineCredentials = { machineId -> credentialVault.deleteCredentials(machineId) },
+        onClearMachineCredentials = { machineId ->
+            credentialVault.deleteCredentials(machineId)
+            credentialVault.deleteInboxCredentials(machineId)
+        },
         savedStateHandle = savedStateHandle,
         appContext = context,
         onPurgeMachineRuntimeState = { machineId ->
@@ -131,6 +140,25 @@ class StudioDeckViewModel internal constructor(
         quickPhrasesRepository = quickPhrasesRepository,
         messageFavoritesRepository = messageFavoritesRepository,
         demoModeController = demoModeController,
+        pendingAttentionCountFlow = gatewaySessionEngine.pendingServerRequests
+            .map { it.size }
+            .distinctUntilChanged(),
+        onUnpairInboxServer = { machineId ->
+            try {
+                hermesInboxRepository.unpairServer(machineId)
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (_: Throwable) {
+                // Best-effort remote revoke during local host deletion.
+            }
+        },
+        onDisableInboxPush = { _ ->
+            try {
+                inboxPushTransport.unregisterDistributor(context)
+            } catch (_: Throwable) {
+                // Best-effort distributor cleanup during local host deletion.
+            }
+        },
     )
 
     internal constructor(
@@ -183,7 +211,13 @@ class StudioDeckViewModel internal constructor(
         preferencesRepository.preferences,
         connectionStateFlow,
         overlayState,
-    ) { (machines, primaryMachine, profiles), preferences, connectionStatus, overlay ->
+        pendingAttentionCountFlow,
+    ) { (machines, primaryMachine, profiles), preferences, connectionStatus, overlay, pendingAttentionCount ->
+        val resolvedDestination = if (!preferences.showInboxTabInNav && overlay.destination == TopLevelDestination.INBOX) {
+            TopLevelDestination.ROUTINES
+        } else {
+            overlay.destination
+        }
         StudioDeckUiState(
             isInitialLoadComplete = true,
             machines = machines,
@@ -191,7 +225,8 @@ class StudioDeckViewModel internal constructor(
             profiles = profiles,
             preferences = preferences,
             connectionStatus = connectionStatus,
-            currentDestination = overlay.destination,
+            currentDestination = resolvedDestination,
+            pendingAttentionCount = pendingAttentionCount,
             isAgentSwitcherOpen = overlay.isAgentSwitcherOpen,
             isAppearanceSheetOpen = overlay.isAppearanceSheetOpen,
             isSettingsOpen = overlay.isSettingsOpen,
@@ -513,15 +548,23 @@ class StudioDeckViewModel internal constructor(
                 is ConnectionStatus.ReauthRequired -> status.machineId
                 ConnectionStatus.Disconnected -> null
             }
-            if (activeConnectedId == machineId || uiState.value.primaryMachine?.machineId == machineId) {
+            val wasPrimary = uiState.value.primaryMachine?.machineId == machineId
+            val isLastMachine = uiState.value.machines.size <= 1
+            if (activeConnectedId == machineId || wasPrimary) {
                 disconnectAction()
             }
+            if (isLastMachine) {
+                onDisableInboxPush?.invoke(machineId)
+            }
+            onUnpairInboxServer?.invoke(machineId)
             onClearMachineCredentials(machineId)
             machineDao.deleteAndPromoteNextPrimary(machineId)
-            preferencesRepository.clearPinnedTodayBoard()
-            preferencesRepository.clearCachedLivingBriefJson()
-            preferencesRepository.clearAllChatDisplayOverrides()
-            preferencesRepository.clearAllRoutineAlertOverrides()
+            if (wasPrimary || isLastMachine) {
+                preferencesRepository.clearPinnedTodayBoard()
+                preferencesRepository.clearCachedLivingBriefJson()
+                preferencesRepository.clearAllChatDisplayOverrides()
+                preferencesRepository.clearAllRoutineAlertOverrides()
+            }
             preferencesRepository.clearLastActiveSession(machineId)
             chatDraftsRepository?.clearDraftsForMachine(machineId)
             messageFavoritesRepository?.clearForMachine(machineId)
@@ -597,6 +640,16 @@ class StudioDeckViewModel internal constructor(
         }
     }
 
+    fun setShowInboxTabInNav(show: Boolean) {
+        if (!show && overlayState.value.destination == TopLevelDestination.INBOX) {
+            savedStateHandle[KEY_DESTINATION] = TopLevelDestination.ROUTINES.name
+            overlayState.update { it.copy(destination = TopLevelDestination.ROUTINES) }
+        }
+        viewModelScope.launch {
+            preferencesRepository.setShowInboxTabInNav(show)
+        }
+    }
+
     fun applyChatSettingsAction(action: ChatSettingsAction) {
         viewModelScope.launch {
             when (action) {
@@ -624,6 +677,8 @@ class StudioDeckViewModel internal constructor(
                     preferencesRepository.setOpenLinksInApp(action.enabled)
                 is ChatSettingsAction.SetShowRoomActivityEmoji ->
                     preferencesRepository.setShowRoomActivityEmoji(action.enabled)
+                is ChatSettingsAction.SetShowConversationMinimap ->
+                    preferencesRepository.setShowConversationMinimap(action.enabled)
                 is ChatSettingsAction.SetReadingFontFamily ->
                     preferencesRepository.setReadingFontFamily(action.family)
                 is ChatSettingsAction.SetReadingTextScalePercent ->

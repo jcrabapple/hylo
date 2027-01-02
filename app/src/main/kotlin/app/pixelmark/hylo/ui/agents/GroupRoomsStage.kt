@@ -37,6 +37,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -501,6 +502,24 @@ private fun ActiveGroupRoomConversation(
             112.dp
         }
         val roomBottomPadding = roomBottomInsetDp + roomDockSpaceDp
+        var lastSnappedRoomId by remember { mutableStateOf<String?>(null) }
+        var previousRoomEventCount by remember(uiState.activeRoom?.roomId) { mutableIntStateOf(0) }
+        LaunchedEffect(uiState.activeRoom?.roomId, uiState.activeRoomEvents.size) {
+            val roomId = uiState.activeRoom?.roomId
+            val count = uiState.activeRoomEvents.size
+            if (roomId != null && count > 0) {
+                if (lastSnappedRoomId != roomId) {
+                    lastSnappedRoomId = roomId
+                    roomListState.scrollToItem(count - 1)
+                } else if (count > previousRoomEventCount) {
+                    val lastVisible = roomListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                    if (lastVisible >= (previousRoomEventCount - 2).coerceAtLeast(0)) {
+                        roomListState.animateScrollToItem(count - 1)
+                    }
+                }
+            }
+            previousRoomEventCount = count
+        }
         LaunchedEffect(roomListState, roomBackdropState) {
             snapshotFlow {
                 roomListState.firstVisibleItemIndex to roomListState.firstVisibleItemScrollOffset
@@ -554,6 +573,7 @@ private fun ActiveGroupRoomConversation(
                 ) { evt ->
                     RoomEventCard(
                         event = evt,
+                        profiles = uiState.profiles,
                         linkPreviewsEnabled = linkPreviewsEnabled,
                         chatStyle = chatStyle,
                         onContinueDiscussion = { discussionId ->
@@ -695,6 +715,7 @@ private fun ActiveGroupRoomConversation(
 @Composable
 private fun RoomEventCard(
     event: RoomEvent,
+    profiles: List<AgentProfileEntity> = emptyList(),
     linkPreviewsEnabled: Boolean,
     chatStyle: ChatStyle = ChatStyle.STANDARD,
     onContinueDiscussion: (String) -> Unit,
@@ -797,14 +818,28 @@ private fun RoomEventCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    val actorProfileKey = event.actor.profile ?: senderLabel
+                    val matchedProfile = profiles.firstOrNull {
+                        it.profileName.equals(actorProfileKey, ignoreCase = true) ||
+                            it.displayName.equals(actorProfileKey, ignoreCase = true)
+                    }
                     val shape = AgentShapeId.fromIdOrDefault(
-                        AgentIdentityDefaults.defaultShapeIdForProfile(event.actor.profile ?: senderLabel),
+                        matchedProfile?.shapeId ?: AgentIdentityDefaults.defaultShapeIdForProfile(actorProfileKey),
                     )
+                    val avatarBg = matchedProfile?.seedColorArgb?.takeIf { it != 0 }?.let(::Color)
+                        ?: MaterialTheme.colorScheme.primaryContainer
+                    val avatarFg = if (matchedProfile?.seedColorArgb != null && matchedProfile.seedColorArgb != 0) {
+                        if (avatarBg.luminance() > 0.35f) Color.Black else Color.White
+                    } else {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    }
                     AgentPolygonAvatar(
                         shapeId = shape,
                         contentDescription = null,
                         monogram = senderLabel.take(1).uppercase(),
                         visualSize = 28.dp,
+                        containerColor = avatarBg,
+                        contentColor = avatarFg,
                     )
                     Text(
                         text = senderLabel,
