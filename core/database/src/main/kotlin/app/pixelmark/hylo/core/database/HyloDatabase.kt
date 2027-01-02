@@ -56,7 +56,7 @@ import kotlin.coroutines.CoroutineContext
         ChatTagEntity::class,
         SessionTagCrossRefEntity::class,
     ],
-    version = 9,
+    version = 10,
     exportSchema = true,
 )
 abstract class HyloDatabase : RoomDatabase() {
@@ -508,6 +508,74 @@ abstract class HyloDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_9_10_STATEMENTS: List<String> = listOf(
+            "ALTER TABLE `inbox_items` ADD COLUMN `effectiveSortSec` REAL NOT NULL DEFAULT 0.0",
+            "ALTER TABLE `inbox_items` ADD COLUMN `diffAddedN` INTEGER",
+            "ALTER TABLE `inbox_items` ADD COLUMN `diffRemovedN` INTEGER",
+            "UPDATE `inbox_items` SET `effectiveSortSec` = MAX(`tsEpochSec`, COALESCE(`wokeAtEpochSec`, 0.0))",
+            "CREATE INDEX IF NOT EXISTS `index_inbox_items_machineId_archived_lane_effectiveSortSec_remoteId` " +
+                "ON `inbox_items` (`machineId`, `archived`, `lane`, `effectiveSortSec` DESC, `remoteId` DESC)",
+            "CREATE INDEX IF NOT EXISTS `index_inbox_items_machineId_archived_effectiveSortSec_remoteId` " +
+                "ON `inbox_items` (`machineId`, `archived`, `effectiveSortSec` DESC, `remoteId` DESC)",
+            "CREATE INDEX IF NOT EXISTS `index_inbox_items_machineId_archived_snoozedUntilEpochSec_remoteId` " +
+                "ON `inbox_items` (`machineId`, `archived`, `snoozedUntilEpochSec`, `remoteId` DESC)",
+        )
+
+        val MIGRATION_9_10: Migration = object : Migration(9, 10) {
+            override fun migrate(connection: SQLiteConnection) {
+                for (sql in MIGRATION_9_10_STATEMENTS) {
+                    connection.execSQL(sql)
+                }
+                val updates = mutableListOf<Triple<Long, Int?, Int?>>()
+                connection.prepare("SELECT `localId`, `diffJson` FROM `inbox_items` WHERE `diffJson` IS NOT NULL AND `diffJson` != ''").use { stmt ->
+                    while (stmt.step()) {
+                        val localId = stmt.getLong(0)
+                        val diffJson = stmt.getText(1)
+                        val added = InboxItemEntity.extractDiffCountFromJson(diffJson, InboxItemEntity.DIFF_FIELD_ADDED_N)
+                        val removed = InboxItemEntity.extractDiffCountFromJson(diffJson, InboxItemEntity.DIFF_FIELD_REMOVED_N)
+                        if (added != null || removed != null) {
+                            updates += Triple(localId, added, removed)
+                        }
+                    }
+                }
+                if (updates.isNotEmpty()) {
+                    connection.prepare("UPDATE `inbox_items` SET `diffAddedN` = ?, `diffRemovedN` = ? WHERE `localId` = ?").use { stmt ->
+                        for ((localId, added, removed) in updates) {
+                            stmt.reset()
+                            if (added != null) stmt.bindLong(1, added.toLong()) else stmt.bindNull(1)
+                            if (removed != null) stmt.bindLong(2, removed.toLong()) else stmt.bindNull(2)
+                            stmt.bindLong(3, localId)
+                            stmt.step()
+                        }
+                    }
+                }
+            }
+
+            override fun migrate(db: SupportSQLiteDatabase) {
+                for (sql in MIGRATION_9_10_STATEMENTS) {
+                    db.execSQL(sql)
+                }
+                val updates = mutableListOf<Triple<Long, Int?, Int?>>()
+                db.query("SELECT `localId`, `diffJson` FROM `inbox_items` WHERE `diffJson` IS NOT NULL AND `diffJson` != ''").use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val localId = cursor.getLong(0)
+                        val diffJson = cursor.getString(1)
+                        val added = InboxItemEntity.extractDiffCountFromJson(diffJson, InboxItemEntity.DIFF_FIELD_ADDED_N)
+                        val removed = InboxItemEntity.extractDiffCountFromJson(diffJson, InboxItemEntity.DIFF_FIELD_REMOVED_N)
+                        if (added != null || removed != null) {
+                            updates += Triple(localId, added, removed)
+                        }
+                    }
+                }
+                for ((localId, added, removed) in updates) {
+                    db.execSQL(
+                        "UPDATE `inbox_items` SET `diffAddedN` = ?, `diffRemovedN` = ? WHERE `localId` = ?",
+                        arrayOf<Any?>(added, removed, localId),
+                    )
+                }
+            }
+        }
+
         private val isBundledSqliteJniLoadable: Boolean by lazy {
             try {
                 System.loadLibrary("sqliteJni")
@@ -535,7 +603,7 @@ abstract class HyloDatabase : RoomDatabase() {
             HyloDatabase::class.java,
             databaseName,
         )
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
             .setDriver(driver)
             .setQueryCoroutineContext(queryCoroutineContext)
             .build()
@@ -548,7 +616,7 @@ abstract class HyloDatabase : RoomDatabase() {
             context.applicationContext,
             HyloDatabase::class.java,
         )
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
             .setDriver(driver)
             .setQueryCoroutineContext(queryCoroutineContext)
             .build()

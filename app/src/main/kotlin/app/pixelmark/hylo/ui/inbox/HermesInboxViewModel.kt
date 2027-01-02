@@ -2,9 +2,12 @@ package app.pixelmark.hylo.ui.inbox
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.pixelmark.hylo.core.database.dao.INBOX_DEFAULT_LIST_LIMIT
 import app.pixelmark.hylo.core.database.dao.MachineDao
 import app.pixelmark.hylo.core.database.entity.InboxItemEntity
+import app.pixelmark.hylo.core.database.entity.InboxItemListRow
 import app.pixelmark.hylo.core.database.entity.InboxJobRuleEntity
+import app.pixelmark.hylo.core.database.entity.InboxListItem
 import app.pixelmark.hylo.core.database.entity.InboxNotificationEventEntity
 import app.pixelmark.hylo.core.database.entity.InboxScheduleEntity
 import app.pixelmark.hylo.core.database.entity.InboxServerEntity
@@ -65,31 +68,31 @@ enum class ActivityFilterChip(val label: String) {
 
 sealed interface InboxFeedRow {
     val stableKey: String
-    val representativeItem: InboxItemEntity
+    val representativeItem: InboxListItem
 
     data class Single(
-        val item: InboxItemEntity,
+        val item: InboxListItem,
     ) : InboxFeedRow {
         override val stableKey: String get() = "inbox_item_${item.machineId}_${item.remoteId}"
-        override val representativeItem: InboxItemEntity get() = item
+        override val representativeItem: InboxListItem get() = item
     }
 
     data class JobGroup(
         val groupId: String,
         val profileName: String,
         val groupKey: String,
-        val latestItem: InboxItemEntity,
-        val otherRuns: List<InboxItemEntity>,
+        val latestItem: InboxListItem,
+        val otherRuns: List<InboxListItem>,
         val unreadCount: Int,
         val isExpanded: Boolean,
     ) : InboxFeedRow {
         override val stableKey: String get() = "inbox_group_$groupId"
-        override val representativeItem: InboxItemEntity get() = latestItem
-        val allItems: List<InboxItemEntity> get() = listOf(latestItem) + otherRuns
+        override val representativeItem: InboxListItem get() = latestItem
+        val allItems: List<InboxListItem> get() = listOf(latestItem) + otherRuns
     }
 }
 
-internal fun inboxEffectiveRankEpochSec(item: InboxItemEntity): Double =
+internal fun inboxEffectiveRankEpochSec(item: InboxListItem): Double =
     maxOf(item.tsEpochSec, item.wokeAtEpochSec ?: 0.0)
 
 /**
@@ -98,14 +101,14 @@ internal fun inboxEffectiveRankEpochSec(item: InboxItemEntity): Double =
  * `delegation`, `process`) are never grouped in v1.
  */
 internal fun groupCronItems(
-    items: List<InboxItemEntity>,
+    items: List<InboxListItem>,
     groupByJob: Boolean,
     sortOrder: InboxSortOrder,
     expandedGroupIds: Set<String>,
 ): List<InboxFeedRow> {
     if (items.isEmpty()) return emptyList()
     val newestFirst = items.sortedWith(
-        compareByDescending<InboxItemEntity> { inboxEffectiveRankEpochSec(it) }
+        compareByDescending<InboxListItem> { inboxEffectiveRankEpochSec(it) }
             .thenByDescending { it.remoteId },
     )
     if (!groupByJob) {
@@ -113,8 +116,8 @@ internal fun groupCronItems(
         return ordered.map { InboxFeedRow.Single(it) }
     }
 
-    val buckets = LinkedHashMap<String, MutableList<InboxItemEntity>>()
-    val singles = ArrayList<InboxItemEntity>()
+    val buckets = LinkedHashMap<String, MutableList<InboxListItem>>()
+    val singles = ArrayList<InboxListItem>()
     for (item in newestFirst) {
         if (item.source.equals("cron", ignoreCase = true)) {
             val normalizedProfile = item.profileName.trim().lowercase(Locale.ROOT)
@@ -178,8 +181,9 @@ data class HermesInboxUiState(
     val availableProfiles: List<String> = emptyList(),
     val profileUnreadCounts: Map<String, Int> = emptyMap(),
     val searchQuery: String = "",
-    val items: List<InboxItemEntity> = emptyList(),
+    val items: List<InboxListItem> = emptyList(),
     val feedRows: List<InboxFeedRow> = emptyList(),
+    val hasMoreItems: Boolean = false,
     val isSelectionMode: Boolean = false,
     val selectedRemoteIds: Set<Long> = emptySet(),
     val autoArchiveDays: Int? = null,
@@ -187,7 +191,7 @@ data class HermesInboxUiState(
     val unreadInboxCount: Int = 0,
     val unreadDigestsCount: Int = 0,
     val unreadAttentionCount: Int = 0,
-    val latestUnreadExplicitItem: InboxItemEntity? = null,
+    val latestUnreadExplicitItem: InboxListItem? = null,
     val selectedItem: InboxItemEntity? = null,
     val isLoadingItemDetail: Boolean = false,
     val jobRules: List<InboxJobRuleEntity> = emptyList(),
@@ -213,6 +217,7 @@ private data class InboxControlsState(
     val selectedProfile: String? = null,
     val selectedTypeFilter: String? = null,
     val searchQuery: String = "",
+    val listWindowLimit: Int = INBOX_DEFAULT_LIST_LIMIT,
 )
 
 private data class InboxTransientState(
@@ -229,7 +234,7 @@ private data class InboxCountsSnapshot(
     val unreadDigestsCount: Int = 0,
     val unreadAttentionCount: Int = 0,
     val pendingMutationCount: Int = 0,
-    val latestUnreadExplicitItem: InboxItemEntity? = null,
+    val latestUnreadExplicitItem: InboxListItem? = null,
 )
 
 private data class InboxRulesSnapshot(
@@ -242,7 +247,8 @@ private data class InboxMachineDataSnapshot(
     val machineId: String? = null,
     val server: InboxServerEntity? = null,
     val autoArchiveLocked: Boolean = false,
-    val items: List<InboxItemEntity> = emptyList(),
+    val items: List<InboxItemListRow> = emptyList(),
+    val hasMoreItems: Boolean = false,
     val counts: InboxCountsSnapshot = InboxCountsSnapshot(),
     val profileUnreadCounts: Map<String, Int> = emptyMap(),
     val rules: InboxRulesSnapshot = InboxRulesSnapshot(),
@@ -317,7 +323,7 @@ class HermesInboxViewModel private constructor(
     private val isForegrounded = MutableStateFlow(false)
     private val latestPrimaryMachineId = MutableStateFlow<String?>(null)
     private val clockSecFlow = MutableStateFlow(System.currentTimeMillis() / 1_000.0)
-    private val latestAllLaneItems = MutableStateFlow<List<InboxItemEntity>>(emptyList())
+    private val latestAllLaneItems = MutableStateFlow<List<InboxItemListRow>>(emptyList())
 
     private var detailLoadJob: Job? = null
     private var sseJob: Job? = null
@@ -340,6 +346,8 @@ class HermesInboxViewModel private constructor(
                 val itemsFlow = combine(controlsState, clockSecFlow) { controls, nowSec ->
                     controls to nowSec
                 }.flatMapLatest { (controls, nowSec) ->
+                    val windowLimit = controls.listWindowLimit.coerceIn(1, MAX_LIST_WINDOW_LIMIT)
+                    val fetchLimit = if (windowLimit < MAX_LIST_WINDOW_LIMIT) windowLimit + 1 else windowLimit
                     repository.observeItems(
                         machineId = machineId,
                         lane = controls.selectedLane.toRepositoryLane(),
@@ -348,7 +356,12 @@ class HermesInboxViewModel private constructor(
                         searchQuery = controls.searchQuery,
                         nowSec = nowSec,
                         typeFilter = controls.selectedTypeFilter,
-                    )
+                        limit = fetchLimit,
+                    ).map { rawItems ->
+                        val hasMore = rawItems.size > windowLimit
+                        val bounded = if (hasMore) rawItems.take(windowLimit) else rawItems
+                        bounded to hasMore
+                    }
                 }
                 val countsFlow = clockSecFlow.flatMapLatest { nowSec ->
                     combine(
@@ -392,19 +405,21 @@ class HermesInboxViewModel private constructor(
                 }
 
                 combine(
-                    combine(serverFlow, itemsFlow, countsFlow) { serverPair, items, countsPair ->
-                        Triple(serverPair, items, countsPair)
+                    combine(serverFlow, itemsFlow, countsFlow) { serverPair, itemsPair, countsPair ->
+                        Triple(serverPair, itemsPair, countsPair)
                     },
                     combine(rulesFlow, distinctProfilesFlow, selectedItemFlow) { rules, profiles, selectedItem ->
                         Triple(rules, profiles, selectedItem)
                     },
-                ) { (serverPair, items, countsPair), (rules, distinctProfiles, selectedItem) ->
+                ) { (serverPair, itemsPair, countsPair), (rules, distinctProfiles, selectedItem) ->
+                    val (items, hasMoreItems) = itemsPair
                     latestAllLaneItems.value = items
                     InboxMachineDataSnapshot(
                         machineId = machineId,
                         server = serverPair.first,
                         autoArchiveLocked = serverPair.second,
                         items = items,
+                        hasMoreItems = hasMoreItems,
                         counts = countsPair.first,
                         profileUnreadCounts = countsPair.second,
                         rules = rules,
@@ -451,7 +466,7 @@ class HermesInboxViewModel private constructor(
             }
         } else {
             val ordered = data.items.sortedWith(
-                compareByDescending<InboxItemEntity> { inboxEffectiveRankEpochSec(it) }
+                compareByDescending<InboxListItem> { inboxEffectiveRankEpochSec(it) }
                     .thenByDescending { it.remoteId },
             )
             if (prefs.inboxSortOrder == InboxSortOrder.OLDEST) ordered.reversed() else ordered
@@ -483,6 +498,7 @@ class HermesInboxViewModel private constructor(
             searchQuery = controls.searchQuery,
             items = exposedItems,
             feedRows = feedRows,
+            hasMoreItems = data.hasMoreItems,
             isSelectionMode = controls.isSelectionMode,
             selectedRemoteIds = validSelectedIds,
             autoArchiveDays = data.server?.autoArchiveDays,
@@ -574,19 +590,47 @@ class HermesInboxViewModel private constructor(
     // ── Navigation, Filtering & Search ────────────────────────────────────
 
     fun selectLane(lane: InboxWorkspaceLane) {
-        controlsState.update { it.copy(selectedLane = lane, isSelectionMode = false, selectedRemoteIds = emptySet()) }
+        controlsState.update {
+            it.copy(
+                selectedLane = lane,
+                isSelectionMode = false,
+                selectedRemoteIds = emptySet(),
+                listWindowLimit = DEFAULT_LIST_WINDOW_LIMIT,
+            )
+        }
     }
 
     fun selectInboxFilter(filter: InboxFilterChip) {
-        controlsState.update { it.copy(inboxFilter = filter, isSelectionMode = false, selectedRemoteIds = emptySet()) }
+        controlsState.update {
+            it.copy(
+                inboxFilter = filter,
+                isSelectionMode = false,
+                selectedRemoteIds = emptySet(),
+                listWindowLimit = DEFAULT_LIST_WINDOW_LIMIT,
+            )
+        }
     }
 
     fun selectDigestFilter(filter: DigestCategoryChip) {
-        controlsState.update { it.copy(digestFilter = filter, isSelectionMode = false, selectedRemoteIds = emptySet()) }
+        controlsState.update {
+            it.copy(
+                digestFilter = filter,
+                isSelectionMode = false,
+                selectedRemoteIds = emptySet(),
+                listWindowLimit = DEFAULT_LIST_WINDOW_LIMIT,
+            )
+        }
     }
 
     fun selectActivityFilter(filter: ActivityFilterChip) {
-        controlsState.update { it.copy(activityFilter = filter, isSelectionMode = false, selectedRemoteIds = emptySet()) }
+        controlsState.update {
+            it.copy(
+                activityFilter = filter,
+                isSelectionMode = false,
+                selectedRemoteIds = emptySet(),
+                listWindowLimit = DEFAULT_LIST_WINDOW_LIMIT,
+            )
+        }
     }
 
     fun setActivityLatestPerJob(enabled: Boolean) {
@@ -623,16 +667,44 @@ class HermesInboxViewModel private constructor(
 
     fun selectProfile(profile: String?) {
         val normalized = profile?.trim()?.takeIf { it.isNotEmpty() && !it.equals("all", ignoreCase = true) }
-        controlsState.update { it.copy(selectedProfile = normalized, isSelectionMode = false, selectedRemoteIds = emptySet()) }
+        controlsState.update {
+            it.copy(
+                selectedProfile = normalized,
+                isSelectionMode = false,
+                selectedRemoteIds = emptySet(),
+                listWindowLimit = DEFAULT_LIST_WINDOW_LIMIT,
+            )
+        }
     }
 
     fun selectTypeFilter(type: String?) {
         val normalized = type?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() && it != "all" }
-        controlsState.update { it.copy(selectedTypeFilter = normalized, isSelectionMode = false, selectedRemoteIds = emptySet()) }
+        controlsState.update {
+            it.copy(
+                selectedTypeFilter = normalized,
+                isSelectionMode = false,
+                selectedRemoteIds = emptySet(),
+                listWindowLimit = DEFAULT_LIST_WINDOW_LIMIT,
+            )
+        }
     }
 
     fun updateSearchQuery(query: String) {
-        controlsState.update { it.copy(searchQuery = query, isSelectionMode = false, selectedRemoteIds = emptySet()) }
+        controlsState.update {
+            it.copy(
+                searchQuery = query,
+                isSelectionMode = false,
+                selectedRemoteIds = emptySet(),
+                listWindowLimit = DEFAULT_LIST_WINDOW_LIMIT,
+            )
+        }
+    }
+
+    fun loadMoreItems() {
+        controlsState.update { current ->
+            val next = (current.listWindowLimit + LIST_WINDOW_STEP).coerceAtMost(MAX_LIST_WINDOW_LIMIT)
+            if (next == current.listWindowLimit) current else current.copy(listWindowLimit = next)
+        }
     }
 
     // ── Multi-Select & Bulk Actions ───────────────────────────────────────
@@ -1286,7 +1358,7 @@ class HermesInboxViewModel private constructor(
     private suspend fun resolveActiveMachineId(): String? =
         latestPrimaryMachineId.value ?: machineDao.getPrimaryMachine()?.machineId
 
-    private fun findCachedItem(remoteId: Long): InboxItemEntity? =
+    private fun findCachedItem(remoteId: Long): InboxListItem? =
         uiState.value.selectedItem?.takeIf { it.remoteId == remoteId }
             ?: latestAllLaneItems.value.firstOrNull { it.remoteId == remoteId }
             ?: uiState.value.items.firstOrNull { it.remoteId == remoteId }
@@ -1302,7 +1374,7 @@ class HermesInboxViewModel private constructor(
             )
         }
 
-    private fun InboxItemEntity.toUndoSnapshot(): InboxItemUndoSnapshot = InboxItemUndoSnapshot(
+    private fun InboxListItem.toUndoSnapshot(): InboxItemUndoSnapshot = InboxItemUndoSnapshot(
         remoteId = remoteId,
         previousRead = read,
         previousStarred = starred,
@@ -1430,5 +1502,11 @@ class HermesInboxViewModel private constructor(
             ActivityFilterChip.STARRED -> HermesInboxRepository.FILTER_STARRED
             ActivityFilterChip.ARCHIVE -> HermesInboxRepository.FILTER_ARCHIVE
         }
+    }
+
+    companion object {
+        const val DEFAULT_LIST_WINDOW_LIMIT: Int = INBOX_DEFAULT_LIST_LIMIT
+        const val LIST_WINDOW_STEP: Int = 200
+        const val MAX_LIST_WINDOW_LIMIT: Int = 5_000
     }
 }

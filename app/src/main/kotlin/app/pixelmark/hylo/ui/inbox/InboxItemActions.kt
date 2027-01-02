@@ -50,6 +50,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.pixelmark.hylo.core.database.entity.InboxItemEntity
+import app.pixelmark.hylo.core.database.entity.InboxListItem
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
 import app.pixelmark.hylo.core.designsystem.component.HyloConnectedButtonGroup
 import app.pixelmark.hylo.core.designsystem.motion.HyloHapticEvent
@@ -195,18 +196,20 @@ object InboxItemActionResolver {
     private const val MAX_CHAT_EXCERPT_CHARS = 2_400
 
     fun resolve(
-        item: InboxItemEntity,
+        item: InboxListItem,
         knownCronJobs: List<CronJobItem> = emptyList(),
         activeBoardSlug: String? = null,
     ): List<InboxItemAction> {
-        val extra = parseExtraJson(item.extraJson)
+        val fullEntity = item as? InboxItemEntity
+        val extra = parseExtraJson(fullEntity?.extraJson.orEmpty())
         val combinedText = buildString {
             append(item.title)
             append('\n')
             append(item.summary)
             append('\n')
-            if (!item.body.isNullOrBlank()) {
-                append(item.body)
+            val body = fullEntity?.body
+            if (!body.isNullOrBlank()) {
+                append(body)
                 append('\n')
             }
             listOf("pr_url", "pull_request_url", "html_url", "url", "link", "target_url").forEach { key ->
@@ -470,7 +473,7 @@ object InboxItemActionResolver {
      * Returns whether an inbox feed card should surface compact 1-tap quick action pills inline.
      */
     fun shouldShowInlineCardActions(
-        item: InboxItemEntity,
+        item: InboxListItem,
         actions: List<InboxItemAction>,
     ): Boolean {
         if (item.archived) return false
@@ -496,7 +499,7 @@ object InboxItemActionResolver {
     }
 
     private fun buildKanbanDraft(
-        item: InboxItemEntity,
+        item: InboxListItem,
         prUrl: String?,
         prRepo: String?,
         prNumber: String?,
@@ -574,7 +577,7 @@ object InboxItemActionResolver {
     }
 
     private fun buildPrReviewChatPrompt(
-        item: InboxItemEntity,
+        item: InboxListItem,
         prUrl: String?,
         prRepo: String?,
         prNumber: String?,
@@ -608,7 +611,7 @@ object InboxItemActionResolver {
     }
 
     private fun buildKanbanFollowUpPrompt(
-        item: InboxItemEntity,
+        item: InboxListItem,
         boardSlug: String?,
         taskId: String?,
     ): String = buildString {
@@ -633,7 +636,7 @@ object InboxItemActionResolver {
     }
 
     private fun buildGeneralAlertChatPrompt(
-        item: InboxItemEntity,
+        item: InboxListItem,
         primaryUrl: String?,
     ): String = buildString {
         append("Let's chat about this Hermes Inbox alert: \"")
@@ -656,7 +659,7 @@ object InboxItemActionResolver {
     }
 
     private fun findMatchingCronJob(
-        item: InboxItemEntity,
+        item: InboxListItem,
         knownCronJobs: List<CronJobItem>,
     ): CronJobItem? {
         if (knownCronJobs.isEmpty()) return null
@@ -696,10 +699,11 @@ object InboxItemActionResolver {
     private fun cleanExtractedUrl(raw: String): String =
         raw.trim().trimEnd('.', ',', ';', ':', ')', ']', '>', '"', '\'')
 
-    private fun extractReadableExcerpt(item: InboxItemEntity, maxChars: Int): String {
-        val rawBody = item.body?.trim().orEmpty()
+    private fun extractReadableExcerpt(item: InboxListItem, maxChars: Int): String {
+        val fullEntity = item as? InboxItemEntity ?: return ""
+        val rawBody = fullEntity.body?.trim().orEmpty()
         if (rawBody.isEmpty()) return ""
-        val cleaned = if (item.bodyContentType.equals(InboxItemEntity.BODY_TYPE_HTML, ignoreCase = true)) {
+        val cleaned = if (fullEntity.bodyContentType.equals(InboxItemEntity.BODY_TYPE_HTML, ignoreCase = true)) {
             rawBody
                 .replace(Regex("<[^>]+>"), " ")
                 .replace("&nbsp;", " ")
