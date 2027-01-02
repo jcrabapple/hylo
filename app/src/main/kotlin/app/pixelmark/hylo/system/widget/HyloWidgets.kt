@@ -161,22 +161,28 @@ object HyloWidgetUpdater {
         val entryPoint = runCatching {
             EntryPointAccessors.fromApplication(context.applicationContext, HyloWidgetEntryPoint::class.java)
         }.getOrNull() ?: return WidgetSnapshot()
+        return loadSnapshot(context, entryPoint)
+    }
 
+    internal suspend fun loadSnapshot(
+        context: Context,
+        entryPoint: HyloWidgetEntryPoint,
+    ): WidgetSnapshot {
         val primary = runCatching {
             entryPoint.machineDao().observePrimaryMachine().firstOrNull()
         }.getOrNull() ?: return WidgetSnapshot()
 
         val profile = primary.activeProfileName.ifBlank { MachineEntity.DEFAULT_PROFILE_NAME }
-        val sessions = runCatching {
-            entryPoint.sessionSummaryDao()
-                .listForProfile(primary.machineId, profile, includeArchived = false)
-                .filterNot { it.source.equals("cron", ignoreCase = true) || it.source.equals("cron_output", ignoreCase = true) }
-                .take(3)
-        }.getOrDefault(emptyList())
-
         val allSessions = runCatching {
             entryPoint.sessionSummaryDao().observeActiveRosterAllProfiles(primary.machineId).firstOrNull()
         }.getOrNull().orEmpty()
+
+        val sessions = allSessions
+            .asSequence()
+            .filter { it.profileName == profile }
+            .filterNot { it.source.equals("cron", ignoreCase = true) || it.source.equals("cron_output", ignoreCase = true) }
+            .take(3)
+            .toList()
 
         val profiles = runCatching {
             entryPoint.agentProfileDao().getProfilesForMachine(primary.machineId)

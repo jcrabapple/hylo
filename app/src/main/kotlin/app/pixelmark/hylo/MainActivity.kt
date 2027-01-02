@@ -49,7 +49,10 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -710,11 +713,19 @@ internal fun resolveColdStartResumeTarget(
     return last
 }
 
-internal fun cleanupCachedShareImages(context: Context, paths: List<String>) {
+internal fun cleanupCachedShareImages(
+    context: Context,
+    paths: List<String>,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    scope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher),
+) {
     if (paths.isEmpty()) return
     val appContext = context.applicationContext
-    paths.forEach { path ->
-        CameraCaptureStorage.deleteIfInsideCameraCaptureDir(appContext, path)
+    val pathsCopy = paths.toList()
+    scope.launch(ioDispatcher) {
+        pathsCopy.forEach { path ->
+            CameraCaptureStorage.deleteIfInsideCameraCaptureDir(appContext, path)
+        }
     }
 }
 

@@ -4,6 +4,8 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ProvidableCompositionLocal
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
@@ -11,6 +13,7 @@ import androidx.compose.ui.graphics.luminance
 import com.materialkolor.hct.Hct
 import com.materialkolor.ktx.toColor
 import com.materialkolor.ktx.toHct
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 
 /**
@@ -44,8 +47,64 @@ data class HyloSyntaxPalette(
         private const val MIN_ANNOTATION_CONTRAST: Double = 4.8
         private const val MIN_SECONDARY_CONTRAST: Double = 4.5
         private const val MIN_TERTIARY_HUE_SEPARATION_DEG: Double = 32.0
+        internal const val MAX_CACHE_ENTRIES: Int = 64
+
+        private data class SyntaxPaletteCacheKey(
+            val surface: Color,
+            val surfaceContainerLow: Color,
+            val surfaceContainer: Color,
+            val onSurface: Color,
+            val onSurfaceVariant: Color,
+            val primary: Color,
+            val primaryContainer: Color,
+            val tertiary: Color,
+            val error: Color,
+        )
+
+        private val cacheLock = Any()
+        private val paletteCache = object : LinkedHashMap<SyntaxPaletteCacheKey, HyloSyntaxPalette>(
+            MAX_CACHE_ENTRIES,
+            0.75f,
+            true,
+        ) {
+            override fun removeEldestEntry(
+                eldest: MutableMap.MutableEntry<SyntaxPaletteCacheKey, HyloSyntaxPalette>?,
+            ): Boolean = size > MAX_CACHE_ENTRIES
+        }
+
+        internal val fromColorSchemeComputeCount: AtomicInteger = AtomicInteger(0)
+
+        internal fun clearCacheForTesting() {
+            synchronized(cacheLock) {
+                paletteCache.clear()
+            }
+            fromColorSchemeComputeCount.set(0)
+        }
 
         fun fromColorScheme(colorScheme: ColorScheme): HyloSyntaxPalette {
+            val key = SyntaxPaletteCacheKey(
+                surface = colorScheme.surface,
+                surfaceContainerLow = colorScheme.surfaceContainerLow,
+                surfaceContainer = colorScheme.surfaceContainer,
+                onSurface = colorScheme.onSurface,
+                onSurfaceVariant = colorScheme.onSurfaceVariant,
+                primary = colorScheme.primary,
+                primaryContainer = colorScheme.primaryContainer,
+                tertiary = colorScheme.tertiary,
+                error = colorScheme.error,
+            )
+            synchronized(cacheLock) {
+                paletteCache[key]
+            }?.let { return it }
+
+            val computed = computeFromColorScheme(colorScheme)
+            return synchronized(cacheLock) {
+                paletteCache[key] ?: computed.also { paletteCache[key] = it }
+            }
+        }
+
+        private fun computeFromColorScheme(colorScheme: ColorScheme): HyloSyntaxPalette {
+            fromColorSchemeComputeCount.incrementAndGet()
             val isDark = colorScheme.surface.luminance() < 0.5f
             val background = colorScheme.surfaceContainerLow
             val plain = colorScheme.onSurface
@@ -239,6 +298,19 @@ data class HyloSyntaxPalette(
             }
         }
     }
+}
+
+/**
+ * CompositionLocal propagating the theme's [HyloSyntaxPalette] down the tree so markdown blocks
+ * and code cards share a single syntax palette per target theme without recomputing contrast loops.
+ */
+val LocalHyloSyntaxPalette: ProvidableCompositionLocal<HyloSyntaxPalette> = compositionLocalOf {
+    HyloSyntaxPalette.fromColorScheme(
+        HyloPaletteEngine.buildColorScheme(
+            seed = HyloColorTokens.HyloSignatureSeed,
+            darkTheme = false,
+        ),
+    )
 }
 
 @Composable
