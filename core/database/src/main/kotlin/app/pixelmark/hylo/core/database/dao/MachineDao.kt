@@ -51,6 +51,33 @@ interface MachineDao {
     @Query("DELETE FROM machines WHERE machineId = :machineId")
     suspend fun deleteById(machineId: String)
 
+    @Query("DELETE FROM machines")
+    suspend fun deleteAll()
+
+    @Transaction
+    suspend fun mergeMachines(machines: List<MachineEntity>) {
+        if (machines.isEmpty()) return
+        val existingPrimaryId = getPrimaryMachine()?.machineId
+        for (machine in machines) {
+            upsert(machine.copy(isPrimary = false))
+        }
+        val targetPrimaryId = existingPrimaryId
+            ?: machines.firstOrNull { it.isPrimary }?.machineId
+            ?: machines.first().machineId
+        setPrimaryFlagExclusively(targetPrimaryId)
+    }
+
+    @Transaction
+    suspend fun replaceAllMachines(machines: List<MachineEntity>) {
+        deleteAll()
+        if (machines.isEmpty()) return
+        val targetPrimaryId = machines.firstOrNull { it.isPrimary }?.machineId
+            ?: machines.first().machineId
+        for (machine in machines) {
+            upsert(machine.copy(isPrimary = machine.machineId == targetPrimaryId))
+        }
+    }
+
     @Transaction
     suspend fun deleteAndPromoteNextPrimary(machineId: String): MachineEntity? {
         val target = getMachineById(machineId)

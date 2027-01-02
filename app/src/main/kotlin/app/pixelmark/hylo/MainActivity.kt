@@ -300,6 +300,7 @@ fun HyloAppRoot(
                 val routinesViewModel: RoutinesViewModel = hiltViewModel()
                 val hermesInboxViewModel: HermesInboxViewModel = hiltViewModel()
                 val hostControlViewModel: HostControlViewModel = hiltViewModel()
+                val backupRestoreViewModel: app.pixelmark.hylo.ui.settings.BackupRestoreViewModel = hiltViewModel()
                 val hermesInboxState by hermesInboxViewModel.uiState.collectAsStateWithLifecycle()
                 var pendingInboxPairUri by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -673,6 +674,7 @@ fun HyloAppRoot(
                     agentsStudioViewModel = agentsStudioViewModel,
                     routinesViewModel = routinesViewModel,
                     hostControlViewModel = hostControlViewModel,
+                    backupRestoreViewModel = backupRestoreViewModel,
                     inboxBindings = inboxBindings,
                     onRemoveMachine = studioDeckViewModel::removeMachine,
                     quickPhrases = quickPhrases,

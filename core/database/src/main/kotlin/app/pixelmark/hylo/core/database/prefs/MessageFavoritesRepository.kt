@@ -182,6 +182,64 @@ class MessageFavoritesRepository @Inject constructor(
         }
     }
 
+    suspend fun restoreFavorites(
+        imported: List<StarredMessageRecord>,
+        replace: Boolean,
+        nowEpochMs: Long = System.currentTimeMillis(),
+    ): Int {
+        val sanitized = imported.mapNotNull { record ->
+            val cleanMachine = record.machineId.trim()
+            val cleanProfile = ChatDraftsRepository.normalizeProfile(record.profileName)
+            val cleanSession = record.sessionId.trim()
+            val cleanMessageId = record.messageId.trim()
+            if (cleanMachine.isEmpty() || cleanSession.isEmpty() || cleanMessageId.isEmpty()) {
+                null
+            } else {
+                val clampedMarkdown = ChatDraftsRepository.truncateUtf8Bytes(
+                    text = record.fullMarkdown.trim(),
+                    maxBytes = MAX_FULL_MARKDOWN_BYTES,
+                )
+                val cleanExcerpt = sanitizeExcerpt(
+                    record.excerpt.ifBlank { record.fullMarkdown },
+                )
+                StarredMessageRecord(
+                    machineId = cleanMachine,
+                    profileName = cleanProfile,
+                    sessionId = cleanSession,
+                    sessionTitle = record.sessionTitle.trim(),
+                    messageId = cleanMessageId,
+                    role = record.role.trim().lowercase().ifBlank { "assistant" },
+                    excerpt = cleanExcerpt,
+                    fullMarkdown = clampedMarkdown,
+                    starredAtMs = if (record.starredAtMs > 0L) record.starredAtMs else nowEpochMs,
+                    rowId = record.rowId,
+                )
+            }
+        }
+        dataStore.edit { prefs ->
+            val merged = LinkedHashMap<String, StarredMessageRecord>()
+            if (!replace) {
+                decodeFavorites(prefs[KEY_MESSAGE_FAVORITES_JSON]).forEach { existing ->
+                    merged[favoriteKey(existing.machineId, existing.profileName, existing.sessionId, existing.messageId)] =
+                        existing
+                }
+            }
+            sanitized.forEach { record ->
+                merged[favoriteKey(record.machineId, record.profileName, record.sessionId, record.messageId)] =
+                    record
+            }
+            val bounded = merged.values
+                .sortedByDescending { it.starredAtMs }
+                .take(MAX_FAVORITES)
+            if (bounded.isEmpty()) {
+                prefs.remove(KEY_MESSAGE_FAVORITES_JSON)
+            } else {
+                prefs[KEY_MESSAGE_FAVORITES_JSON] = encodeFavorites(bounded)
+            }
+        }
+        return sanitized.size
+    }
+
     companion object {
         const val MAX_FAVORITES: Int = 200
         const val MAX_EXCERPT_CHARS: Int = 1_000

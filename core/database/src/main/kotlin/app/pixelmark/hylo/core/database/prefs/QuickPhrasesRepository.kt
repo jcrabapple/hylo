@@ -169,6 +169,45 @@ class QuickPhrasesRepository @Inject constructor(
         }
     }
 
+    suspend fun restorePhrases(
+        imported: List<QuickPhrase>,
+        replace: Boolean,
+        nowEpochMs: Long = System.currentTimeMillis(),
+    ): Int {
+        val sanitized = imported.mapNotNull { phrase ->
+            val cleanTitle = clampTitle(phrase.title)
+            val cleanContent = ChatDraftsRepository.truncateUtf8Bytes(
+                text = phrase.content.trim(),
+                maxBytes = MAX_PHRASE_CONTENT_BYTES,
+            )
+            if (cleanTitle.isEmpty() || cleanContent.isEmpty()) {
+                null
+            } else {
+                val cleanId = phrase.id.trim().ifBlank { UUID.randomUUID().toString() }
+                phrase.copy(
+                    id = cleanId,
+                    title = cleanTitle,
+                    content = cleanContent,
+                    updatedAtEpochMs = if (phrase.updatedAtEpochMs > 0L) phrase.updatedAtEpochMs else nowEpochMs,
+                )
+            }
+        }
+        dataStore.edit { prefs ->
+            val target = if (replace) {
+                sanitized.associateBy { it.id }.values.toMutableList()
+            } else {
+                val merged = LinkedHashMap<String, QuickPhrase>()
+                resolveMutablePhrases(prefs).forEach { merged[it.id] = it }
+                sanitized.forEach { merged[it.id] = it }
+                merged.values.toMutableList()
+            }
+            val bounded = evictIfOverLimit(target)
+            prefs[KEY_QUICK_PHRASES_JSON] = encodePhrases(bounded)
+            prefs[KEY_QUICK_PHRASES_SEEDED] = true
+        }
+        return sanitized.size
+    }
+
     companion object {
         const val MAX_PHRASES: Int = 30
         const val MAX_PHRASE_CONTENT_BYTES: Int = 2 * 1024

@@ -208,6 +208,7 @@ import app.pixelmark.hylo.ui.routines.RoutinesHubTab
 import app.pixelmark.hylo.ui.routines.RoutinesViewModel
 import app.pixelmark.hylo.ui.settings.AppSettingsScreen
 import app.pixelmark.hylo.ui.settings.AppSettingsSubScreen
+import app.pixelmark.hylo.ui.settings.BackupRestoreViewModel
 
 /**
  * Adaptive four-hub Studio Deck shell (`D15`, `D16`, `docs/creative/DIRECTION-wave1-m3e.md` §5.B-§5.D).
@@ -259,6 +260,7 @@ fun StudioDeckShell(
     agentsStudioViewModel: AgentsStudioViewModel? = null,
     routinesViewModel: RoutinesViewModel? = null,
     hostControlViewModel: HostControlViewModel? = null,
+    backupRestoreViewModel: BackupRestoreViewModel? = null,
     inboxBindings: InboxHubBindings? = null,
     onLaunchExternalUrl: ((String) -> Unit)? = null,
     onRemoveMachine: ((String) -> Unit)? = null,
@@ -652,6 +654,7 @@ fun StudioDeckShell(
                             activeSubScreen = uiState.settingsSubScreen,
                             onSelectSubScreen = onSelectSettingsSubScreen,
                             inboxBindings = inboxBindings,
+                            backupRestoreViewModel = backupRestoreViewModel,
                             isDemoModeActive = uiState.isDemoModeActive,
                             onExitDemoClick = onRequestExitDemo,
                             modifier = Modifier
@@ -760,6 +763,7 @@ fun StudioDeckShell(
                     activeSubScreen = uiState.settingsSubScreen,
                     onSelectSubScreen = onSelectSettingsSubScreen,
                     inboxBindings = inboxBindings,
+                    backupRestoreViewModel = backupRestoreViewModel,
                     isDemoModeActive = uiState.isDemoModeActive,
                     onExitDemoClick = onRequestExitDemo,
                     modifier = Modifier

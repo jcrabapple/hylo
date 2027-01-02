@@ -111,6 +111,53 @@ class RoutineTemplatesRepository @Inject constructor(
         }
     }
 
+    suspend fun restoreTemplates(
+        imported: List<SavedRoutineTemplate>,
+        replace: Boolean,
+        nowEpochMs: Long = System.currentTimeMillis(),
+    ): Int {
+        val sanitized = imported.mapNotNull { template ->
+            val cleanName = template.name.trim()
+            val cleanPrompt = template.promptTemplate.trim()
+            if (cleanName.isEmpty() || cleanPrompt.isEmpty()) {
+                null
+            } else {
+                val cleanId = template.id.trim().ifBlank { UUID.randomUUID().toString() }
+                val cleanProfile = template.defaultProfileName.trim().ifBlank { "default" }
+                val createdAt = if (template.createdAtEpochMs > 0L) template.createdAtEpochMs else nowEpochMs
+                val updatedAt = if (template.updatedAtEpochMs > 0L) template.updatedAtEpochMs else nowEpochMs
+                template.copy(
+                    id = cleanId,
+                    name = cleanName,
+                    promptTemplate = cleanPrompt,
+                    defaultProfileName = cleanProfile,
+                    createdAtEpochMs = createdAt,
+                    updatedAtEpochMs = updatedAt,
+                )
+            }
+        }
+        dataStore.edit { prefs ->
+            val merged = LinkedHashMap<String, SavedRoutineTemplate>()
+            if (!replace) {
+                decodeTemplates(prefs[KEY_ROUTINE_TEMPLATES_JSON]).forEach { existing ->
+                    merged[existing.id] = existing
+                }
+            }
+            sanitized.forEach { template ->
+                merged[template.id] = template
+            }
+            val bounded = merged.values
+                .sortedByDescending { it.updatedAtEpochMs }
+                .take(MAX_TEMPLATES)
+            if (bounded.isEmpty()) {
+                prefs.remove(KEY_ROUTINE_TEMPLATES_JSON)
+            } else {
+                prefs[KEY_ROUTINE_TEMPLATES_JSON] = encodeTemplates(bounded)
+            }
+        }
+        return sanitized.size
+    }
+
     companion object {
         const val MAX_TEMPLATES: Int = 50
         private val KEY_ROUTINE_TEMPLATES_JSON = stringPreferencesKey("routine_templates_json")
