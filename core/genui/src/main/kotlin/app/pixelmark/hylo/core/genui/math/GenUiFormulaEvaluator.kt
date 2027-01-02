@@ -124,8 +124,12 @@ object GenUiFormulaEvaluator {
         }
         val tokens = mutableListOf<String>()
         var cursor = 0
-        while (cursor < text.length) {
-            if (text.substring(cursor).isBlank()) break
+        val length = text.length
+        while (cursor < length) {
+            while (cursor < length && text[cursor].isWhitespace()) {
+                cursor++
+            }
+            if (cursor >= length) break
             val match = TOKEN_REGEX.matchAt(text, cursor)
                 ?: throw FormulaEvaluationException("Unexpected character at index $cursor.")
             val token = match.groups[1]?.value

@@ -104,6 +104,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.staticCompositionLocalOf
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -159,6 +160,8 @@ import app.pixelmark.hylo.core.designsystem.type.HyloMonoFontFamily
  * - Single primary `New chat` FAB anchored bottom-end (teammate/agent access lives in the
  *   Teammates strip, top-right Agent Switcher, and Agents hub).
  */
+internal val LocalChatsHubRecompositionObserver = staticCompositionLocalOf<(() -> Unit)?> { null }
+
 @Composable
 fun ChatsHubScreen(
     uiState: ChatsHubUiState,
@@ -233,6 +236,7 @@ fun ChatsHubScreen(
     onBulkApplyTagSelected: (tagId: String, attach: Boolean) -> Unit = { _, _ -> },
     onOpenSessionWithQuery: ((SessionSummaryEntity, String?) -> Unit)? = null,
 ) {
+    LocalChatsHubRecompositionObserver.current?.invoke()
     val containerColor = if (isTwoPaneBench) {
         MaterialTheme.colorScheme.surfaceContainerLow
     } else {

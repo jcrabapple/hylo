@@ -156,7 +156,7 @@ object UserAvatarStorage {
                 }
             }
             // Prime the in-memory cache immediately so the UI renders without flicker.
-            val cacheKey = cacheKeyFor(targetFile)
+            val cacheKey = targetFile.absolutePath
             val copyForCache = activeBitmap.copy(Bitmap.Config.ARGB_8888, false)
             if (copyForCache != null) {
                 imageCache.put(cacheKey, copyForCache.asImageBitmap())
@@ -177,34 +177,37 @@ object UserAvatarStorage {
      * Pass `null` to delete all stored user avatars.
      */
     fun pruneAvatarsExcept(context: Context, keepFilePath: String?) {
+        val keepCanonical = normalizeCacheKey(keepFilePath)
+            ?.let { runCatching { File(it).canonicalFile }.getOrNull() }
+        if (keepCanonical == null) {
+            imageCache.evictAll()
+        }
         val dir = profileDir(context)
         if (!dir.isDirectory) return
-        val keepCanonical = keepFilePath
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
-            ?.let { runCatching { File(it).canonicalFile }.getOrNull() }
         dir.listFiles()?.forEach { child ->
             if (!child.isFile || !child.name.startsWith(AVATAR_FILE_PREFIX)) return@forEach
             val childCanonical = runCatching { child.canonicalFile }.getOrNull() ?: return@forEach
             if (keepCanonical == null || childCanonical != keepCanonical) {
+                imageCache.remove(child.absolutePath)
+                imageCache.remove(childCanonical.path)
                 runCatching { child.delete() }
             }
-        }
-        if (keepCanonical == null) {
-            imageCache.evictAll()
         }
     }
 
     fun deleteAvatarFile(context: Context, filePath: String?) {
+        normalizeCacheKey(filePath)?.let { imageCache.remove(it) }
         val valid = resolveValidAvatarFile(context, filePath) ?: return
-        val key = cacheKeyFor(valid)
-        imageCache.remove(key)
+        imageCache.remove(valid.absolutePath)
         runCatching { valid.delete() }
     }
 
-    fun getCachedImageBitmap(context: Context, avatarFilePath: String?): ImageBitmap? {
-        val file = resolveValidAvatarFile(context, avatarFilePath) ?: return null
-        return imageCache.get(cacheKeyFor(file))
+    fun getCachedImageBitmap(
+        @Suppress("UNUSED_PARAMETER") context: Context,
+        avatarFilePath: String?,
+    ): ImageBitmap? {
+        val key = normalizeCacheKey(avatarFilePath) ?: return null
+        return imageCache.get(key)
     }
 
     suspend fun loadImageBitmap(
@@ -212,11 +215,11 @@ object UserAvatarStorage {
         avatarFilePath: String?,
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     ): ImageBitmap? {
-        val file = resolveValidAvatarFile(context, avatarFilePath) ?: return null
-        val key = cacheKeyFor(file)
+        val key = normalizeCacheKey(avatarFilePath) ?: return null
         imageCache.get(key)?.let { return it }
         return withContext(ioDispatcher) {
             imageCache.get(key)?.let { return@withContext it }
+            val file = resolveValidAvatarFile(context, key) ?: return@withContext null
             val decoded = runCatching {
                 BitmapFactory.decodeFile(file.absolutePath)
             }.getOrNull() ?: return@withContext null
@@ -261,8 +264,8 @@ object UserAvatarStorage {
         imageCache.evictAll()
     }
 
-    private fun cacheKeyFor(file: File): String =
-        "${file.absolutePath}:${file.lastModified()}:${file.length()}"
+    private fun normalizeCacheKey(avatarFilePath: String?): String? =
+        avatarFilePath?.trim()?.takeIf { it.isNotEmpty() }
 
     private fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
         val matrix = Matrix()

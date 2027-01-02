@@ -255,6 +255,39 @@ interface SessionSummaryDao {
 
     @Query(
         "UPDATE session_summaries " +
+            "SET isArchived = :isArchived, updatedAtEpochMs = :updatedAtEpochMs " +
+            "WHERE machineId = :machineId AND profileName = :profileName AND sessionId IN (:sessionIds)",
+    )
+    suspend fun setArchivedForSessionsChunk(
+        machineId: String,
+        profileName: String,
+        sessionIds: List<String>,
+        isArchived: Boolean,
+        updatedAtEpochMs: Long = System.currentTimeMillis(),
+    )
+
+    @Transaction
+    suspend fun setArchivedForSessions(
+        machineId: String,
+        profileName: String,
+        sessionIds: List<String>,
+        isArchived: Boolean,
+        updatedAtEpochMs: Long = System.currentTimeMillis(),
+    ) {
+        if (sessionIds.isEmpty()) return
+        sessionIds.distinct().chunked(500).forEach { batch ->
+            setArchivedForSessionsChunk(
+                machineId = machineId,
+                profileName = profileName,
+                sessionIds = batch,
+                isArchived = isArchived,
+                updatedAtEpochMs = updatedAtEpochMs,
+            )
+        }
+    }
+
+    @Query(
+        "UPDATE session_summaries " +
             "SET title = :title, updatedAtEpochMs = :updatedAtEpochMs " +
             "WHERE machineId = :machineId AND profileName = :profileName AND sessionId = :sessionId",
     )
