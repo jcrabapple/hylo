@@ -24,25 +24,48 @@ class NetworkSecurityConfigTest {
 
         var baseCleartextAttr: String? = null
         var sawSystemCertificates = false
+        var sawUserCertificates = false
+        var inBaseConfig = false
+        var inTrustAnchors = false
         val domainCleartextOverrides = mutableListOf<String>()
 
         parser.use { xml ->
             var eventType = xml.eventType
             while (eventType != XmlPullParser.END_DOCUMENT) {
-                if (eventType == XmlPullParser.START_TAG) {
-                    when (xml.name) {
-                        "base-config" -> {
-                            baseCleartextAttr = xml.getAttributeValue(null, "cleartextTrafficPermitted")
-                        }
-                        "certificates" -> {
-                            if (xml.getAttributeValue(null, "src") == "system") {
-                                sawSystemCertificates = true
+                when (eventType) {
+                    XmlPullParser.START_TAG -> {
+                        when (xml.name) {
+                            "base-config" -> {
+                                inBaseConfig = true
+                                baseCleartextAttr = xml.getAttributeValue(null, "cleartextTrafficPermitted")
+                            }
+                            "trust-anchors" -> {
+                                if (inBaseConfig) {
+                                    inTrustAnchors = true
+                                }
+                            }
+                            "certificates" -> {
+                                if (inBaseConfig && inTrustAnchors) {
+                                    when (xml.getAttributeValue(null, "src")) {
+                                        "system" -> sawSystemCertificates = true
+                                        "user" -> sawUserCertificates = true
+                                    }
+                                }
+                            }
+                            "domain-config" -> {
+                                domainCleartextOverrides.add(
+                                    xml.getAttributeValue(null, "cleartextTrafficPermitted").orEmpty(),
+                                )
                             }
                         }
-                        "domain-config" -> {
-                            domainCleartextOverrides.add(
-                                xml.getAttributeValue(null, "cleartextTrafficPermitted").orEmpty(),
-                            )
+                    }
+                    XmlPullParser.END_TAG -> {
+                        when (xml.name) {
+                            "trust-anchors" -> inTrustAnchors = false
+                            "base-config" -> {
+                                inBaseConfig = false
+                                inTrustAnchors = false
+                            }
                         }
                     }
                 }
@@ -59,6 +82,7 @@ class NetworkSecurityConfigTest {
             baseCleartextAttr,
         )
         assertTrue("Expected system CA trust-anchors in base-config", sawSystemCertificates)
+        assertTrue("Expected user CA trust-anchors in base-config", sawUserCertificates)
         assertFalse(
             "Must not contain domain-config disabling cleartext",
             domainCleartextOverrides.any { it.equals("false", ignoreCase = true) },

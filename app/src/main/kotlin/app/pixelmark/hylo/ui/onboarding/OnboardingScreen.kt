@@ -39,6 +39,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Key
@@ -117,6 +118,7 @@ import app.pixelmark.hylo.core.protocol.AuthProviderDescriptor
 import app.pixelmark.hylo.core.protocol.NousCloudAgent
 import app.pixelmark.hylo.core.protocol.NousPortalOrg
 import app.pixelmark.hylo.ui.chat.openSafeHyloUrl
+import app.pixelmark.hylo.ui.common.ClientCertPickerLauncher
 import app.pixelmark.hylo.ui.common.NousDeviceCodeCard
 import app.pixelmark.hylo.ui.common.EnforceWindowFlagSecure
 import app.pixelmark.hylo.ui.settings.HYLO_PRIVACY_POLICY_URL
@@ -169,6 +171,7 @@ fun OnboardingScreen(
     modifier: Modifier = Modifier,
     onNavigateBack: (() -> Unit)? = null,
     authTabLauncher: NativeAuthTabLauncher = NativeAuthTabLauncher.ChromeCustomTab,
+    clientCertPickerLauncher: ClientCertPickerLauncher = ClientCertPickerLauncher.AndroidKeyChain,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -208,6 +211,17 @@ fun OnboardingScreen(
         onDisplayNameChanged = viewModel::onDisplayNameChanged,
         onToggleAdvancedOptions = viewModel::toggleAdvancedOptions,
         onAllowPrivateCleartextChanged = viewModel::onAllowPrivateCleartextChanged,
+        onPickClientCert = {
+            val (host, port) = ClientCertPickerLauncher.parseHostAndPort(uiState.urlInput)
+            clientCertPickerLauncher.launch(
+                context = context,
+                host = host,
+                port = port,
+                preselectedAlias = uiState.clientCertAlias,
+                onAliasSelected = viewModel::onClientCertAliasSelected,
+            )
+        },
+        onClearClientCert = viewModel::clearClientCertAlias,
         onCheckHost = viewModel::probeHost,
         onSelectProvider = viewModel::startInteractivePkce,
         onCancelPkce = viewModel::cancelActivePkce,
@@ -238,6 +252,8 @@ internal fun OnboardingContent(
     onDisplayNameChanged: (String) -> Unit,
     onToggleAdvancedOptions: () -> Unit,
     onAllowPrivateCleartextChanged: (Boolean) -> Unit,
+    onPickClientCert: () -> Unit = {},
+    onClearClientCert: () -> Unit = {},
     onCheckHost: () -> Unit,
     onSelectProvider: (AuthProviderDescriptor) -> Unit,
     onCancelPkce: () -> Unit,
@@ -387,6 +403,8 @@ internal fun OnboardingContent(
                 onDisplayNameChanged = onDisplayNameChanged,
                 onToggleAdvancedOptions = onToggleAdvancedOptions,
                 onAllowPrivateCleartextChanged = onAllowPrivateCleartextChanged,
+                onPickClientCert = onPickClientCert,
+                onClearClientCert = onClearClientCert,
                 onCheckHost = onCheckHost,
             )
 
@@ -610,6 +628,8 @@ private fun GatewayEndpointFormCard(
     onDisplayNameChanged: (String) -> Unit,
     onToggleAdvancedOptions: () -> Unit,
     onAllowPrivateCleartextChanged: (Boolean) -> Unit,
+    onPickClientCert: () -> Unit,
+    onClearClientCert: () -> Unit,
     onCheckHost: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -708,41 +728,118 @@ private fun GatewayEndpointFormCard(
                     shape = MaterialTheme.shapes.small,
                 )
 
-                SegmentedListItem(
-                    checked = uiState.allowPrivateCleartext,
-                    onCheckedChange = onAllowPrivateCleartextChanged,
-                    shapes = ListItemDefaults.segmentedShapes(index = 0, count = 1),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(
-                            minWidth = HyloMotion.MinimumTouchTarget,
-                            minHeight = HyloMotion.MinimumTouchTarget,
-                        )
-                        .testTag(OnboardingTestTags.ALLOW_CLEARTEXT_SWITCH),
-                    enabled = !uiState.isProbing && !uiState.isAuthenticating,
-                    colors = ListItemDefaults.segmentedColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                    ),
-                    supportingContent = {
-                        Text(
-                            text = "Permits cleartext http:// only on loopback, RFC1918, ULA, or 100.64.0.0/10.",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    },
-                    trailingContent = {
-                        Switch(
-                            checked = uiState.allowPrivateCleartext,
-                            onCheckedChange = null,
-                            enabled = !uiState.isProbing && !uiState.isAuthenticating,
-                        )
-                    },
-                    content = {
-                        Text(
-                            text = "Allow private LAN or Tailscale HTTP",
-                            style = MaterialTheme.typography.titleSmallEmphasized,
-                        )
-                    },
-                )
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    SegmentedListItem(
+                        checked = uiState.allowPrivateCleartext,
+                        onCheckedChange = onAllowPrivateCleartextChanged,
+                        shapes = ListItemDefaults.segmentedShapes(index = 0, count = 2),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(
+                                minWidth = HyloMotion.MinimumTouchTarget,
+                                minHeight = HyloMotion.MinimumTouchTarget,
+                            )
+                            .testTag(OnboardingTestTags.ALLOW_CLEARTEXT_SWITCH),
+                        enabled = !uiState.isProbing && !uiState.isAuthenticating,
+                        colors = ListItemDefaults.segmentedColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        ),
+                        supportingContent = {
+                            Text(
+                                text = "Permits cleartext http:// only on loopback, RFC1918, ULA, or 100.64.0.0/10.",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        },
+                        trailingContent = {
+                            Switch(
+                                checked = uiState.allowPrivateCleartext,
+                                onCheckedChange = null,
+                                enabled = !uiState.isProbing && !uiState.isAuthenticating,
+                            )
+                        },
+                        content = {
+                            Text(
+                                text = "Allow private LAN or Tailscale HTTP",
+                                style = MaterialTheme.typography.titleSmallEmphasized,
+                            )
+                        },
+                    )
+
+                    val selectedAlias = uiState.clientCertAlias
+                    SegmentedListItem(
+                        onClick = onPickClientCert,
+                        shapes = ListItemDefaults.segmentedShapes(index = 1, count = 2),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(
+                                minWidth = HyloMotion.MinimumTouchTarget,
+                                minHeight = HyloMotion.MinimumTouchTarget,
+                            )
+                            .testTag(OnboardingTestTags.CLIENT_CERT_PICKER_ROW),
+                        enabled = !uiState.isProbing && !uiState.isAuthenticating,
+                        colors = ListItemDefaults.segmentedColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        ),
+                        supportingContent = {
+                            if (selectedAlias != null) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = selectedAlias,
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontFamily = HyloMonoFontFamily,
+                                        ),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.testTag(OnboardingTestTags.CLIENT_CERT_ALIAS_TEXT),
+                                    )
+                                    Text(
+                                        text = "Presented only to this gateway host.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    text = "Optional · Choose an Android KeyChain certificate for mTLS proxies.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                        },
+                        trailingContent = {
+                            if (selectedAlias != null) {
+                                IconButton(
+                                    onClick = onClearClientCert,
+                                    enabled = !uiState.isProbing && !uiState.isAuthenticating,
+                                    modifier = Modifier
+                                        .defaultMinSize(
+                                            minWidth = HyloMotion.MinimumTouchTarget,
+                                            minHeight = HyloMotion.MinimumTouchTarget,
+                                        )
+                                        .testTag(OnboardingTestTags.CLIENT_CERT_CLEAR_BUTTON),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Clear client certificate",
+                                    )
+                                }
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.Key,
+                                    contentDescription = "Select client certificate",
+                                )
+                            }
+                        },
+                        content = {
+                            Text(
+                                text = "Client certificate (mTLS)",
+                                style = MaterialTheme.typography.titleSmallEmphasized,
+                            )
+                        },
+                    )
+                }
             }
 
             Button(

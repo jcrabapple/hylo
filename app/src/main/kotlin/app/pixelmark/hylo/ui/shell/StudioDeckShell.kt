@@ -56,6 +56,7 @@ import androidx.compose.material.icons.automirrored.filled.MenuOpen
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.Settings
@@ -190,6 +191,7 @@ import app.pixelmark.hylo.ui.chat.LocalGatewayMediaScope
 import app.pixelmark.hylo.ui.chat.LocalHyloUrlOpener
 import app.pixelmark.hylo.ui.chat.LocalLinkPreviewsEnabled
 import app.pixelmark.hylo.ui.chat.LocalPairedGatewayOrigin
+import app.pixelmark.hylo.ui.common.ClientCertPickerLauncher
 import app.pixelmark.hylo.ui.chat.PinnedBoardHostDeps
 import app.pixelmark.hylo.ui.chat.PinnedBoardsChatBindings
 import app.pixelmark.hylo.ui.chat.QuickPhrasesSheet
@@ -262,6 +264,8 @@ fun StudioDeckShell(
     inboxBindings: InboxHubBindings? = null,
     onLaunchExternalUrl: ((String) -> Unit)? = null,
     onRemoveMachine: ((String) -> Unit)? = null,
+    onUpdateMachineClientCert: ((String, String?) -> Unit)? = null,
+    clientCertPickerLauncher: ClientCertPickerLauncher = ClientCertPickerLauncher.AndroidKeyChain,
     quickPhrases: List<QuickPhrase> = emptyList(),
     onDismissQuickPhrasesSheet: () -> Unit = {},
     onSaveQuickPhrase: (QuickPhrase) -> Unit = {},
@@ -1165,6 +1169,8 @@ fun StudioDeckShell(
             onRequestAddMachine = onRequestAddMachine,
             onRequestExitDemo = onRequestExitDemo,
             onRemoveMachine = onRemoveMachine,
+            onUpdateMachineClientCert = onUpdateMachineClientCert,
+            clientCertPickerLauncher = clientCertPickerLauncher,
             onDismiss = onDismissMachineSheet,
         )
     }
@@ -3185,8 +3191,11 @@ private fun MachineDiagnosticsSheet(
     onRequestAddMachine: () -> Unit,
     onRequestExitDemo: () -> Unit = {},
     onRemoveMachine: ((String) -> Unit)? = null,
+    onUpdateMachineClientCert: ((String, String?) -> Unit)? = null,
+    clientCertPickerLauncher: ClientCertPickerLauncher = ClientCertPickerLauncher.AndroidKeyChain,
     onDismiss: () -> Unit,
 ) {
+    val context = LocalContext.current
     val sheetState = rememberBottomSheetState(
         initialValue = SheetValue.Hidden,
         enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
@@ -3302,6 +3311,92 @@ private fun MachineDiagnosticsSheet(
                     )
                 }
             } else {
+                if (primaryMachine != null && onUpdateMachineClientCert != null) {
+                    val savedAlias = primaryMachine.clientCertAlias?.trim()?.takeIf { it.isNotEmpty() }
+                    SegmentedListItem(
+                        onClick = {
+                            haptics(HyloHapticEvent.TICK)
+                            val (host, port) = ClientCertPickerLauncher.parseHostAndPort(primaryMachine.baseUrl)
+                            clientCertPickerLauncher.launch(
+                                context = context,
+                                host = host,
+                                port = port,
+                                preselectedAlias = savedAlias,
+                                onAliasSelected = { selected ->
+                                    if (!selected.isNullOrBlank()) {
+                                        onUpdateMachineClientCert(primaryMachine.machineId, selected)
+                                    }
+                                },
+                            )
+                        },
+                        shapes = ListItemDefaults.segmentedShapes(index = 0, count = 1),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                            .testTag(StudioDeckTestTags.MACHINE_SHEET_CLIENT_CERT_ROW),
+                        colors = ListItemDefaults.segmentedColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        ),
+                        supportingContent = {
+                            if (savedAlias != null) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = savedAlias,
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontFamily = HyloMonoFontFamily,
+                                        ),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.testTag(StudioDeckTestTags.MACHINE_SHEET_CLIENT_CERT_ALIAS),
+                                    )
+                                    Text(
+                                        text = "Tap to replace · Cleared or changed certs reconnect automatically.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    text = "None selected · Choose from Android KeyChain for mTLS hosts.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                        },
+                        trailingContent = {
+                            if (savedAlias != null) {
+                                IconButton(
+                                    onClick = {
+                                        haptics(HyloHapticEvent.TICK)
+                                        onUpdateMachineClientCert(primaryMachine.machineId, null)
+                                    },
+                                    modifier = Modifier
+                                        .defaultMinSize(
+                                            minWidth = HyloMotion.MinimumTouchTarget,
+                                            minHeight = HyloMotion.MinimumTouchTarget,
+                                        )
+                                        .testTag(StudioDeckTestTags.MACHINE_SHEET_CLIENT_CERT_CLEAR_BUTTON),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Clear client certificate",
+                                    )
+                                }
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.Key,
+                                    contentDescription = "Select client certificate",
+                                )
+                            }
+                        },
+                        content = {
+                            Text(
+                                text = "Client certificate (mTLS)",
+                                style = MaterialTheme.typography.titleSmallEmphasized,
+                            )
+                        },
+                    )
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),

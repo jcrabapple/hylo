@@ -3,6 +3,7 @@ package app.pixelmark.hylo.ui.common
 import app.pixelmark.hylo.core.network.GatewayNetworkError
 import app.pixelmark.hylo.core.network.GatewayNetworkException
 import app.pixelmark.hylo.core.network.GatewaySessionEngine
+import app.pixelmark.hylo.core.network.TlsFailureReason
 import app.pixelmark.hylo.core.protocol.JsonRpcErrorCodes
 import app.pixelmark.hylo.core.security.EndpointRejectionReason
 import app.pixelmark.hylo.core.security.EndpointSecurityException
@@ -184,11 +185,37 @@ object GatewayErrorMapper {
             )
         }
 
-        is GatewayNetworkError.TlsFailure -> HubNotice.error(
-            message = "Couldn't establish a secure connection to the gateway. Check your host TLS certificate.",
-            technicalDetails = "TLS handshake failed",
-            recoveryAction = HubRecoveryAction.RECONNECT,
-        )
+        is GatewayNetworkError.TlsFailure -> when (error.reason) {
+            TlsFailureReason.CLIENT_CERT_MISSING_OR_REVOKED -> HubNotice.error(
+                message = "Your saved client certificate is missing or revoked. Open host settings to select a replacement certificate.",
+                technicalDetails = "Client certificate missing or revoked",
+                recoveryAction = HubRecoveryAction.RECONNECT,
+            )
+
+            TlsFailureReason.CLIENT_CERT_REQUIRED_OR_REJECTED -> HubNotice.error(
+                message = "The gateway rejected the TLS handshake. If this host requires mutual TLS, select a valid client certificate in host settings.",
+                technicalDetails = "Client certificate required or rejected",
+                recoveryAction = HubRecoveryAction.RECONNECT,
+            )
+
+            TlsFailureReason.UNTRUSTED_SERVER_CA -> HubNotice.error(
+                message = "The gateway's TLS certificate isn't trusted. Install its Root CA in Android Credential Storage and reconnect.",
+                technicalDetails = "Untrusted server CA",
+                recoveryAction = HubRecoveryAction.RECONNECT,
+            )
+
+            TlsFailureReason.HOSTNAME_MISMATCH -> HubNotice.error(
+                message = "The gateway's TLS certificate doesn't match the host address. Check your gateway URL and certificate.",
+                technicalDetails = "TLS hostname mismatch",
+                recoveryAction = HubRecoveryAction.RECONNECT,
+            )
+
+            TlsFailureReason.GENERIC -> HubNotice.error(
+                message = "Couldn't establish a secure connection to the gateway. Check your host TLS certificate.",
+                technicalDetails = "TLS handshake failed",
+                recoveryAction = HubRecoveryAction.RECONNECT,
+            )
+        }
 
         is GatewayNetworkError.SessionExpired -> HubNotice.error(
             message = "Your gateway session expired. Sign in again to continue.",

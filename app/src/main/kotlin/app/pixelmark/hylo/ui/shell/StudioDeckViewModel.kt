@@ -37,6 +37,7 @@ import app.pixelmark.hylo.core.database.prefs.QuickPhrase
 import app.pixelmark.hylo.core.database.prefs.QuickPhrasesRepository
 import app.pixelmark.hylo.core.database.prefs.StarredMessageRecord
 import app.pixelmark.hylo.core.database.prefs.ThemeMode
+import app.pixelmark.hylo.core.network.ClientCertRegistry
 import app.pixelmark.hylo.core.network.ConnectionStatus
 import app.pixelmark.hylo.core.network.GatewaySessionEngine
 import app.pixelmark.hylo.core.network.demo.DemoActionCopy
@@ -96,6 +97,7 @@ class StudioDeckViewModel internal constructor(
     private val messageFavoritesRepository: MessageFavoritesRepository? = null,
     private val startKeepAliveService: (Context) -> Boolean = HyloTeammateKeepAliveService::start,
     private val demoModeController: DemoModeController? = null,
+    private val clientCertRegistry: ClientCertRegistry? = null,
 ) : ViewModel() {
 
     @Inject
@@ -111,6 +113,7 @@ class StudioDeckViewModel internal constructor(
         credentialVault: CredentialVault,
         liveUpdateManager: HyloLiveUpdateManager,
         demoModeController: DemoModeController,
+        clientCertRegistry: ClientCertRegistry,
         savedStateHandle: SavedStateHandle,
     ) : this(
         machineDao = machineDao,
@@ -131,6 +134,7 @@ class StudioDeckViewModel internal constructor(
         quickPhrasesRepository = quickPhrasesRepository,
         messageFavoritesRepository = messageFavoritesRepository,
         demoModeController = demoModeController,
+        clientCertRegistry = clientCertRegistry,
     )
 
     internal constructor(
@@ -498,6 +502,26 @@ class StudioDeckViewModel internal constructor(
         }
     }
 
+    fun updateMachineClientCertAlias(machineId: String, alias: String?) {
+        if (machineId.isBlank() || DemoModeConstants.isDemoMachineId(machineId)) return
+        val normalized = alias?.trim()?.takeIf { it.isNotEmpty() }
+        viewModelScope.launch {
+            val target = machineDao.getMachineById(machineId) ?: return@launch
+            machineDao.updateClientCertAlias(
+                machineId = machineId,
+                clientCertAlias = normalized,
+            )
+            clientCertRegistry?.setPairedHostAlias(
+                machineId = machineId,
+                baseUrl = target.baseUrl,
+                alias = normalized,
+            )
+            if (uiState.value.primaryMachine?.machineId == machineId) {
+                reconnectAction()
+            }
+        }
+    }
+
     fun removeMachine(machineId: String) {
         if (machineId.isBlank()) return
         if (DemoModeConstants.isDemoMachineId(machineId)) {
@@ -517,6 +541,7 @@ class StudioDeckViewModel internal constructor(
                 disconnectAction()
             }
             onClearMachineCredentials(machineId)
+            clientCertRegistry?.removePairedMachine(machineId)
             machineDao.deleteAndPromoteNextPrimary(machineId)
             preferencesRepository.clearPinnedTodayBoard()
             preferencesRepository.clearCachedLivingBriefJson()

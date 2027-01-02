@@ -74,6 +74,14 @@ data class GatewayBinaryResponse(
         "GatewayBinaryResponse(byteSize=${bytes.size}, contentType=$contentType)"
 }
 
+enum class TlsFailureReason {
+    CLIENT_CERT_MISSING_OR_REVOKED,
+    CLIENT_CERT_REQUIRED_OR_REJECTED,
+    UNTRUSTED_SERVER_CA,
+    HOSTNAME_MISMATCH,
+    GENERIC,
+}
+
 sealed interface GatewayNetworkError {
     val message: String
 
@@ -96,6 +104,7 @@ sealed interface GatewayNetworkError {
 
     data class TlsFailure(
         override val message: String,
+        val reason: TlsFailureReason = TlsFailureReason.GENERIC,
     ) : GatewayNetworkError
 
     data class Timeout(

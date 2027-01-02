@@ -675,6 +675,7 @@ fun HyloAppRoot(
                     hostControlViewModel = hostControlViewModel,
                     inboxBindings = inboxBindings,
                     onRemoveMachine = studioDeckViewModel::removeMachine,
+                    onUpdateMachineClientCert = studioDeckViewModel::updateMachineClientCertAlias,
                     quickPhrases = quickPhrases,
                     onDismissQuickPhrasesSheet = studioDeckViewModel::dismissQuickPhrasesSheet,
                     onSaveQuickPhrase = studioDeckViewModel::saveQuickPhrase,

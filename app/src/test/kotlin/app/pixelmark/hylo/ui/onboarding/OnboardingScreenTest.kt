@@ -994,4 +994,108 @@ class OnboardingScreenTest {
             .onNodeWithTag(OnboardingTestTags.PROBE_ERROR_CARD)
             .assertIsDisplayed()
     }
+
+    @Test
+    fun advancedOptions_clientCertPicker_selectsClearsAndPersistsAlias() {
+        val server = MockWebServer()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                "/api/status" -> MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Content-Type", "application/json")
+                    .setBody(
+                        """{"version":"0.9.4","gateway_running":true,"gateway_state":"ready","auth_required":true}""",
+                    )
+                "/api/auth/providers" -> MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Content-Type", "application/json")
+                    .setBody("""{"providers":[]}""")
+                "/api/auth/me" -> MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Content-Type", "application/json")
+                    .setBody("""{"user_id":"operator-1","display_name":"Operator","provider":"session-token"}""")
+                "/api/auth/ws-ticket" -> MockResponse()
+                    .setResponseCode(503)
+                    .setHeader("Content-Type", "application/json")
+                    .setBody("""{"error":"offline_test"}""")
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+        server.start(InetAddress.getByName("127.0.0.1"), 0)
+        mockWebServer = server
+        val baseUrl = "http://127.0.0.1:${server.port}"
+
+        val clientCertRegistry = app.pixelmark.hylo.core.network.ClientCertRegistry()
+        val viewModel = OnboardingViewModel(
+            restClient = restClient,
+            endpointSecurityValidator = validator,
+            loopbackPkceServer = loopbackPkceServer,
+            credentialVault = vault,
+            machineDao = database.machineDao(),
+            gatewaySessionEngine = sessionEngine,
+            preferencesRepository = preferencesRepository,
+            clientCertRegistry = clientCertRegistry,
+        )
+        val pickedAliases = ArrayDeque(listOf("corp-client-cert-1", "corp-client-cert-2"))
+        var completedMachineId: String? = null
+
+        composeTestRule.setContent {
+            HyloExpressiveTheme(animatePaletteTransition = false) {
+                OnboardingScreen(
+                    viewModel = viewModel,
+                    onOnboardingComplete = { completedMachineId = it },
+                    clientCertPickerLauncher = app.pixelmark.hylo.ui.common.ClientCertPickerLauncher { _, _, _, _, onAliasSelected ->
+                        onAliasSelected(pickedAliases.removeFirstOrNull())
+                    },
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        // Expand Advanced network options and verify client cert picker row appears.
+        composeTestRule.onNodeWithTag(OnboardingTestTags.ADVANCED_NETWORK_TOGGLE).performScrollTo().performClick()
+        composeTestRule.onNodeWithTag(OnboardingTestTags.CLIENT_CERT_PICKER_ROW).performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag(OnboardingTestTags.CLIENT_CERT_CLEAR_BUTTON).assertDoesNotExist()
+
+        // Select first alias -> displays alias and Clear button.
+        composeTestRule.onNodeWithTag(OnboardingTestTags.CLIENT_CERT_PICKER_ROW).performClick()
+        composeTestRule.waitForIdle()
+        assertEquals("corp-client-cert-1", viewModel.uiState.value.clientCertAlias)
+        composeTestRule
+            .onNodeWithTag(OnboardingTestTags.CLIENT_CERT_ALIAS_TEXT, useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeTestRule.onNodeWithTag(OnboardingTestTags.CLIENT_CERT_CLEAR_BUTTON).performScrollTo().assertIsDisplayed()
+
+        // Clear alias -> removes alias and Clear button.
+        composeTestRule.onNodeWithTag(OnboardingTestTags.CLIENT_CERT_CLEAR_BUTTON).performClick()
+        composeTestRule.waitForIdle()
+        assertNull(viewModel.uiState.value.clientCertAlias)
+        composeTestRule.onNodeWithTag(OnboardingTestTags.CLIENT_CERT_CLEAR_BUTTON).assertDoesNotExist()
+
+        // Select second alias, enable cleartext for local MockWebServer, probe and authenticate via session token.
+        composeTestRule.onNodeWithTag(OnboardingTestTags.CLIENT_CERT_PICKER_ROW).performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        assertEquals("corp-client-cert-2", viewModel.uiState.value.clientCertAlias)
+
+        composeTestRule.onNodeWithTag(OnboardingTestTags.ALLOW_CLEARTEXT_SWITCH).performScrollTo().performClick()
+        composeTestRule.onNodeWithTag(OnboardingTestTags.URL_INPUT).performScrollTo().performTextInput(baseUrl)
+        composeTestRule.onNodeWithTag(OnboardingTestTags.CHECK_HOST_BUTTON).performScrollTo().performClick()
+
+        awaitMainLooperCondition(description = { viewModel.uiState.value.toString() }) {
+            viewModel.uiState.value.probedHost != null && !viewModel.uiState.value.isProbing
+        }
+
+        // Verify session token in the auto-opened sheet to complete onboarding.
+        composeTestRule.onNodeWithTag(OnboardingTestTags.SESSION_TOKEN_INPUT).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(OnboardingTestTags.SESSION_TOKEN_INPUT).performTextInput("hylo-test-token")
+        composeTestRule.onNodeWithTag(OnboardingTestTags.VERIFY_SESSION_TOKEN_BUTTON).performClick()
+
+        awaitMainLooperCondition(description = { "completedMachineId=$completedMachineId" }) {
+            completedMachineId != null
+        }
+
+        val savedMachine = runBlocking { database.machineDao().getMachineById(completedMachineId!!) }
+        assertNotNull(savedMachine)
+        assertEquals("corp-client-cert-2", savedMachine?.clientCertAlias)
+    }
 }

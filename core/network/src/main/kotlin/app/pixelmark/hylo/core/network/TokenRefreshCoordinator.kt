@@ -28,14 +28,18 @@ import app.pixelmark.hylo.core.protocol.NousPortalDefaults
 import app.pixelmark.hylo.core.security.CredentialVault
 import app.pixelmark.hylo.core.security.EndpointSecurityException
 import app.pixelmark.hylo.core.security.EndpointSecurityValidator
+import android.security.KeyChainException
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.security.cert.CertPathValidatorException
+import java.security.cert.CertificateException
 import java.util.concurrent.ConcurrentHashMap
 import javax.net.ssl.SSLException
+import javax.net.ssl.SSLPeerUnverifiedException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -473,9 +477,7 @@ internal fun mapThrowableToNetworkError(
             host = host,
             message = "Unable to resolve '$host'. Check the hostname or network connection.",
         )
-        is SSLException -> GatewayNetworkError.TlsFailure(
-            message = "TLS connection to '$host' failed. Verify the server certificate and HTTPS port.",
-        )
+        is SSLException -> classifySslFailure(throwable, host)
         is SocketTimeoutException -> GatewayNetworkError.Timeout(
             message = "Timed out waiting for '$host'.",
         )
@@ -489,4 +491,89 @@ internal fun mapThrowableToNetworkError(
             message = "Unable to reach '$host' (${throwable::class.java.simpleName}).",
         )
     }
+}
+
+internal fun classifySslFailure(
+    throwable: SSLException,
+    host: String,
+): GatewayNetworkError.TlsFailure {
+    val recentClientCertFailure = ClientCertFailureTracker.consumeRecentFailure(host)
+    if (recentClientCertFailure != null || hasCauseOfType<KeyChainException>(throwable)) {
+        return GatewayNetworkError.TlsFailure(
+            message = "Client certificate for '$host' is missing or revoked. " +
+                "Open host connection settings and select a replacement certificate.",
+            reason = TlsFailureReason.CLIENT_CERT_MISSING_OR_REVOKED,
+        )
+    }
+
+    if (throwable is SSLPeerUnverifiedException || hasCauseOfType<SSLPeerUnverifiedException>(throwable)) {
+        return GatewayNetworkError.TlsFailure(
+            message = "Server certificate for '$host' does not match the hostname. " +
+                "Verify the gateway URL and certificate SAN.",
+            reason = TlsFailureReason.HOSTNAME_MISMATCH,
+        )
+    }
+
+    if (hasCauseOfType<CertPathValidatorException>(throwable) ||
+        hasCauseOfType<CertificateException>(throwable)
+    ) {
+        return GatewayNetworkError.TlsFailure(
+            message = "Server certificate for '$host' is not trusted. " +
+                "If this gateway uses a private CA, install its Root CA in Android Credential Storage and try again.",
+            reason = TlsFailureReason.UNTRUSTED_SERVER_CA,
+        )
+    }
+
+    val combinedMessage = collectThrowableMessages(throwable).lowercase()
+    if (CLIENT_CERT_ALERT_MARKERS.any { marker -> marker in combinedMessage }) {
+        return GatewayNetworkError.TlsFailure(
+            message = "TLS handshake with '$host' was rejected by the server. " +
+                "If this host requires mutual TLS, select a valid client certificate in Advanced network options or host settings.",
+            reason = TlsFailureReason.CLIENT_CERT_REQUIRED_OR_REJECTED,
+        )
+    }
+
+    return GatewayNetworkError.TlsFailure(
+        message = "TLS connection to '$host' failed. Verify the server certificate, client certificate, and HTTPS port.",
+        reason = TlsFailureReason.GENERIC,
+    )
+}
+
+private val CLIENT_CERT_ALERT_MARKERS: List<String> = listOf(
+    "certificate_required",
+    "bad_certificate",
+    "certificate_revoked",
+    "certificate_expired",
+    "unknown_ca",
+    "handshake_failure",
+    "sslv3_alert_bad_certificate",
+    "sslv3_alert_handshake_failure",
+    "tlsv13_alert_certificate_required",
+)
+
+private inline fun <reified T : Throwable> hasCauseOfType(throwable: Throwable?): Boolean {
+    var cursor = throwable
+    var depth = 0
+    while (cursor != null && depth < 8) {
+        if (cursor is T) return true
+        if (cursor.suppressed.any { it is T }) return true
+        cursor = cursor.cause
+        depth++
+    }
+    return false
+}
+
+private fun collectThrowableMessages(throwable: Throwable?): String {
+    val sb = StringBuilder()
+    var cursor = throwable
+    var depth = 0
+    while (cursor != null && depth < 8) {
+        cursor.message?.let { msg ->
+            if (sb.isNotEmpty()) sb.append(' ')
+            sb.append(msg)
+        }
+        cursor = cursor.cause
+        depth++
+    }
+    return sb.toString()
 }
