@@ -71,6 +71,33 @@ interface SessionTranscriptCacheDao {
     suspend fun listForMachine(machineId: String): List<SessionTranscriptCacheEntity>
 
     @Query(
+        "SELECT * FROM session_transcript_cache " +
+            "WHERE machineId = :machineId " +
+            "AND (:profileName IS NULL OR profileName = :profileName) " +
+            "AND rowsJson LIKE '%' || :escapedQuery || '%' ESCAPE '\\' " +
+            "ORDER BY lastAccessedAtEpochMs DESC, cachedAtEpochMs DESC, sessionId ASC",
+    )
+    suspend fun searchByEscapedQuery(
+        machineId: String,
+        escapedQuery: String,
+        profileName: String? = null,
+    ): List<SessionTranscriptCacheEntity>
+
+    suspend fun searchForMachine(
+        machineId: String,
+        query: String,
+        profileName: String? = null,
+    ): List<SessionTranscriptCacheEntity> {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        return searchByEscapedQuery(
+            machineId = machineId,
+            escapedQuery = escapeSqlLikeQuery(trimmed),
+            profileName = profileName,
+        )
+    }
+
+    @Query(
         "DELETE FROM session_transcript_cache " +
             "WHERE machineId = :machineId AND profileName = :profileName AND sessionId = :sessionId",
     )

@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
@@ -26,6 +27,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -35,6 +39,7 @@ import app.pixelmark.hylo.core.database.dao.AgentProfileDao
 import app.pixelmark.hylo.core.database.dao.ChatOrganizationDao
 import app.pixelmark.hylo.core.database.dao.MachineDao
 import app.pixelmark.hylo.core.database.dao.SessionSummaryDao
+import app.pixelmark.hylo.core.database.dao.SessionTranscriptCacheDao
 import app.pixelmark.hylo.core.database.entity.AgentIdentityDefaults
 import app.pixelmark.hylo.core.database.entity.AgentProfileEntity
 import app.pixelmark.hylo.core.database.entity.ChatFolderEntity
@@ -42,6 +47,7 @@ import app.pixelmark.hylo.core.database.entity.ChatTagEntity
 import app.pixelmark.hylo.core.database.entity.MachineEntity
 import app.pixelmark.hylo.core.database.entity.SessionSummaryEntity
 import app.pixelmark.hylo.core.database.entity.SessionTagCrossRefEntity
+import app.pixelmark.hylo.core.database.entity.SessionTranscriptCacheEntity
 import app.pixelmark.hylo.core.database.prefs.AppExperienceMode
 import app.pixelmark.hylo.core.database.prefs.HyloPreferencesRepository
 import app.pixelmark.hylo.core.designsystem.component.AgentShapeId
@@ -85,6 +91,7 @@ import app.pixelmark.hylo.core.protocol.SessionMutateResult
 import app.pixelmark.hylo.core.protocol.SessionSearchHit
 import app.pixelmark.hylo.core.protocol.SessionTitleParams
 import app.pixelmark.hylo.core.protocol.SessionTitleResult
+import app.pixelmark.hylo.core.protocol.StoredTranscriptRow
 import app.pixelmark.hylo.ui.common.GatewayErrorMapper
 import app.pixelmark.hylo.ui.common.HubNotice
 import app.pixelmark.hylo.ui.common.HubRecoveryAction
@@ -109,6 +116,8 @@ private data class LocalRosterTransientState(
     val notice: HubNotice? = null,
     val remoteSearchResults: List<SessionSummaryEntity> = emptyList(),
     val remoteSearchSnippets: Map<String, String> = emptyMap(),
+    val localTranscriptMatchKeys: Set<String> = emptySet(),
+    val localSearchSnippets: Map<String, String> = emptyMap(),
     val isSearchingRemote: Boolean = false,
     val isSelectionMode: Boolean = false,
     val selectedSessionKeys: Set<String> = emptySet(),
@@ -137,6 +146,7 @@ class ChatsHubViewModel private constructor(
     private val machineDao: MachineDao,
     private val agentProfileDao: AgentProfileDao,
     private val sessionSummaryDao: SessionSummaryDao,
+    private val sessionTranscriptCacheDao: SessionTranscriptCacheDao?,
     private val gatewaySessionEngine: GatewaySessionEngine,
     private val genUiLivingBoardRegistry: GenUiLivingBoardRegistry,
     private val restClient: HermesGatewayRestClient?,
@@ -151,6 +161,7 @@ class ChatsHubViewModel private constructor(
         machineDao: MachineDao,
         agentProfileDao: AgentProfileDao,
         sessionSummaryDao: SessionSummaryDao,
+        sessionTranscriptCacheDao: SessionTranscriptCacheDao,
         chatOrganizationDao: ChatOrganizationDao,
         gatewaySessionEngine: GatewaySessionEngine,
         genUiLivingBoardRegistry: GenUiLivingBoardRegistry,
@@ -161,6 +172,7 @@ class ChatsHubViewModel private constructor(
         machineDao = machineDao,
         agentProfileDao = agentProfileDao,
         sessionSummaryDao = sessionSummaryDao,
+        sessionTranscriptCacheDao = sessionTranscriptCacheDao,
         gatewaySessionEngine = gatewaySessionEngine,
         genUiLivingBoardRegistry = genUiLivingBoardRegistry,
         restClient = restClient,
@@ -179,10 +191,12 @@ class ChatsHubViewModel private constructor(
         preferencesRepository: HyloPreferencesRepository? = null,
         pinnedBoardsManager: PinnedBoardsManager? = null,
         chatOrganizationDao: ChatOrganizationDao? = null,
+        sessionTranscriptCacheDao: SessionTranscriptCacheDao? = null,
     ) : this(
         machineDao = machineDao,
         agentProfileDao = agentProfileDao,
         sessionSummaryDao = sessionSummaryDao,
+        sessionTranscriptCacheDao = sessionTranscriptCacheDao,
         gatewaySessionEngine = gatewaySessionEngine,
         genUiLivingBoardRegistry = genUiLivingBoardRegistry,
         restClient = null,
@@ -200,10 +214,12 @@ class ChatsHubViewModel private constructor(
         genUiLivingBoardRegistry: GenUiLivingBoardRegistry,
         restClient: HermesGatewayRestClient,
         chatOrganizationDao: ChatOrganizationDao? = null,
+        sessionTranscriptCacheDao: SessionTranscriptCacheDao? = null,
     ) : this(
         machineDao = machineDao,
         agentProfileDao = agentProfileDao,
         sessionSummaryDao = sessionSummaryDao,
+        sessionTranscriptCacheDao = sessionTranscriptCacheDao,
         gatewaySessionEngine = gatewaySessionEngine,
         genUiLivingBoardRegistry = genUiLivingBoardRegistry,
         restClient = restClient,
@@ -253,15 +269,21 @@ class ChatsHubViewModel private constructor(
         }.distinctUntilChanged(),
         combine(
             transientState.map {
-                Triple(it.showOtherProfiles, it.showArchivedSessions, it.focusedBotProfile)
+                RosterObserveFlags(
+                    showOtherProfiles = it.showOtherProfiles,
+                    showArchived = it.showArchivedSessions,
+                    focusedBotProfile = it.focusedBotProfile,
+                    isSearching = it.searchQuery.trim().isNotEmpty(),
+                )
             }.distinctUntilChanged(),
             effectiveAppModeFlow,
         ) { filters, appMode ->
             RosterObserveConfig(
-                showOtherProfiles = filters.first,
-                showArchived = filters.second,
-                focusedBotProfile = filters.third,
+                showOtherProfiles = filters.showOtherProfiles,
+                showArchived = filters.showArchived,
+                focusedBotProfile = filters.focusedBotProfile,
                 appMode = appMode,
+                isSearching = filters.isSearching,
             )
         }.distinctUntilChanged(),
     ) { target, cfg ->
@@ -270,32 +292,41 @@ class ChatsHubViewModel private constructor(
         if (target == null) {
             flowOf(emptyList())
         } else if (cfg.focusedBotProfile != null) {
-            if (cfg.showArchived) {
-                sessionSummaryDao.observeArchivedRoster(
+            when {
+                cfg.isSearching -> sessionSummaryDao.observeRosterIncludingArchived(
                     machineId = target.first,
                     profileName = cfg.focusedBotProfile,
                 )
-            } else {
-                sessionSummaryDao.observeActiveRoster(
+                cfg.showArchived -> sessionSummaryDao.observeArchivedRoster(
+                    machineId = target.first,
+                    profileName = cfg.focusedBotProfile,
+                )
+                else -> sessionSummaryDao.observeActiveRoster(
                     machineId = target.first,
                     profileName = cfg.focusedBotProfile,
                 )
             }
         } else {
             val multiProfile = cfg.showOtherProfiles || cfg.appMode == AppExperienceMode.BOT_FIRST
-            if (cfg.showArchived) {
-                if (multiProfile) {
-                    sessionSummaryDao.observeArchivedRosterAllProfiles(machineId = target.first)
-                } else {
-                    sessionSummaryDao.observeArchivedRoster(
-                        machineId = target.first,
-                        profileName = target.second,
-                    )
-                }
-            } else if (multiProfile) {
-                sessionSummaryDao.observeActiveRosterAllProfiles(machineId = target.first)
-            } else {
-                sessionSummaryDao.observeActiveRoster(
+            when {
+                cfg.isSearching && multiProfile -> sessionSummaryDao.observeRosterIncludingArchivedAllProfiles(
+                    machineId = target.first,
+                )
+                cfg.isSearching -> sessionSummaryDao.observeRosterIncludingArchived(
+                    machineId = target.first,
+                    profileName = target.second,
+                )
+                cfg.showArchived && multiProfile -> sessionSummaryDao.observeArchivedRosterAllProfiles(
+                    machineId = target.first,
+                )
+                cfg.showArchived -> sessionSummaryDao.observeArchivedRoster(
+                    machineId = target.first,
+                    profileName = target.second,
+                )
+                multiProfile -> sessionSummaryDao.observeActiveRosterAllProfiles(
+                    machineId = target.first,
+                )
+                else -> sessionSummaryDao.observeActiveRoster(
                     machineId = target.first,
                     profileName = target.second,
                 )
@@ -425,7 +456,9 @@ class ChatsHubViewModel private constructor(
             categoryFiltered
         } else {
             val localMatches = categoryFiltered.filter { row ->
-                row.title.contains(queryTrimmed, ignoreCase = true) ||
+                val key = chatsSessionCompositeKey(row.profileName, row.sessionId)
+                key in transient.localTranscriptMatchKeys ||
+                    row.title.contains(queryTrimmed, ignoreCase = true) ||
                     row.preview.contains(queryTrimmed, ignoreCase = true) ||
                     row.lastReply.contains(queryTrimmed, ignoreCase = true) ||
                     row.gitBranch?.contains(queryTrimmed, ignoreCase = true) == true ||
@@ -462,8 +495,7 @@ class ChatsHubViewModel private constructor(
                     isChannelSession ||
                     (!isGroupRoom && !SessionCategoryClassifier.isInternalAutomated(merged))
                 val channelsMatch = !transient.showChannelsOnly || isChannelSession
-                val archiveMatches = merged.isArchived == transient.showArchivedSessions
-                if (profileMatches && cronAllowed && botAllowed && channelsMatch && archiveMatches && matchesOrganizationFilters(merged)) {
+                if (profileMatches && cronAllowed && botAllowed && channelsMatch && matchesOrganizationFilters(merged)) {
                     merged
                 } else {
                     null
@@ -617,7 +649,16 @@ class ChatsHubViewModel private constructor(
             isCreatingSession = transient.isCreatingSession,
             notice = transient.notice,
             attentionItems = attentionItems,
-            searchSnippetsByKey = if (queryTrimmed.length >= 2) transient.remoteSearchSnippets else emptyMap(),
+            searchSnippetsByKey = if (queryTrimmed.isNotEmpty()) {
+                buildMap {
+                    putAll(transient.localSearchSnippets)
+                    if (queryTrimmed.length >= 2) {
+                        putAll(transient.remoteSearchSnippets)
+                    }
+                }
+            } else {
+                emptyMap()
+            },
             isSearchingRemote = transient.isSearchingRemote,
             isSelectionMode = transient.isSelectionMode,
             selectedSessionKeys = transient.selectedSessionKeys,
@@ -667,6 +708,8 @@ class ChatsHubViewModel private constructor(
                             emptySessionsCount = 0,
                             remoteSearchResults = emptyList(),
                             remoteSearchSnippets = emptyMap(),
+                            localTranscriptMatchKeys = emptySet(),
+                            localSearchSnippets = emptyMap(),
                             unreadInboxCountByProfile = emptyMap(),
                             notice = null,
                             selectedFolderId = null,
@@ -750,6 +793,78 @@ class ChatsHubViewModel private constructor(
                 } else {
                     backgroundRefreshJob?.cancel()
                     transientState.update { it.copy(isLoading = false, isManualRefreshing = false) }
+                }
+            }
+        }
+
+        // Local cached transcript search (works online and offline, including archived sessions).
+        viewModelScope.launch {
+            combine(
+                primaryMachineFlow,
+                transientState
+                    .map { it.searchQuery.trim() }
+                    .distinctUntilChanged()
+                    .debounce { query -> if (query.isEmpty()) 0L else 100L },
+                combine(
+                    transientState.map { it.showOtherProfiles to it.focusedBotProfile }.distinctUntilChanged(),
+                    effectiveAppModeFlow,
+                ) { flags, appMode -> Triple(flags.first, flags.second, appMode) }.distinctUntilChanged(),
+            ) { machine, query, modeTuple ->
+                LocalTranscriptSearchTrigger(
+                    machine = machine,
+                    query = query,
+                    showOtherProfiles = modeTuple.first,
+                    focusedBotProfile = modeTuple.second,
+                    appMode = modeTuple.third,
+                )
+            }.collectLatest { trigger ->
+                val cacheDao = sessionTranscriptCacheDao
+                val machine = trigger.machine
+                if (cacheDao == null || machine == null || trigger.query.isEmpty()) {
+                    transientState.update {
+                        if (it.localTranscriptMatchKeys.isEmpty() && it.localSearchSnippets.isEmpty()) {
+                            it
+                        } else {
+                            it.copy(
+                                localTranscriptMatchKeys = emptySet(),
+                                localSearchSnippets = emptyMap(),
+                            )
+                        }
+                    }
+                    return@collectLatest
+                }
+                try {
+                    val profileParam = when {
+                        trigger.focusedBotProfile != null -> trigger.focusedBotProfile
+                        trigger.appMode == AppExperienceMode.BOT_FIRST || trigger.showOtherProfiles -> null
+                        else -> machine.activeProfileName.ifBlank { MachineEntity.DEFAULT_PROFILE_NAME }
+                    }
+                    val candidates = cacheDao.searchForMachine(
+                        machineId = machine.machineId,
+                        query = trigger.query,
+                        profileName = profileParam,
+                    )
+                    val (matchedKeys, snippets) = withContext(Dispatchers.Default) {
+                        extractLocalTranscriptSearchMatches(
+                            entries = candidates,
+                            query = trigger.query,
+                        )
+                    }
+                    transientState.update {
+                        it.copy(
+                            localTranscriptMatchKeys = matchedKeys,
+                            localSearchSnippets = snippets,
+                        )
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    transientState.update {
+                        it.copy(
+                            localTranscriptMatchKeys = emptySet(),
+                            localSearchSnippets = emptyMap(),
+                        )
+                    }
                 }
             }
         }
@@ -2714,6 +2829,91 @@ private fun sanitizeSearchSnippet(raw: String): String =
         .trim()
         .take(160)
 
+internal fun extractLocalTranscriptSearchMatches(
+    entries: List<SessionTranscriptCacheEntity>,
+    query: String,
+): Pair<Set<String>, Map<String, String>> {
+    val needle = query.trim()
+    if (needle.isEmpty() || entries.isEmpty()) return emptySet<String>() to emptyMap()
+    val matchedKeys = LinkedHashSet<String>()
+    val snippets = LinkedHashMap<String, String>()
+    for (entry in entries) {
+        val rows = entry.decodeRows()
+        if (rows.isEmpty()) continue
+        var matchedSnippet: String? = null
+        for (row in rows) {
+            val fields = extractSearchableTranscriptTexts(row)
+            for (field in fields) {
+                if (field.contains(needle, ignoreCase = true)) {
+                    matchedSnippet = buildLocalSearchSnippet(field, needle)
+                    break
+                }
+            }
+            if (matchedSnippet != null) break
+        }
+        if (matchedSnippet != null) {
+            val key = chatsSessionCompositeKey(entry.profileName, entry.sessionId)
+            matchedKeys.add(key)
+            if (matchedSnippet.isNotBlank()) {
+                snippets[key] = matchedSnippet
+            }
+        }
+    }
+    return matchedKeys to snippets
+}
+
+private fun extractSearchableTranscriptTexts(row: StoredTranscriptRow): List<String> {
+    val texts = ArrayList<String>(3)
+    row.text?.takeIf { it.isNotBlank() }?.let(texts::add)
+    row.reasoning?.takeIf { it.isNotBlank() }?.let(texts::add)
+    extractJsonTextValues(row.content, texts)
+    return texts
+}
+
+private fun extractJsonTextValues(
+    element: JsonElement?,
+    out: MutableList<String>,
+) {
+    when (element) {
+        null -> Unit
+        is JsonPrimitive -> {
+            if (element.isString) {
+                element.contentOrNull?.takeIf { it.isNotBlank() }?.let(out::add)
+            }
+        }
+        is JsonArray -> {
+            for (child in element) {
+                extractJsonTextValues(child, out)
+            }
+        }
+        is JsonObject -> {
+            for (value in element.values) {
+                extractJsonTextValues(value, out)
+            }
+        }
+    }
+}
+
+private fun buildLocalSearchSnippet(
+    rawText: String,
+    query: String,
+): String {
+    val normalized = sanitizeSearchSnippet(rawText)
+    if (normalized.isEmpty()) return ""
+    val normalizedFull = HTML_TAG_REGEX.replace(rawText, "")
+        .replace(MULTI_WHITESPACE_REGEX, " ")
+        .trim()
+    val idx = normalizedFull.indexOf(query, ignoreCase = true)
+    if (idx < 0 || normalizedFull.length <= 160) {
+        return normalizedFull.take(160)
+    }
+    val start = (idx - 48).coerceAtLeast(0)
+    val end = (start + 156).coerceAtMost(normalizedFull.length)
+    val prefix = if (start > 0) "…" else ""
+    val suffix = if (end < normalizedFull.length) "…" else ""
+    return (prefix + normalizedFull.substring(start, end).trim() + suffix).take(160)
+}
+
 private fun mapSearchHitToEntity(
     machineId: String,
     hit: SessionSearchHit,
@@ -2824,9 +3024,25 @@ private fun buildAttentionItems(
     return (requestItems + connectionItems).sortedByDescending { it.isHighRisk }
 }
 
+private data class RosterObserveFlags(
+    val showOtherProfiles: Boolean,
+    val showArchived: Boolean,
+    val focusedBotProfile: String?,
+    val isSearching: Boolean,
+)
+
 private data class RosterObserveConfig(
     val showOtherProfiles: Boolean,
     val showArchived: Boolean,
+    val focusedBotProfile: String?,
+    val appMode: AppExperienceMode,
+    val isSearching: Boolean,
+)
+
+private data class LocalTranscriptSearchTrigger(
+    val machine: MachineEntity?,
+    val query: String,
+    val showOtherProfiles: Boolean,
     val focusedBotProfile: String?,
     val appMode: AppExperienceMode,
 )

@@ -298,6 +298,68 @@ class InChatFindBarTest {
     }
 
     @Test
+    fun computeTimelineFindMatches_scansReasoningAndToolOutputsWithMonotonicIndices() {
+        val timeline = listOf(
+            TimelineItem.AssistantTurn(
+                itemKey = "a_tools",
+                turnId = "t_tools",
+                reasoning = "Need to inspect deploy_token before running deploy script.",
+                parts = listOf(
+                    AssistantTurnPart.ToolGroup(
+                        partId = "tg_1",
+                        tools = listOf(
+                            ToolCallItem(
+                                id = "tc_1",
+                                name = "deploy_cli",
+                                argSummary = "--env=deploy",
+                                inputText = "run deploy check",
+                                outputPreview = "preview ignored because fullOutput exists",
+                                fullOutput = "deploy succeeded cleanly",
+                                inlineDiff = "+deploy_version=2",
+                                rowId = 42L,
+                            ),
+                            ToolCallItem(
+                                id = "tc_2",
+                                name = "shell",
+                                outputPreview = "secondary deploy output",
+                                rowId = 43L,
+                            ),
+                        ),
+                    ),
+                    AssistantTurnPart.ProseSegment(
+                        partId = "p_after",
+                        segmentIndex = 0,
+                        rawText = "Finished deploy verification.",
+                        isSealed = true,
+                    ),
+                ),
+            ),
+        )
+
+        val messageIds = computeTimelineMessageIds(timeline)
+        val matches = computeTimelineFindMatches(timeline, "deploy", messageIds)
+
+        // Expected order within item a_tools:
+        // 0, 1: reasoning ("deploy_token", "deploy script")
+        // 2: tc_1.name ("deploy_cli")
+        // 3: tc_1.argSummary ("--env=deploy")
+        // 4: tc_1.inputText ("run deploy check")
+        // 5: tc_1.effectiveOutput (uses fullOutput "deploy succeeded cleanly", NOT outputPreview)
+        // 6: tc_1.inlineDiff ("+deploy_version=2")
+        // 7: tc_2.effectiveOutput (falls back to outputPreview "secondary deploy output")
+        // 8: prose ("Finished deploy verification.")
+        assertEquals(9, matches.size)
+        assertEquals((0 until 9).toList(), matches.map { it.occurrenceIndexInItem })
+        assertTrue(matches.all { it.itemKey == "a_tools" })
+        assertEquals(null, matches[0].rowId)
+        assertEquals(null, matches[1].rowId)
+        assertEquals(42L, matches[2].rowId)
+        assertEquals(42L, matches[6].rowId)
+        assertEquals(43L, matches[7].rowId)
+        assertEquals(null, matches[8].rowId)
+    }
+
+    @Test
     fun resolveAnchoredFindMatchIndex_keepsFocusedMatchWhenOlderPagesPrepend() {
         val before = listOf(
             ChatFindMatch(itemKey = "u_10", messageId = "msg_10", rowId = 10L, occurrenceIndexInItem = 0),

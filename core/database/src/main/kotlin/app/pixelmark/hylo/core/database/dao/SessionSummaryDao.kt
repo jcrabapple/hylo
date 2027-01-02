@@ -50,6 +50,25 @@ interface SessionSummaryDao {
 
     @Query(
         "SELECT * FROM session_summaries " +
+            "WHERE machineId = :machineId AND profileName = :profileName " +
+            "ORDER BY isPinned DESC, isRunning DESC, lastActiveAtEpochMs DESC, sessionId ASC",
+    )
+    fun observeRosterIncludingArchived(
+        machineId: String,
+        profileName: String,
+    ): Flow<List<SessionSummaryEntity>>
+
+    @Query(
+        "SELECT * FROM session_summaries " +
+            "WHERE machineId = :machineId " +
+            "ORDER BY isPinned DESC, isRunning DESC, lastActiveAtEpochMs DESC, sessionId ASC",
+    )
+    fun observeRosterIncludingArchivedAllProfiles(
+        machineId: String,
+    ): Flow<List<SessionSummaryEntity>>
+
+    @Query(
+        "SELECT * FROM session_summaries " +
             "WHERE machineId = :machineId AND profileName = :profileName AND isArchived = 0 " +
             "AND (title LIKE '%' || :query || '%' OR preview LIKE '%' || :query || '%' " +
             "OR lastReply LIKE '%' || :query || '%' OR sessionId LIKE '%' || :query || '%') " +
@@ -60,6 +79,38 @@ interface SessionSummaryDao {
         profileName: String,
         query: String,
     ): Flow<List<SessionSummaryEntity>>
+
+    @Query(
+        "SELECT * FROM session_summaries " +
+            "WHERE machineId = :machineId " +
+            "AND (:profileName IS NULL OR profileName = :profileName) " +
+            "AND (" +
+            "title LIKE '%' || :escapedQuery || '%' ESCAPE '\\' " +
+            "OR preview LIKE '%' || :escapedQuery || '%' ESCAPE '\\' " +
+            "OR lastReply LIKE '%' || :escapedQuery || '%' ESCAPE '\\' " +
+            "OR COALESCE(gitBranch, '') LIKE '%' || :escapedQuery || '%' ESCAPE '\\' " +
+            "OR COALESCE(cwd, '') LIKE '%' || :escapedQuery || '%' ESCAPE '\\' " +
+            "OR COALESCE(projectName, '') LIKE '%' || :escapedQuery || '%' ESCAPE '\\' " +
+            "OR profileName LIKE '%' || :escapedQuery || '%' ESCAPE '\\' " +
+            "OR sessionId LIKE '%' || :escapedQuery || '%' ESCAPE '\\'" +
+            ") " +
+            "ORDER BY isPinned DESC, isRunning DESC, lastActiveAtEpochMs DESC, sessionId ASC",
+    )
+    fun searchRosterIncludingArchivedRaw(
+        machineId: String,
+        profileName: String?,
+        escapedQuery: String,
+    ): Flow<List<SessionSummaryEntity>>
+
+    fun searchRosterIncludingArchived(
+        machineId: String,
+        profileName: String?,
+        query: String,
+    ): Flow<List<SessionSummaryEntity>> = searchRosterIncludingArchivedRaw(
+        machineId = machineId,
+        profileName = profileName,
+        escapedQuery = escapeSqlLikeQuery(query.trim()),
+    )
 
     @Query(
         "SELECT * FROM session_summaries " +

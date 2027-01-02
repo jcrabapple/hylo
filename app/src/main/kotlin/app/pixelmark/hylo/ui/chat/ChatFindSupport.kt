@@ -35,8 +35,9 @@ val LocalChatFindHighlight: ProvidableCompositionLocal<ChatFindHighlightSpec> =
     compositionLocalOf { ChatFindHighlightSpec() }
 
 /**
- * Computes all case-insensitive non-overlapping occurrences of [query] across loaded user messages
- * and assistant prose segments in chronological order (oldest to newest).
+ * Computes all case-insensitive non-overlapping occurrences of [query] across loaded user messages,
+ * assistant reasoning, assistant prose segments, and tool call fields/outputs in chronological
+ * order (oldest to newest).
  */
 internal fun computeTimelineFindMatches(
     timeline: List<TimelineItem>,
@@ -68,17 +69,33 @@ internal fun computeTimelineFindMatches(
             is TimelineItem.AssistantTurn -> {
                 var occ = 0
                 val messageId = messageIdsByItemKey[item.itemKey]
+                fun appendMatches(text: String?, rowId: Long? = null) {
+                    if (text.isNullOrBlank()) return
+                    val count = countCaseInsensitiveOccurrences(text, needle)
+                    for (i in 0 until count) {
+                        matches += ChatFindMatch(
+                            itemKey = item.itemKey,
+                            messageId = messageId,
+                            rowId = rowId,
+                            occurrenceIndexInItem = occ++,
+                        )
+                    }
+                }
+
+                appendMatches(item.reasoning)
                 for (part in item.parts) {
-                    if (part is AssistantTurnPart.ProseSegment && part.rawText.isNotBlank()) {
-                        val count = countCaseInsensitiveOccurrences(part.rawText, needle)
-                        for (i in 0 until count) {
-                            matches += ChatFindMatch(
-                                itemKey = item.itemKey,
-                                messageId = messageId,
-                                rowId = null,
-                                occurrenceIndexInItem = occ++,
-                            )
+                    when (part) {
+                        is AssistantTurnPart.ProseSegment -> appendMatches(part.rawText)
+                        is AssistantTurnPart.ToolGroup -> {
+                            for (tool in part.tools) {
+                                appendMatches(tool.name, rowId = tool.rowId)
+                                appendMatches(tool.argSummary, rowId = tool.rowId)
+                                appendMatches(tool.inputText, rowId = tool.rowId)
+                                appendMatches(tool.effectiveOutput, rowId = tool.rowId)
+                                appendMatches(tool.inlineDiff, rowId = tool.rowId)
+                            }
                         }
+                        is AssistantTurnPart.PluginBoard -> Unit
                     }
                 }
             }
