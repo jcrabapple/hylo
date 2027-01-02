@@ -6,6 +6,7 @@ import app.pixelmark.hylo.core.protocol.AuthProviderDescriptor
 import app.pixelmark.hylo.core.protocol.NousCloudAgent
 import app.pixelmark.hylo.core.protocol.NousDeviceCodeResponse
 import app.pixelmark.hylo.core.protocol.NousPortalOrg
+import app.pixelmark.hylo.ui.common.HubNotice
 
 object OnboardingTestTags {
     const val HERO_CARD = "onboarding_hero_card"
@@ -15,6 +16,10 @@ object OnboardingTestTags {
     const val DISPLAY_NAME_INPUT = "machine_display_name_input"
     const val ADVANCED_NETWORK_TOGGLE = "toggle_advanced_network_options"
     const val ALLOW_CLEARTEXT_SWITCH = "allow_private_cleartext_switch"
+    const val CONTEXTUAL_URL_CARD = "onboarding_contextual_url_card"
+    const val USE_HTTP_CHIP = "onboarding_use_http_chip"
+    const val USE_HTTPS_CHIP = "onboarding_use_https_chip"
+    const val INLINE_ALLOW_CLEARTEXT_SWITCH = "onboarding_inline_allow_cleartext_switch"
     const val CHECK_HOST_BUTTON = "check_host_button"
     const val BATTERY_OPTIMIZATION_CARD = "onboarding_battery_optimization_card"
     const val NOTIFICATION_PERMISSION_CARD = "onboarding_notification_permission_card"
@@ -41,7 +46,16 @@ object OnboardingTestTags {
     const val NOUS_PORTAL_ORG_CHIP_PREFIX = "onboarding_nous_portal_org_"
     const val NOUS_PORTAL_AGENT_ROW_PREFIX = "onboarding_nous_portal_agent_"
     const val NOUS_PORTAL_CONNECT_AGENT_PREFIX = "onboarding_nous_portal_connect_agent_"
+    const val NOUS_PORTAL_ERROR_BANNER = "onboarding_nous_portal_error_banner"
 }
+
+@Immutable
+data class GatewayUrlHints(
+    val isPrivateHost: Boolean = false,
+    val isMissingScheme: Boolean = false,
+    val isExplicitHttp: Boolean = false,
+    val isExplicitHttps: Boolean = false,
+)
 
 @Immutable
 data class NousPortalOnboardingState(
@@ -56,8 +70,11 @@ data class NousPortalOnboardingState(
     val isLoadingAgents: Boolean = false,
     val cloudAgents: List<NousCloudAgent> = emptyList(),
     val connectingAgentId: String? = null,
-    val errorMessage: String? = null,
-)
+    val errorNotice: HubNotice? = null,
+) {
+    val errorMessage: String?
+        get() = errorNotice?.message
+}
 
 data class OnboardingProviderPresentation(
     val title: String,
@@ -69,19 +86,19 @@ fun AuthProviderDescriptor.toOnboardingPresentation(): OnboardingProviderPresent
     return when {
         normalized == "nous" -> OnboardingProviderPresentation(
             title = "Nous Account",
-            subtitle = "Sign in via Chrome Custom Tab (PKCE)",
+            subtitle = "Sign in securely in your browser",
         )
         normalized == "self-hosted" || normalized == "oidc" -> OnboardingProviderPresentation(
-            title = "Self-hosted OIDC",
-            subtitle = "Single sign-on via gateway identity provider",
+            title = "Organization single sign-on",
+            subtitle = "Sign in with your gateway's identity provider",
         )
         normalized == "basic" || supportsPassword -> OnboardingProviderPresentation(
             title = "Gateway password",
-            subtitle = "Brokered via native loopback PKCE",
+            subtitle = "Sign in with your gateway username and password",
         )
         else -> OnboardingProviderPresentation(
             title = displayName.ifBlank { name },
-            subtitle = "Sign in via Chrome Custom Tab (PKCE)",
+            subtitle = "Sign in securely in your browser",
         )
     }
 }
@@ -100,12 +117,13 @@ data class OnboardingStatusNotice(
 data class OnboardingUiState(
     val reauthMachineId: String? = null,
     val urlInput: String = "",
+    val urlHints: GatewayUrlHints = GatewayUrlHints(),
     val displayNameInput: String = "",
     val allowPrivateCleartext: Boolean = false,
     val advancedOptionsExpanded: Boolean = false,
     val urlError: String? = null,
     val isProbing: Boolean = false,
-    val probeError: String? = null,
+    val probeNotice: HubNotice? = null,
     val probedHost: GatewayHostProbe? = null,
     val isAuthenticating: Boolean = false,
     val activeAuthProvider: AuthProviderDescriptor? = null,
@@ -119,11 +137,15 @@ data class OnboardingUiState(
     val isEnteringDemo: Boolean = false,
     val nousPortal: NousPortalOnboardingState = NousPortalOnboardingState(),
 ) {
+    val probeError: String?
+        get() = probeNotice?.message
+
     override fun toString(): String =
         "OnboardingUiState(reauthMachineId=$reauthMachineId, urlInput=$urlInput, " +
-            "displayNameInput=$displayNameInput, allowPrivateCleartext=$allowPrivateCleartext, " +
+            "urlHints=$urlHints, displayNameInput=$displayNameInput, " +
+            "allowPrivateCleartext=$allowPrivateCleartext, " +
             "advancedOptionsExpanded=$advancedOptionsExpanded, urlError=$urlError, " +
-            "isProbing=$isProbing, probeError=$probeError, probedHost=$probedHost, " +
+            "isProbing=$isProbing, probeNotice=$probeNotice, probedHost=$probedHost, " +
             "isAuthenticating=$isAuthenticating, activeAuthProvider=$activeAuthProvider, " +
             "isSessionTokenSheetOpen=$isSessionTokenSheetOpen, sessionTokenInput=[REDACTED], " +
             "sessionTokenVisible=$sessionTokenVisible, sessionTokenError=$sessionTokenError, " +

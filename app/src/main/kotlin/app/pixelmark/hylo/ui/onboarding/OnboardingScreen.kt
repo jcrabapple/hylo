@@ -10,10 +10,13 @@ import android.content.Intent
 import androidx.browser.customtabs.CustomTabsClient
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.net.toUri
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -31,6 +34,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.TextAutoSize
@@ -52,7 +56,10 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -95,6 +102,7 @@ import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.liveRegion
@@ -122,6 +130,7 @@ import app.pixelmark.hylo.core.protocol.AuthProviderDescriptor
 import app.pixelmark.hylo.core.protocol.NousCloudAgent
 import app.pixelmark.hylo.core.protocol.NousPortalOrg
 import app.pixelmark.hylo.ui.chat.openSafeHyloUrl
+import app.pixelmark.hylo.ui.common.HubNoticeBanner
 import app.pixelmark.hylo.ui.common.NousDeviceCodeCard
 import app.pixelmark.hylo.ui.common.EnforceWindowFlagSecure
 import app.pixelmark.hylo.ui.settings.HYLO_PRIVACY_POLICY_URL
@@ -210,10 +219,13 @@ fun OnboardingScreen(
         uiState = uiState,
         snackbarHostState = snackbarHostState,
         onUrlChanged = viewModel::onUrlChanged,
+        onApplyUrlScheme = viewModel::applyUrlSchemeQuickFix,
         onDisplayNameChanged = viewModel::onDisplayNameChanged,
         onToggleAdvancedOptions = viewModel::toggleAdvancedOptions,
         onAllowPrivateCleartextChanged = viewModel::onAllowPrivateCleartextChanged,
+        onInlineAllowPrivateCleartextChanged = viewModel::onInlineAllowPrivateCleartextChanged,
         onCheckHost = viewModel::probeHost,
+        onDismissProbeNotice = viewModel::dismissProbeNotice,
         onSelectProvider = viewModel::startInteractivePkce,
         onCancelPkce = viewModel::cancelActivePkce,
         onOpenSessionTokenSheet = viewModel::openSessionTokenSheet,
@@ -227,6 +239,7 @@ fun OnboardingScreen(
         onStartNousPortalSignIn = viewModel::startNousPortalSignIn,
         onOpenNousPortalBrowser = viewModel::openNousPortalVerificationUrl,
         onCancelNousPortalSignIn = viewModel::cancelNousPortalSignIn,
+        onDismissNousPortalNotice = viewModel::dismissNousPortalNotice,
         onSignOutNousPortal = viewModel::signOutNousPortal,
         onSelectNousPortalOrg = viewModel::selectNousPortalOrg,
         onRefreshNousCloudAgents = { viewModel.refreshNousCloudAgents() },
@@ -253,10 +266,14 @@ internal fun OnboardingContent(
     onVerifySessionToken: () -> Unit,
     modifier: Modifier = Modifier,
     onNavigateBack: (() -> Unit)? = null,
+    onApplyUrlScheme: (String) -> Unit = {},
+    onInlineAllowPrivateCleartextChanged: (Boolean) -> Unit = onAllowPrivateCleartextChanged,
+    onDismissProbeNotice: () -> Unit = {},
     nousPortalState: NousPortalOnboardingState = uiState.nousPortal,
     onStartNousPortalSignIn: () -> Unit = {},
     onOpenNousPortalBrowser: () -> Unit = {},
     onCancelNousPortalSignIn: () -> Unit = {},
+    onDismissNousPortalNotice: () -> Unit = {},
     onSignOutNousPortal: () -> Unit = {},
     onSelectNousPortalOrg: (NousPortalOrg) -> Unit = {},
     onRefreshNousCloudAgents: () -> Unit = {},
@@ -270,14 +287,14 @@ internal fun OnboardingContent(
     var probeErrorTopPx by remember { mutableIntStateOf(-1) }
     var probedAuthTopPx by remember { mutableIntStateOf(-1) }
 
-    LaunchedEffect(uiState.probeError, uiState.probedHost, probeErrorTopPx, probedAuthTopPx) {
-        if (uiState.probeError == null) {
+    LaunchedEffect(uiState.probeNotice, uiState.probedHost, probeErrorTopPx, probedAuthTopPx) {
+        if (uiState.probeNotice == null) {
             probeErrorTopPx = -1
         }
         if (uiState.probedHost == null) {
             probedAuthTopPx = -1
         }
-        if (uiState.probeError != null) {
+        if (uiState.probeNotice != null) {
             withFrameNanos { }
             if (probeErrorTopPx < 0) return@LaunchedEffect
             val targetScroll = probeErrorTopPx.coerceAtMost(scrollState.maxValue)
@@ -386,6 +403,7 @@ internal fun OnboardingContent(
                 onStartSignIn = onStartNousPortalSignIn,
                 onOpenBrowser = onOpenNousPortalBrowser,
                 onCancelSignIn = onCancelNousPortalSignIn,
+                onDismissNotice = onDismissNousPortalNotice,
                 onSignOut = onSignOutNousPortal,
                 onSelectOrg = onSelectNousPortalOrg,
                 onRefreshAgents = onRefreshNousCloudAgents,
@@ -412,30 +430,29 @@ internal fun OnboardingContent(
             GatewayEndpointFormCard(
                 uiState = uiState,
                 onUrlChanged = onUrlChanged,
+                onApplyUrlScheme = onApplyUrlScheme,
                 onDisplayNameChanged = onDisplayNameChanged,
                 onToggleAdvancedOptions = onToggleAdvancedOptions,
                 onAllowPrivateCleartextChanged = onAllowPrivateCleartextChanged,
+                onInlineAllowPrivateCleartextChanged = onInlineAllowPrivateCleartextChanged,
                 onCheckHost = onCheckHost,
             )
 
-            if (uiState.probeError != null) {
-                Surface(
+            val probeNotice = uiState.probeNotice
+            if (probeNotice != null) {
+                HubNoticeBanner(
+                    notice = probeNotice,
+                    onDismiss = onDismissProbeNotice,
+                    onReconnect = onCheckHost,
+                    onSignInAgain = onCheckHost,
+                    onRetryFallback = onCheckHost,
+                    dismissContentDescription = "Dismiss error",
                     modifier = Modifier
-                        .fillMaxWidth()
                         .onPlaced { coordinates ->
                             probeErrorTopPx = coordinates.positionInParent().y.roundToInt()
                         }
                         .testTag(OnboardingTestTags.PROBE_ERROR_CARD),
-                    shape = MaterialTheme.shapes.small,
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                ) {
-                    Text(
-                        text = uiState.probeError,
-                        modifier = Modifier.padding(14.dp),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
+                )
             }
 
             val probedHost = uiState.probedHost
@@ -623,7 +640,7 @@ private fun OnboardingHeroCard(
             )
 
             Text(
-                text = "Connect Hylo to a Hermes Gateway Webapp host on your LAN, Tailscale, or HTTPS tunnel.",
+                text = "Connect Hylo to a Hermes Gateway host on your home network, Tailscale, or HTTPS tunnel.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
             )
@@ -631,18 +648,26 @@ private fun OnboardingHeroCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun GatewayEndpointFormCard(
     uiState: OnboardingUiState,
     onUrlChanged: (String) -> Unit,
+    onApplyUrlScheme: (String) -> Unit,
     onDisplayNameChanged: (String) -> Unit,
     onToggleAdvancedOptions: () -> Unit,
     onAllowPrivateCleartextChanged: (Boolean) -> Unit,
+    onInlineAllowPrivateCleartextChanged: (Boolean) -> Unit,
     onCheckHost: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val urlError = uiState.urlError
     val context = LocalContext.current
+    val isBusy = uiState.isProbing || uiState.isAuthenticating
+    val hints = uiState.urlHints
+    val showInlineLocalHttpSwitch = hints.isPrivateHost &&
+        (hints.isMissingScheme || hints.isExplicitHttp)
+    val showContextualUrlCard = hints.isMissingScheme || showInlineLocalHttpSwitch
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -735,6 +760,17 @@ private fun GatewayEndpointFormCard(
                 ),
             )
 
+            if (showContextualUrlCard) {
+                ContextualUrlGuidanceCard(
+                    hints = hints,
+                    allowPrivateCleartext = uiState.allowPrivateCleartext,
+                    showInlineLocalHttpSwitch = showInlineLocalHttpSwitch,
+                    enabled = !isBusy,
+                    onApplyUrlScheme = onApplyUrlScheme,
+                    onAllowPrivateCleartextChanged = onInlineAllowPrivateCleartextChanged,
+                )
+            }
+
             TextButton(
                 onClick = onToggleAdvancedOptions,
                 contentPadding = PaddingValues(horizontal = 0.dp, vertical = 8.dp),
@@ -793,7 +829,7 @@ private fun GatewayEndpointFormCard(
                     ),
                     supportingContent = {
                         Text(
-                            text = "Permits cleartext http:// only on loopback, RFC1918, ULA, or 100.64.0.0/10.",
+                            text = "Allows unencrypted http:// only on your home network, local device, or Tailscale.",
                             style = MaterialTheme.typography.bodySmall,
                         )
                     },
@@ -840,6 +876,151 @@ private fun GatewayEndpointFormCard(
                     Text(
                         text = "Check host",
                         style = MaterialTheme.typography.labelLargeEmphasized,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ContextualUrlGuidanceCard(
+    hints: GatewayUrlHints,
+    allowPrivateCleartext: Boolean,
+    showInlineLocalHttpSwitch: Boolean,
+    enabled: Boolean,
+    onApplyUrlScheme: (String) -> Unit,
+    onAllowPrivateCleartextChanged: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val guidanceText = when {
+        hints.isPrivateHost && hints.isMissingScheme ->
+            "Private network address detected. Choose a protocol or allow local HTTP."
+        hints.isPrivateHost && hints.isExplicitHttp ->
+            "Private network address detected. Allow local HTTP to connect without HTTPS."
+        else ->
+            "Add a protocol to connect to this gateway."
+    }
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag(OnboardingTestTags.CONTEXTUAL_URL_CARD),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(
+            width = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+        ),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Icon(
+                    imageVector = if (hints.isPrivateHost) Icons.Rounded.Wifi else Icons.Rounded.Link,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .padding(top = 1.dp)
+                        .size(20.dp),
+                )
+                Text(
+                    text = guidanceText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            if (hints.isMissingScheme) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (hints.isPrivateHost) {
+                        AssistChip(
+                            onClick = { onApplyUrlScheme("http") },
+                            enabled = enabled,
+                            label = {
+                                Text(
+                                    text = "Use http:// (local)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            },
+                            modifier = Modifier
+                                .defaultMinSize(
+                                    minWidth = HyloMotion.MinimumTouchTarget,
+                                    minHeight = HyloMotion.MinimumTouchTarget,
+                                )
+                                .testTag(OnboardingTestTags.USE_HTTP_CHIP),
+                        )
+                    }
+                    AssistChip(
+                        onClick = { onApplyUrlScheme("https") },
+                        enabled = enabled,
+                        label = {
+                            Text(
+                                text = "Use https://",
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        },
+                        modifier = Modifier
+                            .defaultMinSize(
+                                minWidth = HyloMotion.MinimumTouchTarget,
+                                minHeight = HyloMotion.MinimumTouchTarget,
+                            )
+                            .testTag(OnboardingTestTags.USE_HTTPS_CHIP),
+                    )
+                }
+            }
+
+            if (showInlineLocalHttpSwitch) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(
+                            minWidth = HyloMotion.MinimumTouchTarget,
+                            minHeight = HyloMotion.MinimumTouchTarget,
+                        )
+                        .toggleable(
+                            value = allowPrivateCleartext,
+                            enabled = enabled,
+                            role = Role.Switch,
+                            onValueChange = onAllowPrivateCleartextChanged,
+                        )
+                        .padding(top = 2.dp)
+                        .testTag(OnboardingTestTags.INLINE_ALLOW_CLEARTEXT_SWITCH),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "Allow local HTTP",
+                            style = MaterialTheme.typography.titleSmallEmphasized,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "Home network, local device, or Tailscale only.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = allowPrivateCleartext,
+                        onCheckedChange = null,
+                        enabled = enabled,
                     )
                 }
             }
@@ -1222,6 +1403,7 @@ private fun NousPortalCard(
     onStartSignIn: () -> Unit,
     onOpenBrowser: () -> Unit,
     onCancelSignIn: () -> Unit,
+    onDismissNotice: () -> Unit,
     onSignOut: () -> Unit,
     onSelectOrg: (NousPortalOrg) -> Unit,
     onRefreshAgents: () -> Unit,
@@ -1314,20 +1496,17 @@ private fun NousPortalCard(
                 }
             }
 
-            if (!state.errorMessage.isNullOrBlank()) {
-                Surface(
-                    shape = MaterialTheme.shapes.small,
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                ) {
-                    Text(
-                        text = state.errorMessage,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
+            val errorNotice = state.errorNotice
+            if (errorNotice != null) {
+                HubNoticeBanner(
+                    notice = errorNotice,
+                    onDismiss = onDismissNotice,
+                    onReconnect = onRefreshAgents,
+                    onSignInAgain = onStartSignIn,
+                    onRetryFallback = if (state.isSignedIn) onRefreshAgents else onStartSignIn,
+                    dismissContentDescription = "Dismiss Nous Portal notice",
+                    modifier = Modifier.testTag(OnboardingTestTags.NOUS_PORTAL_ERROR_BANNER),
+                )
             }
 
             val deviceCode = state.activeDeviceCode
