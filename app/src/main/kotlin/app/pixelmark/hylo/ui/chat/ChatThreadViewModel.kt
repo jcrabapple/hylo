@@ -262,6 +262,16 @@ internal fun composePromptWithInstruction(
     return "[Instruction: $cleanInstruction]\n\n$userText"
 }
 
+internal fun mergeAppendedDraftText(
+    existing: String,
+    incoming: String,
+): String {
+    val cleanIncoming = incoming.trim()
+    if (cleanIncoming.isEmpty()) return existing
+    if (existing.isBlank()) return cleanIncoming
+    return "$existing\n$cleanIncoming"
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class ChatThreadViewModel internal constructor(
@@ -279,7 +289,9 @@ class ChatThreadViewModel internal constructor(
     private val cameraCaptureEncoder: CameraCaptureEncoder? = photoAttachmentEncoder as? CameraCaptureEncoder,
     private val restClient: HermesGatewayRestClient? = null,
     private val fileAttachmentReader: FileAttachmentReader? = null,
+    private val cachedFileAttachmentReader: CachedFileAttachmentReader? = fileAttachmentReader as? CachedFileAttachmentReader,
     private val cameraCaptureCleanup: (String?) -> Unit = {},
+    private val sharedMediaCleanup: (String?) -> Unit = {},
     val browserStreamClientFactory: BrowserStreamClientFactory? = null,
     private val chatDraftsRepository: ChatDraftsRepository? = null,
     private val preferencesRepository: HyloPreferencesRepository? = null,
@@ -328,6 +340,7 @@ class ChatThreadViewModel internal constructor(
         restClient = restClient,
         fileAttachmentReader = AndroidFileAttachmentReader(context),
         cameraCaptureCleanup = { CameraCaptureStorage.deleteIfInsideCameraCaptureDir(context.applicationContext, it) },
+        sharedMediaCleanup = { CameraCaptureStorage.deleteIfInsideSharedMediaDir(context.applicationContext, it) },
         browserStreamClientFactory = browserStreamClientFactory,
         chatDraftsRepository = chatDraftsRepository,
         preferencesRepository = preferencesRepository,
@@ -347,6 +360,14 @@ class ChatThreadViewModel internal constructor(
         val targetScope = draftPersistScope ?: fallbackCleanupScope
         targetScope.launch(ioDispatcher) {
             cameraCaptureCleanup(path)
+        }
+    }
+
+    private fun dispatchSharedMediaCleanup(path: String?) {
+        if (path.isNullOrBlank()) return
+        val targetScope = draftPersistScope ?: fallbackCleanupScope
+        targetScope.launch(ioDispatcher) {
+            sharedMediaCleanup(path)
         }
     }
 
@@ -1120,9 +1141,11 @@ class ChatThreadViewModel internal constructor(
         fallbackModel: String = "",
         isAutoResume: Boolean = false,
         initialFindQuery: String? = null,
+        appendedDraftText: String? = null,
     ) {
         if (machineId.isBlank() || sessionId.isBlank()) return
         val normalizedHandedOffQuery = initialFindQuery?.trim()?.takeIf { it.isNotEmpty() }
+        val normalizedAppendedText = appendedDraftText?.trim()?.takeIf { it.isNotEmpty() }
         val cur = workingState.value
         if (
             cur.machineId == machineId &&
@@ -1134,6 +1157,21 @@ class ChatThreadViewModel internal constructor(
             if (normalizedHandedOffQuery != null) {
                 startHandedOffFind(normalizedHandedOffQuery)
             }
+            if (normalizedAppendedText != null) {
+                val key = SessionDraftKey(machineId, profileName, sessionId)
+                workingState.update { state ->
+                    if (state.machineId != machineId ||
+                        state.profileName != profileName ||
+                        state.activeSessionId != sessionId
+                    ) {
+                        return@update state
+                    }
+                    val merged = mergeAppendedDraftText(state.draftText, normalizedAppendedText)
+                    draftsBySession[key] = merged
+                    state.copy(draftText = merged)
+                }
+                persistCurrentDraft()
+            }
             return
         }
 
@@ -1144,6 +1182,13 @@ class ChatThreadViewModel internal constructor(
         val key = SessionDraftKey(machineId, profileName, sessionId)
         val restoredDraft = draftsBySession[key].orEmpty()
         val restoredAttachments = attachmentsBySession[key].orEmpty()
+        val initialDraft = if (normalizedAppendedText != null) {
+            mergeAppendedDraftText(restoredDraft, normalizedAppendedText).also { merged ->
+                draftsBySession[key] = merged
+            }
+        } else {
+            restoredDraft
+        }
         val shouldHydrateDraft = chatDraftsRepository != null &&
             restoredDraft.isEmpty() &&
             restoredAttachments.isEmpty()
@@ -1156,7 +1201,7 @@ class ChatThreadViewModel internal constructor(
             sessionTitle = SessionTitleGenerator.sanitizeTitle(fallbackTitle).ifBlank { "New chat" },
             modelLabel = fallbackModel,
             isLoadingTranscript = true,
-            draftText = restoredDraft,
+            draftText = initialDraft,
             draftAttachments = restoredAttachments,
             isHydratingDraft = shouldHydrateDraft,
             isFindBarOpen = normalizedHandedOffQuery != null,
@@ -1170,7 +1215,10 @@ class ChatThreadViewModel internal constructor(
                 profileName = profileName,
                 sessionId = sessionId,
                 alternateSessionId = null,
+                pendingAppendedText = normalizedAppendedText,
             )
+        } else if (normalizedAppendedText != null) {
+            persistCurrentDraft()
         }
         if (!isAutoResume) {
             recordLastActiveSession(
@@ -2976,112 +3024,184 @@ class ChatThreadViewModel internal constructor(
         }
 
         for (uri in uris.take(remainingSlots)) {
-            val localId = "att_${syntheticIdCounter.incrementAndGet()}"
             val fallbackName = uri.lastPathSegment
                 ?.substringAfterLast('/')
                 ?.takeIf { it.isNotBlank() }
                 ?: "file"
-            val placeholder = DraftImageAttachment(
-                localId = localId,
-                displayName = fallbackName,
-                mime = "application/octet-stream",
-                previewUriString = null,
-                isUploading = true,
-                isFileAttachment = true,
+            launchFileAttachmentUpload(
+                machineId = machineId,
+                profileName = profileName,
+                sid = sid,
+                client = client,
+                initialName = fallbackName,
+                initialMime = "application/octet-stream",
+                readBlock = { reader.read(uri) },
+                retryAction = { attachFiles(listOf(uri)) },
             )
-            updateDraftAttachments(machineId, profileName, sid) { it + placeholder }
+        }
+    }
 
-            val uploadJob = sessionScope.launch {
-                try {
-                    val encoded = attachmentEncodeSemaphore.withPermit {
-                        reader.read(uri)
-                    }
-                    updateDraftAttachments(machineId, profileName, sid) { list ->
-                        list.map { item ->
-                            if (item.localId == localId) {
-                                item.copy(
-                                    displayName = encoded.displayName,
-                                    mime = encoded.mime,
-                                    sizeBytes = encoded.sizeBytes,
-                                )
-                            } else {
-                                item
-                            }
+    fun attachCachedFiles(files: List<CachedSharedFileSpec>) {
+        if (files.isEmpty()) return
+        val cur = workingState.value
+        val sid = cur.activeSessionId
+        val machineId = cur.machineId
+        val profileName = cur.profileName
+        if (sid.isNullOrBlank() || machineId.isBlank()) {
+            files.forEach { dispatchSharedMediaCleanup(it.path) }
+            return
+        }
+
+        val reader = cachedFileAttachmentReader
+        val client = restClient
+        if (reader == null || client == null) {
+            files.forEach { dispatchSharedMediaCleanup(it.path) }
+            workingState.update {
+                it.copy(
+                    notice = HubNotice.error("File attachments require an active REST client"),
+                )
+            }
+            return
+        }
+
+        val remainingSlots = (MAX_DRAFT_ATTACHMENTS - cur.draftAttachments.size).coerceAtLeast(0)
+        if (remainingSlots == 0) {
+            files.forEach { dispatchSharedMediaCleanup(it.path) }
+            workingState.update {
+                it.copy(notice = HubNotice.error("A prompt can carry at most $MAX_DRAFT_ATTACHMENTS attachments"))
+            }
+            return
+        }
+
+        val toAttach = files.take(remainingSlots)
+        files.drop(remainingSlots).forEach { dispatchSharedMediaCleanup(it.path) }
+        for (spec in toAttach) {
+            launchFileAttachmentUpload(
+                machineId = machineId,
+                profileName = profileName,
+                sid = sid,
+                client = client,
+                initialName = spec.displayName.ifBlank { "file" },
+                initialMime = spec.mimeType.ifBlank { "application/octet-stream" },
+                readBlock = { reader.readCachedFile(spec) },
+                onFinallyCleanup = { dispatchSharedMediaCleanup(spec.path) },
+            )
+        }
+    }
+
+    private fun launchFileAttachmentUpload(
+        machineId: String,
+        profileName: String,
+        sid: String,
+        client: HermesGatewayRestClient,
+        initialName: String,
+        initialMime: String,
+        readBlock: suspend () -> EncodedFileAttachment,
+        retryAction: (() -> Unit)? = null,
+        onFinallyCleanup: () -> Unit = {},
+    ) {
+        val localId = "att_${syntheticIdCounter.incrementAndGet()}"
+        val placeholder = DraftImageAttachment(
+            localId = localId,
+            displayName = initialName,
+            mime = initialMime,
+            previewUriString = null,
+            isUploading = true,
+            isFileAttachment = true,
+        )
+        updateDraftAttachments(machineId, profileName, sid) { it + placeholder }
+
+        val uploadJob = sessionScope.launch {
+            try {
+                val encoded = attachmentEncodeSemaphore.withPermit {
+                    readBlock()
+                }
+                updateDraftAttachments(machineId, profileName, sid) { list ->
+                    list.map { item ->
+                        if (item.localId == localId) {
+                            item.copy(
+                                displayName = encoded.displayName,
+                                mime = encoded.mime,
+                                sizeBytes = encoded.sizeBytes,
+                            )
+                        } else {
+                            item
                         }
                     }
+                }
 
-                    val machine = machineDao.getMachineById(machineId)
-                        ?: machineDao.getPrimaryMachine()
-                        ?: throw IllegalStateException("Machine configuration not found")
+                val machine = machineDao.getMachineById(machineId)
+                    ?: machineDao.getPrimaryMachine()
+                    ?: throw IllegalStateException("Machine configuration not found")
 
-                    val uploadRes = client.uploadChatFile(
-                        machine = machine,
-                        fileName = encoded.displayName,
-                        bytes = encoded.bytes,
-                        mimeType = encoded.mime,
+                val uploadRes = client.uploadChatFile(
+                    machine = machine,
+                    fileName = encoded.displayName,
+                    bytes = encoded.bytes,
+                    mimeType = encoded.mime,
+                    profile = profileName,
+                )
+                if (!uploadRes.ok || uploadRes.path.isBlank()) {
+                    throw IllegalStateException("Gateway rejected file upload")
+                }
+
+                val attachRes = gatewaySessionEngine.sendRpc<FileAttachParams, FileAttachResult>(
+                    machineId = machineId,
+                    method = GatewayMethods.FILE_ATTACH,
+                    params = FileAttachParams(
+                        sessionId = sid,
                         profile = profileName,
-                    )
-                    if (!uploadRes.ok || uploadRes.path.isBlank()) {
-                        throw IllegalStateException("Gateway rejected file upload")
-                    }
+                        path = uploadRes.path,
+                        name = encoded.displayName,
+                        stagedUpload = uploadRes.stagedUpload,
+                    ),
+                )
+                if (!attachRes.attached) {
+                    throw IllegalStateException(attachRes.message ?: "Gateway rejected file attachment")
+                }
 
-                    val attachRes = gatewaySessionEngine.sendRpc<FileAttachParams, FileAttachResult>(
-                        machineId = machineId,
-                        method = GatewayMethods.FILE_ATTACH,
-                        params = FileAttachParams(
-                            sessionId = sid,
-                            profile = profileName,
-                            path = uploadRes.path,
-                            name = encoded.displayName,
-                            stagedUpload = uploadRes.stagedUpload,
+                val resolvedRefText = attachRes.refText.takeIf { it.isNotBlank() }
+                    ?: attachRes.refPath.takeIf { it.isNotBlank() }?.let { "@file:$it" }
+                    ?: attachRes.path.takeIf { it.isNotBlank() }?.let { "@file:$it" }
+                    ?: "@file:${uploadRes.path}"
+
+                updateDraftAttachments(machineId, profileName, sid) { list ->
+                    list.map { item ->
+                        if (item.localId == localId) {
+                            item.copy(
+                                displayName = attachRes.name.takeIf { it.isNotBlank() } ?: encoded.displayName,
+                                mime = encoded.mime,
+                                sizeBytes = encoded.sizeBytes,
+                                isUploading = false,
+                                fileRefText = resolvedRefText,
+                            )
+                        } else {
+                            item
+                        }
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (err: Throwable) {
+                updateDraftAttachments(machineId, profileName, sid) { list ->
+                    list.filterNot { it.localId == localId }
+                }
+                workingState.update { state ->
+                    if (!state.matchesSession(machineId, sid)) return@update state
+                    state.copy(
+                        notice = GatewayErrorMapper.map(
+                            throwable = err,
+                            fallbackMessage = "Failed to attach file. Please try again.",
+                            retryAction = retryAction,
                         ),
                     )
-                    if (!attachRes.attached) {
-                        throw IllegalStateException(attachRes.message ?: "Gateway rejected file attachment")
-                    }
-
-                    val resolvedRefText = attachRes.refText.takeIf { it.isNotBlank() }
-                        ?: attachRes.refPath.takeIf { it.isNotBlank() }?.let { "@file:$it" }
-                        ?: attachRes.path.takeIf { it.isNotBlank() }?.let { "@file:$it" }
-                        ?: "@file:${uploadRes.path}"
-
-                    updateDraftAttachments(machineId, profileName, sid) { list ->
-                        list.map { item ->
-                            if (item.localId == localId) {
-                                item.copy(
-                                    displayName = attachRes.name.takeIf { it.isNotBlank() } ?: encoded.displayName,
-                                    mime = encoded.mime,
-                                    sizeBytes = encoded.sizeBytes,
-                                    isUploading = false,
-                                    fileRefText = resolvedRefText,
-                                )
-                            } else {
-                                item
-                            }
-                        }
-                    }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (err: Throwable) {
-                    updateDraftAttachments(machineId, profileName, sid) { list ->
-                        list.filterNot { it.localId == localId }
-                    }
-                    workingState.update { state ->
-                        if (!state.matchesSession(machineId, sid)) return@update state
-                        state.copy(
-                            notice = GatewayErrorMapper.map(
-                                throwable = err,
-                                fallbackMessage = "Failed to attach file. Please try again.",
-                                retryAction = { attachFiles(listOf(uri)) },
-                            ),
-                        )
-                    }
-                } finally {
-                    attachmentUploadJobs.remove(localId)
                 }
+            } finally {
+                onFinallyCleanup()
+                attachmentUploadJobs.remove(localId)
             }
-            attachmentUploadJobs[localId] = uploadJob
         }
+        attachmentUploadJobs[localId] = uploadJob
     }
 
     private fun launchImageAttachmentUpload(
@@ -5700,6 +5820,7 @@ class ChatThreadViewModel internal constructor(
         profileName: String,
         sessionId: String,
         alternateSessionId: String?,
+        pendingAppendedText: String? = null,
     ) {
         val repo = chatDraftsRepository ?: return
         sessionScope.launch {
@@ -5709,10 +5830,22 @@ class ChatThreadViewModel internal constructor(
                     profileName = profileName,
                     sessionId = sessionId,
                     alternateSessionId = alternateSessionId,
-                ) ?: return@launch
+                )
+                if (saved == null) {
+                    if (!pendingAppendedText.isNullOrBlank()) {
+                        persistCurrentDraft()
+                    }
+                    return@launch
+                }
                 val restoredAttachments = fromPersistedAttachments(saved.attachments)
-                if (saved.text.isEmpty() && restoredAttachments.isEmpty()) return@launch
+                if (saved.text.isEmpty() && restoredAttachments.isEmpty()) {
+                    if (!pendingAppendedText.isNullOrBlank()) {
+                        persistCurrentDraft()
+                    }
+                    return@launch
+                }
                 var restored = false
+                var mergedWithAppended = false
                 workingState.update { state ->
                     val sameSession = state.machineId == machineId &&
                         state.profileName == profileName &&
@@ -5721,26 +5854,57 @@ class ChatThreadViewModel internal constructor(
                             (!alternateSessionId.isNullOrBlank() &&
                                 (state.activeSessionId == alternateSessionId ||
                                     state.storedSessionId == alternateSessionId)))
-                    if (!sameSession || state.draftText.isNotEmpty() || state.draftAttachments.isNotEmpty()) {
-                        return@update state
+                    if (!sameSession) return@update state
+                    if (pendingAppendedText == null) {
+                        if (state.draftText.isNotEmpty() || state.draftAttachments.isNotEmpty()) {
+                            return@update state
+                        }
+                        restored = true
+                        val primaryKey = SessionDraftKey(machineId, profileName, sessionId)
+                        if (saved.text.isNotEmpty()) draftsBySession[primaryKey] = saved.text
+                        if (restoredAttachments.isNotEmpty()) attachmentsBySession[primaryKey] = restoredAttachments
+                        state.activeSessionId?.takeIf { it.isNotBlank() && it != sessionId }?.let { activeSid ->
+                            val activeKey = SessionDraftKey(machineId, profileName, activeSid)
+                            if (saved.text.isNotEmpty()) draftsBySession[activeKey] = saved.text
+                            if (restoredAttachments.isNotEmpty()) attachmentsBySession[activeKey] = restoredAttachments
+                        }
+                        state.copy(
+                            draftText = saved.text,
+                            draftAttachments = restoredAttachments,
+                            isHydratingDraft = false,
+                        )
+                    } else {
+                        val canMergeText = state.draftText == pendingAppendedText || state.draftText.isEmpty()
+                        val mergedText = if (canMergeText && saved.text.isNotEmpty()) {
+                            mergeAppendedDraftText(saved.text, state.draftText)
+                        } else {
+                            state.draftText
+                        }
+                        val mergedAttachments = if (state.draftAttachments.isEmpty()) {
+                            restoredAttachments
+                        } else {
+                            state.draftAttachments
+                        }
+                        mergedWithAppended = true
+                        val primaryKey = SessionDraftKey(machineId, profileName, sessionId)
+                        if (mergedText.isNotEmpty()) draftsBySession[primaryKey] = mergedText
+                        if (mergedAttachments.isNotEmpty()) attachmentsBySession[primaryKey] = mergedAttachments
+                        state.activeSessionId?.takeIf { it.isNotBlank() && it != sessionId }?.let { activeSid ->
+                            val activeKey = SessionDraftKey(machineId, profileName, activeSid)
+                            if (mergedText.isNotEmpty()) draftsBySession[activeKey] = mergedText
+                            if (mergedAttachments.isNotEmpty()) attachmentsBySession[activeKey] = mergedAttachments
+                        }
+                        state.copy(
+                            draftText = mergedText,
+                            draftAttachments = mergedAttachments,
+                            isHydratingDraft = false,
+                        )
                     }
-                    restored = true
-                    val primaryKey = SessionDraftKey(machineId, profileName, sessionId)
-                    if (saved.text.isNotEmpty()) draftsBySession[primaryKey] = saved.text
-                    if (restoredAttachments.isNotEmpty()) attachmentsBySession[primaryKey] = restoredAttachments
-                    state.activeSessionId?.takeIf { it.isNotBlank() && it != sessionId }?.let { activeSid ->
-                        val activeKey = SessionDraftKey(machineId, profileName, activeSid)
-                        if (saved.text.isNotEmpty()) draftsBySession[activeKey] = saved.text
-                        if (restoredAttachments.isNotEmpty()) attachmentsBySession[activeKey] = restoredAttachments
-                    }
-                    state.copy(
-                        draftText = saved.text,
-                        draftAttachments = restoredAttachments,
-                        isHydratingDraft = false,
-                    )
                 }
                 if (restored) {
                     draftPersistJob?.cancel()
+                } else if (mergedWithAppended) {
+                    persistCurrentDraft()
                 }
             } finally {
                 workingState.update { state ->

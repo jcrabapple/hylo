@@ -17,6 +17,7 @@ import app.pixelmark.hylo.ui.chat.HyloBubbleChatActivity
 import app.pixelmark.hylo.ui.navigation.TopLevelDestination
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.Locale
 
 enum class StartNewChatSource {
     INTERNAL,
@@ -38,9 +39,17 @@ sealed interface HyloSystemAction {
         val sharedImageUris: List<Uri> = emptyList(),
         val sharedFileUris: List<Uri> = emptyList(),
         val cachedImagePaths: List<String> = emptyList(),
+        val cachedFilePaths: List<String> = emptyList(),
+        val cachedFileDisplayNames: Map<String, String> = emptyMap(),
+        val cachedFileMimeTypes: Map<String, String> = emptyMap(),
         val droppedImageCount: Int = 0,
         val droppedFileCount: Int = 0,
         val profileOverride: String? = null,
+        val targetMachineId: String? = null,
+        val targetProfileName: String? = null,
+        val targetSessionId: String? = null,
+        val targetSessionTitle: String = "",
+        val targetSessionModel: String = "",
         val requiresConfirmation: Boolean = false,
         val appendToActiveChat: Boolean = false,
         val source: StartNewChatSource = StartNewChatSource.INTERNAL,
