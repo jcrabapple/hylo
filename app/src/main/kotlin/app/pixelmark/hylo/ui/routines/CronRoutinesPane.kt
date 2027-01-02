@@ -80,7 +80,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -113,6 +112,7 @@ import app.pixelmark.hylo.core.database.prefs.RoutineNotificationMode
 import app.pixelmark.hylo.core.database.prefs.SavedRoutineTemplate
 import app.pixelmark.hylo.core.designsystem.component.AgentPolygonAvatar
 import app.pixelmark.hylo.core.designsystem.component.AgentPolygonBadge
+import app.pixelmark.hylo.core.designsystem.component.HyloPullToRefreshBox
 import app.pixelmark.hylo.ui.settings.RoutineAlertOverrideSheet
 import app.pixelmark.hylo.ui.settings.RoutineGlobalPolicySheet
 import app.pixelmark.hylo.ui.settings.formatRoutineAlertBadgeLabel
@@ -297,7 +297,7 @@ internal fun CronRoutinesPane(
         }
 
         val listPaneContent: @Composable (Modifier) -> Unit = { paneModifier ->
-            PullToRefreshBox(
+            HyloPullToRefreshBox(
                 isRefreshing = uiState.isLoading,
                 onRefresh = viewModel::refreshCurrentTab,
                 modifier = paneModifier,

@@ -18,6 +18,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -63,6 +64,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleFloatingActionButton
 import androidx.compose.material3.ToggleFloatingActionButtonDefaults
 import androidx.compose.material3.WavyProgressIndicatorDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshState
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.toPath
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -96,10 +101,15 @@ import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -411,6 +421,70 @@ fun HyloContainedLoadingIndicator(
         containerColor = containerColor,
         indicatorColor = indicatorColor,
         containerShape = containerShape,
+    )
+}
+
+/**
+ * Stable Hylo wrapper around Material 3 [PullToRefreshBox] that supplies the expressive morphing
+ * [PullToRefreshDefaults.LoadingIndicator] by default (`D6`, `docs/creative/DIRECTION-wave1-m3e.md`).
+ *
+ * Uses [MaterialTheme.colorScheme.primaryContainer] for the pill container and
+ * [MaterialTheme.colorScheme.onPrimaryContainer] for the morphing indicator shape, keeping WCAG AA+
+ * contrast across Light, Standard Dark, and AMOLED Black themes while confining
+ * [ExperimentalMaterial3ExpressiveApi] opt-ins to `ExpressivePrimitives.kt`.
+ */
+@Composable
+fun HyloPullToRefreshBox(
+    isRefreshing: Boolean,
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier,
+    state: PullToRefreshState = rememberPullToRefreshState(),
+    contentAlignment: Alignment = Alignment.TopStart,
+    enabled: Boolean = true,
+    threshold: Dp = PullToRefreshDefaults.PositionalThreshold,
+    refreshingContentDescription: String? = "Refreshing",
+    indicator: @Composable BoxScope.() -> Unit = {
+        val indicatorSemantics = when {
+            isRefreshing -> Modifier.semantics(mergeDescendants = true) {
+                if (refreshingContentDescription != null) {
+                    this.contentDescription = refreshingContentDescription
+                }
+                this.liveRegion = LiveRegionMode.Polite
+                this.progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate
+            }
+            state.distanceFraction > 0f -> Modifier.semantics(mergeDescendants = true) {
+                if (refreshingContentDescription != null) {
+                    this.contentDescription = refreshingContentDescription
+                }
+                this.progressBarRangeInfo = ProgressBarRangeInfo(
+                    current = state.distanceFraction.coerceIn(0f, 1f),
+                    range = 0f..1f,
+                )
+            }
+            else -> Modifier.clearAndSetSemantics {}
+        }
+        PullToRefreshDefaults.LoadingIndicator(
+            state = state,
+            isRefreshing = isRefreshing,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .then(indicatorSemantics),
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+        )
+    },
+    content: @Composable BoxScope.() -> Unit,
+) {
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = onRefresh,
+        modifier = modifier,
+        state = state,
+        contentAlignment = contentAlignment,
+        indicator = indicator,
+        enabled = enabled,
+        threshold = threshold,
+        content = content,
     )
 }
 
