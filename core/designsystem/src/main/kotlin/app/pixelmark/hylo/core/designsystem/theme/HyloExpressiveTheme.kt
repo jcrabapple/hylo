@@ -18,7 +18,9 @@ import androidx.compose.ui.platform.LocalContext
 import app.pixelmark.hylo.core.designsystem.color.HyloPaletteEngine
 import app.pixelmark.hylo.core.designsystem.color.HyloSemanticColors
 import app.pixelmark.hylo.core.designsystem.color.LocalHyloSemanticColorsProvider
+import app.pixelmark.hylo.core.designsystem.color.LocalHyloSyntaxPalette
 import app.pixelmark.hylo.core.designsystem.color.PaletteSource
+import app.pixelmark.hylo.core.designsystem.color.rememberHyloSyntaxPalette
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.motion.LocalHyloCalmerMotion
 import app.pixelmark.hylo.core.designsystem.shape.HyloShapes
@@ -59,6 +61,7 @@ fun HyloExpressiveTheme(
         darkTheme = darkTheme,
         amoledBlack = amoledBlack,
     )
+    val syntaxPalette = rememberHyloSyntaxPalette(targetColorScheme)
     val colorScheme = if (animatePaletteTransition) {
         animateHyloColorScheme(
             target = targetColorScheme,
@@ -84,7 +87,10 @@ fun HyloExpressiveTheme(
     }
     val resolvedTypography = typography ?: HyloTypography.rememberTypography()
 
-    CompositionLocalProvider(LocalHyloCalmerMotion provides effectiveCalmerMotion) {
+    CompositionLocalProvider(
+        LocalHyloCalmerMotion provides effectiveCalmerMotion,
+        LocalHyloSyntaxPalette provides syntaxPalette,
+    ) {
         MaterialExpressiveTheme(
             colorScheme = colorScheme,
             motionScheme = motionScheme,
@@ -101,7 +107,7 @@ fun HyloExpressiveTheme(
 }
 
 @Composable
-private fun animateHyloColorScheme(
+internal fun animateHyloColorScheme(
     target: ColorScheme,
     effectsSpec: FiniteAnimationSpec<Color>,
 ): ColorScheme {
@@ -109,6 +115,7 @@ private fun animateHyloColorScheme(
     val onPrimary by animateColorAsState(target.onPrimary, effectsSpec, label = "hylo_onPrimary")
     val primaryContainer by animateColorAsState(target.primaryContainer, effectsSpec, label = "hylo_primaryContainer")
     val onPrimaryContainer by animateColorAsState(target.onPrimaryContainer, effectsSpec, label = "hylo_onPrimaryContainer")
+    val inversePrimary by animateColorAsState(target.inversePrimary, effectsSpec, label = "hylo_inversePrimary")
     val secondary by animateColorAsState(target.secondary, effectsSpec, label = "hylo_secondary")
     val onSecondary by animateColorAsState(target.onSecondary, effectsSpec, label = "hylo_onSecondary")
     val secondaryContainer by animateColorAsState(target.secondaryContainer, effectsSpec, label = "hylo_secondaryContainer")
@@ -123,6 +130,11 @@ private fun animateHyloColorScheme(
     val onSurface by animateColorAsState(target.onSurface, effectsSpec, label = "hylo_onSurface")
     val surfaceVariant by animateColorAsState(target.surfaceVariant, effectsSpec, label = "hylo_surfaceVariant")
     val onSurfaceVariant by animateColorAsState(target.onSurfaceVariant, effectsSpec, label = "hylo_onSurfaceVariant")
+    val surfaceTint by animateColorAsState(target.surfaceTint, effectsSpec, label = "hylo_surfaceTint")
+    val inverseSurface by animateColorAsState(target.inverseSurface, effectsSpec, label = "hylo_inverseSurface")
+    val inverseOnSurface by animateColorAsState(target.inverseOnSurface, effectsSpec, label = "hylo_inverseOnSurface")
+    val surfaceDim by animateColorAsState(target.surfaceDim, effectsSpec, label = "hylo_surfaceDim")
+    val surfaceBright by animateColorAsState(target.surfaceBright, effectsSpec, label = "hylo_surfaceBright")
     val surfaceContainerLowest by animateColorAsState(target.surfaceContainerLowest, effectsSpec, label = "hylo_surfaceLowest")
     val surfaceContainerLow by animateColorAsState(target.surfaceContainerLow, effectsSpec, label = "hylo_surfaceLow")
     val surfaceContainer by animateColorAsState(target.surfaceContainer, effectsSpec, label = "hylo_surfaceContainer")
@@ -130,16 +142,30 @@ private fun animateHyloColorScheme(
     val surfaceContainerHighest by animateColorAsState(target.surfaceContainerHighest, effectsSpec, label = "hylo_surfaceHighest")
     val outline by animateColorAsState(target.outline, effectsSpec, label = "hylo_outline")
     val outlineVariant by animateColorAsState(target.outlineVariant, effectsSpec, label = "hylo_outlineVariant")
+    val scrim by animateColorAsState(target.scrim, effectsSpec, label = "hylo_scrim")
     val error by animateColorAsState(target.error, effectsSpec, label = "hylo_error")
     val onError by animateColorAsState(target.onError, effectsSpec, label = "hylo_onError")
     val errorContainer by animateColorAsState(target.errorContainer, effectsSpec, label = "hylo_errorContainer")
     val onErrorContainer by animateColorAsState(target.onErrorContainer, effectsSpec, label = "hylo_onErrorContainer")
+    val primaryFixed by animateColorAsState(target.primaryFixed, effectsSpec, label = "hylo_primaryFixed")
+    val primaryFixedDim by animateColorAsState(target.primaryFixedDim, effectsSpec, label = "hylo_primaryFixedDim")
+    val onPrimaryFixed by animateColorAsState(target.onPrimaryFixed, effectsSpec, label = "hylo_onPrimaryFixed")
+    val onPrimaryFixedVariant by animateColorAsState(target.onPrimaryFixedVariant, effectsSpec, label = "hylo_onPrimaryFixedVariant")
+    val secondaryFixed by animateColorAsState(target.secondaryFixed, effectsSpec, label = "hylo_secondaryFixed")
+    val secondaryFixedDim by animateColorAsState(target.secondaryFixedDim, effectsSpec, label = "hylo_secondaryFixedDim")
+    val onSecondaryFixed by animateColorAsState(target.onSecondaryFixed, effectsSpec, label = "hylo_onSecondaryFixed")
+    val onSecondaryFixedVariant by animateColorAsState(target.onSecondaryFixedVariant, effectsSpec, label = "hylo_onSecondaryFixedVariant")
+    val tertiaryFixed by animateColorAsState(target.tertiaryFixed, effectsSpec, label = "hylo_tertiaryFixed")
+    val tertiaryFixedDim by animateColorAsState(target.tertiaryFixedDim, effectsSpec, label = "hylo_tertiaryFixedDim")
+    val onTertiaryFixed by animateColorAsState(target.onTertiaryFixed, effectsSpec, label = "hylo_onTertiaryFixed")
+    val onTertiaryFixedVariant by animateColorAsState(target.onTertiaryFixedVariant, effectsSpec, label = "hylo_onTertiaryFixedVariant")
 
     return target.copy(
         primary = primary,
         onPrimary = onPrimary,
         primaryContainer = primaryContainer,
         onPrimaryContainer = onPrimaryContainer,
+        inversePrimary = inversePrimary,
         secondary = secondary,
         onSecondary = onSecondary,
         secondaryContainer = secondaryContainer,
@@ -154,6 +180,11 @@ private fun animateHyloColorScheme(
         onSurface = onSurface,
         surfaceVariant = surfaceVariant,
         onSurfaceVariant = onSurfaceVariant,
+        surfaceTint = surfaceTint,
+        inverseSurface = inverseSurface,
+        inverseOnSurface = inverseOnSurface,
+        surfaceDim = surfaceDim,
+        surfaceBright = surfaceBright,
         surfaceContainerLowest = surfaceContainerLowest,
         surfaceContainerLow = surfaceContainerLow,
         surfaceContainer = surfaceContainer,
@@ -161,10 +192,23 @@ private fun animateHyloColorScheme(
         surfaceContainerHighest = surfaceContainerHighest,
         outline = outline,
         outlineVariant = outlineVariant,
+        scrim = scrim,
         error = error,
         onError = onError,
         errorContainer = errorContainer,
         onErrorContainer = onErrorContainer,
+        primaryFixed = primaryFixed,
+        primaryFixedDim = primaryFixedDim,
+        onPrimaryFixed = onPrimaryFixed,
+        onPrimaryFixedVariant = onPrimaryFixedVariant,
+        secondaryFixed = secondaryFixed,
+        secondaryFixedDim = secondaryFixedDim,
+        onSecondaryFixed = onSecondaryFixed,
+        onSecondaryFixedVariant = onSecondaryFixedVariant,
+        tertiaryFixed = tertiaryFixed,
+        tertiaryFixedDim = tertiaryFixedDim,
+        onTertiaryFixed = onTertiaryFixed,
+        onTertiaryFixedVariant = onTertiaryFixedVariant,
     )
 }
 

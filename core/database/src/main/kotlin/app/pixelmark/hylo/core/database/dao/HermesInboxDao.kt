@@ -4,10 +4,13 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.RawQuery
+import androidx.room.RoomRawQuery
 import androidx.room.Transaction
 import androidx.room.Update
 import androidx.room.Upsert
 import app.pixelmark.hylo.core.database.entity.InboxItemEntity
+import app.pixelmark.hylo.core.database.entity.InboxItemListRow
 import app.pixelmark.hylo.core.database.entity.InboxJobRuleEntity
 import app.pixelmark.hylo.core.database.entity.InboxNotificationEventEntity
 import app.pixelmark.hylo.core.database.entity.InboxPendingMutationEntity
@@ -15,6 +18,7 @@ import app.pixelmark.hylo.core.database.entity.InboxScheduleEntity
 import app.pixelmark.hylo.core.database.entity.InboxSeenDeliveryEntity
 import app.pixelmark.hylo.core.database.entity.InboxServerEntity
 import app.pixelmark.hylo.core.protocol.HyloJson
+import java.util.Locale
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -24,6 +28,292 @@ import kotlinx.serialization.json.longOrNull
 private val FTS_TOKEN_DELIMITER_REGEX: Regex = Regex("[^\\p{L}\\p{N}]+")
 private const val FTS_MAX_QUERY_TOKENS: Int = 16
 private const val IN_CLAUSE_CHUNK_SIZE: Int = 500
+const val INBOX_DEFAULT_LIST_LIMIT: Int = 200
+
+internal const val INBOX_LIST_ROW_SELECT: String =
+    "SELECT " +
+        "inbox_items.localId, " +
+        "inbox_items.machineId, " +
+        "inbox_items.remoteId, " +
+        "inbox_items.source, " +
+        "inbox_items.lane, " +
+        "inbox_items.category, " +
+        "inbox_items.title, " +
+        "inbox_items.summary, " +
+        "inbox_items.status, " +
+        "inbox_items.attention, " +
+        "inbox_items.groupKey, " +
+        "inbox_items.groupLabel, " +
+        "inbox_items.profileName, " +
+        "inbox_items.tsEpochSec, " +
+        "inbox_items.read, " +
+        "inbox_items.starred, " +
+        "inbox_items.archived, " +
+        "inbox_items.snoozedUntilEpochSec, " +
+        "inbox_items.costUsd, " +
+        "inbox_items.tokensIn, " +
+        "inbox_items.tokensOut, " +
+        "inbox_items.hasFullBody, " +
+        "inbox_items.wokeAtEpochSec, " +
+        "inbox_items.effectiveSortSec, " +
+        "inbox_items.diffAddedN, " +
+        "inbox_items.diffRemovedN " +
+        "FROM inbox_items "
+
+internal fun escapeSqlLike(raw: String): String = buildString(raw.length) {
+    for (ch in raw) {
+        when (ch) {
+            '\\', '%', '_' -> {
+                append('\\')
+                append(ch)
+            }
+            else -> append(ch)
+        }
+    }
+}
+
+private fun contentTypeSqlClause(type: String): String? = when (type.trim().lowercase(Locale.ROOT)) {
+    "digest", "digests" ->
+        "(LOWER(TRIM(inbox_items.category)) IN ('digest', 'digests') OR " +
+            "(LOWER(TRIM(inbox_items.source)) = 'delivery' AND LOWER(TRIM(inbox_items.category)) IN ('', 'delivery')))"
+    "report", "reports" ->
+        "LOWER(TRIM(inbox_items.category)) IN ('report', 'reports')"
+    "briefing", "briefings" ->
+        "LOWER(TRIM(inbox_items.category)) IN ('briefing', 'briefings')"
+    "kanban" ->
+        "(LOWER(TRIM(inbox_items.source)) = 'kanban' OR LOWER(TRIM(inbox_items.category)) = 'kanban')"
+    "files", "file", "artifact", "artifacts" ->
+        "(LOWER(TRIM(inbox_items.source)) IN ('artifact', 'artifacts', 'file', 'files') OR " +
+            "LOWER(TRIM(inbox_items.category)) IN ('artifact', 'file', 'files'))"
+    "routine", "cron", "scheduler" ->
+        "(LOWER(TRIM(inbox_items.source)) IN ('cron', 'scheduler') OR " +
+            "LOWER(TRIM(inbox_items.category)) IN ('cron', 'routine', 'scheduler'))"
+    else -> null
+}
+
+/**
+ * Builds a parameterized [RoomRawQuery] for Hermes Inbox list observation that projects only
+ * [InboxItemListRow] columns (never `body`, `diffJson`, or `extraJson`), pushes all lane, filter,
+ * content-type, profile, and FTS4 + lightweight metadata `LIKE` search predicates into SQLite,
+ * and enforces a bounded `LIMIT`.
+ */
+internal fun buildInboxListRawQuery(
+    machineId: String,
+    lane: String,
+    filter: String,
+    profile: String?,
+    typeFilter: String?,
+    searchQuery: String,
+    nowSec: Double,
+    limit: Int,
+): RoomRawQuery {
+    val normalizedLane = lane.trim().lowercase(Locale.ROOT)
+    val normalizedFilter = filter.trim().lowercase(Locale.ROOT)
+    val normalizedType = typeFilter?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() && it != "all" }
+    val normalizedProfile = profile?.trim()?.takeIf { it.isNotEmpty() && !it.equals("all", ignoreCase = true) }
+    val trimmedQuery = searchQuery.trim()
+    val safeLimit = limit.coerceAtLeast(1)
+
+    val where = ArrayList<String>(10)
+    val args = ArrayList<Any>(16)
+
+    where += "inbox_items.machineId = ?"
+    args += machineId
+
+    val orderBy: String
+    when (normalizedLane) {
+        InboxItemEntity.LANE_DELIVERY -> {
+            where += "inbox_items.lane = 'delivery'"
+            when (normalizedFilter) {
+                "starred" -> {
+                    where += "inbox_items.starred = 1"
+                    where += "(inbox_items.snoozedUntilEpochSec IS NULL OR inbox_items.snoozedUntilEpochSec <= ?)"
+                    args += nowSec
+                    orderBy = "ORDER BY inbox_items.tsEpochSec DESC, inbox_items.remoteId DESC"
+                }
+                "archive" -> {
+                    where += "inbox_items.archived = 1"
+                    orderBy = "ORDER BY inbox_items.tsEpochSec DESC, inbox_items.remoteId DESC"
+                }
+                "digests" -> {
+                    where += "inbox_items.archived = 0"
+                    where += "(inbox_items.snoozedUntilEpochSec IS NULL OR inbox_items.snoozedUntilEpochSec <= ?)"
+                    args += nowSec
+                    where += "LOWER(TRIM(inbox_items.category)) IN ('digest', 'digests')"
+                    orderBy = "ORDER BY inbox_items.effectiveSortSec DESC, inbox_items.remoteId DESC"
+                }
+                "reports" -> {
+                    where += "inbox_items.archived = 0"
+                    where += "(inbox_items.snoozedUntilEpochSec IS NULL OR inbox_items.snoozedUntilEpochSec <= ?)"
+                    args += nowSec
+                    where += "LOWER(inbox_items.category) IN ('report', 'reports')"
+                    orderBy = "ORDER BY inbox_items.effectiveSortSec DESC, inbox_items.remoteId DESC"
+                }
+                "briefings" -> {
+                    where += "inbox_items.archived = 0"
+                    where += "(inbox_items.snoozedUntilEpochSec IS NULL OR inbox_items.snoozedUntilEpochSec <= ?)"
+                    args += nowSec
+                    where += "LOWER(inbox_items.category) IN ('briefing', 'briefings')"
+                    orderBy = "ORDER BY inbox_items.effectiveSortSec DESC, inbox_items.remoteId DESC"
+                }
+                else -> {
+                    where += "inbox_items.archived = 0"
+                    where += "(inbox_items.snoozedUntilEpochSec IS NULL OR inbox_items.snoozedUntilEpochSec <= ?)"
+                    args += nowSec
+                    orderBy = "ORDER BY inbox_items.effectiveSortSec DESC, inbox_items.remoteId DESC"
+                }
+            }
+        }
+
+        InboxItemEntity.LANE_ACTIVITY -> {
+            where += "inbox_items.lane = 'activity'"
+            when (normalizedFilter) {
+                "attention" -> {
+                    where += "inbox_items.archived = 0"
+                    where += "inbox_items.attention = 1"
+                    where += "(inbox_items.snoozedUntilEpochSec IS NULL OR inbox_items.snoozedUntilEpochSec <= ?)"
+                    args += nowSec
+                    orderBy = "ORDER BY inbox_items.effectiveSortSec DESC, inbox_items.remoteId DESC"
+                }
+                "starred" -> {
+                    where += "inbox_items.starred = 1"
+                    where += "(inbox_items.snoozedUntilEpochSec IS NULL OR inbox_items.snoozedUntilEpochSec <= ?)"
+                    args += nowSec
+                    orderBy = "ORDER BY inbox_items.tsEpochSec DESC, inbox_items.remoteId DESC"
+                }
+                "archive" -> {
+                    where += "inbox_items.archived = 1"
+                    orderBy = "ORDER BY inbox_items.tsEpochSec DESC, inbox_items.remoteId DESC"
+                }
+                "snoozed" -> {
+                    where += "inbox_items.archived = 0"
+                    where += "inbox_items.snoozedUntilEpochSec IS NOT NULL AND inbox_items.snoozedUntilEpochSec > ?"
+                    args += nowSec
+                    orderBy = "ORDER BY inbox_items.snoozedUntilEpochSec ASC, inbox_items.remoteId DESC"
+                }
+                else -> {
+                    where += "inbox_items.archived = 0"
+                    where += "(inbox_items.snoozedUntilEpochSec IS NULL OR inbox_items.snoozedUntilEpochSec <= ?)"
+                    args += nowSec
+                    orderBy = "ORDER BY inbox_items.effectiveSortSec DESC, inbox_items.remoteId DESC"
+                }
+            }
+        }
+
+        else -> {
+            when (normalizedFilter) {
+                "unread" -> {
+                    where += "inbox_items.archived = 0"
+                    where += "inbox_items.lane IN ('results', 'delivery')"
+                    where += "inbox_items.read = 0"
+                    where += "(inbox_items.snoozedUntilEpochSec IS NULL OR inbox_items.snoozedUntilEpochSec <= ?)"
+                    args += nowSec
+                    orderBy = "ORDER BY inbox_items.effectiveSortSec DESC, inbox_items.remoteId DESC"
+                }
+                "attention" -> {
+                    where += "inbox_items.archived = 0"
+                    where += "inbox_items.lane IN ('results', 'delivery')"
+                    where += "inbox_items.attention = 1"
+                    where += "(inbox_items.snoozedUntilEpochSec IS NULL OR inbox_items.snoozedUntilEpochSec <= ?)"
+                    args += nowSec
+                    orderBy = "ORDER BY inbox_items.effectiveSortSec DESC, inbox_items.remoteId DESC"
+                }
+                "kanban", "files", "digests", "reports", "briefings" -> {
+                    where += "inbox_items.archived = 0"
+                    where += "inbox_items.lane IN ('results', 'delivery')"
+                    where += "(inbox_items.snoozedUntilEpochSec IS NULL OR inbox_items.snoozedUntilEpochSec <= ?)"
+                    args += nowSec
+                    contentTypeSqlClause(normalizedFilter)?.let { where += it }
+                    orderBy = "ORDER BY inbox_items.effectiveSortSec DESC, inbox_items.remoteId DESC"
+                }
+                "starred" -> {
+                    where += "inbox_items.lane IN ('results', 'delivery')"
+                    where += "inbox_items.starred = 1"
+                    where += "(inbox_items.snoozedUntilEpochSec IS NULL OR inbox_items.snoozedUntilEpochSec <= ?)"
+                    args += nowSec
+                    orderBy = "ORDER BY inbox_items.tsEpochSec DESC, inbox_items.remoteId DESC"
+                }
+                "snoozed" -> {
+                    where += "inbox_items.archived = 0"
+                    where += "inbox_items.snoozedUntilEpochSec IS NOT NULL AND inbox_items.snoozedUntilEpochSec > ?"
+                    args += nowSec
+                    orderBy = "ORDER BY inbox_items.snoozedUntilEpochSec ASC, inbox_items.remoteId DESC"
+                }
+                "archive" -> {
+                    where += "inbox_items.archived = 1"
+                    where += "inbox_items.lane IN ('results', 'delivery')"
+                    orderBy = "ORDER BY inbox_items.tsEpochSec DESC, inbox_items.remoteId DESC"
+                }
+                else -> {
+                    where += "inbox_items.archived = 0"
+                    where += "inbox_items.lane IN ('results', 'delivery')"
+                    where += "(inbox_items.snoozedUntilEpochSec IS NULL OR inbox_items.snoozedUntilEpochSec <= ?)"
+                    args += nowSec
+                    orderBy = "ORDER BY inbox_items.effectiveSortSec DESC, inbox_items.remoteId DESC"
+                }
+            }
+        }
+    }
+
+    if (normalizedType != null && normalizedLane != InboxItemEntity.LANE_ACTIVITY) {
+        contentTypeSqlClause(normalizedType)?.let { where += it }
+    }
+
+    if (normalizedProfile != null) {
+        where += "LOWER(TRIM(inbox_items.profileName)) = ?"
+        args += normalizedProfile.lowercase(Locale.ROOT)
+    }
+
+    if (trimmedQuery.isNotEmpty()) {
+        val ftsQuery = buildSafeFtsQuery(trimmedQuery)
+        val likePattern = "%${escapeSqlLike(trimmedQuery.lowercase(Locale.ROOT))}%"
+        if (ftsQuery.isNotEmpty()) {
+            where += "(" +
+                "inbox_items.localId IN (SELECT rowid FROM inbox_items_fts WHERE inbox_items_fts MATCH ?) " +
+                "OR LOWER(inbox_items.title) LIKE ? ESCAPE '\\' " +
+                "OR LOWER(inbox_items.summary) LIKE ? ESCAPE '\\' " +
+                "OR LOWER(inbox_items.groupLabel) LIKE ? ESCAPE '\\' " +
+                "OR LOWER(inbox_items.profileName) LIKE ? ESCAPE '\\' " +
+                "OR LOWER(inbox_items.source) LIKE ? ESCAPE '\\' " +
+                "OR LOWER(inbox_items.category) LIKE ? ESCAPE '\\'" +
+                ")"
+            args += ftsQuery
+        } else {
+            where += "(" +
+                "LOWER(inbox_items.title) LIKE ? ESCAPE '\\' " +
+                "OR LOWER(inbox_items.summary) LIKE ? ESCAPE '\\' " +
+                "OR LOWER(inbox_items.groupLabel) LIKE ? ESCAPE '\\' " +
+                "OR LOWER(inbox_items.profileName) LIKE ? ESCAPE '\\' " +
+                "OR LOWER(inbox_items.source) LIKE ? ESCAPE '\\' " +
+                "OR LOWER(inbox_items.category) LIKE ? ESCAPE '\\'" +
+                ")"
+        }
+        repeat(6) { args += likePattern }
+    }
+
+    val sql = buildString {
+        append(INBOX_LIST_ROW_SELECT)
+        append("WHERE ")
+        append(where.joinToString(separator = " AND "))
+        append(' ')
+        append(orderBy)
+        append(" LIMIT ?")
+    }
+    args += safeLimit.toLong()
+
+    return RoomRawQuery(sql) { statement ->
+        args.forEachIndexed { idx, value ->
+            val bindIndex = idx + 1
+            when (value) {
+                is String -> statement.bindText(bindIndex, value)
+                is Double -> statement.bindDouble(bindIndex, value)
+                is Long -> statement.bindLong(bindIndex, value)
+                is Int -> statement.bindLong(bindIndex, value.toLong())
+                else -> statement.bindText(bindIndex, value.toString())
+            }
+        }
+    }
+}
 
 data class InboxItemLocalIdMapping(
     val remoteId: Long,
@@ -138,107 +428,158 @@ interface HermesInboxDao {
 
     // ---- Items ----
 
+    @RawQuery(observedEntities = [InboxItemEntity::class])
+    fun observeFilteredListRows(query: RoomRawQuery): Flow<List<InboxItemListRow>>
+
+    fun observeFilteredItems(
+        machineId: String,
+        lane: String,
+        filter: String,
+        profile: String? = null,
+        typeFilter: String? = null,
+        searchQuery: String = "",
+        nowSec: Double,
+        limit: Int = INBOX_DEFAULT_LIST_LIMIT,
+    ): Flow<List<InboxItemListRow>> {
+        val query = buildInboxListRawQuery(
+            machineId = machineId,
+            lane = lane,
+            filter = filter,
+            profile = profile,
+            typeFilter = typeFilter,
+            searchQuery = searchQuery,
+            nowSec = nowSec,
+            limit = limit,
+        )
+        return observeFilteredListRows(query)
+    }
+
     @Query(
-        "SELECT * FROM inbox_items " +
-            "WHERE machineId = :machineId AND lane IN ('results', 'delivery') AND archived = 0 " +
-            "AND (snoozedUntilEpochSec IS NULL OR snoozedUntilEpochSec <= :nowSec) " +
-            "ORDER BY MAX(tsEpochSec, COALESCE(wokeAtEpochSec, 0.0)) DESC, remoteId DESC",
+        INBOX_LIST_ROW_SELECT +
+            "WHERE inbox_items.machineId = :machineId AND inbox_items.archived = 0 " +
+            "AND inbox_items.lane IN ('results', 'delivery') " +
+            "AND (inbox_items.snoozedUntilEpochSec IS NULL OR inbox_items.snoozedUntilEpochSec <= :nowSec) " +
+            "ORDER BY inbox_items.effectiveSortSec DESC, inbox_items.remoteId DESC " +
+            "LIMIT :limit",
     )
     fun observeUnifiedInboxItems(
         machineId: String,
         nowSec: Double,
-    ): Flow<List<InboxItemEntity>>
+        limit: Int = INBOX_DEFAULT_LIST_LIMIT,
+    ): Flow<List<InboxItemListRow>>
 
     @Query(
-        "SELECT * FROM inbox_items " +
-            "WHERE machineId = :machineId AND lane = :lane AND archived = 0 " +
-            "AND (snoozedUntilEpochSec IS NULL OR snoozedUntilEpochSec <= :nowSec) " +
-            "ORDER BY MAX(tsEpochSec, COALESCE(wokeAtEpochSec, 0.0)) DESC, remoteId DESC",
+        INBOX_LIST_ROW_SELECT +
+            "WHERE inbox_items.machineId = :machineId AND inbox_items.archived = 0 " +
+            "AND inbox_items.lane = :lane " +
+            "AND (inbox_items.snoozedUntilEpochSec IS NULL OR inbox_items.snoozedUntilEpochSec <= :nowSec) " +
+            "ORDER BY inbox_items.effectiveSortSec DESC, inbox_items.remoteId DESC " +
+            "LIMIT :limit",
     )
     fun observeItemsByLane(
         machineId: String,
         lane: String,
         nowSec: Double,
-    ): Flow<List<InboxItemEntity>>
+        limit: Int = INBOX_DEFAULT_LIST_LIMIT,
+    ): Flow<List<InboxItemListRow>>
 
     @Query(
-        "SELECT * FROM inbox_items " +
-            "WHERE machineId = :machineId AND lane = 'delivery' AND archived = 0 " +
-            "AND (snoozedUntilEpochSec IS NULL OR snoozedUntilEpochSec <= :nowSec) " +
-            "ORDER BY MAX(tsEpochSec, COALESCE(wokeAtEpochSec, 0.0)) DESC, remoteId DESC",
+        INBOX_LIST_ROW_SELECT +
+            "WHERE inbox_items.machineId = :machineId AND inbox_items.archived = 0 " +
+            "AND inbox_items.lane = 'delivery' " +
+            "AND (inbox_items.snoozedUntilEpochSec IS NULL OR inbox_items.snoozedUntilEpochSec <= :nowSec) " +
+            "ORDER BY inbox_items.effectiveSortSec DESC, inbox_items.remoteId DESC " +
+            "LIMIT :limit",
     )
     fun observeDigests(
         machineId: String,
         nowSec: Double,
-    ): Flow<List<InboxItemEntity>>
+        limit: Int = INBOX_DEFAULT_LIST_LIMIT,
+    ): Flow<List<InboxItemListRow>>
 
     @Query(
-        "SELECT * FROM inbox_items " +
-            "WHERE machineId = :machineId AND lane IN ('results', 'delivery') AND archived = 0 AND attention = 1 " +
-            "AND (snoozedUntilEpochSec IS NULL OR snoozedUntilEpochSec <= :nowSec) " +
-            "ORDER BY MAX(tsEpochSec, COALESCE(wokeAtEpochSec, 0.0)) DESC, remoteId DESC",
+        INBOX_LIST_ROW_SELECT +
+            "WHERE inbox_items.machineId = :machineId AND inbox_items.archived = 0 " +
+            "AND inbox_items.lane IN ('results', 'delivery') AND inbox_items.attention = 1 " +
+            "AND (inbox_items.snoozedUntilEpochSec IS NULL OR inbox_items.snoozedUntilEpochSec <= :nowSec) " +
+            "ORDER BY inbox_items.effectiveSortSec DESC, inbox_items.remoteId DESC " +
+            "LIMIT :limit",
     )
     fun observeAttentionItems(
         machineId: String,
         nowSec: Double,
-    ): Flow<List<InboxItemEntity>>
+        limit: Int = INBOX_DEFAULT_LIST_LIMIT,
+    ): Flow<List<InboxItemListRow>>
 
     @Query(
-        "SELECT * FROM inbox_items " +
-            "WHERE machineId = :machineId AND lane = :lane AND archived = 0 AND attention = 1 " +
-            "AND (snoozedUntilEpochSec IS NULL OR snoozedUntilEpochSec <= :nowSec) " +
-            "ORDER BY MAX(tsEpochSec, COALESCE(wokeAtEpochSec, 0.0)) DESC, remoteId DESC",
+        INBOX_LIST_ROW_SELECT +
+            "WHERE inbox_items.machineId = :machineId AND inbox_items.archived = 0 " +
+            "AND inbox_items.lane = :lane AND inbox_items.attention = 1 " +
+            "AND (inbox_items.snoozedUntilEpochSec IS NULL OR inbox_items.snoozedUntilEpochSec <= :nowSec) " +
+            "ORDER BY inbox_items.effectiveSortSec DESC, inbox_items.remoteId DESC " +
+            "LIMIT :limit",
     )
     fun observeAttentionItemsByLane(
         machineId: String,
         lane: String,
         nowSec: Double,
-    ): Flow<List<InboxItemEntity>>
+        limit: Int = INBOX_DEFAULT_LIST_LIMIT,
+    ): Flow<List<InboxItemListRow>>
 
     @Query(
-        "SELECT * FROM inbox_items " +
-            "WHERE machineId = :machineId AND starred = 1 " +
-            "AND (snoozedUntilEpochSec IS NULL OR snoozedUntilEpochSec <= :nowSec) " +
-            "ORDER BY tsEpochSec DESC, remoteId DESC",
+        INBOX_LIST_ROW_SELECT +
+            "WHERE inbox_items.machineId = :machineId AND inbox_items.starred = 1 " +
+            "AND (inbox_items.snoozedUntilEpochSec IS NULL OR inbox_items.snoozedUntilEpochSec <= :nowSec) " +
+            "ORDER BY inbox_items.tsEpochSec DESC, inbox_items.remoteId DESC " +
+            "LIMIT :limit",
     )
     fun observeStarredItems(
         machineId: String,
         nowSec: Double = Double.MAX_VALUE,
-    ): Flow<List<InboxItemEntity>>
+        limit: Int = INBOX_DEFAULT_LIST_LIMIT,
+    ): Flow<List<InboxItemListRow>>
 
     @Query(
-        "SELECT * FROM inbox_items " +
-            "WHERE machineId = :machineId AND lane IN ('results', 'delivery') AND starred = 1 " +
-            "AND (snoozedUntilEpochSec IS NULL OR snoozedUntilEpochSec <= :nowSec) " +
-            "ORDER BY tsEpochSec DESC, remoteId DESC",
+        INBOX_LIST_ROW_SELECT +
+            "WHERE inbox_items.machineId = :machineId AND inbox_items.lane IN ('results', 'delivery') " +
+            "AND inbox_items.starred = 1 " +
+            "AND (inbox_items.snoozedUntilEpochSec IS NULL OR inbox_items.snoozedUntilEpochSec <= :nowSec) " +
+            "ORDER BY inbox_items.tsEpochSec DESC, inbox_items.remoteId DESC " +
+            "LIMIT :limit",
     )
     fun observeStarredExplicitItems(
         machineId: String,
         nowSec: Double,
-    ): Flow<List<InboxItemEntity>>
+        limit: Int = INBOX_DEFAULT_LIST_LIMIT,
+    ): Flow<List<InboxItemListRow>>
 
     @Query(
-        "SELECT * FROM inbox_items " +
-            "WHERE machineId = :machineId AND lane = :lane AND starred = 1 " +
-            "AND (snoozedUntilEpochSec IS NULL OR snoozedUntilEpochSec <= :nowSec) " +
-            "ORDER BY tsEpochSec DESC, remoteId DESC",
+        INBOX_LIST_ROW_SELECT +
+            "WHERE inbox_items.machineId = :machineId AND inbox_items.lane = :lane " +
+            "AND inbox_items.starred = 1 " +
+            "AND (inbox_items.snoozedUntilEpochSec IS NULL OR inbox_items.snoozedUntilEpochSec <= :nowSec) " +
+            "ORDER BY inbox_items.tsEpochSec DESC, inbox_items.remoteId DESC " +
+            "LIMIT :limit",
     )
     fun observeStarredItemsByLane(
         machineId: String,
         lane: String,
         nowSec: Double,
-    ): Flow<List<InboxItemEntity>>
+        limit: Int = INBOX_DEFAULT_LIST_LIMIT,
+    ): Flow<List<InboxItemListRow>>
 
     @Query(
-        "SELECT * FROM inbox_items " +
-            "WHERE machineId = :machineId AND archived = 0 " +
-            "AND snoozedUntilEpochSec IS NOT NULL AND snoozedUntilEpochSec > :nowSec " +
-            "ORDER BY snoozedUntilEpochSec ASC, remoteId DESC",
+        INBOX_LIST_ROW_SELECT +
+            "WHERE inbox_items.machineId = :machineId AND inbox_items.archived = 0 " +
+            "AND inbox_items.snoozedUntilEpochSec IS NOT NULL AND inbox_items.snoozedUntilEpochSec > :nowSec " +
+            "ORDER BY inbox_items.snoozedUntilEpochSec ASC, inbox_items.remoteId DESC " +
+            "LIMIT :limit",
     )
     fun observeSnoozedItems(
         machineId: String,
         nowSec: Double,
-    ): Flow<List<InboxItemEntity>>
+        limit: Int = INBOX_DEFAULT_LIST_LIMIT,
+    ): Flow<List<InboxItemListRow>>
 
     @Query(
         "SELECT MIN(snoozedUntilEpochSec) FROM inbox_items " +
@@ -258,28 +599,40 @@ interface HermesInboxDao {
     fun observeDistinctProfiles(machineId: String): Flow<List<String>>
 
     @Query(
-        "SELECT * FROM inbox_items " +
-            "WHERE machineId = :machineId AND archived = 1 " +
-            "ORDER BY tsEpochSec DESC, remoteId DESC",
+        INBOX_LIST_ROW_SELECT +
+            "WHERE inbox_items.machineId = :machineId AND inbox_items.archived = 1 " +
+            "ORDER BY inbox_items.tsEpochSec DESC, inbox_items.remoteId DESC " +
+            "LIMIT :limit",
     )
-    fun observeArchivedItems(machineId: String): Flow<List<InboxItemEntity>>
+    fun observeArchivedItems(
+        machineId: String,
+        limit: Int = INBOX_DEFAULT_LIST_LIMIT,
+    ): Flow<List<InboxItemListRow>>
 
     @Query(
-        "SELECT * FROM inbox_items " +
-            "WHERE machineId = :machineId AND lane IN ('results', 'delivery') AND archived = 1 " +
-            "ORDER BY tsEpochSec DESC, remoteId DESC",
+        INBOX_LIST_ROW_SELECT +
+            "WHERE inbox_items.machineId = :machineId AND inbox_items.archived = 1 " +
+            "AND inbox_items.lane IN ('results', 'delivery') " +
+            "ORDER BY inbox_items.tsEpochSec DESC, inbox_items.remoteId DESC " +
+            "LIMIT :limit",
     )
-    fun observeArchivedExplicitItems(machineId: String): Flow<List<InboxItemEntity>>
+    fun observeArchivedExplicitItems(
+        machineId: String,
+        limit: Int = INBOX_DEFAULT_LIST_LIMIT,
+    ): Flow<List<InboxItemListRow>>
 
     @Query(
-        "SELECT * FROM inbox_items " +
-            "WHERE machineId = :machineId AND lane = :lane AND archived = 1 " +
-            "ORDER BY tsEpochSec DESC, remoteId DESC",
+        INBOX_LIST_ROW_SELECT +
+            "WHERE inbox_items.machineId = :machineId AND inbox_items.archived = 1 " +
+            "AND inbox_items.lane = :lane " +
+            "ORDER BY inbox_items.tsEpochSec DESC, inbox_items.remoteId DESC " +
+            "LIMIT :limit",
     )
     fun observeArchivedItemsByLane(
         machineId: String,
         lane: String,
-    ): Flow<List<InboxItemEntity>>
+        limit: Int = INBOX_DEFAULT_LIST_LIMIT,
+    ): Flow<List<InboxItemListRow>>
 
     @Query(
         "SELECT TRIM(profileName) AS profileName, COUNT(*) AS unreadCount " +
@@ -296,18 +649,18 @@ interface HermesInboxDao {
     ): Flow<List<InboxProfileUnreadCount>>
 
     @Query(
-        "SELECT * FROM inbox_items " +
-            "WHERE machineId = :machineId AND lane IN ('results', 'delivery') " +
-            "AND archived = 0 AND read = 0 " +
-            "AND (snoozedUntilEpochSec IS NULL OR snoozedUntilEpochSec <= :nowSec) " +
-            "ORDER BY attention DESC, MAX(tsEpochSec, COALESCE(wokeAtEpochSec, 0.0)) DESC, remoteId DESC " +
+        INBOX_LIST_ROW_SELECT +
+            "WHERE inbox_items.machineId = :machineId AND inbox_items.archived = 0 " +
+            "AND inbox_items.lane IN ('results', 'delivery') AND inbox_items.read = 0 " +
+            "AND (inbox_items.snoozedUntilEpochSec IS NULL OR inbox_items.snoozedUntilEpochSec <= :nowSec) " +
+            "ORDER BY inbox_items.attention DESC, inbox_items.effectiveSortSec DESC, inbox_items.remoteId DESC " +
             "LIMIT :limit",
     )
     fun observeUnreadExplicitItems(
         machineId: String,
         nowSec: Double,
         limit: Int = 20,
-    ): Flow<List<InboxItemEntity>>
+    ): Flow<List<InboxItemListRow>>
 
     @Query(
         "SELECT " +
@@ -475,11 +828,12 @@ interface HermesInboxDao {
             }
 
             for (item in byRemoteId.values) {
-                val existingLocalId = existingLocalIds[item.remoteId]
+                val normalized = item.withNormalizedEffectiveSortSec()
+                val existingLocalId = existingLocalIds[normalized.remoteId]
                 if (existingLocalId != null) {
-                    toUpdate.add(item.copy(localId = existingLocalId))
+                    toUpdate.add(normalized.copy(localId = existingLocalId))
                 } else {
-                    toInsert.add(item.copy(localId = 0L))
+                    toInsert.add(normalized.copy(localId = 0L))
                 }
             }
         }
@@ -533,6 +887,7 @@ interface HermesInboxDao {
             "SET read = :read, starred = :starred, archived = :archived, " +
             "snoozedUntilEpochSec = :snoozedUntilEpochSec, " +
             "wokeAtEpochSec = :wokeAtEpochSec, " +
+            "effectiveSortSec = MAX(tsEpochSec, COALESCE(:wokeAtEpochSec, 0.0)), " +
             "autoArchiveExempt = :autoArchiveExempt " +
             "WHERE machineId = :machineId AND remoteId = :remoteId",
     )
@@ -549,7 +904,7 @@ interface HermesInboxDao {
 
     @Query(
         "UPDATE inbox_items " +
-            "SET read = 1, wokeAtEpochSec = NULL " +
+            "SET read = 1, wokeAtEpochSec = NULL, effectiveSortSec = MAX(tsEpochSec, 0.0) " +
             "WHERE machineId = :machineId AND remoteId IN (:remoteIds)",
     )
     suspend fun markItemsReadByRemoteIdsChunk(
@@ -589,7 +944,8 @@ interface HermesInboxDao {
 
     @Query(
         "UPDATE inbox_items " +
-            "SET archived = 1, snoozedUntilEpochSec = NULL, wokeAtEpochSec = NULL " +
+            "SET archived = 1, snoozedUntilEpochSec = NULL, wokeAtEpochSec = NULL, " +
+            "effectiveSortSec = MAX(tsEpochSec, 0.0) " +
             "WHERE machineId = :machineId AND remoteId IN (:remoteIds)",
     )
     suspend fun markItemsArchivedByRemoteIdsChunk(
@@ -629,7 +985,8 @@ interface HermesInboxDao {
 
     @Query(
         "UPDATE inbox_items " +
-            "SET snoozedUntilEpochSec = :snoozedUntilEpochSec, wokeAtEpochSec = NULL " +
+            "SET snoozedUntilEpochSec = :snoozedUntilEpochSec, wokeAtEpochSec = NULL, " +
+            "effectiveSortSec = MAX(tsEpochSec, 0.0) " +
             "WHERE machineId = :machineId AND remoteId IN (:remoteIds)",
     )
     suspend fun markItemsSnoozedByRemoteIdsChunk(
@@ -752,10 +1109,19 @@ interface HermesInboxDao {
     suspend fun mergeSyncedItemsPage(
         machineId: String,
         remoteIds: List<Long>,
+        protectedIds: Set<Long> = emptySet(),
         transform: (pendingIds: Set<Long>, existingByRemoteId: Map<Long, InboxItemEntity>) -> List<InboxItemEntity>,
     ) {
         if (remoteIds.isEmpty()) return
-        val pendingIds = collectAllPendingItemIds(machineId)
+        val dbPendingIds = collectAllPendingItemIds(machineId)
+        val pendingIds = if (protectedIds.isEmpty()) {
+            dbPendingIds
+        } else {
+            HashSet<Long>(dbPendingIds.size + protectedIds.size).apply {
+                addAll(dbPendingIds)
+                addAll(protectedIds)
+            }
+        }
         val existingByRemoteId = getItemsByRemoteIds(machineId, remoteIds).associateBy { it.remoteId }
         val mapped = transform(pendingIds, existingByRemoteId)
         if (mapped.isNotEmpty()) {

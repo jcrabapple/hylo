@@ -35,8 +35,6 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -75,6 +73,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
+import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedDropdownMenu
+import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedMenuItem
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
 import app.pixelmark.hylo.core.designsystem.type.HyloMonoFontFamily
@@ -516,13 +516,13 @@ internal fun GenUiFormBlockView(
                                 ) {
                                     Text(text = selectedLabel, modifier = Modifier.weight(1f))
                                 }
-                                DropdownMenu(
+                                HyloSegmentedDropdownMenu(
                                     expanded = menuOpen,
                                     onDismissRequest = { menuOpen = false },
                                 ) {
                                     for (opt in field.options) {
-                                        DropdownMenuItem(
-                                            text = { Text(opt.label) },
+                                        HyloSegmentedMenuItem(
+                                            text = opt.label,
                                             onClick = {
                                                 stateHolder.updateFormField(
                                                     form,
@@ -726,9 +726,18 @@ internal fun GenUiCalculatorBlockView(
                 )
             }
 
-            if (calculator.chart != null) {
-                val liveChart = remember(calculator.chart, inputMap) {
-                    evaluateLiveCalculatorChart(calculator.chart, inputMap, calculator.path)
+            val chartSpec = calculator.chart
+            if (chartSpec != null) {
+                val parsedChartFormulas = remember(chartSpec) {
+                    preparseCalcChartFormulas(chartSpec)
+                }
+                val liveChart = remember(chartSpec, parsedChartFormulas, inputMap) {
+                    evaluateLiveCalculatorChart(
+                        spec = chartSpec,
+                        inputs = inputMap,
+                        parentPath = calculator.path,
+                        parsedFormulas = parsedChartFormulas,
+                    )
                 }
                 if (liveChart != null) {
                     GenUiChartBlockView(
@@ -811,15 +820,34 @@ internal fun snapSliderValue(
     return if (snapped.isFinite()) snapped.coerceIn(min, max) else raw.coerceIn(min, max)
 }
 
-private fun evaluateLiveCalculatorChart(
+internal data class ParsedCalcChartFormulas(
+    val fromAst: GenUiFormulaEvaluator.FormulaAst?,
+    val toAst: GenUiFormulaEvaluator.FormulaAst?,
+    val stepAst: GenUiFormulaEvaluator.FormulaAst?,
+    val seriesAsts: List<GenUiFormulaEvaluator.FormulaAst?>,
+)
+
+internal fun preparseCalcChartFormulas(spec: CalcChartSpec): ParsedCalcChartFormulas =
+    ParsedCalcChartFormulas(
+        fromAst = GenUiFormulaEvaluator.parseOrNull(spec.fromExpr),
+        toAst = GenUiFormulaEvaluator.parseOrNull(spec.toExpr),
+        stepAst = GenUiFormulaEvaluator.parseOrNull(spec.stepExpr),
+        seriesAsts = spec.series.map { GenUiFormulaEvaluator.parseOrNull(it.formula) },
+    )
+
+internal fun evaluateLiveCalculatorChart(
     spec: CalcChartSpec,
     inputs: Map<String, Double>,
     parentPath: String,
+    parsedFormulas: ParsedCalcChartFormulas = preparseCalcChartFormulas(spec),
 ): GenUiBlock.Chart? {
     val budget = GenUiFormulaEvaluator.OperationBudget(10_000)
-    val from = GenUiFormulaEvaluator.evaluate(spec.fromExpr, inputs, budget) ?: return null
-    val to = GenUiFormulaEvaluator.evaluate(spec.toExpr, inputs, budget) ?: return null
-    val step = GenUiFormulaEvaluator.evaluate(spec.stepExpr, inputs, budget)?.takeIf { it > 0.0 } ?: return null
+    val fromAst = parsedFormulas.fromAst ?: return null
+    val toAst = parsedFormulas.toAst ?: return null
+    val stepAst = parsedFormulas.stepAst ?: return null
+    val from = GenUiFormulaEvaluator.evaluate(fromAst, inputs, budget) ?: return null
+    val to = GenUiFormulaEvaluator.evaluate(toAst, inputs, budget) ?: return null
+    val step = GenUiFormulaEvaluator.evaluate(stepAst, inputs, budget)?.takeIf { it > 0.0 } ?: return null
     if (to < from) return null
 
     val xPoints = mutableListOf<Double>()
@@ -834,10 +862,16 @@ private fun evaluateLiveCalculatorChart(
         val formatted = GenUiNumberFormatter.formatNumber(xVal)
         spec.labelTemplate?.replace("{${spec.xVarName}}", formatted) ?: formatted
     }
-    val series = spec.series.map { sFormula ->
-        val data = xPoints.map { xVal ->
-            val varsWithX = inputs + (spec.xVarName to xVal)
-            GenUiFormulaEvaluator.evaluate(sFormula.formula, varsWithX, budget)
+    val varsWithX = HashMap<String, Double>(inputs.size + 1).apply { putAll(inputs) }
+    val series = spec.series.mapIndexed { index, sFormula ->
+        val seriesAst = parsedFormulas.seriesAsts.getOrNull(index)
+        val data = if (seriesAst == null) {
+            List<Double?>(xPoints.size) { null }
+        } else {
+            xPoints.map { xVal ->
+                varsWithX[spec.xVarName] = xVal
+                GenUiFormulaEvaluator.evaluate(seriesAst, varsWithX, budget)
+            }
         }
         ChartSeriesSpec(name = sFormula.name, data = data)
     }
@@ -926,15 +960,19 @@ internal fun GenUiSimulateBlockView(
                 }
             }
 
+            val parsedPileAsts = remember(simulate.piles) {
+                preparseSimulatePileFormulas(simulate.piles)
+            }
             // Evaluated once per (sliders, step) change rather than on every recomposition, and laid
             // out two per row like the calculator so phones keep readable figures.
-            val pileValues = remember(simulate, baseVars, currentT) {
-                simulate.piles.map { pile ->
-                    pile to GenUiFormulaEvaluator.evaluate(
-                        pile.formula,
-                        baseVars + (simulate.timeAxis.varName to currentT),
-                    )
-                }
+            val pileValues = remember(simulate, parsedPileAsts, baseVars, currentT) {
+                evaluateSimulatePileValues(
+                    piles = simulate.piles,
+                    parsedPileAsts = parsedPileAsts,
+                    baseVars = baseVars,
+                    timeVarName = simulate.timeAxis.varName,
+                    currentT = currentT,
+                )
             }
             val pileFigures = remember(pileValues, simulate.unit) {
                 pileValues.map { (pile, v) ->
@@ -985,33 +1023,12 @@ internal fun GenUiSimulateBlockView(
                     palette = palette,
                 )
             } else {
-                val simChart = remember(simulate, baseVars, currentStep) {
-                    val maxStepShown = currentStep.coerceAtLeast(1)
-                    val sampleStride = (maxStepShown / 40).coerceAtLeast(1)
-                    val stepIndices = (0..maxStepShown step sampleStride).toList()
-                    val xLabels = stepIndices.map { idx ->
-                        GenUiNumberFormatter.formatWithUnit(
-                            GenUiNumberFormatter.formatNumber(idx * simulate.timeAxis.step),
-                            simulate.timeAxis.unit,
-                        )
-                    }
-                    val series = simulate.piles.map { pile ->
-                        val data = stepIndices.map { idx ->
-                            val tVal = idx * simulate.timeAxis.step
-                            GenUiFormulaEvaluator.evaluate(
-                                pile.formula,
-                                baseVars + (simulate.timeAxis.varName to tVal),
-                            )
-                        }
-                        ChartSeriesSpec(name = pile.name, data = data)
-                    }
-                    GenUiBlock.Chart(
-                        title = null,
-                        kind = ChartKind.LINE,
-                        unit = simulate.unit,
-                        xLabels = xLabels,
-                        series = series,
-                        path = "${simulate.path}.simchart",
+                val simChart = remember(simulate, parsedPileAsts, baseVars, currentStep) {
+                    evaluateSimulateChart(
+                        simulate = simulate,
+                        parsedPileAsts = parsedPileAsts,
+                        baseVars = baseVars,
+                        currentStep = currentStep,
                     )
                 }
                 GenUiChartBlockView(
@@ -1022,6 +1039,71 @@ internal fun GenUiSimulateBlockView(
             }
         }
     }
+}
+
+internal fun preparseSimulatePileFormulas(
+    piles: List<SimPileSpec>,
+): List<GenUiFormulaEvaluator.FormulaAst?> =
+    piles.map { GenUiFormulaEvaluator.parseOrNull(it.formula) }
+
+internal fun evaluateSimulatePileValues(
+    piles: List<SimPileSpec>,
+    parsedPileAsts: List<GenUiFormulaEvaluator.FormulaAst?>,
+    baseVars: Map<String, Double>,
+    timeVarName: String,
+    currentT: Double,
+): List<Pair<SimPileSpec, Double?>> {
+    val varsWithT = HashMap<String, Double>(baseVars.size + 1).apply {
+        putAll(baseVars)
+        put(timeVarName, currentT)
+    }
+    return piles.mapIndexed { index, pile ->
+        val ast = parsedPileAsts.getOrNull(index)
+        val value = if (ast == null) {
+            null
+        } else {
+            GenUiFormulaEvaluator.evaluate(ast, varsWithT)
+        }
+        pile to value
+    }
+}
+
+internal fun evaluateSimulateChart(
+    simulate: GenUiBlock.Simulate,
+    parsedPileAsts: List<GenUiFormulaEvaluator.FormulaAst?>,
+    baseVars: Map<String, Double>,
+    currentStep: Int,
+): GenUiBlock.Chart {
+    val maxStepShown = currentStep.coerceAtLeast(1)
+    val sampleStride = (maxStepShown / 40).coerceAtLeast(1)
+    val stepIndices = (0..maxStepShown step sampleStride).toList()
+    val xLabels = stepIndices.map { idx ->
+        GenUiNumberFormatter.formatWithUnit(
+            GenUiNumberFormatter.formatNumber(idx * simulate.timeAxis.step),
+            simulate.timeAxis.unit,
+        )
+    }
+    val varsWithT = HashMap<String, Double>(baseVars.size + 1).apply { putAll(baseVars) }
+    val series = simulate.piles.mapIndexed { index, pile ->
+        val ast = parsedPileAsts.getOrNull(index)
+        val data = if (ast == null) {
+            List<Double?>(stepIndices.size) { null }
+        } else {
+            stepIndices.map { idx ->
+                varsWithT[simulate.timeAxis.varName] = idx * simulate.timeAxis.step
+                GenUiFormulaEvaluator.evaluate(ast, varsWithT)
+            }
+        }
+        ChartSeriesSpec(name = pile.name, data = data)
+    }
+    return GenUiBlock.Chart(
+        title = null,
+        kind = ChartKind.LINE,
+        unit = simulate.unit,
+        xLabels = xLabels,
+        series = series,
+        path = "${simulate.path}.simchart",
+    )
 }
 
 @Composable

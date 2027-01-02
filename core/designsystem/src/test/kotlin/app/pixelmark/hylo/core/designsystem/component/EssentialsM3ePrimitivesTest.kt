@@ -19,8 +19,10 @@ import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -424,7 +426,7 @@ class EssentialsM3ePrimitivesTest {
                             Text("Dark Card Item", modifier = Modifier.padding(12.dp))
                         }
                     }
-                    HyloGroupedRowContainer(
+                    HyloRichSegmentedCard(
                         index = 0,
                         count = 1,
                         containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
@@ -448,5 +450,73 @@ class EssentialsM3ePrimitivesTest {
         composeTestRule.waitForIdle()
         assertTrue("Expected light root ink in AMOLED theme, got $rootContentColor", rootContentColor.luminance() > 0.5f)
         assertTrue("Expected light item ink in AMOLED theme, got $cardItemContentColor", cardItemContentColor.luminance() > 0.5f)
+    }
+
+    @Test
+    fun segmentedListGroup_rendersNativeSegmentedListItemsAcrossLightDarkAndAmoled() {
+        var darkTheme by mutableStateOf(false)
+        var amoledBlack by mutableStateOf(false)
+        var clicks by mutableIntStateOf(0)
+        var checked by mutableStateOf(false)
+
+        composeTestRule.setContent {
+            HyloExpressiveTheme(
+                darkTheme = darkTheme,
+                amoledBlack = amoledBlack,
+                animatePaletteTransition = false,
+            ) {
+                HyloSegmentedListGroup {
+                    SegmentedListItem(
+                        onClick = { clicks++ },
+                        shapes = ListItemDefaults.segmentedShapes(index = 0, count = 2),
+                        colors = HyloSegmentedListDefaults.colors(),
+                        modifier = Modifier
+                            .hyloSegmentedListItem(index = 0, count = 2)
+                            .testTag("native_seg_action"),
+                        supportingContent = { Text("Opens settings") },
+                    ) {
+                        Text("Action row")
+                    }
+                    SegmentedListItem(
+                        checked = checked,
+                        onCheckedChange = { checked = it },
+                        shapes = ListItemDefaults.segmentedShapes(index = 1, count = 2),
+                        colors = HyloSegmentedListDefaults.colors(),
+                        modifier = Modifier
+                            .hyloSegmentedListItem(index = 1, count = 2)
+                            .testTag("native_seg_toggle"),
+                    ) {
+                        Text("Toggle row")
+                    }
+                }
+            }
+        }
+
+        // Light theme
+        composeTestRule
+            .onNodeWithTag("native_seg_action")
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeTestRule
+            .onNodeWithTag("native_seg_toggle")
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(1, clicks)
+        assertTrue(checked)
+
+        // Dark theme
+        darkTheme = true
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("native_seg_action").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("native_seg_toggle").assertIsDisplayed()
+
+        // AMOLED Black theme
+        amoledBlack = true
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("native_seg_action").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("native_seg_toggle").assertIsDisplayed()
     }
 }

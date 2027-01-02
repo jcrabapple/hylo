@@ -26,13 +26,22 @@ import org.junit.Test
 import app.pixelmark.hylo.core.designsystem.color.HyloColorTokens
 import app.pixelmark.hylo.core.designsystem.color.HyloPaletteEngine
 import app.pixelmark.hylo.core.genui.math.GenUiFormulaEvaluator
+import app.pixelmark.hylo.core.genui.model.CalcChartSeriesFormulaSpec
+import app.pixelmark.hylo.core.genui.model.CalcChartSpec
 import app.pixelmark.hylo.core.genui.model.ChartKind
 import app.pixelmark.hylo.core.genui.model.ChartSeriesSpec
 import app.pixelmark.hylo.core.genui.model.FormFieldKind
 import app.pixelmark.hylo.core.genui.model.FormFieldSpec
 import app.pixelmark.hylo.core.genui.model.GenUiBlock
 import app.pixelmark.hylo.core.genui.model.ScatterPointSpec
+import app.pixelmark.hylo.core.genui.model.SimPileSpec
+import app.pixelmark.hylo.core.genui.model.SimTimeSpec
 import app.pixelmark.hylo.core.genui.model.WaterfallPointSpec
+import app.pixelmark.hylo.core.genui.ui.evaluateLiveCalculatorChart
+import app.pixelmark.hylo.core.genui.ui.evaluateSimulateChart
+import app.pixelmark.hylo.core.genui.ui.evaluateSimulatePileValues
+import app.pixelmark.hylo.core.genui.ui.preparseCalcChartFormulas
+import app.pixelmark.hylo.core.genui.ui.preparseSimulatePileFormulas
 import app.pixelmark.hylo.core.genui.parser.GenUiBlockParser
 import app.pixelmark.hylo.core.genui.parser.GenUiDirectiveParser
 import app.pixelmark.hylo.core.genui.parser.MessageSegment
@@ -212,6 +221,293 @@ class GenUiCoreEngineTest {
         assertNull(GenUiFormulaEvaluator.evaluate("round(pow(-1, 0.5), 2)"))
         assertNull(GenUiFormulaEvaluator.evaluate("if((-1) ^ 0.5, 1, 2)"))
         assertNull(GenUiFormulaEvaluator.evaluate("0 * exp(1000)"))
+    }
+
+    @Test
+    fun formulaEvaluator_parseOrNullAndAstEvaluateMatchStringOverloadAcrossEdgeCases() {
+        val vars = mapOf("p" to 2_500_000.0, "r" to 7.5, "n" to 15.0, "x" to 10.0)
+
+        // Exact 300-character formula (MAX_FORMULA_LENGTH) with >100 tokens and trailing whitespace
+        val core300 = "max(x, x + 1, x + 2, x + 3, x + 4, x + 5, x + 6, x + 7, x + 8, x + 9) + " +
+            "min(x, x + 1, x + 2, x + 3, x + 4, x + 5, x + 6, x + 7, x + 8, x + 9) + " +
+            "max(x, x + 1, x + 2, x + 3, x + 4, x + 5, x + 6, x + 7, x + 8, x + 9)"
+        val maxLenFormula = core300 + " ".repeat(GenUiFormulaEvaluator.MAX_FORMULA_LENGTH - core300.length)
+        assertEquals(GenUiFormulaEvaluator.MAX_FORMULA_LENGTH, maxLenFormula.length)
+
+        val validExpressions = listOf(
+            "2 + 3 * (4 - 1) / 2",
+            "  2 + 3 * x \t\n  ",
+            "round(emi(p, r, n), 2)   ",
+            "if(x >= 10, balance(p, r, n, 5), 0)\t ",
+            maxLenFormula,
+        )
+        for (expr in validExpressions) {
+            val ast = GenUiFormulaEvaluator.parseOrNull(expr)
+            assertNotNull("Expected valid AST for '$expr'", ast)
+            val fromString = GenUiFormulaEvaluator.evaluate(expr, vars)
+            val fromAst = GenUiFormulaEvaluator.evaluate(ast!!, vars)
+            assertNotNull("Expected non-null evaluation for '$expr'", fromString)
+            assertEquals("AST evaluation must match String overload for '$expr'", fromString, fromAst)
+        }
+        assertEquals(48.0, GenUiFormulaEvaluator.evaluate(maxLenFormula, vars)!!, 1e-9)
+
+        // Blank, null, invalid syntax, and >300-char formulas must fail cleanly to null
+        val invalidExpressions = listOf(
+            null,
+            "",
+            "   ",
+            "\t\n  ",
+            "2 + * 3",
+            "(1 + 2",
+            "1 + 2)",
+            "1 + @ 2",
+            "unknownFn(1)",
+            "1 2",
+            "$maxLenFormula ", // 301 chars > MAX_FORMULA_LENGTH
+        )
+        for (expr in invalidExpressions) {
+            assertNull("Expected null AST for '$expr'", GenUiFormulaEvaluator.parseOrNull(expr))
+            assertNull("Expected null result for '$expr'", GenUiFormulaEvaluator.evaluate(expr, vars))
+        }
+    }
+
+    @Test
+    fun liveCalculatorChartAndSimulate_preparsedEvaluationMatchesBaselineAndHandlesInvalidFormulas() {
+        val inputs = mapOf("p" to 500_000.0, "r" to 7.25, "n" to 20.0)
+        val chartSpec = CalcChartSpec(
+            kind = ChartKind.LINE,
+            xVarName = "yr",
+            fromExpr = "0",
+            toExpr = "n",
+            stepExpr = "1",
+            labelTemplate = "Y{yr}",
+            unit = "USD",
+            series = listOf(
+                CalcChartSeriesFormulaSpec(name = "Balance", formula = "balance(p, r, n, yr)"),
+                CalcChartSeriesFormulaSpec(name = "Principal", formula = "principal_paid(p, r, n, yr)"),
+                CalcChartSeriesFormulaSpec(name = "Interest", formula = "interest_paid(p, r, n, yr)"),
+            ),
+        )
+        val parsedChart = preparseCalcChartFormulas(chartSpec)
+        val liveChart = evaluateLiveCalculatorChart(chartSpec, inputs, "calc_0", parsedChart)
+        assertNotNull(liveChart)
+        assertEquals(21, liveChart!!.xLabels.size)
+        assertEquals("Y0", liveChart.xLabels.first())
+        assertEquals("Y20", liveChart.xLabels.last())
+
+        // Verify exact parity against String-overload evaluation with per-point map copies
+        for ((seriesIdx, sSpec) in chartSpec.series.withIndex()) {
+            val actualData = liveChart.series[seriesIdx].data
+            for (yr in 0..20) {
+                val expected = GenUiFormulaEvaluator.evaluate(
+                    sSpec.formula,
+                    inputs + ("yr" to yr.toDouble()),
+                )
+                assertEquals(
+                    "Mismatch in series '${sSpec.name}' at yr=$yr",
+                    expected,
+                    actualData[yr],
+                )
+            }
+        }
+
+        // Invalid chart bounds must return null
+        val invalidFromSpec = chartSpec.copy(fromExpr = "1 +")
+        assertNull(evaluateLiveCalculatorChart(invalidFromSpec, inputs, "calc_bad_from"))
+        val invalidToSpec = chartSpec.copy(toExpr = "bad(")
+        assertNull(evaluateLiveCalculatorChart(invalidToSpec, inputs, "calc_bad_to"))
+        val invalidStepSpec = chartSpec.copy(stepExpr = "   ")
+        assertNull(evaluateLiveCalculatorChart(invalidStepSpec, inputs, "calc_bad_step"))
+
+        // Single invalid series formula emits null data points without affecting sibling series
+        val partialInvalidChartSpec = chartSpec.copy(
+            series = listOf(
+                CalcChartSeriesFormulaSpec(name = "Broken", formula = "1 + * 2"),
+                CalcChartSeriesFormulaSpec(name = "Balance", formula = "balance(p, r, n, yr)"),
+            ),
+        )
+        val partialChart = evaluateLiveCalculatorChart(partialInvalidChartSpec, inputs, "calc_partial")
+        assertNotNull(partialChart)
+        assertTrue(partialChart!!.series[0].data.all { it == null })
+        assertEquals(21, partialChart.series[0].data.size)
+        assertTrue(partialChart.series[1].data.all { it != null })
+
+        // Simulation pile values and simChart parity + invalid pile handling
+        val simulate = GenUiBlock.Simulate(
+            title = "Growth",
+            unit = "USD",
+            timeAxis = SimTimeSpec(varName = "t", to = 20.0, step = 1.0, unit = "yr"),
+            fixedValues = mapOf("base" to 1000.0),
+            piles = listOf(
+                SimPileSpec(name = "Conservative", formula = "base * (1.05 ^ t)"),
+                SimPileSpec(name = "Aggressive", formula = "base * (1.10 ^ t)"),
+                SimPileSpec(name = "Broken", formula = "base * ("),
+            ),
+            stateKey = "sim_0",
+            path = "0",
+        )
+        val baseVars = simulate.fixedValues
+        val parsedPiles = preparseSimulatePileFormulas(simulate.piles)
+
+        val pileValues = evaluateSimulatePileValues(
+            piles = simulate.piles,
+            parsedPileAsts = parsedPiles,
+            baseVars = baseVars,
+            timeVarName = simulate.timeAxis.varName,
+            currentT = 10.0,
+        )
+        assertEquals(
+            GenUiFormulaEvaluator.evaluate("base * (1.05 ^ t)", baseVars + ("t" to 10.0)),
+            pileValues[0].second,
+        )
+        assertEquals(
+            GenUiFormulaEvaluator.evaluate("base * (1.10 ^ t)", baseVars + ("t" to 10.0)),
+            pileValues[1].second,
+        )
+        assertNull(pileValues[2].second)
+
+        val simChart = evaluateSimulateChart(
+            simulate = simulate,
+            parsedPileAsts = parsedPiles,
+            baseVars = baseVars,
+            currentStep = 20,
+        )
+        assertEquals(21, simChart.xLabels.size)
+        for (step in 0..20) {
+            val tVal = step.toDouble()
+            assertEquals(
+                GenUiFormulaEvaluator.evaluate("base * (1.05 ^ t)", baseVars + ("t" to tVal)),
+                simChart.series[0].data[step],
+            )
+            assertEquals(
+                GenUiFormulaEvaluator.evaluate("base * (1.10 ^ t)", baseVars + ("t" to tVal)),
+                simChart.series[1].data[step],
+            )
+            assertNull(simChart.series[2].data[step])
+        }
+    }
+
+    @Test
+    fun preparsedChartAndSimulateEvaluation_outperformsStringReparsingInTimingCheck() {
+        val inputs = mapOf("p" to 4_000_000.0, "r" to 8.5, "n" to 20.0)
+        val chartSpec = CalcChartSpec(
+            kind = ChartKind.LINE,
+            xVarName = "yr",
+            fromExpr = "0",
+            toExpr = "20",
+            stepExpr = "0.25",
+            labelTemplate = "{yr}y",
+            unit = "USD",
+            series = listOf(
+                CalcChartSeriesFormulaSpec("Balance", "balance(p, r, n, yr)"),
+                CalcChartSeriesFormulaSpec("Principal", "principal_paid(p, r, n, yr)"),
+                CalcChartSeriesFormulaSpec("Interest", "interest_paid(p, r, n, yr)"),
+            ),
+        )
+        val parsedChart = preparseCalcChartFormulas(chartSpec)
+
+        fun evalChartBaseline(): List<List<Double?>> {
+            val budget = GenUiFormulaEvaluator.OperationBudget(10_000)
+            val from = GenUiFormulaEvaluator.evaluate(chartSpec.fromExpr, inputs, budget)!!
+            val to = GenUiFormulaEvaluator.evaluate(chartSpec.toExpr, inputs, budget)!!
+            val step = GenUiFormulaEvaluator.evaluate(chartSpec.stepExpr, inputs, budget)!!
+            val xPoints = mutableListOf<Double>()
+            var c = from
+            while (c <= to + 1e-9 && xPoints.size < 120) {
+                xPoints += c
+                c += step
+            }
+            return chartSpec.series.map { s ->
+                xPoints.map { xVal ->
+                    GenUiFormulaEvaluator.evaluate(s.formula, inputs + (chartSpec.xVarName to xVal), budget)
+                }
+            }
+        }
+
+        // Verify identical outputs before timing
+        val baselineChartData = evalChartBaseline()
+        val preparsedChartData = evaluateLiveCalculatorChart(chartSpec, inputs, "bench", parsedChart)!!
+            .series.map { it.data }
+        assertEquals(baselineChartData, preparsedChartData)
+
+        // Warm up JIT
+        repeat(15) {
+            evalChartBaseline()
+            evaluateLiveCalculatorChart(chartSpec, inputs, "bench", parsedChart)
+        }
+
+        val chartIterations = 80
+        val chartBaselineStart = System.nanoTime()
+        repeat(chartIterations) { evalChartBaseline() }
+        val chartBaselineNanos = System.nanoTime() - chartBaselineStart
+
+        val chartPreparsedStart = System.nanoTime()
+        repeat(chartIterations) {
+            evaluateLiveCalculatorChart(chartSpec, inputs, "bench", parsedChart)
+        }
+        val chartPreparsedNanos = System.nanoTime() - chartPreparsedStart
+
+        assertTrue(
+            "Expected pre-parsed chart evaluation (${chartPreparsedNanos / 1_000_000.0} ms) " +
+                "to be faster than string reparsing (${chartBaselineNanos / 1_000_000.0} ms)",
+            chartPreparsedNanos < chartBaselineNanos,
+        )
+
+        // Simulation tick benchmark
+        val simulate = GenUiBlock.Simulate(
+            title = "Portfolio",
+            unit = "USD",
+            timeAxis = SimTimeSpec(varName = "t", to = 40.0, step = 1.0, unit = "yr"),
+            fixedValues = mapOf("p" to 10_000.0, "m" to 500.0, "r" to 8.0),
+            piles = listOf(
+                SimPileSpec("Invested", "p + m * 12 * t"),
+                SimPileSpec("Compounded", "p * ((1 + r / 100) ^ t) + sip(m, r, t)"),
+                SimPileSpec("Gain", "max(0, p * ((1 + r / 100) ^ t) + sip(m, r, t) - (p + m * 12 * t))"),
+            ),
+            stateKey = "sim_bench",
+            path = "bench",
+        )
+        val baseVars = simulate.fixedValues
+        val parsedPiles = preparseSimulatePileFormulas(simulate.piles)
+
+        fun evalSimBaseline(step: Int): List<List<Double?>> {
+            val maxStepShown = step.coerceAtLeast(1)
+            val sampleStride = (maxStepShown / 40).coerceAtLeast(1)
+            val stepIndices = (0..maxStepShown step sampleStride).toList()
+            return simulate.piles.map { pile ->
+                stepIndices.map { idx ->
+                    GenUiFormulaEvaluator.evaluate(
+                        pile.formula,
+                        baseVars + (simulate.timeAxis.varName to idx * simulate.timeAxis.step),
+                    )
+                }
+            }
+        }
+
+        assertEquals(
+            evalSimBaseline(40),
+            evaluateSimulateChart(simulate, parsedPiles, baseVars, 40).series.map { it.data },
+        )
+
+        repeat(15) {
+            evalSimBaseline(40)
+            evaluateSimulateChart(simulate, parsedPiles, baseVars, 40)
+        }
+
+        val simIterations = 120
+        val simBaselineStart = System.nanoTime()
+        repeat(simIterations) { evalSimBaseline(40) }
+        val simBaselineNanos = System.nanoTime() - simBaselineStart
+
+        val simPreparsedStart = System.nanoTime()
+        repeat(simIterations) { evaluateSimulateChart(simulate, parsedPiles, baseVars, 40) }
+        val simPreparsedNanos = System.nanoTime() - simPreparsedStart
+
+        assertTrue(
+            "Expected pre-parsed simulation evaluation (${simPreparsedNanos / 1_000_000.0} ms) " +
+                "to be faster than string reparsing (${simBaselineNanos / 1_000_000.0} ms)",
+            simPreparsedNanos < simBaselineNanos,
+        )
     }
 
     @Test

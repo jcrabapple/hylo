@@ -92,7 +92,6 @@ import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -104,6 +103,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.staticCompositionLocalOf
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -138,6 +138,7 @@ import app.pixelmark.hylo.core.designsystem.component.AgentPolygonAvatar
 import app.pixelmark.hylo.core.designsystem.component.AgentShapeId
 import app.pixelmark.hylo.core.designsystem.component.HyloCenteredSegmentedMenu
 import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator
+import app.pixelmark.hylo.core.designsystem.component.HyloPullToRefreshBox
 import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedMenuItem
 import app.pixelmark.hylo.core.designsystem.component.LocalHyloFloatingBarInset
 import app.pixelmark.hylo.core.designsystem.component.hyloSpotlightDim
@@ -159,6 +160,8 @@ import app.pixelmark.hylo.core.designsystem.type.HyloMonoFontFamily
  * - Single primary `New chat` FAB anchored bottom-end (teammate/agent access lives in the
  *   Teammates strip, top-right Agent Switcher, and Agents hub).
  */
+internal val LocalChatsHubRecompositionObserver = staticCompositionLocalOf<(() -> Unit)?> { null }
+
 @Composable
 fun ChatsHubScreen(
     uiState: ChatsHubUiState,
@@ -233,6 +236,7 @@ fun ChatsHubScreen(
     onBulkApplyTagSelected: (tagId: String, attach: Boolean) -> Unit = { _, _ -> },
     onOpenSessionWithQuery: ((SessionSummaryEntity, String?) -> Unit)? = null,
 ) {
+    LocalChatsHubRecompositionObserver.current?.invoke()
     val containerColor = if (isTwoPaneBench) {
         MaterialTheme.colorScheme.surfaceContainerLow
     } else {
@@ -438,7 +442,7 @@ fun ChatsHubScreen(
                     )
                 }
 
-                PullToRefreshBox(
+                HyloPullToRefreshBox(
                     isRefreshing = uiState.isManualRefreshing,
                     onRefresh = onRefresh,
                     modifier = Modifier

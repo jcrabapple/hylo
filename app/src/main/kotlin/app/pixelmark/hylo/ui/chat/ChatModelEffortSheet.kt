@@ -1243,7 +1243,7 @@ private fun ModelPickerSegmentedRow(
                 IconButton(
                     onClick = onToggleStar,
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(HyloMotion.MinimumTouchTarget)
                         .testTag(starTag),
                 ) {
                     Icon(

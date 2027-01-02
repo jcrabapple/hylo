@@ -259,11 +259,14 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import app.pixelmark.hylo.core.database.entity.AgentIdentityDefaults
 import app.pixelmark.hylo.core.database.entity.AgentProfileEntity
 import app.pixelmark.hylo.core.database.entity.PendingSubmissionEntity
@@ -282,8 +285,9 @@ import app.pixelmark.hylo.core.designsystem.component.AgentShapeId
 import app.pixelmark.hylo.core.designsystem.component.HyloBackdropState
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
 import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator
-import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedCardGroup
-import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedCardItem
+import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedListDefaults
+import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedListGroup
+import app.pixelmark.hylo.core.designsystem.component.hyloSegmentedListItem
 import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedDropdownMenu
 import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedMenuItem
 import app.pixelmark.hylo.core.designsystem.component.HyloWavyProgressBar
@@ -655,32 +659,74 @@ fun ChatThreadScreen(
             onAttachFiles(uris)
         }
     }
+    var isPreparingCameraCapture by remember { mutableStateOf(false) }
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture(),
     ) { success ->
         val path = pendingCameraCapturePath
         pendingCameraCapturePath = null
         if (path != null) {
-            val file = File(path)
-            if (success && file.isFile && file.length() > 0L) {
-                onAttachCameraPhoto(file)
-            } else {
-                CameraCaptureStorage.deleteIfInsideCameraCaptureDir(context, path)
+            val appContext = context.applicationContext
+            coroutineScope.launch {
+                val validFile = withContext(Dispatchers.IO) {
+                    val file = File(path)
+                    if (success && file.isFile && file.length() > 0L) {
+                        file
+                    } else {
+                        CameraCaptureStorage.deleteIfInsideCameraCaptureDir(appContext, path)
+                        null
+                    }
+                }
+                if (validFile != null) {
+                    onAttachCameraPhoto(validFile)
+                }
             }
         }
     }
 
     val launchCameraCapture: () -> Unit = {
-        try {
-            val (file, contentUri) = CameraCaptureStorage.createTempPhotoCapture(context)
-            pendingCameraCapturePath = file.absolutePath
-            cameraLauncher.launch(contentUri)
-        } catch (_: ActivityNotFoundException) {
-            CameraCaptureStorage.deleteIfInsideCameraCaptureDir(context, pendingCameraCapturePath)
-            pendingCameraCapturePath = null
-        } catch (_: Throwable) {
-            CameraCaptureStorage.deleteIfInsideCameraCaptureDir(context, pendingCameraCapturePath)
-            pendingCameraCapturePath = null
+        if (!isPreparingCameraCapture) {
+            isPreparingCameraCapture = true
+            val appContext = context.applicationContext
+            coroutineScope.launch {
+                var preparedPath: String? = null
+                try {
+                    val (file, contentUri) = CameraCaptureStorage.createTempPhotoCapture(
+                        context = appContext,
+                        ioDispatcher = Dispatchers.IO,
+                    )
+                    preparedPath = file.absolutePath
+                    pendingCameraCapturePath = preparedPath
+                    cameraLauncher.launch(contentUri)
+                } catch (cancelled: CancellationException) {
+                    val toDelete = preparedPath ?: pendingCameraCapturePath
+                    pendingCameraCapturePath = null
+                    if (toDelete != null) {
+                        withContext(NonCancellable + Dispatchers.IO) {
+                            CameraCaptureStorage.deleteIfInsideCameraCaptureDir(appContext, toDelete)
+                        }
+                    }
+                    throw cancelled
+                } catch (_: ActivityNotFoundException) {
+                    val toDelete = preparedPath ?: pendingCameraCapturePath
+                    pendingCameraCapturePath = null
+                    CameraCaptureStorage.deleteIfInsideCameraCaptureDir(
+                        context = appContext,
+                        pathOrUri = toDelete,
+                        ioDispatcher = Dispatchers.IO,
+                    )
+                } catch (_: Throwable) {
+                    val toDelete = preparedPath ?: pendingCameraCapturePath
+                    pendingCameraCapturePath = null
+                    CameraCaptureStorage.deleteIfInsideCameraCaptureDir(
+                        context = appContext,
+                        pathOrUri = toDelete,
+                        ioDispatcher = Dispatchers.IO,
+                    )
+                } finally {
+                    isPreparingCameraCapture = false
+                }
+            }
         }
     }
     val launchPhotoLibrary: () -> Unit = {
@@ -1590,13 +1636,15 @@ fun ChatThreadScreen(
                             }
                         }
 
+                        val minimapMarkerCache = remember { MinimapMarkerCache() }
                         val minimapMarkers = remember(
+                            minimapMarkerCache,
                             uiState.timeline,
                             headerOffset,
                             uiState.starredMessageIds,
                             uiState.messageIdsByItemKey,
                         ) {
-                            buildMinimapMarkers(
+                            minimapMarkerCache.resolve(
                                 timeline = uiState.timeline,
                                 headerOffset = headerOffset,
                                 starredMessageIds = uiState.starredMessageIds,
@@ -3012,7 +3060,6 @@ private fun ActiveChatTopBar(
                         Text(
                             text = botDisplayName,
                             style = MaterialTheme.typography.titleMedium.copy(
-                                fontSize = 16.sp,
                                 lineHeight = 20.sp,
                                 fontWeight = FontWeight.SemiBold,
                             ),
@@ -3065,10 +3112,7 @@ private fun ActiveChatTopBar(
                             ) { titleText ->
                                 Text(
                                     text = titleText,
-                                    style = MaterialTheme.typography.bodySmall.copy(
-                                        fontSize = 12.sp,
-                                        lineHeight = 16.sp,
-                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = metaInk,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -3078,14 +3122,13 @@ private fun ActiveChatTopBar(
                             if (!locationSubtitle.isNullOrBlank()) {
                                 Text(
                                     text = "·",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = metaInk.copy(alpha = 0.55f),
                                 )
                                 Text(
                                     text = locationSubtitle,
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontFamily = HyloMonoFontFamily,
-                                        fontSize = 11.5.sp,
                                     ),
                                     color = metaInk,
                                     maxLines = 1,
@@ -3098,14 +3141,12 @@ private fun ActiveChatTopBar(
                             } else if (activeRunLabel != null) {
                                 Text(
                                     text = "·",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = metaInk.copy(alpha = 0.55f),
                                 )
                                 Text(
                                     text = activeRunLabel,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = 11.5.sp,
-                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = colorScheme.primary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -3116,10 +3157,7 @@ private fun ActiveChatTopBar(
                             if (activeRunLabel != null) {
                                 Text(
                                     text = activeRunLabel,
-                                    style = MaterialTheme.typography.bodySmall.copy(
-                                        fontSize = 12.sp,
-                                        lineHeight = 16.sp,
-                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = colorScheme.primary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -3128,14 +3166,13 @@ private fun ActiveChatTopBar(
                                 if (!locationSubtitle.isNullOrBlank()) {
                                     Text(
                                         text = "·",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+                                        style = MaterialTheme.typography.labelSmall,
                                         color = metaInk.copy(alpha = 0.55f),
                                     )
                                     Text(
                                         text = locationSubtitle,
                                         style = MaterialTheme.typography.labelSmall.copy(
                                             fontFamily = HyloMonoFontFamily,
-                                            fontSize = 11.5.sp,
                                         ),
                                         color = metaInk,
                                         maxLines = 1,
@@ -3149,10 +3186,7 @@ private fun ActiveChatTopBar(
                             } else if (botRole != null && !locationSubtitle.isNullOrBlank()) {
                                 Text(
                                     text = botRole,
-                                    style = MaterialTheme.typography.bodySmall.copy(
-                                        fontSize = 12.sp,
-                                        lineHeight = 16.sp,
-                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = metaInk,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -3160,14 +3194,13 @@ private fun ActiveChatTopBar(
                                 )
                                 Text(
                                     text = "·",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = metaInk.copy(alpha = 0.55f),
                                 )
                                 Text(
                                     text = locationSubtitle,
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontFamily = HyloMonoFontFamily,
-                                        fontSize = 11.5.sp,
                                     ),
                                     color = metaInk,
                                     maxLines = 1,
@@ -3182,7 +3215,6 @@ private fun ActiveChatTopBar(
                                     text = locationSubtitle,
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontFamily = HyloMonoFontFamily,
-                                        fontSize = 11.5.sp,
                                     ),
                                     color = metaInk,
                                     maxLines = 1,
@@ -3195,8 +3227,6 @@ private fun ActiveChatTopBar(
                                 Text(
                                     text = botRole ?: "@${uiState.profileName}",
                                     style = MaterialTheme.typography.bodySmall.copy(
-                                        fontSize = 12.sp,
-                                        lineHeight = 16.sp,
                                         fontFamily = if (botRole == null) HyloMonoFontFamily else MaterialTheme.typography.bodySmall.fontFamily,
                                     ),
                                     color = metaInk,
@@ -3445,7 +3475,7 @@ private fun ChatInlineFindBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 44.dp)
+                    .heightIn(min = HyloMotion.MinimumTouchTarget)
                     .padding(start = 12.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -3524,54 +3554,56 @@ private fun ChatInlineFindBar(
                     color = colorScheme.outlineVariant.copy(alpha = 0.45f),
                 )
 
-                IconButton(
-                    onClick = onPreviousMatch,
-                    enabled = hasMatches,
-                    modifier = Modifier
-                        .size(34.dp)
-                        .testTag(ChatTestTags.CHAT_FIND_PREV_BUTTON),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowUp,
-                        contentDescription = "Previous match",
-                        tint = if (hasMatches) {
-                            colorScheme.onSurfaceVariant
-                        } else {
-                            colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-                        },
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-                IconButton(
-                    onClick = onNextMatch,
-                    enabled = hasMatches,
-                    modifier = Modifier
-                        .size(34.dp)
-                        .testTag(ChatTestTags.CHAT_FIND_NEXT_BUTTON),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = "Next match",
-                        tint = if (hasMatches) {
-                            colorScheme.onSurfaceVariant
-                        } else {
-                            colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-                        },
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-                IconButton(
-                    onClick = onClose,
-                    modifier = Modifier
-                        .size(34.dp)
-                        .testTag(ChatTestTags.CHAT_FIND_CLOSE_BUTTON),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Close find bar",
-                        tint = colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onPreviousMatch,
+                        enabled = hasMatches,
+                        modifier = Modifier
+                            .size(HyloMotion.MinimumTouchTarget)
+                            .testTag(ChatTestTags.CHAT_FIND_PREV_BUTTON),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowUp,
+                            contentDescription = "Previous match",
+                            tint = if (hasMatches) {
+                                colorScheme.onSurfaceVariant
+                            } else {
+                                colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                            },
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    IconButton(
+                        onClick = onNextMatch,
+                        enabled = hasMatches,
+                        modifier = Modifier
+                            .size(HyloMotion.MinimumTouchTarget)
+                            .testTag(ChatTestTags.CHAT_FIND_NEXT_BUTTON),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = "Next match",
+                            tint = if (hasMatches) {
+                                colorScheme.onSurfaceVariant
+                            } else {
+                                colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                            },
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    IconButton(
+                        onClick = onClose,
+                        modifier = Modifier
+                            .size(HyloMotion.MinimumTouchTarget)
+                            .testTag(ChatTestTags.CHAT_FIND_CLOSE_BUTTON),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close find bar",
+                            tint = colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
             }
         }
@@ -3905,10 +3937,10 @@ private fun UserPromptCapsule(
     val isDark = colorScheme.surface.luminance() < 0.5f
     val readingMetrics = resolveReadingMetrics(LocalChatReadingTypography.current)
     val cardShape = RoundedCornerShape(
-        topStart = 6.dp,
-        topEnd = 16.dp,
-        bottomEnd = 16.dp,
-        bottomStart = 6.dp,
+        topStart = HyloShapeTokens.ExtraSmallRadius,
+        topEnd = HyloShapeTokens.LargeRadius,
+        bottomEnd = HyloShapeTokens.LargeRadius,
+        bottomStart = HyloShapeTokens.ExtraSmallRadius,
     )
     val accentRailColor = colorScheme.primary
     val defaultBorderColor = colorScheme.primary.copy(alpha = if (isDark) 0.40f else 0.30f)
@@ -3918,6 +3950,7 @@ private fun UserPromptCapsule(
             isActiveFindMatch -> colorScheme.primary.copy(alpha = 0.78f)
             else -> defaultBorderColor
         },
+        animationSpec = HyloMotion.effectsFast(),
         label = "user_find_focus_border",
     )
     val borderWidth = if (isFindFocusPulsing) 2.dp else if (isActiveFindMatch) 1.5.dp else 1.dp
@@ -4282,7 +4315,6 @@ private fun StructuredPromptContent(
                         text = sectionText,
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontFamily = HyloMonoFontFamily,
-                            fontSize = 11.sp,
                             letterSpacing = 0.6.sp,
                         ),
                         color = metaColor,
@@ -4293,10 +4325,7 @@ private fun StructuredPromptContent(
                     Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                         Text(
                             text = entry.key.uppercase(Locale.ROOT),
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 11.sp,
-                                letterSpacing = 0.5.sp,
-                            ),
+                            style = MaterialTheme.typography.labelSmall,
                             color = metaColor,
                         )
                         val valueText = remember(entry.value, findHighlight, findHighlightStyle) {
@@ -4305,8 +4334,6 @@ private fun StructuredPromptContent(
                         Text(
                             text = valueText,
                             style = MaterialTheme.typography.bodyMedium.copy(
-                                fontSize = 14.sp,
-                                lineHeight = 19.sp,
                                 fontFamily = if (entry.isMonospace) {
                                     HyloMonoFontFamily
                                 } else {
@@ -4341,8 +4368,6 @@ private fun StructuredPromptContent(
                                 text = col0,
                                 style = MaterialTheme.typography.bodyMedium.copy(
                                     fontFamily = HyloMonoFontFamily,
-                                    fontSize = 13.5.sp,
-                                    lineHeight = 19.sp,
                                     fontFeatureSettings = "tnum",
                                 ),
                                 color = contentColor,
@@ -4351,8 +4376,6 @@ private fun StructuredPromptContent(
                                 text = col1,
                                 style = MaterialTheme.typography.bodyMedium.copy(
                                     fontFamily = HyloMonoFontFamily,
-                                    fontSize = 13.5.sp,
-                                    lineHeight = 19.sp,
                                     fontFeatureSettings = "tnum",
                                 ),
                                 color = metaColor,
@@ -4366,8 +4389,6 @@ private fun StructuredPromptContent(
                             text = routeText,
                             style = MaterialTheme.typography.bodyMedium.copy(
                                 fontFamily = HyloMonoFontFamily,
-                                fontSize = 13.5.sp,
-                                lineHeight = 19.sp,
                                 fontFeatureSettings = "tnum",
                             ),
                             color = contentColor,
@@ -4381,10 +4402,7 @@ private fun StructuredPromptContent(
                     }
                     Text(
                         text = plainText,
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontSize = 14.sp,
-                            lineHeight = 19.sp,
-                        ),
+                        style = MaterialTheme.typography.bodyMedium,
                         color = contentColor,
                     )
                 }
@@ -4403,10 +4421,10 @@ private fun PendingOutboxCapsule(
     val isDark = colorScheme.surface.luminance() < 0.5f
     val readingMetrics = resolveReadingMetrics(LocalChatReadingTypography.current)
     val cardShape = RoundedCornerShape(
-        topStart = 6.dp,
-        topEnd = 16.dp,
-        bottomEnd = 16.dp,
-        bottomStart = 6.dp,
+        topStart = HyloShapeTokens.ExtraSmallRadius,
+        topEnd = HyloShapeTokens.LargeRadius,
+        bottomEnd = HyloShapeTokens.LargeRadius,
+        bottomStart = HyloShapeTokens.ExtraSmallRadius,
     )
     val accentRailColor = colorScheme.primary
 
@@ -4492,6 +4510,16 @@ private fun PendingOutboxCapsule(
     }
 }
 
+internal fun buildAssistantCopyableText(
+    isTurnStreaming: Boolean,
+    proseSegments: List<AssistantTurnPart.ProseSegment>,
+): String {
+    if (isTurnStreaming) return ""
+    return proseSegments
+        .joinToString("\n\n") { it.rawText.trim() }
+        .trim()
+}
+
 @Composable
 internal fun AssistantTurnBlock(
     turn: TimelineItem.AssistantTurn,
@@ -4557,10 +4585,14 @@ internal fun AssistantTurnBlock(
         !turn.isTurnStreaming &&
         hasAnswerContent &&
         (hasVisibleReasoning || regularToolGroups.isNotEmpty())
-    val copyableText = remember(turn.parts) {
-        turn.parts.filterIsInstance<AssistantTurnPart.ProseSegment>()
-            .joinToString("\n\n") { it.rawText.trim() }
-            .trim()
+    val copyableText = remember(
+        turn.isTurnStreaming,
+        if (turn.isTurnStreaming) Unit else proseSegments,
+    ) {
+        buildAssistantCopyableText(
+            isTurnStreaming = turn.isTurnStreaming,
+            proseSegments = proseSegments,
+        )
     }
     var justCopiedTurn by remember(turn.itemKey) { mutableStateOf(false) }
     var revealOlderActions by remember(turn.itemKey) { mutableStateOf(false) }
@@ -4580,6 +4612,7 @@ internal fun AssistantTurnBlock(
             isActiveFindMatch -> colorScheme.primaryContainer
             else -> Color.Transparent
         },
+        animationSpec = HyloMotion.effectsFast(),
         label = "assistant_find_focus_border",
     )
     val findFocusContainerColor by animateColorAsState(
@@ -4588,6 +4621,7 @@ internal fun AssistantTurnBlock(
             isActiveFindMatch -> colorScheme.surfaceContainer.copy(alpha = 0.65f)
             else -> Color.Transparent
         },
+        animationSpec = HyloMotion.effectsFast(),
         label = "assistant_find_focus_bg",
     )
 
@@ -5182,7 +5216,6 @@ private fun UnifiedTurnProcessRail(
                                         text = activeHeadline,
                                         style = MaterialTheme.typography.labelLarge.copy(
                                             fontFamily = HyloMonoFontFamily,
-                                            fontSize = 13.sp,
                                         ),
                                         color = colorScheme.onSurface,
                                         maxLines = 1,
@@ -5199,7 +5232,6 @@ private fun UnifiedTurnProcessRail(
                                             text = activePreview,
                                             style = MaterialTheme.typography.labelSmall.copy(
                                                 fontFamily = HyloMonoFontFamily,
-                                                fontSize = 11.5.sp,
                                             ),
                                             color = metaInk,
                                             maxLines = 1,
@@ -5937,7 +5969,7 @@ private fun FloatingComposerDock(
     )
     val isSlashActive = currentDraftText.trimStart().startsWith("/")
     val controlInk = idleControlInk(colorScheme)
-    val composerShape = RoundedCornerShape(24.dp)
+    val composerShape = HyloShapeTokens.ExtraLarge
 
     Box(
         modifier = Modifier
@@ -6071,9 +6103,7 @@ private fun FloatingComposerDock(
                                 }
                                 Text(
                                     text = placeholder,
-                                    style = MaterialTheme.typography.bodyLarge.copy(
-                                        fontSize = 15.5.sp,
-                                    ),
+                                    style = MaterialTheme.typography.bodyLarge,
                                     color = secondaryMetaInk(colorScheme),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -6089,8 +6119,6 @@ private fun FloatingComposerDock(
                                     }
                                 },
                                 textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                    fontSize = 15.5.sp,
-                                    lineHeight = 22.sp,
                                     color = colorScheme.onSurface,
                                 ),
                                 cursorBrush = SolidColor(colorScheme.primary),
@@ -6505,7 +6533,6 @@ private fun ContextWarningChip(
                     text = "$percent% context · Compact",
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontFamily = HyloMonoFontFamily,
-                        fontSize = 11.5.sp,
                         fontFeatureSettings = "tnum",
                     ),
                     color = fg,
@@ -6782,7 +6809,6 @@ private fun DraftAttachmentThumbnailPill(
                     Text(
                         text = sequenceIndex.toString(),
                         style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 11.sp,
                             lineHeight = 12.sp,
                             fontWeight = FontWeight.Bold,
                             fontFeatureSettings = "tnum",
@@ -7345,43 +7371,43 @@ private fun ChatAttachOptionsSheet(
                 style = MaterialTheme.typography.titleMediumEmphasized,
                 color = MaterialTheme.colorScheme.onSurface,
             )
-            HyloSegmentedCardGroup {
-                HyloSegmentedCardItem {
-                    ChatAttachOptionRow(
-                        icon = Icons.Rounded.CameraAlt,
-                        title = "Take photo",
-                        subtitle = "Capture an image with the camera",
-                        onClick = onTakePhoto,
-                        modifier = Modifier.testTag(ChatTestTags.CHAT_ATTACH_TAKE_PHOTO),
-                    )
-                }
-                HyloSegmentedCardItem {
-                    ChatAttachOptionRow(
-                        icon = Icons.Rounded.PhotoLibrary,
-                        title = "Photo library",
-                        subtitle = "Choose up to 4 images from your gallery",
-                        onClick = onPickPhotos,
-                        modifier = Modifier.testTag(ChatTestTags.CHAT_ATTACH_PHOTO_LIBRARY),
-                    )
-                }
-                HyloSegmentedCardItem {
-                    ChatAttachOptionRow(
-                        icon = Icons.Rounded.AttachFile,
-                        title = "Files & PDFs",
-                        subtitle = "Attach documents, code, or PDFs up to 16 MiB",
-                        onClick = onPickFiles,
-                        modifier = Modifier.testTag(ChatTestTags.CHAT_ATTACH_FILES),
-                    )
-                }
-                HyloSegmentedCardItem {
-                    ChatAttachOptionRow(
-                        icon = Icons.Rounded.AutoAwesome,
-                        title = "Quick phrases",
-                        subtitle = "Insert a snippet or single-turn instruction",
-                        onClick = onOpenQuickPhrases,
-                        modifier = Modifier.testTag(ChatTestTags.CHAT_ATTACH_QUICK_PHRASES),
-                    )
-                }
+            HyloSegmentedListGroup {
+                ChatAttachOptionRow(
+                    icon = Icons.Rounded.CameraAlt,
+                    title = "Take photo",
+                    subtitle = "Capture an image with the camera",
+                    onClick = onTakePhoto,
+                    index = 0,
+                    count = 4,
+                    modifier = Modifier.testTag(ChatTestTags.CHAT_ATTACH_TAKE_PHOTO),
+                )
+                ChatAttachOptionRow(
+                    icon = Icons.Rounded.PhotoLibrary,
+                    title = "Photo library",
+                    subtitle = "Choose up to 4 images from your gallery",
+                    onClick = onPickPhotos,
+                    index = 1,
+                    count = 4,
+                    modifier = Modifier.testTag(ChatTestTags.CHAT_ATTACH_PHOTO_LIBRARY),
+                )
+                ChatAttachOptionRow(
+                    icon = Icons.Rounded.AttachFile,
+                    title = "Files & PDFs",
+                    subtitle = "Attach documents, code, or PDFs up to 16 MiB",
+                    onClick = onPickFiles,
+                    index = 2,
+                    count = 4,
+                    modifier = Modifier.testTag(ChatTestTags.CHAT_ATTACH_FILES),
+                )
+                ChatAttachOptionRow(
+                    icon = Icons.Rounded.AutoAwesome,
+                    title = "Quick phrases",
+                    subtitle = "Insert a snippet or single-turn instruction",
+                    onClick = onOpenQuickPhrases,
+                    index = 3,
+                    count = 4,
+                    modifier = Modifier.testTag(ChatTestTags.CHAT_ATTACH_QUICK_PHRASES),
+                )
             }
         }
     }
@@ -7393,39 +7419,41 @@ private fun ChatAttachOptionRow(
     title: String,
     subtitle: String,
     onClick: () -> Unit,
+    index: Int,
+    count: Int,
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = 56.dp)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = colorScheme.primary,
-            modifier = Modifier.size(22.dp),
-        )
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmallEmphasized,
-                color = colorScheme.onSurface,
+    SegmentedListItem(
+        onClick = onClick,
+        shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
+        colors = HyloSegmentedListDefaults.colors(),
+        leadingContent = {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = colorScheme.primary,
+                modifier = Modifier.size(22.dp),
             )
+        },
+        supportingContent = {
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = colorScheme.onSurfaceVariant,
             )
-        }
+        },
+        modifier = modifier.hyloSegmentedListItem(
+            index = index,
+            count = count,
+            minHeight = 56.dp,
+        ),
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmallEmphasized,
+            color = colorScheme.onSurface,
+        )
     }
 }
 
@@ -7726,9 +7754,7 @@ private fun FoldedTurnActivityRow(
                     }
                     Text(
                         text = summaryLabel,
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontSize = 13.sp,
-                        ),
+                        style = MaterialTheme.typography.labelLarge,
                         color = colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
                         maxLines = 1,
@@ -7841,67 +7867,67 @@ private fun ChatDisplaySettingsSheet(
                 color = colorScheme.onSurfaceVariant,
             )
 
-            HyloSegmentedCardGroup {
-                HyloSegmentedCardItem {
-                    ChatDisplaySwitchRow(
-                        title = "Tool calls",
-                        subtitle = "Show the tools Hermes uses between messages.",
-                        checked = effective.showToolCalls,
-                        onCheckedChange = { next ->
-                            haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
-                            onUpdateOverrides(overrides.copy(showToolCalls = next))
-                        },
-                        testTag = ChatTestTags.CHAT_DISPLAY_TOGGLE_TOOLS,
-                    )
-                }
-                HyloSegmentedCardItem {
-                    ChatDisplaySwitchRow(
-                        title = "Thinking",
-                        subtitle = "Show the model's reasoning before it answers.",
-                        checked = effective.showThinking,
-                        onCheckedChange = { next ->
-                            haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
-                            onUpdateOverrides(overrides.copy(showThinking = next))
-                        },
-                        testTag = ChatTestTags.CHAT_DISPLAY_TOGGLE_THINKING,
-                    )
-                }
-                HyloSegmentedCardItem {
-                    ChatDisplaySwitchRow(
-                        title = "Fold finished turns",
-                        subtitle = "Collapse tool calls and thinking into one row once answered.",
-                        checked = effective.foldFinishedTurns,
-                        onCheckedChange = { next ->
-                            haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
-                            onUpdateOverrides(overrides.copy(foldFinishedTurns = next))
-                        },
-                        testTag = ChatTestTags.CHAT_DISPLAY_TOGGLE_FOLD,
-                    )
-                }
-                HyloSegmentedCardItem {
-                    ChatDisplaySwitchRow(
-                        title = "Link previews",
-                        subtitle = "Show rich preview cards for links in messages.",
-                        checked = effective.showLinkPreviews,
-                        onCheckedChange = { next ->
-                            haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
-                            onUpdateOverrides(overrides.copy(showLinkPreviews = next))
-                        },
-                        testTag = ChatTestTags.CHAT_DISPLAY_TOGGLE_LINKS,
-                    )
-                }
-                HyloSegmentedCardItem {
-                    ChatDisplaySwitchRow(
-                        title = "Memory updates",
-                        subtitle = "Show a note when Hermes updates memory or skills after a turn.",
-                        checked = effective.showMemoryUpdates,
-                        onCheckedChange = { next ->
-                            haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
-                            onUpdateOverrides(overrides.copy(showMemoryUpdates = next))
-                        },
-                        testTag = ChatTestTags.CHAT_DISPLAY_TOGGLE_MEMORY,
-                    )
-                }
+            HyloSegmentedListGroup {
+                ChatDisplaySwitchRow(
+                    title = "Tool calls",
+                    subtitle = "Show the tools Hermes uses between messages.",
+                    checked = effective.showToolCalls,
+                    onCheckedChange = { next ->
+                        haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
+                        onUpdateOverrides(overrides.copy(showToolCalls = next))
+                    },
+                    index = 0,
+                    count = 5,
+                    testTag = ChatTestTags.CHAT_DISPLAY_TOGGLE_TOOLS,
+                )
+                ChatDisplaySwitchRow(
+                    title = "Thinking",
+                    subtitle = "Show the model's reasoning before it answers.",
+                    checked = effective.showThinking,
+                    onCheckedChange = { next ->
+                        haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
+                        onUpdateOverrides(overrides.copy(showThinking = next))
+                    },
+                    index = 1,
+                    count = 5,
+                    testTag = ChatTestTags.CHAT_DISPLAY_TOGGLE_THINKING,
+                )
+                ChatDisplaySwitchRow(
+                    title = "Fold finished turns",
+                    subtitle = "Collapse tool calls and thinking into one row once answered.",
+                    checked = effective.foldFinishedTurns,
+                    onCheckedChange = { next ->
+                        haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
+                        onUpdateOverrides(overrides.copy(foldFinishedTurns = next))
+                    },
+                    index = 2,
+                    count = 5,
+                    testTag = ChatTestTags.CHAT_DISPLAY_TOGGLE_FOLD,
+                )
+                ChatDisplaySwitchRow(
+                    title = "Link previews",
+                    subtitle = "Show rich preview cards for links in messages.",
+                    checked = effective.showLinkPreviews,
+                    onCheckedChange = { next ->
+                        haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
+                        onUpdateOverrides(overrides.copy(showLinkPreviews = next))
+                    },
+                    index = 3,
+                    count = 5,
+                    testTag = ChatTestTags.CHAT_DISPLAY_TOGGLE_LINKS,
+                )
+                ChatDisplaySwitchRow(
+                    title = "Memory updates",
+                    subtitle = "Show a note when Hermes updates memory or skills after a turn.",
+                    checked = effective.showMemoryUpdates,
+                    onCheckedChange = { next ->
+                        haptics(if (next) HyloHapticEvent.TOGGLE_ON else HyloHapticEvent.TOGGLE_OFF)
+                        onUpdateOverrides(overrides.copy(showMemoryUpdates = next))
+                    },
+                    index = 4,
+                    count = 5,
+                    testTag = ChatTestTags.CHAT_DISPLAY_TOGGLE_MEMORY,
+                )
             }
 
             Row(
@@ -7942,40 +7968,36 @@ private fun ChatDisplaySwitchRow(
     subtitle: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
+    index: Int,
+    count: Int,
     testTag: String,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
-            .toggleable(
-                value = checked,
-                role = Role.Switch,
-                onValueChange = onCheckedChange,
-            )
-            .padding(horizontal = 14.dp, vertical = 12.dp)
-            .testTag(testTag),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmallEmphasized,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+    SegmentedListItem(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
+        colors = HyloSegmentedListDefaults.colors(),
+        supportingContent = {
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        }
-        Switch(
-            checked = checked,
-            onCheckedChange = null,
+        },
+        trailingContent = {
+            Switch(
+                checked = checked,
+                onCheckedChange = null,
+            )
+        },
+        modifier = Modifier
+            .hyloSegmentedListItem(index = index, count = count)
+            .testTag(testTag),
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmallEmphasized,
+            color = MaterialTheme.colorScheme.onSurface,
         )
     }
 }

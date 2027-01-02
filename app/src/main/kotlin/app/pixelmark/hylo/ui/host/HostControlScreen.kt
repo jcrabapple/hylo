@@ -16,7 +16,6 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -26,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import app.pixelmark.hylo.core.database.prefs.AppExperienceMode
 import app.pixelmark.hylo.core.database.prefs.UserPreferences
 import app.pixelmark.hylo.core.designsystem.component.HyloConnectedButtonGroup
+import app.pixelmark.hylo.core.designsystem.component.HyloPullToRefreshBox
 import app.pixelmark.hylo.core.designsystem.component.HyloWavyProgressBar
 import app.pixelmark.hylo.core.designsystem.motion.HyloHapticEvent
 import app.pixelmark.hylo.core.designsystem.motion.rememberHyloHaptics
@@ -130,7 +130,7 @@ fun HostControlScreen(
                 )
             }
         } else {
-            PullToRefreshBox(
+            HyloPullToRefreshBox(
                 isRefreshing = uiState.isLoading,
                 onRefresh = viewModel::refreshCurrentSection,
                 modifier = Modifier

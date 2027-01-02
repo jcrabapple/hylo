@@ -80,7 +80,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -113,13 +112,14 @@ import app.pixelmark.hylo.core.database.prefs.RoutineNotificationMode
 import app.pixelmark.hylo.core.database.prefs.SavedRoutineTemplate
 import app.pixelmark.hylo.core.designsystem.component.AgentPolygonAvatar
 import app.pixelmark.hylo.core.designsystem.component.AgentPolygonBadge
+import app.pixelmark.hylo.core.designsystem.component.HyloPullToRefreshBox
 import app.pixelmark.hylo.ui.settings.RoutineAlertOverrideSheet
 import app.pixelmark.hylo.ui.settings.RoutineGlobalPolicySheet
 import app.pixelmark.hylo.ui.settings.formatRoutineAlertBadgeLabel
 import app.pixelmark.hylo.ui.settings.routineAlertBadgeStyle
 import app.pixelmark.hylo.core.designsystem.component.AgentShapeId
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
-import app.pixelmark.hylo.core.designsystem.component.HyloGroupedRowContainer
+import app.pixelmark.hylo.core.designsystem.component.HyloRichSegmentedCard
 import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator
 import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedDropdownMenu
 import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedMenuItem
@@ -297,7 +297,7 @@ internal fun CronRoutinesPane(
         }
 
         val listPaneContent: @Composable (Modifier) -> Unit = { paneModifier ->
-            PullToRefreshBox(
+            HyloPullToRefreshBox(
                 isRefreshing = uiState.isLoading,
                 onRefresh = viewModel::refreshCurrentTab,
                 modifier = paneModifier,
@@ -811,11 +811,9 @@ internal fun CronRoutinesPane(
                             modifier = Modifier.padding(bottom = 5.dp),
                         )
                         uiState.savedTemplates.forEachIndexed { index, template ->
-                            HyloGroupedRowContainer(
+                            HyloRichSegmentedCard(
                                 index = index,
                                 count = uiState.savedTemplates.size,
-                                outerRadius = 22.dp,
-                                innerRadius = 6.dp,
                                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                                 modifier = Modifier.testTag("${RoutinesTestTags.SAVED_TEMPLATE_CARD_PREFIX}${template.id}"),
                             ) {
@@ -1003,8 +1001,6 @@ internal fun CronRoutinesPane(
                         val triggerCardShape = HyloShapeTokens.segmentedItemShape(
                             index = idx,
                             count = filteredTriggers.size,
-                            outerRadius = 22.dp,
-                            innerRadius = 6.dp,
                         )
                         Box(
                             modifier = if (isSelected) {
@@ -1698,15 +1694,11 @@ private fun CronJobCard(
     val cardShape = HyloShapeTokens.segmentedItemShape(
         index = index,
         count = count,
-        outerRadius = 22.dp,
-        innerRadius = 6.dp,
     )
 
-    HyloGroupedRowContainer(
+    HyloRichSegmentedCard(
         index = index,
         count = count,
-        outerRadius = 22.dp,
-        innerRadius = 6.dp,
         containerColor = if (isSelected) {
             MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
         } else {
@@ -2434,7 +2426,7 @@ private fun CronRunsSheet(
                 ) {
                     itemsIndexed(runs, key = { idx, run -> cronRunItemKey(job, run, idx) }) { _, run ->
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
+                            shape = HyloShapeTokens.Medium,
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier.fillMaxWidth(),
@@ -2602,11 +2594,9 @@ internal fun BlueprintsGalleryPane(
                 items = uiState.filteredBlueprints,
                 key = { idx, blueprint -> "${blueprint.key}#$idx" },
             ) { idx, blueprint ->
-                HyloGroupedRowContainer(
+                HyloRichSegmentedCard(
                     index = idx,
                     count = uiState.filteredBlueprints.size,
-                    outerRadius = 20.dp,
-                    innerRadius = 6.dp,
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                     modifier = Modifier.testTag("${RoutinesTestTags.BLUEPRINT_CARD_PREFIX}${blueprint.key}"),
                 ) {

@@ -357,7 +357,7 @@ internal fun InlineSubagentTimeline(
                                                 IconButton(
                                                     onClick = { onStopSubagent(task.subagentId) },
                                                     modifier = Modifier
-                                                        .size(36.dp)
+                                                        .size(HyloMotion.MinimumTouchTarget)
                                                         .testTag("${ChatTestTags.CHAT_SUBAGENT_STOP_PREFIX}${task.subagentId}"),
                                                 ) {
                                                     Icon(
@@ -651,7 +651,6 @@ internal fun SubagentInspectorSheet(
                                     text = tailResult!!.text.trim(),
                                     style = MaterialTheme.typography.bodySmall.copy(
                                         fontFamily = HyloMonoFontFamily,
-                                        fontSize = 12.sp,
                                         lineHeight = 17.5.sp,
                                     ),
                                     color = colorScheme.onSurface,

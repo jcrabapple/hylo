@@ -47,9 +47,6 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -87,6 +84,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import app.pixelmark.hylo.core.designsystem.color.HyloSyntaxPalette
+import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator
+import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedDropdownMenu
+import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedMenuItem
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
 import app.pixelmark.hylo.core.designsystem.type.HyloMonoFontFamily
@@ -519,10 +519,10 @@ internal fun DiagramBlockCard(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
-                                        CircularProgressIndicator(
+                                        HyloLoadingIndicator(
                                             modifier = Modifier.size(18.dp),
-                                            strokeWidth = 2.dp,
                                             color = colorScheme.primary,
+                                            contentDescription = "Rendering ${language.fenceTag} diagram",
                                         )
                                         Text(
                                             text = "Rendering ${language.fenceTag}…",
@@ -685,22 +685,16 @@ internal fun DiagramBlockCard(
                                     modifier = Modifier.size(18.dp),
                                 )
                             }
-                            DropdownMenu(
+                            HyloSegmentedDropdownMenu(
                                 expanded = showExportMenu && readyDiagram != null,
                                 onDismissRequest = { showExportMenu = false },
                             ) {
-                                DropdownMenuItem(
-                                    text = { Text("Share PNG") },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Image,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    },
+                                HyloSegmentedMenuItem(
+                                    text = "Share PNG",
+                                    icon = Icons.Rounded.Image,
                                     onClick = {
                                         showExportMenu = false
-                                        val diagram = readyDiagram ?: return@DropdownMenuItem
+                                        val diagram = readyDiagram ?: return@HyloSegmentedMenuItem
                                         scope.launch {
                                             exportAndShareDiagramPng(
                                                 context = context,
@@ -710,18 +704,12 @@ internal fun DiagramBlockCard(
                                         }
                                     },
                                 )
-                                DropdownMenuItem(
-                                    text = { Text("Share SVG") },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Code,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    },
+                                HyloSegmentedMenuItem(
+                                    text = "Share SVG",
+                                    icon = Icons.Rounded.Code,
                                     onClick = {
                                         showExportMenu = false
-                                        val diagram = readyDiagram ?: return@DropdownMenuItem
+                                        val diagram = readyDiagram ?: return@HyloSegmentedMenuItem
                                         scope.launch {
                                             exportAndShareDiagramSvg(
                                                 context = context,
@@ -731,18 +719,12 @@ internal fun DiagramBlockCard(
                                         }
                                     },
                                 )
-                                DropdownMenuItem(
-                                    text = { Text("Save PNG to Photos") },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Download,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    },
+                                HyloSegmentedMenuItem(
+                                    text = "Save PNG to Photos",
+                                    icon = Icons.Rounded.Download,
                                     onClick = {
                                         showExportMenu = false
-                                        val diagram = readyDiagram ?: return@DropdownMenuItem
+                                        val diagram = readyDiagram ?: return@HyloSegmentedMenuItem
                                         scope.launch {
                                             exportDiagramPngToGallery(
                                                 context = context,

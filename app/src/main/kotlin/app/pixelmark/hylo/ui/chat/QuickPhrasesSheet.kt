@@ -34,8 +34,10 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -57,10 +59,11 @@ import app.pixelmark.hylo.core.database.prefs.QuickPhrase
 import app.pixelmark.hylo.core.database.prefs.QuickPhraseKind
 import app.pixelmark.hylo.core.database.prefs.QuickPhrasesRepository
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
-import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedCardGroup
-import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedCardItem
+import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedListDefaults
+import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedListGroup
 import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedDropdownMenu
 import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedMenuItem
+import app.pixelmark.hylo.core.designsystem.component.hyloSegmentedListItem
 import app.pixelmark.hylo.core.designsystem.motion.HyloHapticEvent
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.motion.rememberHyloHaptics
@@ -237,33 +240,33 @@ fun QuickPhrasesSheet(
                         item(key = "quick_phrases_group") {
                             val pinnedGroup = filteredPhrases.filter { it.isPinned }
                             val unpinnedGroup = filteredPhrases.filterNot { it.isPinned }
-                            HyloSegmentedCardGroup {
-                                filteredPhrases.forEach { phrase ->
+                            HyloSegmentedListGroup {
+                                filteredPhrases.forEachIndexed { index, phrase ->
                                     val group = if (phrase.isPinned) pinnedGroup else unpinnedGroup
                                     val groupIdx = group.indexOfFirst { it.id == phrase.id }
                                     val isSelectedInstruction = armedInstructionId == phrase.id &&
                                         phrase.kind == QuickPhraseKind.INSTRUCTION
-                                    HyloSegmentedCardItem {
-                                        QuickPhraseRow(
-                                            phrase = phrase,
-                                            isArmed = isSelectedInstruction,
-                                            canMoveUp = groupIdx > 0,
-                                            canMoveDown = groupIdx in 0 until group.lastIndex,
-                                            onClick = {
-                                                haptics(HyloHapticEvent.TICK)
-                                                if (onSelectPhrase != null) {
-                                                    onSelectPhrase(phrase)
-                                                } else {
-                                                    editingPhrase = phrase
-                                                }
-                                            },
-                                            onTogglePin = { onTogglePin(phrase.id) },
-                                            onMoveUp = { onMovePhrase(phrase.id, true) },
-                                            onMoveDown = { onMovePhrase(phrase.id, false) },
-                                            onEdit = { editingPhrase = phrase },
-                                            onDelete = { onDeletePhrase(phrase.id) },
-                                        )
-                                    }
+                                    QuickPhraseRow(
+                                        phrase = phrase,
+                                        isArmed = isSelectedInstruction,
+                                        canMoveUp = groupIdx > 0,
+                                        canMoveDown = groupIdx in 0 until group.lastIndex,
+                                        index = index,
+                                        count = filteredPhrases.size,
+                                        onClick = {
+                                            haptics(HyloHapticEvent.TICK)
+                                            if (onSelectPhrase != null) {
+                                                onSelectPhrase(phrase)
+                                            } else {
+                                                editingPhrase = phrase
+                                            }
+                                        },
+                                        onTogglePin = { onTogglePin(phrase.id) },
+                                        onMoveUp = { onMovePhrase(phrase.id, true) },
+                                        onMoveDown = { onMovePhrase(phrase.id, false) },
+                                        onEdit = { editingPhrase = phrase },
+                                        onDelete = { onDeletePhrase(phrase.id) },
+                                    )
                                 }
                             }
                         }
@@ -280,6 +283,8 @@ private fun QuickPhraseRow(
     isArmed: Boolean,
     canMoveUp: Boolean,
     canMoveDown: Boolean,
+    index: Int,
+    count: Int,
     onClick: () -> Unit,
     onTogglePin: () -> Unit,
     onMoveUp: () -> Unit,
@@ -291,66 +296,19 @@ private fun QuickPhraseRow(
     var menuExpanded by remember { mutableStateOf(false) }
     val isInstruction = phrase.kind == QuickPhraseKind.INSTRUCTION
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = 64.dp)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp)
-            .testTag("${ChatTestTags.CHAT_QUICK_PHRASE_ROW_PREFIX}${phrase.id}"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Icon(
-            imageVector = if (isInstruction) Icons.Rounded.AutoAwesome else Icons.AutoMirrored.Rounded.TextSnippet,
-            contentDescription = null,
-            tint = if (isArmed || isInstruction) colorScheme.primary else colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(20.dp),
-        )
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    text = phrase.title,
-                    style = MaterialTheme.typography.titleSmallEmphasized,
-                    color = colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                Surface(
-                    shape = HyloShapeTokens.ExtraSmall,
-                    color = if (isInstruction) {
-                        colorScheme.primaryContainer
-                    } else {
-                        colorScheme.surfaceContainerHighest
-                    },
-                    contentColor = if (isInstruction) {
-                        colorScheme.onPrimaryContainer
-                    } else {
-                        colorScheme.onSurfaceVariant
-                    },
-                ) {
-                    Text(
-                        text = if (isArmed) "Active" else if (isInstruction) "Instruction" else "Snippet",
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                    )
-                }
-                if (phrase.isPinned) {
-                    Icon(
-                        imageVector = Icons.Rounded.PushPin,
-                        contentDescription = "Pinned",
-                        tint = colorScheme.primary,
-                        modifier = Modifier.size(14.dp),
-                    )
-                }
-            }
+    SegmentedListItem(
+        onClick = onClick,
+        shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
+        colors = HyloSegmentedListDefaults.colors(),
+        leadingContent = {
+            Icon(
+                imageVector = if (isInstruction) Icons.Rounded.AutoAwesome else Icons.AutoMirrored.Rounded.TextSnippet,
+                contentDescription = null,
+                tint = if (isArmed || isInstruction) colorScheme.primary else colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+            )
+        },
+        supportingContent = {
             Text(
                 text = phrase.content,
                 style = MaterialTheme.typography.bodySmall,
@@ -358,66 +316,116 @@ private fun QuickPhraseRow(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-        }
-        Box {
-            IconButton(
-                onClick = { menuExpanded = true },
-                modifier = Modifier.size(HyloMotion.MinimumTouchTarget),
+        },
+        trailingContent = {
+            Box {
+                IconButton(
+                    onClick = { menuExpanded = true },
+                    modifier = Modifier.size(HyloMotion.MinimumTouchTarget),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = "Options for ${phrase.title}",
+                        tint = colorScheme.onSurfaceVariant,
+                    )
+                }
+                HyloSegmentedDropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                ) {
+                    HyloSegmentedMenuItem(
+                        text = if (phrase.isPinned) "Unpin" else "Pin to top",
+                        icon = Icons.Rounded.PushPin,
+                        onClick = {
+                            menuExpanded = false
+                            onTogglePin()
+                        },
+                    )
+                    if (canMoveUp) {
+                        HyloSegmentedMenuItem(
+                            text = "Move up",
+                            icon = Icons.Rounded.ArrowUpward,
+                            onClick = {
+                                menuExpanded = false
+                                onMoveUp()
+                            },
+                        )
+                    }
+                    if (canMoveDown) {
+                        HyloSegmentedMenuItem(
+                            text = "Move down",
+                            icon = Icons.Rounded.ArrowDownward,
+                            onClick = {
+                                menuExpanded = false
+                                onMoveDown()
+                            },
+                        )
+                    }
+                    HyloSegmentedMenuItem(
+                        text = "Edit",
+                        icon = Icons.Rounded.Edit,
+                        onClick = {
+                            menuExpanded = false
+                            onEdit()
+                        },
+                    )
+                    HyloSegmentedMenuItem(
+                        text = "Delete",
+                        icon = Icons.Rounded.DeleteOutline,
+                        isDestructive = true,
+                        onClick = {
+                            menuExpanded = false
+                            onDelete()
+                        },
+                    )
+                }
+            }
+        },
+        modifier = Modifier
+            .hyloSegmentedListItem(
+                index = index,
+                count = count,
+                minHeight = 64.dp,
+            )
+            .testTag("${ChatTestTags.CHAT_QUICK_PHRASE_ROW_PREFIX}${phrase.id}"),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = phrase.title,
+                style = MaterialTheme.typography.titleSmallEmphasized,
+                color = colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            Surface(
+                shape = HyloShapeTokens.ExtraSmall,
+                color = if (isInstruction) {
+                    colorScheme.primaryContainer
+                } else {
+                    colorScheme.surfaceContainerHighest
+                },
+                contentColor = if (isInstruction) {
+                    colorScheme.onPrimaryContainer
+                } else {
+                    colorScheme.onSurfaceVariant
+                },
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.MoreVert,
-                    contentDescription = "Options for ${phrase.title}",
-                    tint = colorScheme.onSurfaceVariant,
+                Text(
+                    text = if (isArmed) "Active" else if (isInstruction) "Instruction" else "Snippet",
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                 )
             }
-            HyloSegmentedDropdownMenu(
-                expanded = menuExpanded,
-                onDismissRequest = { menuExpanded = false },
-            ) {
-                HyloSegmentedMenuItem(
-                    text = if (phrase.isPinned) "Unpin" else "Pin to top",
-                    icon = Icons.Rounded.PushPin,
-                    onClick = {
-                        menuExpanded = false
-                        onTogglePin()
-                    },
-                )
-                if (canMoveUp) {
-                    HyloSegmentedMenuItem(
-                        text = "Move up",
-                        icon = Icons.Rounded.ArrowUpward,
-                        onClick = {
-                            menuExpanded = false
-                            onMoveUp()
-                        },
-                    )
-                }
-                if (canMoveDown) {
-                    HyloSegmentedMenuItem(
-                        text = "Move down",
-                        icon = Icons.Rounded.ArrowDownward,
-                        onClick = {
-                            menuExpanded = false
-                            onMoveDown()
-                        },
-                    )
-                }
-                HyloSegmentedMenuItem(
-                    text = "Edit",
-                    icon = Icons.Rounded.Edit,
-                    onClick = {
-                        menuExpanded = false
-                        onEdit()
-                    },
-                )
-                HyloSegmentedMenuItem(
-                    text = "Delete",
-                    icon = Icons.Rounded.DeleteOutline,
-                    isDestructive = true,
-                    onClick = {
-                        menuExpanded = false
-                        onDelete()
-                    },
+            if (phrase.isPinned) {
+                Icon(
+                    imageVector = Icons.Rounded.PushPin,
+                    contentDescription = "Pinned",
+                    tint = colorScheme.primary,
+                    modifier = Modifier.size(14.dp),
                 )
             }
         }

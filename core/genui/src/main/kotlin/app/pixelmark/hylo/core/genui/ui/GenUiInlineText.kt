@@ -277,7 +277,6 @@ private fun AnnotatedString.Builder.appendInlineChildren(
                 withStyle(
                     SpanStyle(
                         fontFamily = monoFontFamily,
-                        fontSize = 13.sp,
                         background = codeBackground,
                     ),
                 ) {
@@ -426,11 +425,7 @@ private fun RenderMarkdownBlockNode(
                 ) {
                     Text(
                         text = body,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontFamily = HyloMonoFontFamily,
-                            fontSize = 12.sp,
-                            lineHeight = 18.sp,
-                        ),
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = HyloMonoFontFamily),
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier
                             .horizontalScroll(rememberScrollState())
