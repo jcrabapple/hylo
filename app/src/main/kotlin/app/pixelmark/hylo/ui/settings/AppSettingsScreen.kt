@@ -51,6 +51,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Widgets
@@ -131,6 +132,7 @@ enum class AppSettingsSubScreen {
     ANDROID_16_SYSTEM,
     CHAT,
     NOTIFICATIONS,
+    BACKUP_AND_RESTORE,
     ABOUT,
 }
 
@@ -164,6 +166,7 @@ fun AppSettingsScreen(
     activeSubScreen: AppSettingsSubScreen? = null,
     onSelectSubScreen: ((AppSettingsSubScreen?) -> Unit)? = null,
     inboxBindings: InboxHubBindings? = null,
+    backupRestoreViewModel: BackupRestoreViewModel? = null,
     isDemoModeActive: Boolean = false,
     onExitDemoClick: () -> Unit = {},
 ) {
@@ -322,6 +325,19 @@ fun AppSettingsScreen(
                     )
                 }
 
+                AppSettingsSubScreen.BACKUP_AND_RESTORE -> {
+                    BackupRestoreSubScreen(
+                        viewModel = backupRestoreViewModel,
+                        onBack = {
+                            haptics(HyloHapticEvent.TICK)
+                            setSubScreen(null)
+                        },
+                        calmerMotion = calmerMotion,
+                        categoryBackEdge = categoryBackEdge,
+                        categoryBackProgress = categoryBackProgress,
+                    )
+                }
+
                 AppSettingsSubScreen.ABOUT -> {
                     AboutHyloSubScreen(
                         openLinksInApp = userPreferences.openLinksInApp,
@@ -431,6 +447,9 @@ fun AppSettingsScreen(
                                         onRefreshNotificationRoutines()
                                         setSubScreen(AppSettingsSubScreen.NOTIFICATIONS)
                                     },
+                                    onOpenBackupAndRestore = {
+                                        setSubScreen(AppSettingsSubScreen.BACKUP_AND_RESTORE)
+                                    },
                                     onOpenAbout = {
                                         setSubScreen(AppSettingsSubScreen.ABOUT)
                                     },
@@ -507,6 +526,7 @@ internal fun AppSettingsGroup(
     onOpenAndroid16System: () -> Unit,
     onOpenChatSettings: () -> Unit,
     onOpenNotifications: () -> Unit,
+    onOpenBackupAndRestore: () -> Unit,
     onOpenAbout: () -> Unit,
     onOpenBatteryOptimizationSettings: () -> Unit,
 ) {
@@ -519,7 +539,7 @@ internal fun AppSettingsGroup(
             modifier = Modifier.padding(start = 4.dp),
         )
         HyloSegmentedListGroup {
-            val rowCount = 7
+            val rowCount = 8
             AppSettingsNavigationRow(
                 index = 0,
                 count = rowCount,
@@ -611,6 +631,19 @@ internal fun AppSettingsGroup(
             )
             AppSettingsNavigationRow(
                 index = 6,
+                count = rowCount,
+                categoryKey = "security",
+                icon = Icons.Rounded.Security,
+                title = "Backup & Restore",
+                subtitle = "Passphrase-encrypted local archive",
+                onClick = {
+                    haptics(HyloHapticEvent.TICK)
+                    onOpenBackupAndRestore()
+                },
+                modifier = Modifier.testTag(HostControlTestTags.APP_BACKUP_RESTORE_ROW),
+            )
+            AppSettingsNavigationRow(
+                index = 7,
                 count = rowCount,
                 categoryKey = "display",
                 icon = Icons.Rounded.Info,

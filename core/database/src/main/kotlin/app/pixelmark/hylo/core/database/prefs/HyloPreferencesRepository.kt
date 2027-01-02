@@ -20,39 +20,46 @@ import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
+@Serializable
 enum class ThemeMode {
     SYSTEM,
     LIGHT,
     DARK,
 }
 
+@Serializable
 enum class PaletteSourceMode {
     AGENT_SEED,
     DYNAMIC_WALLPAPER,
     HYLO_SIGNATURE,
 }
 
+@Serializable
 enum class AppExperienceMode {
     CLASSIC,
     BOT_FIRST,
 }
 
+@Serializable
 enum class ChatStyle {
     STANDARD,
     BUBBLES,
 }
 
+@Serializable
 enum class InboxSortOrder(val label: String) {
     NEWEST("Newest"),
     OLDEST("Oldest"),
 }
 
+@Serializable
 enum class ReadingFontFamily(val label: String) {
     SANS("Sans"),
     SERIF("Serif"),
     SYSTEM("System"),
 }
 
+@Serializable
 enum class ReadingLineSpacing(
     val label: String,
     val multiplier: Float,
@@ -62,6 +69,7 @@ enum class ReadingLineSpacing(
     AIRY("Airy", 1.80f),
 }
 
+@Serializable
 enum class ReadingParagraphSpacing(
     val label: String,
     val em: Float,
@@ -105,6 +113,7 @@ data class ChatReadingTypography(
     }
 }
 
+@Serializable
 enum class RoutineNotificationMode {
     /** Disable all routine run completion & failure alerts. */
     OFF,
@@ -310,6 +319,94 @@ data class UserPreferences(
         }
     }
 }
+
+/**
+ * Portable subset of [UserPreferences] safe for cross-device encrypted backups.
+ * Explicitly excludes device-local or ephemeral fields (`userProfile.avatarFilePath`,
+ * `lastActiveSession`, `cachedLivingBriefJson`, permission prompt flags, and `isDemoModeActive`).
+ */
+@Serializable
+data class PortableUserPreferences(
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val paletteSource: PaletteSourceMode = PaletteSourceMode.AGENT_SEED,
+    val amoledDark: Boolean = false,
+    val calmerMotion: Boolean = false,
+    val linkPreviewsEnabled: Boolean = true,
+    val chatRepliesNotificationsEnabled: Boolean = true,
+    val chatApprovalsNotificationsEnabled: Boolean = true,
+    val chatBubblesEnabled: Boolean = false,
+    val routineNotificationMode: RoutineNotificationMode = RoutineNotificationMode.SELECTED_ONLY,
+    val routineApprovalsNotificationsEnabled: Boolean = true,
+    val routineAlertOverrides: Map<String, RoutineAlertOverride> = emptyMap(),
+    val appMode: AppExperienceMode = AppExperienceMode.CLASSIC,
+    val chatStyle: ChatStyle = ChatStyle.STANDARD,
+    val dismissKeyboardOnSend: Boolean = true,
+    val showWorkspaceLocationInHeader: Boolean = true,
+    val streamReplies: Boolean = true,
+    val defaultShowToolCalls: Boolean = true,
+    val defaultShowThinking: Boolean = true,
+    val defaultFoldFinishedTurns: Boolean = true,
+    val defaultShowMemoryUpdates: Boolean = false,
+    val openLinksInApp: Boolean = true,
+    val showRoomActivityEmoji: Boolean = true,
+    val resumeLastChatEnabled: Boolean = true,
+    val readingTypography: ChatReadingTypography = ChatReadingTypography.DEFAULT,
+    val chatDisplayOverrides: Map<String, ChatDisplayOverrides> = emptyMap(),
+    val pinnedTodayBoardId: String? = null,
+    val pinnedTodayBoardProfile: String? = null,
+    val keepTeammateAlertsLiveEnabled: Boolean = false,
+    val backgroundPeriodicSyncEnabled: Boolean = true,
+    val starredModels: List<String> = emptyList(),
+    val ttsSpeechRate: Float = 1.0f,
+    val ttsVoiceName: String? = null,
+    val ttsAutoStopOnDictation: Boolean = true,
+    val userDisplayName: String? = null,
+    val inboxGroupByJob: Boolean = true,
+    val inboxSortOrder: InboxSortOrder = InboxSortOrder.NEWEST,
+    val showInboxTabInNav: Boolean = true,
+    val showConversationMinimap: Boolean = true,
+)
+
+fun UserPreferences.toPortable(): PortableUserPreferences = PortableUserPreferences(
+    themeMode = themeMode,
+    paletteSource = paletteSource,
+    amoledDark = amoledDark,
+    calmerMotion = calmerMotion,
+    linkPreviewsEnabled = linkPreviewsEnabled,
+    chatRepliesNotificationsEnabled = chatRepliesNotificationsEnabled,
+    chatApprovalsNotificationsEnabled = chatApprovalsNotificationsEnabled,
+    chatBubblesEnabled = chatBubblesEnabled,
+    routineNotificationMode = routineNotificationMode,
+    routineApprovalsNotificationsEnabled = routineApprovalsNotificationsEnabled,
+    routineAlertOverrides = routineAlertOverrides,
+    appMode = appMode,
+    chatStyle = chatStyle,
+    dismissKeyboardOnSend = dismissKeyboardOnSend,
+    showWorkspaceLocationInHeader = showWorkspaceLocationInHeader,
+    streamReplies = streamReplies,
+    defaultShowToolCalls = defaultShowToolCalls,
+    defaultShowThinking = defaultShowThinking,
+    defaultFoldFinishedTurns = defaultFoldFinishedTurns,
+    defaultShowMemoryUpdates = defaultShowMemoryUpdates,
+    openLinksInApp = openLinksInApp,
+    showRoomActivityEmoji = showRoomActivityEmoji,
+    resumeLastChatEnabled = resumeLastChatEnabled,
+    readingTypography = readingTypography,
+    chatDisplayOverrides = chatDisplayOverrides,
+    pinnedTodayBoardId = pinnedTodayBoardId,
+    pinnedTodayBoardProfile = pinnedTodayBoardProfile,
+    keepTeammateAlertsLiveEnabled = keepTeammateAlertsLiveEnabled,
+    backgroundPeriodicSyncEnabled = backgroundPeriodicSyncEnabled,
+    starredModels = starredModels,
+    ttsSpeechRate = ttsSpeechRate,
+    ttsVoiceName = ttsVoiceName,
+    ttsAutoStopOnDictation = ttsAutoStopOnDictation,
+    userDisplayName = UserProfile.normalizeDisplayName(userProfile.displayName),
+    inboxGroupByJob = inboxGroupByJob,
+    inboxSortOrder = inboxSortOrder,
+    showInboxTabInNav = showInboxTabInNav,
+    showConversationMinimap = showConversationMinimap,
+)
 
 @Singleton
 class HyloPreferencesRepository @Inject constructor(
@@ -954,6 +1051,133 @@ class HyloPreferencesRepository @Inject constructor(
     suspend fun setShowConversationMinimap(show: Boolean) {
         dataStore.edit { prefs ->
             prefs[KEY_SHOW_CONVERSATION_MINIMAP] = show
+        }
+    }
+
+    suspend fun restorePortablePreferences(
+        portable: PortableUserPreferences,
+        replace: Boolean,
+    ) {
+        dataStore.edit { prefs ->
+            prefs[KEY_THEME_MODE] = portable.themeMode.name
+            prefs[KEY_PALETTE_SOURCE] = portable.paletteSource.name
+            prefs[KEY_AMOLED_DARK] = portable.amoledDark
+            prefs[KEY_CALMER_MOTION] = portable.calmerMotion
+            prefs[KEY_LINK_PREVIEWS_ENABLED] = portable.linkPreviewsEnabled
+            prefs[KEY_ROUTINE_NOTIFICATION_MODE] = portable.routineNotificationMode.name
+            prefs[KEY_CRON_NOTIFICATIONS_ENABLED] =
+                portable.routineNotificationMode != RoutineNotificationMode.OFF
+            prefs[KEY_CHAT_REPLIES_NOTIFICATIONS_ENABLED] = portable.chatRepliesNotificationsEnabled
+            prefs[KEY_CHAT_APPROVALS_NOTIFICATIONS_ENABLED] = portable.chatApprovalsNotificationsEnabled
+            prefs[KEY_CHAT_BUBBLES_ENABLED] = portable.chatBubblesEnabled
+            prefs[KEY_ROUTINE_APPROVALS_NOTIFICATIONS_ENABLED] = portable.routineApprovalsNotificationsEnabled
+
+            val mergedRoutineOverrides = if (replace) {
+                portable.routineAlertOverrides
+            } else {
+                decodeRoutineAlertOverrides(prefs[KEY_ROUTINE_ALERT_OVERRIDES_JSON]) +
+                    portable.routineAlertOverrides
+            }.entries
+                .filter { it.key.isNotBlank() }
+                .take(MAX_ROUTINE_ALERT_OVERRIDE_ENTRIES)
+                .associate { it.key.trim() to it.value }
+            if (mergedRoutineOverrides.isEmpty()) {
+                prefs.remove(KEY_ROUTINE_ALERT_OVERRIDES_JSON)
+            } else {
+                prefs[KEY_ROUTINE_ALERT_OVERRIDES_JSON] =
+                    encodeRoutineAlertOverrides(mergedRoutineOverrides)
+            }
+
+            prefs[KEY_APP_MODE] = portable.appMode.name
+            prefs[KEY_CHAT_STYLE] = portable.chatStyle.name
+            prefs[KEY_DISMISS_KEYBOARD_ON_SEND] = portable.dismissKeyboardOnSend
+            prefs[KEY_SHOW_WORKSPACE_LOCATION_HEADER] = portable.showWorkspaceLocationInHeader
+            prefs[KEY_STREAM_REPLIES] = portable.streamReplies
+            prefs[KEY_DEFAULT_SHOW_TOOL_CALLS] = portable.defaultShowToolCalls
+            prefs[KEY_DEFAULT_SHOW_THINKING] = portable.defaultShowThinking
+            prefs[KEY_DEFAULT_FOLD_FINISHED_TURNS] = portable.defaultFoldFinishedTurns
+            prefs[KEY_DEFAULT_SHOW_MEMORY_UPDATES] = portable.defaultShowMemoryUpdates
+            prefs[KEY_OPEN_LINKS_IN_APP] = portable.openLinksInApp
+            prefs[KEY_SHOW_ROOM_ACTIVITY_EMOJI] = portable.showRoomActivityEmoji
+            prefs[KEY_RESUME_LAST_CHAT_ENABLED] = portable.resumeLastChatEnabled
+
+            val typo = portable.readingTypography
+            prefs[KEY_READING_FONT_FAMILY] = typo.fontFamily.name
+            prefs[KEY_READING_TEXT_SCALE_PERCENT] =
+                ChatReadingTypography.clampTextScale(typo.textScalePercent)
+            prefs[KEY_READING_LINE_SPACING] = typo.lineSpacing.name
+            prefs[KEY_READING_PARAGRAPH_SPACING] = typo.paragraphSpacing.name
+            prefs[KEY_READING_CODE_SCALE_PERCENT] =
+                ChatReadingTypography.clampCodeScale(typo.codeScalePercent)
+            prefs[KEY_READING_WRAP_CODE_LINES] = typo.wrapCodeLines
+            prefs[KEY_READING_WIDE_TEXT_SPACING] = typo.wideTextSpacing
+
+            val mergedChatOverrides = if (replace) {
+                portable.chatDisplayOverrides
+            } else {
+                decodeOverrides(prefs[KEY_CHAT_DISPLAY_OVERRIDES_JSON]) +
+                    portable.chatDisplayOverrides
+            }.entries
+                .filter { it.key.isNotBlank() && it.value.hasAnyOverride }
+                .take(MAX_CHAT_DISPLAY_OVERRIDE_ENTRIES)
+                .associate { it.key.trim() to it.value }
+            if (mergedChatOverrides.isEmpty()) {
+                prefs.remove(KEY_CHAT_DISPLAY_OVERRIDES_JSON)
+            } else {
+                prefs[KEY_CHAT_DISPLAY_OVERRIDES_JSON] = encodeOverrides(mergedChatOverrides)
+            }
+
+            val cleanBoardId = portable.pinnedTodayBoardId?.trim()?.takeIf { it.isNotEmpty() }
+            if (cleanBoardId == null) {
+                prefs.remove(KEY_PINNED_TODAY_BOARD_ID)
+                prefs.remove(KEY_PINNED_TODAY_BOARD_PROFILE)
+            } else {
+                prefs[KEY_PINNED_TODAY_BOARD_ID] = cleanBoardId
+                val cleanBoardProfile = portable.pinnedTodayBoardProfile?.trim()?.takeIf { it.isNotEmpty() }
+                if (cleanBoardProfile == null) {
+                    prefs.remove(KEY_PINNED_TODAY_BOARD_PROFILE)
+                } else {
+                    prefs[KEY_PINNED_TODAY_BOARD_PROFILE] = cleanBoardProfile
+                }
+            }
+
+            prefs[KEY_KEEP_TEAMMATE_ALERTS_LIVE_ENABLED] = portable.keepTeammateAlertsLiveEnabled
+            prefs[KEY_BACKGROUND_PERIODIC_SYNC_ENABLED] = portable.backgroundPeriodicSyncEnabled
+
+            val mergedStarredModels = if (replace) {
+                portable.starredModels
+            } else {
+                portable.starredModels + decodeStarredModels(prefs[KEY_STARRED_MODELS_JSON])
+            }.map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .take(MAX_STARRED_MODELS)
+            if (mergedStarredModels.isEmpty()) {
+                prefs.remove(KEY_STARRED_MODELS_JSON)
+            } else {
+                prefs[KEY_STARRED_MODELS_JSON] = encodeStarredModels(mergedStarredModels)
+            }
+
+            prefs[KEY_TTS_SPEECH_RATE] = clampTtsSpeechRate(portable.ttsSpeechRate)
+            val cleanVoice = portable.ttsVoiceName?.trim()?.takeIf { it.isNotEmpty() }
+            if (cleanVoice == null) {
+                prefs.remove(KEY_TTS_VOICE_NAME)
+            } else {
+                prefs[KEY_TTS_VOICE_NAME] = cleanVoice
+            }
+            prefs[KEY_TTS_AUTO_STOP_ON_DICTATION] = portable.ttsAutoStopOnDictation
+
+            val cleanDisplayName = UserProfile.normalizeDisplayName(portable.userDisplayName)
+            if (cleanDisplayName != null) {
+                prefs[KEY_USER_DISPLAY_NAME] = cleanDisplayName
+            } else if (replace) {
+                prefs.remove(KEY_USER_DISPLAY_NAME)
+            }
+
+            prefs[KEY_INBOX_GROUP_BY_JOB] = portable.inboxGroupByJob
+            prefs[KEY_INBOX_SORT_ORDER] = portable.inboxSortOrder.name
+            prefs[KEY_SHOW_INBOX_TAB_IN_NAV] = portable.showInboxTabInNav
+            prefs[KEY_SHOW_CONVERSATION_MINIMAP] = portable.showConversationMinimap
         }
     }
 
