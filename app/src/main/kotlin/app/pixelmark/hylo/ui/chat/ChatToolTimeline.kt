@@ -403,7 +403,6 @@ internal fun CompactToolTimeline(
                                 text = formatCompactToolTitle(tool),
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontFamily = HyloMonoFontFamily,
-                                    fontSize = 12.5.sp,
                                 ),
                                 color = colorScheme.onSurface,
                                 maxLines = 1,
@@ -575,7 +574,6 @@ internal fun ToolDetailsSheet(
                                     text = formatCompactToolTitle(tool),
                                     style = MaterialTheme.typography.labelLarge.copy(
                                         fontFamily = HyloMonoFontFamily,
-                                        fontSize = 13.sp,
                                     ),
                                     color = colorScheme.onSurface,
                                     maxLines = 2,
@@ -866,7 +864,6 @@ private fun ToolDetailCodeSection(
                     text = text,
                     style = MaterialTheme.typography.bodySmall.copy(
                         fontFamily = HyloMonoFontFamily,
-                        fontSize = 12.sp,
                         lineHeight = 17.5.sp,
                     ),
                     color = if (isError) colorScheme.error else colorScheme.onSurface,
@@ -1075,7 +1072,6 @@ internal fun FullToolOutputSheet(
                             text = text,
                             style = MaterialTheme.typography.bodySmall.copy(
                                 fontFamily = HyloMonoFontFamily,
-                                fontSize = 12.sp,
                                 lineHeight = 18.sp,
                             ),
                             color = if (isError) colorScheme.error else colorScheme.onSurface,
@@ -1125,10 +1121,7 @@ internal fun AdaptiveReasoningBody(
             SelectionContainer(modifier = Modifier.weight(1f)) {
                 Text(
                     text = reasoningText.trim(),
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        fontSize = 13.5.sp,
-                        lineHeight = 20.sp,
-                    ),
+                    style = MaterialTheme.typography.bodyMedium,
                     color = colorScheme.onSurfaceVariant,
                     maxLines = if (isLong) 6 else Int.MAX_VALUE,
                     overflow = TextOverflow.Ellipsis,

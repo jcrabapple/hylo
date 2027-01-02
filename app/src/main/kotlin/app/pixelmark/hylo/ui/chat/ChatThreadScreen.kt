@@ -3024,7 +3024,6 @@ private fun ActiveChatTopBar(
                         Text(
                             text = botDisplayName,
                             style = MaterialTheme.typography.titleMedium.copy(
-                                fontSize = 16.sp,
                                 lineHeight = 20.sp,
                                 fontWeight = FontWeight.SemiBold,
                             ),
@@ -3077,10 +3076,7 @@ private fun ActiveChatTopBar(
                             ) { titleText ->
                                 Text(
                                     text = titleText,
-                                    style = MaterialTheme.typography.bodySmall.copy(
-                                        fontSize = 12.sp,
-                                        lineHeight = 16.sp,
-                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = metaInk,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -3090,14 +3086,13 @@ private fun ActiveChatTopBar(
                             if (!locationSubtitle.isNullOrBlank()) {
                                 Text(
                                     text = "·",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = metaInk.copy(alpha = 0.55f),
                                 )
                                 Text(
                                     text = locationSubtitle,
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontFamily = HyloMonoFontFamily,
-                                        fontSize = 11.5.sp,
                                     ),
                                     color = metaInk,
                                     maxLines = 1,
@@ -3110,14 +3105,12 @@ private fun ActiveChatTopBar(
                             } else if (activeRunLabel != null) {
                                 Text(
                                     text = "·",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = metaInk.copy(alpha = 0.55f),
                                 )
                                 Text(
                                     text = activeRunLabel,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = 11.5.sp,
-                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = colorScheme.primary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -3128,10 +3121,7 @@ private fun ActiveChatTopBar(
                             if (activeRunLabel != null) {
                                 Text(
                                     text = activeRunLabel,
-                                    style = MaterialTheme.typography.bodySmall.copy(
-                                        fontSize = 12.sp,
-                                        lineHeight = 16.sp,
-                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = colorScheme.primary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -3140,14 +3130,13 @@ private fun ActiveChatTopBar(
                                 if (!locationSubtitle.isNullOrBlank()) {
                                     Text(
                                         text = "·",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+                                        style = MaterialTheme.typography.labelSmall,
                                         color = metaInk.copy(alpha = 0.55f),
                                     )
                                     Text(
                                         text = locationSubtitle,
                                         style = MaterialTheme.typography.labelSmall.copy(
                                             fontFamily = HyloMonoFontFamily,
-                                            fontSize = 11.5.sp,
                                         ),
                                         color = metaInk,
                                         maxLines = 1,
@@ -3161,10 +3150,7 @@ private fun ActiveChatTopBar(
                             } else if (botRole != null && !locationSubtitle.isNullOrBlank()) {
                                 Text(
                                     text = botRole,
-                                    style = MaterialTheme.typography.bodySmall.copy(
-                                        fontSize = 12.sp,
-                                        lineHeight = 16.sp,
-                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = metaInk,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -3172,14 +3158,13 @@ private fun ActiveChatTopBar(
                                 )
                                 Text(
                                     text = "·",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = metaInk.copy(alpha = 0.55f),
                                 )
                                 Text(
                                     text = locationSubtitle,
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontFamily = HyloMonoFontFamily,
-                                        fontSize = 11.5.sp,
                                     ),
                                     color = metaInk,
                                     maxLines = 1,
@@ -3194,7 +3179,6 @@ private fun ActiveChatTopBar(
                                     text = locationSubtitle,
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontFamily = HyloMonoFontFamily,
-                                        fontSize = 11.5.sp,
                                     ),
                                     color = metaInk,
                                     maxLines = 1,
@@ -3207,8 +3191,6 @@ private fun ActiveChatTopBar(
                                 Text(
                                     text = botRole ?: "@${uiState.profileName}",
                                     style = MaterialTheme.typography.bodySmall.copy(
-                                        fontSize = 12.sp,
-                                        lineHeight = 16.sp,
                                         fontFamily = if (botRole == null) HyloMonoFontFamily else MaterialTheme.typography.bodySmall.fontFamily,
                                     ),
                                     color = metaInk,
@@ -4294,7 +4276,6 @@ private fun StructuredPromptContent(
                         text = sectionText,
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontFamily = HyloMonoFontFamily,
-                            fontSize = 11.sp,
                             letterSpacing = 0.6.sp,
                         ),
                         color = metaColor,
@@ -4305,10 +4286,7 @@ private fun StructuredPromptContent(
                     Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                         Text(
                             text = entry.key.uppercase(Locale.ROOT),
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 11.sp,
-                                letterSpacing = 0.5.sp,
-                            ),
+                            style = MaterialTheme.typography.labelSmall,
                             color = metaColor,
                         )
                         val valueText = remember(entry.value, findHighlight, findHighlightStyle) {
@@ -4317,8 +4295,6 @@ private fun StructuredPromptContent(
                         Text(
                             text = valueText,
                             style = MaterialTheme.typography.bodyMedium.copy(
-                                fontSize = 14.sp,
-                                lineHeight = 19.sp,
                                 fontFamily = if (entry.isMonospace) {
                                     HyloMonoFontFamily
                                 } else {
@@ -4353,8 +4329,6 @@ private fun StructuredPromptContent(
                                 text = col0,
                                 style = MaterialTheme.typography.bodyMedium.copy(
                                     fontFamily = HyloMonoFontFamily,
-                                    fontSize = 13.5.sp,
-                                    lineHeight = 19.sp,
                                     fontFeatureSettings = "tnum",
                                 ),
                                 color = contentColor,
@@ -4363,8 +4337,6 @@ private fun StructuredPromptContent(
                                 text = col1,
                                 style = MaterialTheme.typography.bodyMedium.copy(
                                     fontFamily = HyloMonoFontFamily,
-                                    fontSize = 13.5.sp,
-                                    lineHeight = 19.sp,
                                     fontFeatureSettings = "tnum",
                                 ),
                                 color = metaColor,
@@ -4378,8 +4350,6 @@ private fun StructuredPromptContent(
                             text = routeText,
                             style = MaterialTheme.typography.bodyMedium.copy(
                                 fontFamily = HyloMonoFontFamily,
-                                fontSize = 13.5.sp,
-                                lineHeight = 19.sp,
                                 fontFeatureSettings = "tnum",
                             ),
                             color = contentColor,
@@ -4393,10 +4363,7 @@ private fun StructuredPromptContent(
                     }
                     Text(
                         text = plainText,
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontSize = 14.sp,
-                            lineHeight = 19.sp,
-                        ),
+                        style = MaterialTheme.typography.bodyMedium,
                         color = contentColor,
                     )
                 }
@@ -5194,7 +5161,6 @@ private fun UnifiedTurnProcessRail(
                                         text = activeHeadline,
                                         style = MaterialTheme.typography.labelLarge.copy(
                                             fontFamily = HyloMonoFontFamily,
-                                            fontSize = 13.sp,
                                         ),
                                         color = colorScheme.onSurface,
                                         maxLines = 1,
@@ -5211,7 +5177,6 @@ private fun UnifiedTurnProcessRail(
                                             text = activePreview,
                                             style = MaterialTheme.typography.labelSmall.copy(
                                                 fontFamily = HyloMonoFontFamily,
-                                                fontSize = 11.5.sp,
                                             ),
                                             color = metaInk,
                                             maxLines = 1,
@@ -6083,9 +6048,7 @@ private fun FloatingComposerDock(
                                 }
                                 Text(
                                     text = placeholder,
-                                    style = MaterialTheme.typography.bodyLarge.copy(
-                                        fontSize = 15.5.sp,
-                                    ),
+                                    style = MaterialTheme.typography.bodyLarge,
                                     color = secondaryMetaInk(colorScheme),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -6101,8 +6064,6 @@ private fun FloatingComposerDock(
                                     }
                                 },
                                 textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                    fontSize = 15.5.sp,
-                                    lineHeight = 22.sp,
                                     color = colorScheme.onSurface,
                                 ),
                                 cursorBrush = SolidColor(colorScheme.primary),
@@ -6511,7 +6472,6 @@ private fun ContextWarningChip(
                     text = "$percent% context · Compact",
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontFamily = HyloMonoFontFamily,
-                        fontSize = 11.5.sp,
                         fontFeatureSettings = "tnum",
                     ),
                     color = fg,
@@ -6788,7 +6748,6 @@ private fun DraftAttachmentThumbnailPill(
                     Text(
                         text = sequenceIndex.toString(),
                         style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 11.sp,
                             lineHeight = 12.sp,
                             fontWeight = FontWeight.Bold,
                             fontFeatureSettings = "tnum",
@@ -7732,9 +7691,7 @@ private fun FoldedTurnActivityRow(
                     }
                     Text(
                         text = summaryLabel,
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontSize = 13.sp,
-                        ),
+                        style = MaterialTheme.typography.labelLarge,
                         color = colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
                         maxLines = 1,

@@ -652,7 +652,6 @@ internal fun SubagentInspectorSheet(
                                     text = tailResult!!.text.trim(),
                                     style = MaterialTheme.typography.bodySmall.copy(
                                         fontFamily = HyloMonoFontFamily,
-                                        fontSize = 12.sp,
                                         lineHeight = 17.5.sp,
                                     ),
                                     color = colorScheme.onSurface,
