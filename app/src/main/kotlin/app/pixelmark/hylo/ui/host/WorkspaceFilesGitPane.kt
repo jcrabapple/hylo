@@ -48,8 +48,6 @@ import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -85,6 +83,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
 import app.pixelmark.hylo.core.designsystem.component.HyloGroupedRowContainer
+import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedDropdownMenu
+import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedMenuItem
 import app.pixelmark.hylo.core.designsystem.component.LocalHyloFloatingBarInset
 import app.pixelmark.hylo.core.designsystem.component.hyloMarquee
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
@@ -474,23 +474,16 @@ private fun FilesBrowserSubPane(
                                         modifier = Modifier.size(20.dp),
                                     )
                                 }
-                                DropdownMenu(
+                                HyloSegmentedDropdownMenu(
                                     expanded = menuExpanded,
                                     onDismissRequest = { menuExpanded = false },
                                 ) {
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(if (entry.isDirectory) "Open folder" else "Open file")
-                                        },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = if (entry.isDirectory) {
-                                                    Icons.Rounded.Folder
-                                                } else {
-                                                    Icons.AutoMirrored.Rounded.InsertDriveFile
-                                                },
-                                                contentDescription = null,
-                                            )
+                                    HyloSegmentedMenuItem(
+                                        text = if (entry.isDirectory) "Open folder" else "Open file",
+                                        icon = if (entry.isDirectory) {
+                                            Icons.Rounded.Folder
+                                        } else {
+                                            Icons.AutoMirrored.Rounded.InsertDriveFile
                                         },
                                         onClick = {
                                             menuExpanded = false
@@ -501,17 +494,10 @@ private fun FilesBrowserSubPane(
                                             }
                                         },
                                     )
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text("Delete", color = MaterialTheme.colorScheme.error)
-                                        },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Delete,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.error,
-                                            )
-                                        },
+                                    HyloSegmentedMenuItem(
+                                        text = "Delete",
+                                        icon = Icons.Rounded.Delete,
+                                        isDestructive = true,
                                         onClick = {
                                             menuExpanded = false
                                             pendingDeletePath = entry.path
