@@ -31,6 +31,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -39,6 +40,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import app.pixelmark.hylo.core.designsystem.color.HyloColorTokens
 import app.pixelmark.hylo.core.designsystem.color.HyloPaletteEngine
+import app.pixelmark.hylo.core.designsystem.color.HyloSyntaxPalette
+import app.pixelmark.hylo.core.designsystem.color.LocalHyloSyntaxPalette
 import app.pixelmark.hylo.core.designsystem.color.PaletteSource
 import app.pixelmark.hylo.core.designsystem.component.AgentPolygonAvatar
 import app.pixelmark.hylo.core.designsystem.component.AgentShapeId
@@ -244,6 +247,74 @@ class HyloExpressiveThemeTest {
         composeTestRule.onNodeWithContentDescription("Checking gateway").assertExists()
         composeTestRule.onNodeWithTag("contained_loader").assertExists()
         composeTestRule.onNodeWithContentDescription("Probing host").assertExists()
+    }
+
+    @Test
+    fun localHyloSyntaxPalette_isSharedAcrossChildrenAndNotRecomputedPerAnimationFrame() {
+        HyloPaletteEngine.clearColorSchemeCacheForTesting()
+        HyloSyntaxPalette.clearCacheForTesting()
+
+        var darkTheme by mutableStateOf(false)
+        var paletteSource by mutableStateOf<PaletteSource>(
+            PaletteSource.AgentSeed(HyloColorTokens.IrisRelay.toArgb()),
+        )
+        val observedChild1 = mutableListOf<HyloSyntaxPalette>()
+        val observedChild2 = mutableListOf<HyloSyntaxPalette>()
+        val observedChild3 = mutableListOf<HyloSyntaxPalette>()
+
+        composeTestRule.mainClock.autoAdvance = false
+        composeTestRule.setContent {
+            HyloExpressiveTheme(
+                darkTheme = darkTheme,
+                paletteSource = paletteSource,
+                animatePaletteTransition = true,
+            ) {
+                Column {
+                    observedChild1.add(LocalHyloSyntaxPalette.current)
+                    Text("Block 1")
+                    observedChild2.add(LocalHyloSyntaxPalette.current)
+                    Text("Block 2")
+                    observedChild3.add(LocalHyloSyntaxPalette.current)
+                    Text("Block 3")
+                }
+            }
+        }
+        composeTestRule.mainClock.advanceTimeByFrame()
+        composeTestRule.waitForIdle()
+
+        // All 3 child blocks share the exact same instance and triggered only 1 syntax palette solve.
+        assertEquals(1, HyloSyntaxPalette.fromColorSchemeComputeCount.get())
+        assertSame(observedChild1.last(), observedChild2.last())
+        assertSame(observedChild1.last(), observedChild3.last())
+
+        // Switch both paletteSource and darkTheme while animatePaletteTransition = true.
+        composeTestRule.runOnIdle {
+            paletteSource = PaletteSource.AgentSeed(HyloColorTokens.CopperSpark.toArgb())
+            darkTheme = true
+        }
+
+        // Advance frame-by-frame across the color animation.
+        repeat(20) {
+            composeTestRule.mainClock.advanceTimeBy(16L)
+        }
+        composeTestRule.mainClock.autoAdvance = true
+        composeTestRule.waitForIdle()
+
+        // Only 1 additional syntax palette solve occurred for the new target theme,
+        // NOT once per animation frame and NOT once per child block.
+        assertEquals(2, HyloSyntaxPalette.fromColorSchemeComputeCount.get())
+        val expectedDarkCopper = HyloSyntaxPalette.fromColorScheme(
+            HyloPaletteEngine.buildColorScheme(
+                seed = HyloColorTokens.CopperSpark,
+                darkTheme = true,
+                amoledBlack = false,
+            ),
+        )
+        assertSame(expectedDarkCopper, observedChild1.last())
+        assertSame(observedChild1.last(), observedChild2.last())
+        assertSame(observedChild1.last(), observedChild3.last())
+        // Expected lookup itself hit the cache and did not trigger a 3rd computation.
+        assertEquals(2, HyloSyntaxPalette.fromColorSchemeComputeCount.get())
     }
 
     @Test

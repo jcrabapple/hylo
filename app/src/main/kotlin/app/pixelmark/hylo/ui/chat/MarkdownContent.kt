@@ -130,7 +130,7 @@ import org.commonmark.parser.Parser
 import app.pixelmark.hylo.core.database.prefs.ChatReadingTypography
 import app.pixelmark.hylo.core.database.prefs.ReadingFontFamily
 import app.pixelmark.hylo.core.designsystem.color.HyloSyntaxPalette
-import app.pixelmark.hylo.core.designsystem.color.rememberHyloSyntaxPalette
+import app.pixelmark.hylo.core.designsystem.color.LocalHyloSyntaxPalette
 import app.pixelmark.hylo.core.designsystem.component.ExtractedMarkdownMath
 import app.pixelmark.hylo.core.designsystem.component.HyloCenteredSegmentedMenu
 import app.pixelmark.hylo.core.designsystem.component.HyloMathBlockCard
@@ -271,7 +271,7 @@ fun MarkdownContent(
 
     val metrics = remember(readingTypography) { resolveReadingMetrics(readingTypography) }
     val bodyFontFamily = resolveBodyFontFamily(readingTypography.fontFamily)
-    val syntaxPalette = rememberHyloSyntaxPalette(MaterialTheme.colorScheme)
+    val syntaxPalette = LocalHyloSyntaxPalette.current
 
     val splitCursor = remember { IncrementalMarkdownSplitCursor() }
     val splitStep = remember(markdown) { splitCursor.advance(markdown) }
