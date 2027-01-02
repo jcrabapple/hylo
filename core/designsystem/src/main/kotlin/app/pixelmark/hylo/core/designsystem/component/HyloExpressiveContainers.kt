@@ -102,13 +102,13 @@ private fun ColorScheme.amoledHairline(): BorderStroke? =
     if (isAmoledBlack()) BorderStroke(1.dp, outlineVariant) else null
 
 /**
- * M3 Expressive grouped tonal container (`24.dp` outer corners, `2.dp` gaps between inner rows,
+ * M3 Expressive grouped tonal container (`16.dp` outer corners, `2.dp` gaps between inner rows,
  * hairline borders only on AMOLED Pure-Black surfaces).
  */
 @Composable
 fun HyloSegmentedCardGroup(
     modifier: Modifier = Modifier,
-    outerRadius: Dp = 24.dp,
+    outerRadius: Dp = HyloShapeTokens.LargeRadius,
     spacing: Dp = 2.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -161,15 +161,15 @@ fun HyloSegmentedCardItem(
 
 /**
  * Standalone M3E segmented item container for `LazyColumn` sequences using index-based outer/inner
- * corner compression (`24.dp` outer corners, `4.dp` inner seams).
+ * corner compression (`16.dp` outer corners, `4.dp` inner seams).
  */
 @Composable
 fun HyloGroupedRowContainer(
     index: Int,
     count: Int,
     modifier: Modifier = Modifier,
-    outerRadius: Dp = 24.dp,
-    innerRadius: Dp = 4.dp,
+    outerRadius: Dp = HyloShapeTokens.LargeRadius,
+    innerRadius: Dp = HyloShapeTokens.ExtraSmallRadius,
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainer,
     contentColor: Color = contentColorFor(containerColor).takeOrElse { MaterialTheme.colorScheme.onSurface },
     onClick: (() -> Unit)? = null,
@@ -616,7 +616,7 @@ fun HyloSegmentedMenuItem(
     val fgColor = if (isDestructive) scheme.error else scheme.onSurface
 
     Surface(
-        shape = RoundedCornerShape(6.dp),
+        shape = HyloShapeTokens.ExtraSmall,
         color = scheme.surfaceContainerHigh,
         contentColor = fgColor,
         modifier = Modifier.fillMaxWidth(),

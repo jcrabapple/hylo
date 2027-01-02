@@ -465,7 +465,7 @@ private fun KanbanTaskCardItem(
 
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
+        shape = HyloShapeTokens.Medium,
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier
@@ -935,7 +935,7 @@ private fun KanbanTaskDetailSheet(
                 val bodyText = task.body?.trim().orEmpty()
                 if (bodyText.isNotEmpty()) {
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = HyloShapeTokens.Medium,
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier.fillMaxWidth(),

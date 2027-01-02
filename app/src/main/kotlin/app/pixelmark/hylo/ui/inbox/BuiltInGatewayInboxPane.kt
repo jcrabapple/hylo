@@ -935,8 +935,8 @@ private fun GatewayInboxCard(
     HyloGroupedRowContainer(
         index = index,
         count = count,
-        outerRadius = 22.dp,
-        innerRadius = 6.dp,
+        outerRadius = HyloShapeTokens.LargeIncreasedRadius,
+        innerRadius = HyloShapeTokens.ExtraSmallRadius,
         containerColor = if (item.unread && entry.isArchived != true) {
             colorScheme.secondaryContainer.copy(alpha = 0.42f)
         } else {

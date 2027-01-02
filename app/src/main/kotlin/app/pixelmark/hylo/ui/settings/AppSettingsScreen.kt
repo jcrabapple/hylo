@@ -1155,7 +1155,7 @@ private fun AppModePreviewCard(
     val containerColor = if (selected) colorScheme.surfaceContainerHigh else colorScheme.surfaceContainerLow
 
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = HyloShapeTokens.LargeIncreased,
         color = containerColor,
         border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor),
         modifier = modifier.selectable(
@@ -1169,7 +1169,7 @@ private fun AppModePreviewCard(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = HyloShapeTokens.Small,
                 color = colorScheme.surface,
                 modifier = Modifier
                     .fillMaxWidth()

@@ -877,7 +877,7 @@ internal fun RoutineAlertOverrideSheet(
 
             if (globalMode == RoutineNotificationMode.OFF) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = HyloShapeTokens.Medium,
                     color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                     modifier = Modifier.fillMaxWidth(),

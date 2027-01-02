@@ -916,7 +916,7 @@ private fun ConfigIssuesSheet(
             ) {
                 items(issues) { issue ->
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = HyloShapeTokens.Medium,
                         color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
                         contentColor = MaterialTheme.colorScheme.onErrorContainer,
                         modifier = Modifier.fillMaxWidth(),
@@ -1037,7 +1037,7 @@ private fun EditSchemaSettingSheet(
 
             if (field.description.isNotBlank()) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = HyloShapeTokens.Medium,
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -1055,7 +1055,7 @@ private fun EditSchemaSettingSheet(
                     val checked = primitive?.booleanOrNull
                         ?: (primitive?.contentOrNull?.equals("true", ignoreCase = true) == true)
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = HyloShapeTokens.Medium,
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -1507,7 +1507,7 @@ private fun RawYamlConfigSubPane(
 
         if (hasRemoteConflict) {
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = HyloShapeTokens.Medium,
                 color = MaterialTheme.colorScheme.errorContainer,
                 modifier = Modifier.fillMaxWidth(),
             ) {
