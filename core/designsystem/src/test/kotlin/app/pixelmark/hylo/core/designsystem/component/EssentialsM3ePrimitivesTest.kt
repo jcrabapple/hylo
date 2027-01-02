@@ -519,4 +519,90 @@ class EssentialsM3ePrimitivesTest {
         composeTestRule.onNodeWithTag("native_seg_action").assertIsDisplayed()
         composeTestRule.onNodeWithTag("native_seg_toggle").assertIsDisplayed()
     }
+
+    @Test
+    fun segmentedDropdownMenu_supportsLabeledSectionsAndTrailingBadges() {
+        var switchClicks = 0
+        var deleteClicks = 0
+        var expanded by mutableStateOf(false)
+
+        composeTestRule.setContent {
+            HyloExpressiveTheme(darkTheme = false) {
+                Box {
+                    Button(
+                        onClick = { expanded = true },
+                        modifier = Modifier.testTag("open_sectioned_menu"),
+                    ) {
+                        Text("Open")
+                    }
+                    HyloSegmentedDropdownMenu(
+                        expanded = expanded,
+                        onDismissRequest = { expanded = false },
+                    ) {
+                        HyloSegmentedMenuSection(
+                            title = "View",
+                            showTopDivider = false,
+                            headerTestTag = "section_view",
+                        ) {
+                            HyloSegmentedMenuItem(
+                                text = "Starred in chat",
+                                icon = Icons.Rounded.Edit,
+                                trailingBadge = "3",
+                                onClick = { expanded = false },
+                            )
+                        }
+                        HyloSegmentedMenuSection(
+                            title = "Agent & context",
+                            showTopDivider = true,
+                            headerTestTag = "section_agent",
+                        ) {
+                            HyloSegmentedMenuItem(
+                                text = "Switch agent",
+                                icon = Icons.Rounded.Edit,
+                                onClick = {
+                                    expanded = false
+                                    switchClicks++
+                                },
+                            )
+                        }
+                        HyloSegmentedMenuSection(
+                            title = "Danger",
+                            showTopDivider = true,
+                            headerTestTag = "section_danger",
+                        ) {
+                            HyloSegmentedMenuItem(
+                                text = "Delete",
+                                icon = Icons.Rounded.Edit,
+                                isDestructive = true,
+                                onClick = {
+                                    expanded = false
+                                    deleteClicks++
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        composeTestRule.onNodeWithTag("open_sectioned_menu").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("section_view").assertIsDisplayed()
+        composeTestRule.onNodeWithText("VIEW").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("section_agent").assertIsDisplayed()
+        composeTestRule.onNodeWithText("AGENT & CONTEXT").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("section_danger").assertIsDisplayed()
+        composeTestRule.onNodeWithText("DANGER").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Starred in chat").assertIsDisplayed()
+        composeTestRule.onNodeWithText("3").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Switch agent").assertIsDisplayed().performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(1, switchClicks)
+
+        composeTestRule.onNodeWithTag("open_sectioned_menu").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("Delete").assertIsDisplayed().performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(1, deleteClicks)
+    }
 }

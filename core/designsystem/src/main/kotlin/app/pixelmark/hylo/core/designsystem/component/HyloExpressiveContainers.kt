@@ -41,6 +41,7 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItemColors
 import androidx.compose.material3.ListItemDefaults
@@ -79,6 +80,7 @@ import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -87,6 +89,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.SecureFlagPolicy
 import com.materialkolor.ktx.toColor
@@ -727,11 +730,70 @@ fun HyloCenteredSegmentedMenu(
 }
 
 @Composable
+fun HyloSegmentedMenuSectionHeader(
+    title: String,
+    modifier: Modifier = Modifier,
+) {
+    Text(
+        text = title.uppercase(),
+        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .semantics { heading() },
+    )
+}
+
+@Composable
+fun HyloSegmentedMenuDivider(
+    modifier: Modifier = Modifier,
+) {
+    HorizontalDivider(
+        thickness = 1.dp,
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+        modifier = modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+    )
+}
+
+@Composable
+fun HyloSegmentedMenuSection(
+    title: String,
+    modifier: Modifier = Modifier,
+    showTopDivider: Boolean = false,
+    headerTestTag: String? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        if (showTopDivider) {
+            HyloSegmentedMenuDivider()
+        }
+        HyloSegmentedMenuSectionHeader(
+            title = title,
+            modifier = if (headerTestTag != null) Modifier.testTag(headerTestTag) else Modifier,
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp)),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            content = content,
+        )
+    }
+}
+
+@Composable
 fun HyloSegmentedMenuItem(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
+    trailingBadge: String? = null,
     enabled: Boolean = true,
     isDestructive: Boolean = false,
 ) {
@@ -749,6 +811,21 @@ fun HyloSegmentedMenuItem(
             text = { Text(text = text) },
             leadingIcon = icon?.let { vector ->
                 { Icon(imageVector = vector, contentDescription = null) }
+            },
+            trailingIcon = trailingBadge?.let { badge ->
+                {
+                    Surface(
+                        shape = CircleShape,
+                        color = scheme.surfaceContainerHighest,
+                        contentColor = scheme.onSurfaceVariant,
+                    ) {
+                        Text(
+                            text = badge,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+                }
             },
             enabled = enabled,
             colors = MenuDefaults.itemColors(

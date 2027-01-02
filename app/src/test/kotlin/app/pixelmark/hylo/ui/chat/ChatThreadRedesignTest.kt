@@ -34,6 +34,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import app.pixelmark.hylo.core.database.prefs.ChatStyle
+import app.pixelmark.hylo.core.database.prefs.StarredMessageRecord
 import app.pixelmark.hylo.core.designsystem.component.AgentShapeId
 import app.pixelmark.hylo.core.designsystem.theme.HyloExpressiveTheme
 import app.pixelmark.hylo.core.genui.state.GenUiBoardRepository
@@ -950,5 +951,167 @@ class ChatThreadRedesignTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag(ChatTestTags.CHAT_MODEL_PICKER_SHEET).assertIsDisplayed()
         composeTestRule.onNodeWithText("×2").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w412dp-h900dp")
+    fun topBar_deduplicatesModelPickerPromotesFindAndGroupsOverflowMenu() {
+        val boardRepo = GenUiBoardRepository(restClient = restClient, scope = boardScope)
+        val livingRegistry = GenUiLivingBoardRegistry()
+        var agentSwitcherClicks = 0
+        var findOpen by mutableStateOf(false)
+
+        composeTestRule.setContent {
+            HyloExpressiveTheme(darkTheme = false) {
+                ChatThreadScreen(
+                    uiState = ChatThreadUiState(
+                        machineId = "m1",
+                        profileName = "researcher",
+                        activeSessionId = "sess-topbar-1",
+                        agentDisplayName = "Researcher",
+                        sessionTitle = "Sprint architecture review",
+                        modelLabel = "gemini-4-hydrogen",
+                        activeProviderSlug = "gemini",
+                        timeline = listOf(
+                            TimelineItem.UserMessage(
+                                itemKey = "u1",
+                                text = "Review the session sync layer",
+                                rowId = 1L,
+                            ),
+                            TimelineItem.AssistantTurn(
+                                itemKey = "a1",
+                                turnId = "t1",
+                                parts = listOf(
+                                    AssistantTurnPart.ProseSegment(
+                                        partId = "p1",
+                                        segmentIndex = 0,
+                                        rawText = "Sync pipeline looks solid.",
+                                        isSealed = true,
+                                    ),
+                                ),
+                            ),
+                        ),
+                        starredMessageIds = setOf("u1", "a1"),
+                        sessionStarredMessages = listOf(
+                            StarredMessageRecord(
+                                machineId = "m1",
+                                profileName = "researcher",
+                                sessionId = "sess-topbar-1",
+                                sessionTitle = "Sprint architecture review",
+                                messageId = "u1",
+                                role = "user",
+                                excerpt = "Review the session sync layer",
+                                fullMarkdown = "Review the session sync layer",
+                            ),
+                            StarredMessageRecord(
+                                machineId = "m1",
+                                profileName = "researcher",
+                                sessionId = "sess-topbar-1",
+                                sessionTitle = "Sprint architecture review",
+                                messageId = "a1",
+                                role = "assistant",
+                                excerpt = "Sync pipeline looks solid.",
+                                fullMarkdown = "Sync pipeline looks solid.",
+                            ),
+                        ),
+                        isFindBarOpen = findOpen,
+                    ),
+                    genUiRepository = boardRepo,
+                    genUiLivingRegistry = livingRegistry,
+                    isExpandedWidth = false,
+                    showBackButton = true,
+                    onNavigateBack = {},
+                    onDraftChanged = {},
+                    onSendPrompt = { _, _ -> },
+                    onRetryOutbox = {},
+                    onStopTurn = {},
+                    onSteerTurn = {},
+                    onUndoLastTurn = {},
+                    onLoadOlderTranscript = {},
+                    onSteerQueuedAdmission = {},
+                    onReplaceQueuedAdmission = { _, _ -> },
+                    onResumeHeldQueue = {},
+                    onAttachPhotos = {},
+                    onRemoveAttachment = {},
+                    onRenameSession = {},
+                    onArchiveSession = {},
+                    onDeleteSession = {},
+                    onOpenAgentSwitcher = { agentSwitcherClicks++ },
+                    onRespondApproval = { _, _ -> },
+                    onRespondClarify = { _, _ -> },
+                    onRespondSecret = { _, _ -> },
+                    onRejectSecret = {},
+                    onOpenFindBar = { findOpen = true },
+                    onCloseFindBar = { findOpen = false },
+                )
+            }
+        }
+
+        // Single-tap Find in chat button in top bar meets >= 48dp target and opens inline find bar
+        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_FIND_BAR).assertDoesNotExist()
+        composeTestRule
+            .onNodeWithTag(ChatTestTags.CHAT_TOPBAR_FIND_BUTTON)
+            .assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .assertContentDescriptionEquals("Find in chat")
+            .performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_FIND_BAR).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_FIND_CLOSE_BUTTON).performClick()
+        composeTestRule.waitForIdle()
+
+        // Long-pressing the header identity area still triggers Switch agent
+        composeTestRule
+            .onNodeWithTag(ChatTestTags.CHAT_MODEL_PICKER_BUTTON)
+            .performTouchInput { longClick() }
+        composeTestRule.waitForIdle()
+        assertEquals(1, agentSwitcherClicks)
+
+        // Overflow menu groups actions into View, Agent & context, Session, and Danger without duplicates
+        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_AGENT_OVERFLOW_AVATAR).performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_MENU_SECTION_VIEW).assertIsDisplayed()
+        composeTestRule.onNodeWithText("VIEW").assertIsDisplayed()
+        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_MENU_SECTION_AGENT_CONTEXT).assertIsDisplayed()
+        composeTestRule.onNodeWithText("AGENT & CONTEXT").assertIsDisplayed()
+        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_MENU_SECTION_SESSION).assertIsDisplayed()
+        composeTestRule.onNodeWithText("SESSION").assertIsDisplayed()
+        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_MENU_SECTION_DANGER).assertIsDisplayed()
+        composeTestRule.onNodeWithText("DANGER").assertIsDisplayed()
+
+        // Removed duplicate/promoted items are absent from the overflow menu
+        composeTestRule.onNodeWithText("Model & thinking").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Find in chat").assertDoesNotExist()
+
+        // Key items in each section are displayed
+        composeTestRule.onNodeWithText("Reading mode").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Chat display").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Starred in chat").assertIsDisplayed()
+        composeTestRule.onNodeWithText("2").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Switch agent").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Context breakdown").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Checkpoints").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Rename session").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Branch chat").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Export Markdown").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Undo last turn").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Archive").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Delete").assertIsDisplayed()
+
+        // Verify section ordering top-to-bottom: View < Agent & context < Session < Danger
+        val viewTop = composeTestRule.onNodeWithTag(ChatTestTags.CHAT_MENU_SECTION_VIEW).getUnclippedBoundsInRoot().top
+        val agentTop = composeTestRule.onNodeWithTag(ChatTestTags.CHAT_MENU_SECTION_AGENT_CONTEXT).getUnclippedBoundsInRoot().top
+        val sessionTop = composeTestRule.onNodeWithTag(ChatTestTags.CHAT_MENU_SECTION_SESSION).getUnclippedBoundsInRoot().top
+        val dangerTop = composeTestRule.onNodeWithTag(ChatTestTags.CHAT_MENU_SECTION_DANGER).getUnclippedBoundsInRoot().top
+        assertTrue("View must precede Agent & context", viewTop < agentTop)
+        assertTrue("Agent & context must precede Session", agentTop < sessionTop)
+        assertTrue("Session must precede Danger", sessionTop < dangerTop)
+
+        // Switch agent item inside Agent & context invokes onOpenAgentSwitcher
+        composeTestRule.onNodeWithText("Switch agent").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(2, agentSwitcherClicks)
     }
 }
