@@ -2,6 +2,56 @@
 
 All notable changes to Hylo are documented in this file.
 
+## [1.23.0] - 2027-01-01
+
+Minor release bringing comprehensive Material 3 Expressive design-system alignment, HCT-harmonized semantic color tokens, accessibility touch-target fixes, and ten major performance and concurrency optimizations across Hermes Inbox, chat streaming, Gateway RPCs, Room queries, and GenUI formulas (`#30`–`#48`).
+
+### Added
+- **HCT-Harmonized Semantic Colors (`HyloSemanticColors`, `LocalHyloSemanticColors`, `HyloPaletteEngine`, `HyloExpressiveTheme`)**:
+  - Added an immutable 13-role `HyloSemanticColors` token set harmonized toward `colorScheme.primary` (with diff-removed pinned to `PinnedErrorSeed` `#BA1A1A`), WCAG AAA/AA contrast verified across Light, Dark, and AMOLED modes, and smoothly animated inside `HyloExpressiveTheme`. Removed all 28 hardcoded semantic `Color(0x...)` literals across chat and inbox UI files (`#48`).
+- **Expressive Pull-to-Refresh Wrapper (`HyloPullToRefreshBox`)**:
+  - Added `HyloPullToRefreshBox` in `:core:designsystem` with the morphing M3 Expressive contained loading indicator and merged TalkBack progress semantics, migrating all 6 refreshable screens (`#42`).
+- **Shared Motion Helpers & Audit Guard (`HyloMotion`, `HyloMotionAuditTest`)**:
+  - Added `spatialPillSpecs()`, `disclosureEnter/Exit()`, and `accordionEnter/Exit()` backed by `MaterialTheme.motionScheme` with `Calmer Motion` fallbacks, eliminated all 8 motion-system bypasses, and added automated source audit checks (`#44`).
+- **Native M3 `SegmentedListItem` & Rich Segmented Cards (`HyloSegmentedListDefaults`, `HyloSegmentedListGroup`, `HyloRichSegmentedCard`)**:
+  - Adopted native Material 3 `SegmentedListItem` across standard interactive rows, toggle/radio rows, and bottom-sheet action menus, and aligned rich multi-control `LazyColumn` cards to `16.dp` outer / `4.dp` inner radii across 20 screens, deprecating `HyloGroupedRowContainer` (`#47`).
+
+### Changed
+- **Full 48-Role `ColorScheme` Transitions (`HyloExpressiveTheme`)**:
+  - Animated all 48 `ColorScheme` roles (including `scrim`, inverse surface roles, and fixed roles) in `animateHyloColorScheme` so overlays, snackbars, and tooltips transition smoothly across theme, agent-seed, and AMOLED changes (`#43`).
+- **Normative 9-Step Shape Scale (`HyloShapeTokens`, `HyloShapeScaleGuardTest`)**:
+  - Snapped all off-scale `RoundedCornerShape` calls, container defaults, and `outerRadius`/`innerRadius` overrides to the 9-step `HyloShapeTokens` scale, backed by a static regression guard (`#45`).
+- **Typography Scale Alignment (`HyloTypography`, `TypographyScaleAuditTest`)**:
+  - Removed all 42 literal `fontSize = N.sp` overrides across chat and GenUI sources, mapping text elements onto the 30-style `MaterialTheme.typography` scale with an automated audit guard (`#46`).
+- **Expressive Loading & Menu Wrapper Migration (`DiagramBlockCard`, `HtmlPreviewCard`, `UserProfileEditorSheet`, `WorkspaceFilesGitPane`, `GenUiCoreAndBoardHost`, `GenUiInteractiveAndPlanBlocks`)**:
+  - Migrated the remaining 7 raw `CircularProgressIndicator` and `DropdownMenu`/`DropdownMenuItem` sites to `HyloLoadingIndicator`, `HyloSegmentedDropdownMenu`, and `HyloSegmentedMenuItem` (`#41`).
+
+### Accessibility
+- **48dp Minimum Touch Targets (`ChatThreadScreen`, `ChatSubagentTimeline`, `ChatModelEffortSheet`)**:
+  - Restored `48.dp` (`HyloMotion.MinimumTouchTarget`) touch targets on find-in-chat Previous/Next/Close buttons, the subagent Stop button, and the model picker favorite star button (`#40`).
+
+### Performance
+- **Hermes Inbox Projections, SQL Filtering & Room v10 (`MIGRATION_9_10`, `HermesInboxDao`, `HermesInboxRepository`, `HermesInboxViewModel`)**:
+  - Upgraded Room to schema v10 adding indexed `effectiveSortSec`, materialized `diffAddedN`/`diffRemovedN`, composite indices, lightweight `InboxItemListRow` projections omitting large bodies/JSON blobs, SQL-level filtering + FTS4/LIKE search, and incremental load-more windows (`#39`).
+- **Frame-Paced Chat Delta Batching & O(1) Tail Caches (`ChatThreadViewModel`, `ChatModels`)**:
+  - Coalesced rapid `MessageDelta`/`ReasoningDelta`/`ThinkingDelta` streams on a 16 ms frame interval with synchronous barrier flushes and added O(1) tail-update fast paths for `TimelineMessageIdCache` and `TimelineBoardOccurrenceCache` (`#38`).
+- **Incremental Minimap Cache & Wide-Screen Streaming Isolation (`ConversationMinimapRail`, `ChatThreadScreen`, `StudioDeckShell`, `ChatsHubScreen`)**:
+  - Cached minimap markers incrementally by item reference, gated `copyableText` joins while turns stream, and isolated wide-screen chat streaming state so `ChatsHubScreen` avoids recomposing per streamed token (`#32`).
+- **Offloaded Gateway RPC Lifecycle (`GatewaySessionEngine`)**:
+  - Offloaded full `sendRpc`, `catchUpSessionEvents`, authority handshake, and periodic ping lifecycles onto `ioDispatcher` with single-hop `awaitWithRpcTimeout` (`#36`).
+- **Session Revision Cache & Parallel Bulk RPCs (`GatewaySessionEngine`, `GatewaySessionMutations`, `SessionSummaryDao`, `ChatsHubViewModel`, `RoutinesViewModel`)**:
+  - Cached session revisions and execution generations in memory to eliminate redundant `revision_conflict` retries, added chunked `setArchivedForSessions` Room updates, and parallelized bulk archive/open/sync/undo RPCs with bounded concurrency (`#35`).
+- **Concurrent Multi-Profile Roster Fetch & Single-Scan Merge (`ChatsHubViewModel`, `SessionSummaryDao`, `HyloWidgets`)**:
+  - Overlapped primary and bounded sibling profile roster fetches, eliminated the duplicate `session_summaries` scan in `mergeProfileSync`, and consolidated home widget loading into a single query (`#37`).
+- **Split Hermes Inbox Sync Locks & Coalesced SSE (`HermesInboxRepository`, `HermesInboxDao`)**:
+  - Split per-machine outbox and delta-sync mutexes with stale-page `protectedIds` guards so user triage actions never stall behind delta pulls, and coalesced foreground SSE hints on a background dispatcher (`#34`).
+- **Pure In-Memory Avatar Cache & Background I/O Offload (`UserAvatarStorage`, `HyloLiveUpdateManager`, `FileAttachmentSupport`, `ChatThreadScreen`, `ChatThreadViewModel`, `MainActivity`)**:
+  - Eliminated Main-thread filesystem syscalls in avatar lookups and offloaded avatar decoding, bubble notification promotion, camera capture creation/cleanup, and share-image cleanup onto `Dispatchers.IO` (`#33`).
+- **Cached Palette Engines & Shared Syntax Palette (`HyloPaletteEngine`, `HyloSyntaxPalette`, `HyloExpressiveTheme`, `MarkdownContent`)**:
+  - Added bounded 64-entry LRU caches to `buildColorScheme` and `HyloSyntaxPalette.fromColorScheme`, and provided `LocalHyloSyntaxPalette` derived from `targetColorScheme` so palettes are not recomputed per animation frame (`#31`).
+- **Pre-Parsed GenUI Formulas & Linear Tokenization (`GenUiFormulaEvaluator`, `GenUiInteractiveAndPlanBlocks`)**:
+  - Fixed quadratic whitespace tokenization to linear O(L) scanning and pre-parsed calculator chart and simulation pile formulas with reusable variable maps (`#30`).
+
 ## [1.22.2] - 2027-01-01
 
 Patch release fixing HTML digests, HTML chat previews, and offline diagrams failing with `net::ERR_HTTP_RESPONSE_CODE_FAILURE` (`data:text/html;charset=utf-8;base64,`) on modern Android System WebView builds.
