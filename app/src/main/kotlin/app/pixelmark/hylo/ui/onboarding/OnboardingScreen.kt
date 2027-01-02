@@ -108,6 +108,9 @@ import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
 import app.pixelmark.hylo.core.designsystem.component.HyloContainedLoadingIndicator
 import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
+import app.pixelmark.hylo.ui.common.ProxyAuthEditorSection
+import app.pixelmark.hylo.ui.common.ProxyAuthPreset
+import app.pixelmark.hylo.ui.common.ProxyAuthValidator
 import app.pixelmark.hylo.core.designsystem.motion.LocalHyloCalmerMotion
 import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
 import app.pixelmark.hylo.core.designsystem.shape.full
@@ -208,6 +211,18 @@ fun OnboardingScreen(
         onDisplayNameChanged = viewModel::onDisplayNameChanged,
         onToggleAdvancedOptions = viewModel::toggleAdvancedOptions,
         onAllowPrivateCleartextChanged = viewModel::onAllowPrivateCleartextChanged,
+        onProxyAuthPresetSelected = viewModel::onProxyAuthPresetSelected,
+        onProxyCfClientIdChanged = viewModel::onProxyCfClientIdChanged,
+        onProxyCfClientSecretChanged = viewModel::onProxyCfClientSecretChanged,
+        onToggleProxyCfSecretVisibility = viewModel::onToggleProxyCfSecretVisibility,
+        onProxyPangolinTokenIdChanged = viewModel::onProxyPangolinTokenIdChanged,
+        onProxyPangolinTokenChanged = viewModel::onProxyPangolinTokenChanged,
+        onToggleProxyPangolinTokenVisibility = viewModel::onToggleProxyPangolinTokenVisibility,
+        onAddProxyCustomHeader = viewModel::onAddProxyCustomHeader,
+        onProxyCustomHeaderNameChanged = viewModel::onProxyCustomHeaderNameChanged,
+        onProxyCustomHeaderValueChanged = viewModel::onProxyCustomHeaderValueChanged,
+        onToggleProxyCustomHeaderVisibility = viewModel::onToggleProxyCustomHeaderVisibility,
+        onRemoveProxyCustomHeader = viewModel::onRemoveProxyCustomHeader,
         onCheckHost = viewModel::probeHost,
         onSelectProvider = viewModel::startInteractivePkce,
         onCancelPkce = viewModel::cancelActivePkce,
@@ -258,6 +273,18 @@ internal fun OnboardingContent(
     onConnectNousCloudAgent: (NousCloudAgent) -> Unit = {},
     onCopyNousDeviceCode: (String) -> Unit = {},
     onTryDemo: () -> Unit = {},
+    onProxyAuthPresetSelected: (ProxyAuthPreset) -> Unit = {},
+    onProxyCfClientIdChanged: (String) -> Unit = {},
+    onProxyCfClientSecretChanged: (String) -> Unit = {},
+    onToggleProxyCfSecretVisibility: () -> Unit = {},
+    onProxyPangolinTokenIdChanged: (String) -> Unit = {},
+    onProxyPangolinTokenChanged: (String) -> Unit = {},
+    onToggleProxyPangolinTokenVisibility: () -> Unit = {},
+    onAddProxyCustomHeader: () -> Unit = {},
+    onProxyCustomHeaderNameChanged: (Long, String) -> Unit = { _, _ -> },
+    onProxyCustomHeaderValueChanged: (Long, String) -> Unit = { _, _ -> },
+    onToggleProxyCustomHeaderVisibility: (Long) -> Unit = {},
+    onRemoveProxyCustomHeader: (Long) -> Unit = {},
 ) {
     val context = LocalContext.current
     val scrollState = rememberScrollState()
@@ -387,6 +414,18 @@ internal fun OnboardingContent(
                 onDisplayNameChanged = onDisplayNameChanged,
                 onToggleAdvancedOptions = onToggleAdvancedOptions,
                 onAllowPrivateCleartextChanged = onAllowPrivateCleartextChanged,
+                onProxyAuthPresetSelected = onProxyAuthPresetSelected,
+                onProxyCfClientIdChanged = onProxyCfClientIdChanged,
+                onProxyCfClientSecretChanged = onProxyCfClientSecretChanged,
+                onToggleProxyCfSecretVisibility = onToggleProxyCfSecretVisibility,
+                onProxyPangolinTokenIdChanged = onProxyPangolinTokenIdChanged,
+                onProxyPangolinTokenChanged = onProxyPangolinTokenChanged,
+                onToggleProxyPangolinTokenVisibility = onToggleProxyPangolinTokenVisibility,
+                onAddProxyCustomHeader = onAddProxyCustomHeader,
+                onProxyCustomHeaderNameChanged = onProxyCustomHeaderNameChanged,
+                onProxyCustomHeaderValueChanged = onProxyCustomHeaderValueChanged,
+                onToggleProxyCustomHeaderVisibility = onToggleProxyCustomHeaderVisibility,
+                onRemoveProxyCustomHeader = onRemoveProxyCustomHeader,
                 onCheckHost = onCheckHost,
             )
 
@@ -610,6 +649,18 @@ private fun GatewayEndpointFormCard(
     onDisplayNameChanged: (String) -> Unit,
     onToggleAdvancedOptions: () -> Unit,
     onAllowPrivateCleartextChanged: (Boolean) -> Unit,
+    onProxyAuthPresetSelected: (ProxyAuthPreset) -> Unit,
+    onProxyCfClientIdChanged: (String) -> Unit,
+    onProxyCfClientSecretChanged: (String) -> Unit,
+    onToggleProxyCfSecretVisibility: () -> Unit,
+    onProxyPangolinTokenIdChanged: (String) -> Unit,
+    onProxyPangolinTokenChanged: (String) -> Unit,
+    onToggleProxyPangolinTokenVisibility: () -> Unit,
+    onAddProxyCustomHeader: () -> Unit,
+    onProxyCustomHeaderNameChanged: (Long, String) -> Unit,
+    onProxyCustomHeaderValueChanged: (Long, String) -> Unit,
+    onToggleProxyCustomHeaderVisibility: (Long) -> Unit,
+    onRemoveProxyCustomHeader: (Long) -> Unit,
     onCheckHost: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -706,6 +757,24 @@ private fun GatewayEndpointFormCard(
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     shape = MaterialTheme.shapes.small,
+                )
+
+                ProxyAuthEditorSection(
+                    state = uiState.proxyAuth,
+                    isCleartextUrl = ProxyAuthValidator.isCleartextHttpUrl(uiState.urlInput),
+                    enabled = !uiState.isProbing && !uiState.isAuthenticating,
+                    onSelectPreset = onProxyAuthPresetSelected,
+                    onCfClientIdChanged = onProxyCfClientIdChanged,
+                    onCfClientSecretChanged = onProxyCfClientSecretChanged,
+                    onToggleCfSecretVisibility = onToggleProxyCfSecretVisibility,
+                    onPangolinTokenIdChanged = onProxyPangolinTokenIdChanged,
+                    onPangolinTokenChanged = onProxyPangolinTokenChanged,
+                    onTogglePangolinTokenVisibility = onToggleProxyPangolinTokenVisibility,
+                    onAddCustomHeader = onAddProxyCustomHeader,
+                    onCustomHeaderNameChanged = onProxyCustomHeaderNameChanged,
+                    onCustomHeaderValueChanged = onProxyCustomHeaderValueChanged,
+                    onToggleCustomHeaderVisibility = onToggleProxyCustomHeaderVisibility,
+                    onRemoveCustomHeader = onRemoveProxyCustomHeader,
                 )
 
                 SegmentedListItem(

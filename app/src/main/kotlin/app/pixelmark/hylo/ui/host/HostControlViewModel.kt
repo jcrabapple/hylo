@@ -116,9 +116,15 @@ import app.pixelmark.hylo.core.protocol.SubagentRosterResult
 import app.pixelmark.hylo.core.protocol.SubagentSteerParams
 import app.pixelmark.hylo.core.protocol.SubagentSteerResult
 import app.pixelmark.hylo.core.protocol.SubagentTailResult
+import app.pixelmark.hylo.core.security.CredentialVault
 import app.pixelmark.hylo.ui.common.GatewayErrorMapper
 import app.pixelmark.hylo.ui.common.HubNotice
 import app.pixelmark.hylo.ui.common.HubRecoveryAction
+import app.pixelmark.hylo.ui.common.ProxyAuthFormReducer
+import app.pixelmark.hylo.ui.common.ProxyAuthFormState
+import app.pixelmark.hylo.ui.common.ProxyAuthPreset
+import app.pixelmark.hylo.ui.common.ProxyAuthValidationResult
+import app.pixelmark.hylo.ui.common.ProxyAuthValidator
 import javax.inject.Inject
 
 private class LocalUploadValidationException(message: String) : IOException(message)
@@ -131,6 +137,7 @@ class HostControlViewModel private constructor(
     val browserStreamClientFactory: BrowserStreamClientFactory?,
     private val appContext: Context?,
     private val preferencesRepository: HyloPreferencesRepository?,
+    private val credentialVault: CredentialVault?,
     @Suppress("UNUSED_PARAMETER") unusedConstructorTag: Boolean,
 ) : ViewModel() {
 
@@ -142,6 +149,7 @@ class HostControlViewModel private constructor(
         browserStreamClientFactory: BrowserStreamClientFactory,
         @ApplicationContext context: Context,
         preferencesRepository: HyloPreferencesRepository,
+        credentialVault: CredentialVault,
     ) : this(
         machineDao = machineDao,
         restClient = restClient,
@@ -149,6 +157,7 @@ class HostControlViewModel private constructor(
         browserStreamClientFactory = browserStreamClientFactory,
         appContext = context,
         preferencesRepository = preferencesRepository,
+        credentialVault = credentialVault,
         unusedConstructorTag = false,
     )
 
@@ -158,6 +167,7 @@ class HostControlViewModel private constructor(
         gatewaySessionEngine: GatewaySessionEngine,
         appContext: Context? = null,
         preferencesRepository: HyloPreferencesRepository? = null,
+        credentialVault: CredentialVault? = null,
     ) : this(
         machineDao = machineDao,
         restClient = restClient,
@@ -165,6 +175,7 @@ class HostControlViewModel private constructor(
         browserStreamClientFactory = null,
         appContext = appContext,
         preferencesRepository = preferencesRepository,
+        credentialVault = credentialVault,
         unusedConstructorTag = true,
     )
 
@@ -193,6 +204,7 @@ class HostControlViewModel private constructor(
     private var processRefreshJob: Job? = null
     private var logRefreshJob: Job? = null
     private var sectionRefreshJob: Job? = null
+    private var proxyAuthJob: Job? = null
     private val coordinateEpoch = AtomicLong(0L)
 
     private fun nextCoordinateEpoch(): Long = coordinateEpoch.incrementAndGet()
@@ -228,6 +240,7 @@ class HostControlViewModel private constructor(
                         processRefreshJob?.cancel()
                         logRefreshJob?.cancel()
                         sectionRefreshJob?.cancel()
+                        proxyAuthJob?.cancel()
                         _state.update { current ->
                             HostControlUiState(
                                 selectedTab = current.selectedTab,
@@ -2551,12 +2564,249 @@ class HostControlViewModel private constructor(
         }
     }
 
+    // ── Proxy Authentication Management ──────────────────────────────────────────────────────────
+
+    fun openProxyAuthSheet() {
+        val machine = currentMachine ?: uiState.value.machine ?: return
+        val vault = credentialVault
+        proxyAuthJob?.cancel()
+        proxyAuthJob = viewModelScope.launch {
+            val existingHeaders = if (vault != null) {
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        vault.getCredentials(machine.machineId)?.customHeaders.orEmpty()
+                    }
+                }.getOrDefault(emptyMap())
+            } else {
+                emptyMap()
+            }
+            _state.update { current ->
+                current.copy(
+                    isProxyAuthSheetOpen = true,
+                    proxyAuthForm = ProxyAuthFormState.fromHeaders(existingHeaders),
+                    isSavingProxyAuth = false,
+                )
+            }
+        }
+    }
+
+    fun dismissProxyAuthSheet() {
+        if (_state.value.isSavingProxyAuth) return
+        proxyAuthJob?.cancel()
+        proxyAuthJob = null
+        _state.update { current ->
+            current.copy(
+                isProxyAuthSheetOpen = false,
+                proxyAuthForm = ProxyAuthFormState(),
+                isSavingProxyAuth = false,
+            )
+        }
+    }
+
+    fun onProxyAuthPresetSelected(preset: ProxyAuthPreset) {
+        _state.update { current ->
+            current.copy(proxyAuthForm = ProxyAuthFormReducer.selectPreset(current.proxyAuthForm, preset))
+        }
+    }
+
+    fun onProxyCfClientIdChanged(value: String) {
+        _state.update { current ->
+            current.copy(proxyAuthForm = ProxyAuthFormReducer.updateCfClientId(current.proxyAuthForm, value))
+        }
+    }
+
+    fun onProxyCfClientSecretChanged(value: String) {
+        _state.update { current ->
+            current.copy(proxyAuthForm = ProxyAuthFormReducer.updateCfClientSecret(current.proxyAuthForm, value))
+        }
+    }
+
+    fun onToggleProxyCfSecretVisibility() {
+        _state.update { current ->
+            current.copy(proxyAuthForm = ProxyAuthFormReducer.toggleCfSecretVisibility(current.proxyAuthForm))
+        }
+    }
+
+    fun onProxyPangolinTokenIdChanged(value: String) {
+        _state.update { current ->
+            current.copy(proxyAuthForm = ProxyAuthFormReducer.updatePangolinTokenId(current.proxyAuthForm, value))
+        }
+    }
+
+    fun onProxyPangolinTokenChanged(value: String) {
+        _state.update { current ->
+            current.copy(proxyAuthForm = ProxyAuthFormReducer.updatePangolinToken(current.proxyAuthForm, value))
+        }
+    }
+
+    fun onToggleProxyPangolinTokenVisibility() {
+        _state.update { current ->
+            current.copy(proxyAuthForm = ProxyAuthFormReducer.togglePangolinTokenVisibility(current.proxyAuthForm))
+        }
+    }
+
+    fun onAddProxyCustomHeader() {
+        _state.update { current ->
+            current.copy(proxyAuthForm = ProxyAuthFormReducer.addCustomHeaderRow(current.proxyAuthForm))
+        }
+    }
+
+    fun onProxyCustomHeaderNameChanged(rowId: Long, name: String) {
+        _state.update { current ->
+            current.copy(
+                proxyAuthForm = ProxyAuthFormReducer.updateCustomHeaderName(current.proxyAuthForm, rowId, name),
+            )
+        }
+    }
+
+    fun onProxyCustomHeaderValueChanged(rowId: Long, value: String) {
+        _state.update { current ->
+            current.copy(
+                proxyAuthForm = ProxyAuthFormReducer.updateCustomHeaderValue(current.proxyAuthForm, rowId, value),
+            )
+        }
+    }
+
+    fun onToggleProxyCustomHeaderVisibility(rowId: Long) {
+        _state.update { current ->
+            current.copy(
+                proxyAuthForm = ProxyAuthFormReducer.toggleCustomHeaderVisibility(current.proxyAuthForm, rowId),
+            )
+        }
+    }
+
+    fun onRemoveProxyCustomHeader(rowId: Long) {
+        _state.update { current ->
+            current.copy(
+                proxyAuthForm = ProxyAuthFormReducer.removeCustomHeaderRow(current.proxyAuthForm, rowId),
+            )
+        }
+    }
+
+    fun saveProxyAuthHeaders() {
+        val machine = currentMachine ?: uiState.value.machine ?: return
+        val vault = credentialVault ?: run {
+            _state.update {
+                it.copy(
+                    proxyAuthForm = it.proxyAuthForm.copy(
+                        generalError = "Credential vault is unavailable.",
+                    ),
+                )
+            }
+            return
+        }
+        val snapshot = _state.value
+        if (snapshot.isSavingProxyAuth) return
+
+        val isHttps = ProxyAuthValidator.isHttpsUrl(machine.baseUrl)
+        if (!isHttps && snapshot.proxyAuthForm.preset != ProxyAuthPreset.NONE) {
+            _state.update { current ->
+                current.copy(
+                    proxyAuthForm = current.proxyAuthForm.copy(
+                        generalError = "Proxy authentication headers require HTTPS and cannot be saved for http:// hosts.",
+                    ),
+                )
+            }
+            return
+        }
+
+        val headersToSave = when (
+            val validation = ProxyAuthValidator.validateAndBuild(
+                state = snapshot.proxyAuthForm,
+                isHttps = isHttps,
+            )
+        ) {
+            is ProxyAuthValidationResult.Invalid -> {
+                _state.update { current ->
+                    current.copy(proxyAuthForm = validation.updatedState)
+                }
+                return
+            }
+            is ProxyAuthValidationResult.Valid -> validation.headers
+        }
+
+        proxyAuthJob?.cancel()
+        proxyAuthJob = viewModelScope.launch {
+            _state.update { it.copy(isSavingProxyAuth = true) }
+            try {
+                withContext(Dispatchers.IO) {
+                    vault.saveCustomHeaders(machine.machineId, headersToSave)
+                }
+                gatewaySessionEngine.connect(machineId = machine.machineId, force = true)
+                _state.update { current ->
+                    current.copy(
+                        isProxyAuthSheetOpen = false,
+                        proxyAuthForm = ProxyAuthFormState(),
+                        isSavingProxyAuth = false,
+                        notice = HubNotice.info(
+                            if (headersToSave.isEmpty()) {
+                                "Proxy headers cleared. Reconnecting host…"
+                            } else {
+                                "Proxy headers updated. Reconnecting host…"
+                            },
+                        ),
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                _state.update { it.copy(isSavingProxyAuth = false) }
+                throw cancelled
+            } catch (failure: Throwable) {
+                _state.update { current ->
+                    current.copy(
+                        isSavingProxyAuth = false,
+                        proxyAuthForm = current.proxyAuthForm.copy(
+                            generalError = failure.message ?: "Failed to save proxy headers.",
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun clearProxyAuthHeaders() {
+        val machine = currentMachine ?: uiState.value.machine ?: return
+        val vault = credentialVault ?: return
+        if (_state.value.isSavingProxyAuth) return
+
+        proxyAuthJob?.cancel()
+        proxyAuthJob = viewModelScope.launch {
+            _state.update { it.copy(isSavingProxyAuth = true) }
+            try {
+                withContext(Dispatchers.IO) {
+                    vault.saveCustomHeaders(machine.machineId, emptyMap())
+                }
+                gatewaySessionEngine.connect(machineId = machine.machineId, force = true)
+                _state.update { current ->
+                    current.copy(
+                        isProxyAuthSheetOpen = false,
+                        proxyAuthForm = ProxyAuthFormState(),
+                        isSavingProxyAuth = false,
+                        notice = HubNotice.info("Proxy headers cleared. Reconnecting host…"),
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                _state.update { it.copy(isSavingProxyAuth = false) }
+                throw cancelled
+            } catch (failure: Throwable) {
+                _state.update { current ->
+                    current.copy(
+                        isSavingProxyAuth = false,
+                        proxyAuthForm = current.proxyAuthForm.copy(
+                            generalError = failure.message ?: "Failed to clear proxy headers.",
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
     override fun onCleared() {
         actionPollJob?.cancel()
         subagentRefreshJob?.cancel()
         processRefreshJob?.cancel()
         logRefreshJob?.cancel()
         sectionRefreshJob?.cancel()
+        proxyAuthJob?.cancel()
         super.onCleared()
     }
 

@@ -45,6 +45,11 @@ import app.pixelmark.hylo.core.security.LoopbackPkceServer
 import app.pixelmark.hylo.core.security.LoopbackPkceSession
 import app.pixelmark.hylo.core.security.LoopbackPkceTimeoutException
 import app.pixelmark.hylo.demo.DemoModeController
+import app.pixelmark.hylo.ui.common.ProxyAuthFormReducer
+import app.pixelmark.hylo.ui.common.ProxyAuthFormState
+import app.pixelmark.hylo.ui.common.ProxyAuthPreset
+import app.pixelmark.hylo.ui.common.ProxyAuthValidationResult
+import app.pixelmark.hylo.ui.common.ProxyAuthValidator
 import java.net.URI
 import java.util.UUID
 import javax.inject.Inject
@@ -149,6 +154,7 @@ class OnboardingViewModel private constructor(
     private var activeProbeJob: Job? = null
     private var activeSessionTokenJob: Job? = null
     private var activeDemoEntryJob: Job? = null
+    private var activeReauthHeadersJob: Job? = null
 
     fun enterDemoMode() {
         val controller = demoModeController ?: return
@@ -217,6 +223,8 @@ class OnboardingViewModel private constructor(
     fun configureForMachine(existingMachine: MachineEntity?) {
         cancelActivePkceInternal(showNotice = false)
         cancelNousPortalJobsInternal()
+        activeReauthHeadersJob?.cancel()
+        activeReauthHeadersJob = null
         reauthExistingMachine = existingMachine
         if (existingMachine == null) {
             _uiState.value = OnboardingUiState()
@@ -228,6 +236,22 @@ class OnboardingViewModel private constructor(
                 allowPrivateCleartext = existingMachine.allowPrivateCleartext,
                 advancedOptionsExpanded = existingMachine.allowPrivateCleartext,
             )
+            activeReauthHeadersJob = viewModelScope.launch {
+                val existingHeaders = runCatching {
+                    credentialVault.getCredentials(existingMachine.machineId)?.customHeaders.orEmpty()
+                }.getOrDefault(emptyMap())
+                val prefilledProxyAuth = ProxyAuthFormState.fromHeaders(existingHeaders)
+                _uiState.update { current ->
+                    if (current.reauthMachineId != existingMachine.machineId) {
+                        current
+                    } else {
+                        current.copy(
+                            proxyAuth = prefilledProxyAuth,
+                            advancedOptionsExpanded = current.advancedOptionsExpanded || existingHeaders.isNotEmpty(),
+                        )
+                    }
+                }
+            }
         }
         loadNousPortalAccountSnapshot()
     }
@@ -616,6 +640,111 @@ class OnboardingViewModel private constructor(
         }
     }
 
+    fun onProxyAuthPresetSelected(preset: ProxyAuthPreset) {
+        _uiState.update { current ->
+            current.copy(
+                proxyAuth = ProxyAuthFormReducer.selectPreset(current.proxyAuth, preset),
+                probeError = null,
+            )
+        }
+    }
+
+    fun onProxyCfClientIdChanged(value: String) {
+        _uiState.update { current ->
+            current.copy(
+                proxyAuth = ProxyAuthFormReducer.updateCfClientId(current.proxyAuth, value),
+                probeError = null,
+            )
+        }
+    }
+
+    fun onProxyCfClientSecretChanged(value: String) {
+        _uiState.update { current ->
+            current.copy(
+                proxyAuth = ProxyAuthFormReducer.updateCfClientSecret(current.proxyAuth, value),
+                probeError = null,
+            )
+        }
+    }
+
+    fun onToggleProxyCfSecretVisibility() {
+        _uiState.update { current ->
+            current.copy(
+                proxyAuth = ProxyAuthFormReducer.toggleCfSecretVisibility(current.proxyAuth),
+            )
+        }
+    }
+
+    fun onProxyPangolinTokenIdChanged(value: String) {
+        _uiState.update { current ->
+            current.copy(
+                proxyAuth = ProxyAuthFormReducer.updatePangolinTokenId(current.proxyAuth, value),
+                probeError = null,
+            )
+        }
+    }
+
+    fun onProxyPangolinTokenChanged(value: String) {
+        _uiState.update { current ->
+            current.copy(
+                proxyAuth = ProxyAuthFormReducer.updatePangolinToken(current.proxyAuth, value),
+                probeError = null,
+            )
+        }
+    }
+
+    fun onToggleProxyPangolinTokenVisibility() {
+        _uiState.update { current ->
+            current.copy(
+                proxyAuth = ProxyAuthFormReducer.togglePangolinTokenVisibility(current.proxyAuth),
+            )
+        }
+    }
+
+    fun onAddProxyCustomHeader() {
+        _uiState.update { current ->
+            current.copy(
+                proxyAuth = ProxyAuthFormReducer.addCustomHeaderRow(current.proxyAuth),
+                probeError = null,
+            )
+        }
+    }
+
+    fun onProxyCustomHeaderNameChanged(rowId: Long, name: String) {
+        _uiState.update { current ->
+            current.copy(
+                proxyAuth = ProxyAuthFormReducer.updateCustomHeaderName(current.proxyAuth, rowId, name),
+                probeError = null,
+            )
+        }
+    }
+
+    fun onProxyCustomHeaderValueChanged(rowId: Long, value: String) {
+        _uiState.update { current ->
+            current.copy(
+                proxyAuth = ProxyAuthFormReducer.updateCustomHeaderValue(current.proxyAuth, rowId, value),
+                probeError = null,
+            )
+        }
+    }
+
+    fun onToggleProxyCustomHeaderVisibility(rowId: Long) {
+        _uiState.update { current ->
+            current.copy(
+                proxyAuth = ProxyAuthFormReducer.toggleCustomHeaderVisibility(current.proxyAuth, rowId),
+            )
+        }
+    }
+
+    fun onRemoveProxyCustomHeader(rowId: Long) {
+        _uiState.update { current ->
+            current.copy(
+                proxyAuth = ProxyAuthFormReducer.removeCustomHeaderRow(current.proxyAuth, rowId),
+                probeError = null,
+            )
+        }
+    }
+
     fun dismissStatusNotice() {
         _uiState.update { it.copy(statusNotice = null) }
     }
@@ -659,15 +788,38 @@ class OnboardingViewModel private constructor(
                     }
 
                     is EndpointValidationResult.Valid -> {
+                        val isHttps = ProxyAuthValidator.isHttpsUrl(validation.normalizedBaseUrl)
+                        val proxyHeaders = when (
+                            val proxyValidation = ProxyAuthValidator.validateAndBuild(
+                                state = snapshot.proxyAuth,
+                                isHttps = isHttps,
+                            )
+                        ) {
+                            is ProxyAuthValidationResult.Invalid -> {
+                                _uiState.update { current ->
+                                    current.copy(
+                                        isProbing = false,
+                                        probedHost = null,
+                                        proxyAuth = proxyValidation.updatedState,
+                                        advancedOptionsExpanded = true,
+                                    )
+                                }
+                                return@launch
+                            }
+                            is ProxyAuthValidationResult.Valid -> proxyValidation.headers
+                        }
+
                         val probe = restClient.probeHost(
                             baseUrl = validation.normalizedBaseUrl,
                             allowPrivateCleartext = snapshot.allowPrivateCleartext,
+                            customHeaders = proxyHeaders,
                         )
                         _uiState.update { current ->
                             current.copy(
                                 isProbing = false,
                                 probedHost = probe,
                                 probeError = null,
+                                proxyAuth = current.proxyAuth.clearErrors(),
                                 isSessionTokenSheetOpen = probe.providers.isEmpty(),
                                 sessionTokenInput = "",
                                 sessionTokenError = null,
@@ -704,6 +856,25 @@ class OnboardingViewModel private constructor(
         val snapshot = _uiState.value
         val probe = snapshot.probedHost ?: return
         if (snapshot.isAuthenticating || snapshot.isProbing) return
+
+        val isHttps = ProxyAuthValidator.isHttpsUrl(probe.normalizedBaseUrl)
+        val proxyHeaders = when (
+            val proxyValidation = ProxyAuthValidator.validateAndBuild(
+                state = snapshot.proxyAuth,
+                isHttps = isHttps,
+            )
+        ) {
+            is ProxyAuthValidationResult.Invalid -> {
+                _uiState.update { current ->
+                    current.copy(
+                        proxyAuth = proxyValidation.updatedState,
+                        advancedOptionsExpanded = true,
+                    )
+                }
+                return
+            }
+            is ProxyAuthValidationResult.Valid -> proxyValidation.headers
+        }
 
         cancelActivePkceInternal(showNotice = false)
 
@@ -764,6 +935,7 @@ class OnboardingViewModel private constructor(
                             allowPrivateCleartext = snapshot.allowPrivateCleartext,
                             code = callback.code,
                             codeVerifier = callback.codeVerifier,
+                            customHeaders = proxyHeaders,
                         )
                         val machineId = resolveTargetMachineId()
                         val resolvedProvider = tokenResponse.provider.ifBlank { provider.name }
@@ -774,6 +946,10 @@ class OnboardingViewModel private constructor(
                             expiresAtEpochSeconds = tokenResponse.expiresAtEpochSeconds.takeIf { it > 0L },
                             provider = resolvedProvider,
                             userId = tokenResponse.userId.ifBlank { null },
+                        )
+                        credentialVault.saveCustomHeaders(
+                            machineId = machineId,
+                            customHeaders = proxyHeaders,
                         )
                         persistMachineAndConnect(
                             machineId = machineId,
@@ -857,6 +1033,8 @@ class OnboardingViewModel private constructor(
         activeProbeJob = null
         activeSessionTokenJob?.cancel()
         activeSessionTokenJob = null
+        activeReauthHeadersJob?.cancel()
+        activeReauthHeadersJob = null
         _uiState.update { current ->
             current.copy(
                 isProbing = false,
@@ -929,6 +1107,26 @@ class OnboardingViewModel private constructor(
             return
         }
 
+        val isHttps = ProxyAuthValidator.isHttpsUrl(probe.normalizedBaseUrl)
+        val proxyHeaders = when (
+            val proxyValidation = ProxyAuthValidator.validateAndBuild(
+                state = snapshot.proxyAuth,
+                isHttps = isHttps,
+            )
+        ) {
+            is ProxyAuthValidationResult.Invalid -> {
+                _uiState.update { current ->
+                    current.copy(
+                        proxyAuth = proxyValidation.updatedState,
+                        advancedOptionsExpanded = true,
+                        isSessionTokenSheetOpen = false,
+                    )
+                }
+                return
+            }
+            is ProxyAuthValidationResult.Valid -> proxyValidation.headers
+        }
+
         val candidateMachineId = resolveTargetMachineId()
         _uiState.update { current ->
             current.copy(
@@ -945,6 +1143,11 @@ class OnboardingViewModel private constructor(
                     baseUrl = probe.normalizedBaseUrl,
                     allowPrivateCleartext = snapshot.allowPrivateCleartext,
                     sessionToken = trimmedToken,
+                    customHeaders = proxyHeaders,
+                )
+                credentialVault.saveCustomHeaders(
+                    machineId = candidateMachineId,
+                    customHeaders = proxyHeaders,
                 )
                 persistMachineAndConnect(
                     machineId = candidateMachineId,
@@ -1051,6 +1254,7 @@ class OnboardingViewModel private constructor(
         activePkceJob?.cancel()
         activeProbeJob?.cancel()
         activeSessionTokenJob?.cancel()
+        activeReauthHeadersJob?.cancel()
         cancelNousPortalJobsInternal()
         super.onCleared()
     }

@@ -6,6 +6,7 @@ import app.pixelmark.hylo.core.protocol.AuthProviderDescriptor
 import app.pixelmark.hylo.core.protocol.NousCloudAgent
 import app.pixelmark.hylo.core.protocol.NousDeviceCodeResponse
 import app.pixelmark.hylo.core.protocol.NousPortalOrg
+import app.pixelmark.hylo.ui.common.ProxyAuthFormState
 
 object OnboardingTestTags {
     const val HERO_CARD = "onboarding_hero_card"
@@ -103,6 +104,7 @@ data class OnboardingUiState(
     val displayNameInput: String = "",
     val allowPrivateCleartext: Boolean = false,
     val advancedOptionsExpanded: Boolean = false,
+    val proxyAuth: ProxyAuthFormState = ProxyAuthFormState(),
     val urlError: String? = null,
     val isProbing: Boolean = false,
     val probeError: String? = null,
@@ -122,7 +124,7 @@ data class OnboardingUiState(
     override fun toString(): String =
         "OnboardingUiState(reauthMachineId=$reauthMachineId, urlInput=$urlInput, " +
             "displayNameInput=$displayNameInput, allowPrivateCleartext=$allowPrivateCleartext, " +
-            "advancedOptionsExpanded=$advancedOptionsExpanded, urlError=$urlError, " +
+            "advancedOptionsExpanded=$advancedOptionsExpanded, proxyAuth=$proxyAuth, urlError=$urlError, " +
             "isProbing=$isProbing, probeError=$probeError, probedHost=$probedHost, " +
             "isAuthenticating=$isAuthenticating, activeAuthProvider=$activeAuthProvider, " +
             "isSessionTokenSheetOpen=$isSessionTokenSheetOpen, sessionTokenInput=[REDACTED], " +

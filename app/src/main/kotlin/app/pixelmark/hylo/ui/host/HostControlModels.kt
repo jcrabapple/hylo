@@ -37,6 +37,7 @@ import app.pixelmark.hylo.core.protocol.SubagentRosterSession
 import app.pixelmark.hylo.core.protocol.SubagentSnapshot
 import app.pixelmark.hylo.core.protocol.SubagentTailResult
 import app.pixelmark.hylo.ui.common.HubNotice
+import app.pixelmark.hylo.ui.common.ProxyAuthFormState
 
 enum class HostControlTab(val label: String) {
     WORKSPACE("Workspace"),
@@ -199,6 +200,10 @@ data class HostControlUiState(
     val logLines: List<String> = emptyList(),
     val updateCheck: HermesUpdateCheckResponse? = null,
     val activeOpsAction: BackgroundActionStatusResponse? = null,
+    // Proxy Authentication Sheet
+    val isProxyAuthSheetOpen: Boolean = false,
+    val proxyAuthForm: ProxyAuthFormState = ProxyAuthFormState(),
+    val isSavingProxyAuth: Boolean = false,
 ) {
     val errorMessage: String?
         get() = notice?.takeIf { it.isError }?.message
@@ -317,5 +322,9 @@ object HostControlTestTags {
     const val OPS_UPDATE_CHECK_BUTTON = "host_ops_update_check"
     const val OPS_UPDATE_APPLY_BUTTON = "host_ops_update_apply"
     const val OPS_MANAGE_HOSTS_BUTTON = "host_ops_manage_hosts"
+    const val OPS_PROXY_AUTH_BUTTON = "host_ops_proxy_auth"
+    const val PROXY_AUTH_SHEET = "host_proxy_auth_sheet"
+    const val PROXY_AUTH_SAVE_BUTTON = "host_proxy_auth_save"
+    const val PROXY_AUTH_CLEAR_BUTTON = "host_proxy_auth_clear"
     const val OPS_TOP_TOOLS_TOGGLE = "host_ops_top_tools_toggle"
 }
