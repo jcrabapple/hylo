@@ -75,7 +75,7 @@ private fun ArtifactSegmentedTogglePill(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val bgColor = if (selected) colorScheme.secondaryContainer else Color.Transparent
-    val textColor = if (selected) colorScheme.primary else colorScheme.onSurfaceVariant
+    val textColor = if (selected) colorScheme.onSecondaryContainer else colorScheme.onSurfaceVariant
     Box(
         modifier = modifier
             .defaultMinSize(

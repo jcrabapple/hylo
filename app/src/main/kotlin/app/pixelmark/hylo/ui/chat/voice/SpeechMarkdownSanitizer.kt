@@ -29,15 +29,97 @@ object SpeechMarkdownSanitizer {
     private val WHITESPACE_REGEX = Regex("\\s+")
     private val SENTENCE_SPLIT_REGEX = Regex("(?<=[.!?])\\s+")
 
+    private val LATEX_FRAC_REGEX = Regex("""\\(?:d|t)?frac\{([^{}]+)\}\{([^{}]+)\}""")
+    private val LATEX_SQRT_REGEX = Regex("""\\sqrt\{([^{}]+)\}""")
+    private val LATEX_CMD_REPLACEMENTS: List<Pair<Regex, String>> = listOf(
+        Regex("""\\leq?\b""") to " less than or equal to ",
+        Regex("""\\geq?\b""") to " greater than or equal to ",
+        Regex("""\\neq\b""") to " not equal to ",
+        Regex("""\\approx\b""") to " approximately ",
+        Regex("""\\times\b""") to " times ",
+        Regex("""\\cdot\b""") to " times ",
+        Regex("""\\pm\b""") to " plus or minus ",
+        Regex("""\\sum\b""") to " sum ",
+        Regex("""\\int\b""") to " integral ",
+        Regex("""\\infty\b""") to " infinity ",
+        Regex("""\\alpha\b""") to " alpha ",
+        Regex("""\\beta\b""") to " beta ",
+        Regex("""\\gamma\b""") to " gamma ",
+        Regex("""\\delta\b""") to " delta ",
+        Regex("""\\Delta\b""") to " Delta ",
+        Regex("""\\epsilon\b""") to " epsilon ",
+        Regex("""\\theta\b""") to " theta ",
+        Regex("""\\lambda\b""") to " lambda ",
+        Regex("""\\mu\b""") to " mu ",
+        Regex("""\\pi\b""") to " pi ",
+        Regex("""\\sigma\b""") to " sigma ",
+        Regex("""\\Sigma\b""") to " Sigma ",
+        Regex("""\\omega\b""") to " omega ",
+        Regex("""\\Omega\b""") to " Omega ",
+    )
+
+    internal fun humanizeLatex(expr: String): String {
+        var result = expr.trim()
+        // Expand nested simple fractions/radicals iteratively with a tight cap.
+        repeat(3) {
+            val next = result
+                .replace(LATEX_FRAC_REGEX) { "${it.groupValues[1].trim()} over ${it.groupValues[2].trim()}" }
+                .replace(LATEX_SQRT_REGEX) { "square root of ${it.groupValues[1].trim()}" }
+            if (next == result) return@repeat
+            result = next
+        }
+        for ((pattern, spoken) in LATEX_CMD_REPLACEMENTS) {
+            result = pattern.replace(result, spoken)
+        }
+        return result.replace(WHITESPACE_REGEX, " ").trim()
+    }
+
+    private fun replaceGfmTablesWithSummaries(markdown: String): String {
+        val lines = markdown.lines()
+        val out = StringBuilder(markdown.length)
+        var i = 0
+        while (i < lines.size) {
+            val line = lines[i]
+            val nextLine = lines.getOrNull(i + 1)
+            val isTableHeader = line.trim().startsWith("|") && line.trim().endsWith("|") &&
+                nextLine != null && TABLE_RULE_REGEX.matches(nextLine)
+            if (isTableHeader) {
+                var j = i + 2
+                var dataRowCount = 0
+                while (j < lines.size && TABLE_ROW_REGEX.matches(lines[j])) {
+                    dataRowCount++
+                    j++
+                }
+                if (out.isNotEmpty() && out.last() != '\n') out.append('\n')
+                out.append(
+                    when (dataRowCount) {
+                        0 -> "Table."
+                        1 -> "Table with 1 row."
+                        else -> "Table with $dataRowCount rows."
+                    },
+                )
+                out.append('\n')
+                i = j
+            } else {
+                out.append(line)
+                if (i < lines.lastIndex) out.append('\n')
+                i++
+            }
+        }
+        return out.toString()
+    }
+
     fun sanitizeForSpeech(rawMarkdown: String): String {
         if (rawMarkdown.isBlank()) return ""
         val hadCodeBlock = FENCED_CODE_REGEX.containsMatchIn(rawMarkdown) ||
             UNCLOSED_FENCE_REGEX.containsMatchIn(rawMarkdown)
-        val cleaned = rawMarkdown
+        val withoutFences = rawMarkdown
             .replace(FENCED_CODE_REGEX, " ")
             .replace(UNCLOSED_FENCE_REGEX, " ")
             .replace(BLOCK_DIRECTIVE_REGEX, " ")
             .replace(MEDIA_LINE_REGEX, " ")
+        val withTableSummaries = replaceGfmTablesWithSummaries(withoutFences)
+        val cleaned = withTableSummaries
             .replace(TABLE_RULE_REGEX, " ")
             .replace(TABLE_ROW_REGEX, " ")
             .replace(HORIZONTAL_RULE_REGEX, " ")
@@ -45,10 +127,10 @@ object SpeechMarkdownSanitizer {
             .replace(LINK_REGEX, "$1")
             .replace(BARE_URL_REGEX, " ")
             .replace(INLINE_CODE_REGEX, "$1")
-            .replace(LATEX_DISPLAY_DOLLAR_REGEX, "$1")
-            .replace(LATEX_DISPLAY_BRACKET_REGEX, "$1")
-            .replace(LATEX_INLINE_PAREN_REGEX, "$1")
-            .replace(LATEX_INLINE_DOLLAR_REGEX, "$1")
+            .replace(LATEX_DISPLAY_DOLLAR_REGEX) { humanizeLatex(it.groupValues[1]) }
+            .replace(LATEX_DISPLAY_BRACKET_REGEX) { humanizeLatex(it.groupValues[1]) }
+            .replace(LATEX_INLINE_PAREN_REGEX) { humanizeLatex(it.groupValues[1]) }
+            .replace(LATEX_INLINE_DOLLAR_REGEX) { humanizeLatex(it.groupValues[1]) }
             .replace(HEADING_PREFIX_REGEX, "")
             .replace(BLOCKQUOTE_PREFIX_REGEX, "")
             .replace(LIST_MARKER_REGEX, "")

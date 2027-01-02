@@ -28,6 +28,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
@@ -655,7 +656,7 @@ class Wave2ChatAndCardsTest {
         val (_, chatsHubVm, chatThreadVm) = mountStudioDeckWithWave2Chat()
 
         awaitCondition("merged live + stored roster in ChatsHubViewModel") {
-            chatsHubVm.uiState.value.sessions.size == 3
+            chatsHubVm.uiState.value.sessions.size == 4
         }
 
         // Compact roster shows ShortNavigationBar, PINNED strip, LIVE badge, and unsegmented rows
@@ -664,6 +665,8 @@ class Wave2ChatAndCardsTest {
         composeTestRule.onNodeWithText("PINNED").assertIsDisplayed()
         composeTestRule.onNodeWithText("Active Build Loop").assertIsDisplayed()
         composeTestRule.onNodeWithText("LIVE").assertIsDisplayed()
+        composeTestRule.onNodeWithTag(ChatTestTags.CHATS_ROSTER_PANE).performTouchInput { swipeUp() }
+        composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("Database Migration v2").assertIsDisplayed()
 
         //Search filter narrows visible rows cleanly (advance mainClock past 180ms keystroke debounce)
@@ -675,7 +678,7 @@ class Wave2ChatAndCardsTest {
         assertEquals("sess-stored-2", chatsHubVm.uiState.value.sessions.single().sessionId)
         composeTestRule.onNodeWithTag(ChatTestTags.CHATS_SEARCH_CLEAR).performClick()
         awaitCondition("search filter cleared") {
-            chatsHubVm.uiState.value.sessions.size == 3
+            chatsHubVm.uiState.value.sessions.size == 4
         }
 
         // Single primary FAB starts a new chat directly passing source="gui" + client=webapp/hylo (W2-D2);
@@ -733,7 +736,7 @@ class Wave2ChatAndCardsTest {
         val (_, chatsHubVm, chatThreadVm) = mountStudioDeckWithWave2Chat()
 
         awaitCondition("840dp roster loaded") {
-            chatsHubVm.uiState.value.sessions.size == 3
+            chatsHubVm.uiState.value.sessions.size == 4
         }
 
         // WideNavigationRail is shown; ShortNavigationBar is hidden; Two-Pane split renders Roster + Empty Stage
@@ -1493,27 +1496,34 @@ class Wave2ChatAndCardsTest {
         runBlocking { seedPairedMachine() }
         val (_, chatsHubVm, _) = mountStudioDeckWithWave2Chat()
 
-        awaitCondition("default roster shows only interactive active-profile sessions") {
-            chatsHubVm.uiState.value.sessions.size == 3
+        awaitCondition("default roster shows interactive and tagged channel sessions for active profile") {
+            chatsHubVm.uiState.value.sessions.size == 4
         }
         assertTrue(chatsHubVm.uiState.value.sessions.none { it.sessionId == "local-cron-99" })
-        assertTrue(chatsHubVm.uiState.value.sessions.none { it.sessionId == "sess-discord-bot-1" })
+        assertTrue(chatsHubVm.uiState.value.sessions.any { it.sessionId == "sess-discord-bot-1" })
         assertTrue(chatsHubVm.uiState.value.sessions.none { it.sessionId == "sess-researcher-1" })
         composeTestRule.onNodeWithText("Mastodon Welcome Bot · Dec 14").assertDoesNotExist()
-        composeTestRule.onNodeWithText("Discord Support Thread").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Discord Support Thread").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHATS_CHANNEL_BADGE_PREFIX}sess-discord-bot-1", useUnmergedTree = true).assertExists()
         composeTestRule.onNodeWithText("Researcher Literature Review").assertDoesNotExist()
 
-        // Enable Cron filter -> cron run appears while bot & other-profile rows stay hidden
+        // Enable Channels filter -> isolates external channel sessions only
+        composeTestRule.onNodeWithTag(ChatTestTags.CHATS_FILTER_CHANNELS).performClick()
+        awaitCondition("channels-only filter isolates discord session") {
+            chatsHubVm.uiState.value.sessions.map { it.sessionId } == listOf("sess-discord-bot-1")
+        }
+        composeTestRule.onNodeWithTag(ChatTestTags.CHATS_FILTER_CHANNELS).performClick()
+
+        // Enable Cron filter -> cron run appears while other-profile rows stay hidden
         composeTestRule.onNodeWithTag(ChatTestTags.CHATS_FILTER_CRON).performClick()
         awaitCondition("cron session visible after enabling Cron filter") {
             chatsHubVm.uiState.value.sessions.any { it.sessionId == "local-cron-99" }
         }
-        assertTrue(chatsHubVm.uiState.value.sessions.none { it.sessionId == "sess-discord-bot-1" })
         composeTestRule.onNodeWithTag(ChatTestTags.CHATS_FILTER_BOTS).assertDoesNotExist()
 
-        // Enable Other profiles filter -> reveals sibling-profile and bot sessions together
+        // Enable Other profiles filter -> reveals sibling-profile sessions
         composeTestRule.onNodeWithTag(ChatTestTags.CHATS_FILTER_OTHER_PROFILES).performClick()
-        awaitCondition("other-profile and bot sessions visible after enabling Other profiles filter") {
+        awaitCondition("other-profile sessions visible after enabling Other profiles filter") {
             chatsHubVm.uiState.value.sessions.any { it.sessionId == "sess-researcher-1" } &&
                 chatsHubVm.uiState.value.sessions.any { it.sessionId == "sess-discord-bot-1" }
         }
@@ -1850,7 +1860,11 @@ class Wave2ChatAndCardsTest {
         awaitCondition("stored session appears on roster") {
             chatsHubVm.uiState.value.sessions.any { it.sessionId == "sess-stored-2" }
         }
-        composeTestRule.onNodeWithTag("${ChatTestTags.CHATS_SESSION_ROW_PREFIX}sess-stored-2").performClick()
+        composeTestRule.onNodeWithTag(ChatTestTags.CHATS_ROSTER_PANE).performTouchInput { swipeUp() }
+        composeTestRule.waitForIdle()
+        composeTestRule
+            .onNodeWithTag("${ChatTestTags.CHATS_SESSION_ROW_PREFIX}sess-stored-2")
+            .performClick()
         awaitCondition("stored chat and transcript opened") {
             chatThreadVm.uiState.value.activeSessionId == "sess-stored-2" &&
                 chatThreadVm.uiState.value.timeline.isNotEmpty()

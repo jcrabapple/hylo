@@ -41,6 +41,8 @@ object ChatTestTags {
     const val CHATS_SEARCH_CLEAR = "chats_search_clear"
     const val CHATS_FILTER_CRON = "chats_filter_cron"
     const val CHATS_FILTER_BOTS = "chats_filter_bots"
+    const val CHATS_FILTER_CHANNELS = "chats_filter_channels"
+    const val CHATS_CHANNEL_BADGE_PREFIX = "chats_channel_badge_"
     const val CHATS_FILTER_OTHER_PROFILES = "chats_filter_other_profiles"
     const val CHATS_FILTER_ARCHIVED = "chats_filter_archived"
     const val CHATS_FILTER_STARRED = "chats_filter_starred"
@@ -120,6 +122,11 @@ object ChatTestTags {
     const val CHAT_COPY_MESSAGE_PREFIX = "chat_copy_message_"
     const val CHAT_STAR_MESSAGE_PREFIX = "chat_star_message_"
     const val CHAT_READ_ALOUD_PREFIX = "chat_read_aloud_"
+    const val CHAT_TTS_CONTROLS_BAR = "chat_tts_controls_bar"
+    const val CHAT_TTS_PAUSE_RESUME_BUTTON = "chat_tts_pause_resume_button"
+    const val CHAT_TTS_PREV_BUTTON = "chat_tts_prev_button"
+    const val CHAT_TTS_NEXT_BUTTON = "chat_tts_next_button"
+    const val CHAT_TTS_STOP_BUTTON = "chat_tts_stop_button"
     const val CHAT_MENU_STARRED_MESSAGES = "chat_menu_starred_messages"
     const val CHAT_MENU_FIND_IN_CHAT = "chat_menu_find_in_chat"
     const val CHAT_FIND_BAR = "chat_find_bar"
@@ -292,6 +299,9 @@ object ChatTestTags {
     const val BROWSER_HANDOFF_TAKE_CONTROL_BUTTON = "browser_handoff_take_control_button"
     const val BROWSER_HANDOFF_CANCEL_BUTTON = "browser_handoff_cancel_button"
 
+    const val SERVER_REQ_UNSUPPORTED_CARD = "server_req_unsupported_card"
+    const val SERVER_REQ_UNSUPPORTED_DECLINE_BUTTON = "server_req_unsupported_decline_button"
+
     const val SERVER_REQ_CONNECTION_CARD = "server_req_connection_card"
     const val CONNECTION_TARGET_ROW_PREFIX = "connection_target_row_"
     const val CONNECTION_TARGET_APPROVE_PREFIX = "connection_target_approve_"
@@ -382,6 +392,7 @@ data class ChatsHubUiState(
     val searchQuery: String = "",
     val showCronSessions: Boolean = false,
     val showBotSessions: Boolean = false,
+    val showChannelsOnly: Boolean = false,
     val showOtherProfiles: Boolean = false,
     val showArchivedSessions: Boolean = false,
     val pinnedSessions: List<SessionSummaryEntity> = emptyList(),
@@ -1709,7 +1720,40 @@ data class PendingModelSwitchConfirmation(
  * sessions remain visible in their bot's chat list while `"Group:"` rooms stay filtered out.
  */
 object SessionCategoryClassifier {
-    private val BOT_AND_AUTOMATED_SOURCES: Set<String> = setOf(
+    private val EXTERNAL_CHANNEL_LABELS: Map<String, String> = mapOf(
+        "telegram" to "Telegram",
+        "discord" to "Discord",
+        "slack" to "Slack",
+        "whatsapp" to "WhatsApp",
+        "whatsapp_cloud" to "WhatsApp",
+        "matrix" to "Matrix",
+        "signal" to "Signal",
+        "teams" to "Teams",
+        "mattermost" to "Mattermost",
+        "email" to "Email",
+        "sms" to "SMS",
+        "irc" to "IRC",
+        "line" to "LINE",
+        "simplex" to "SimpleX",
+        "bluebubbles" to "iMessage",
+        "googlechat" to "Google Chat",
+        "google_chat" to "Google Chat",
+        "weixin" to "WeChat",
+        "wecom" to "WeCom",
+        "qqbot" to "QQ",
+        "yuanbao" to "Yuanbao",
+        "dingtalk" to "DingTalk",
+        "feishu" to "Feishu",
+        "homeassistant" to "Home Assistant",
+        "webhook" to "Webhook",
+        "api_server" to "API",
+        "ntfy" to "ntfy",
+        "photon" to "Photon",
+        "buzz" to "Buzz",
+        "raft" to "Raft",
+    )
+
+    private val INTERNAL_AUTOMATED_SOURCES: Set<String> = setOf(
         "bot",
         "bot_room",
         "kanban",
@@ -1718,37 +1762,39 @@ object SessionCategoryClassifier {
         "tool",
         "curator",
         "a2a",
-        "telegram",
-        "discord",
-        "slack",
-        "teams",
-        "mattermost",
-        "matrix",
-        "signal",
-        "whatsapp",
-        "whatsapp_cloud",
-        "bluebubbles",
-        "photon",
-        "homeassistant",
-        "email",
-        "sms",
-        "irc",
-        "line",
-        "simplex",
-        "buzz",
-        "ntfy",
-        "raft",
-        "webhook",
-        "api_server",
-        "googlechat",
-        "google_chat",
-        "weixin",
-        "wecom",
-        "qqbot",
-        "yuanbao",
-        "dingtalk",
-        "feishu",
     )
+
+    fun externalChannelLabel(
+        source: String?,
+        sessionId: String = "",
+    ): String? {
+        val normalizedSource = source?.trim()?.lowercase().orEmpty()
+        EXTERNAL_CHANNEL_LABELS[normalizedSource]?.let { return it }
+        val normalizedId = sessionId.trim().lowercase()
+        return when {
+            normalizedId.startsWith("tg_") -> "Telegram"
+            normalizedId.startsWith("discord_") -> "Discord"
+            normalizedId.startsWith("slack_") -> "Slack"
+            normalizedId.startsWith("wa_") -> "WhatsApp"
+            normalizedId.startsWith("matrix_") -> "Matrix"
+            normalizedId.startsWith("signal_") -> "Signal"
+            normalizedId.startsWith("email_") -> "Email"
+            normalizedId.startsWith("hook_") -> "Webhook"
+            else -> null
+        }
+    }
+
+    fun isExternalChannel(session: SessionSummaryEntity): Boolean =
+        externalChannelLabel(session.source, session.sessionId) != null
+
+    fun isInternalAutomated(session: SessionSummaryEntity): Boolean =
+        isInternalAutomated(source = session.source, title = session.title)
+
+    fun isInternalAutomated(source: String?, title: String): Boolean {
+        val normalizedSource = source?.trim()?.lowercase().orEmpty()
+        if (normalizedSource in INTERNAL_AUTOMATED_SOURCES) return true
+        return title.trim().startsWith("Group:", ignoreCase = true)
+    }
 
     fun isCron(session: SessionSummaryEntity): Boolean =
         isCron(source = session.source, sessionId = session.sessionId)
@@ -1763,7 +1809,9 @@ object SessionCategoryClassifier {
 
     fun isBot(source: String?, title: String): Boolean {
         val normalizedSource = source?.trim()?.lowercase().orEmpty()
-        if (normalizedSource in BOT_AND_AUTOMATED_SOURCES) return true
+        if (normalizedSource in EXTERNAL_CHANNEL_LABELS || normalizedSource in INTERNAL_AUTOMATED_SOURCES) {
+            return true
+        }
         val trimmedTitle = title.trim()
         return trimmedTitle.startsWith("Group:", ignoreCase = true)
     }

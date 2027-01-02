@@ -244,6 +244,8 @@ data class UserPreferences(
     val isDemoModeActive: Boolean = false,
     val inboxGroupByJob: Boolean = true,
     val inboxSortOrder: InboxSortOrder = InboxSortOrder.NEWEST,
+    val showInboxTabInNav: Boolean = true,
+    val showConversationMinimap: Boolean = true,
 ) {
     fun resolveChatDisplay(sessionKey: String?): EffectiveChatDisplaySettings {
         val ov = sessionKey?.let { chatDisplayOverrides[it] }
@@ -411,6 +413,8 @@ class HyloPreferencesRepository @Inject constructor(
             val inboxSortOrder = prefs[KEY_INBOX_SORT_ORDER]
                 ?.let { raw -> InboxSortOrder.entries.firstOrNull { it.name == raw } }
                 ?: InboxSortOrder.NEWEST
+            val showInboxTabInNav = prefs[KEY_SHOW_INBOX_TAB_IN_NAV] ?: true
+            val showConversationMinimap = prefs[KEY_SHOW_CONVERSATION_MINIMAP] ?: true
 
             UserPreferences(
                 themeMode = themeMode,
@@ -455,6 +459,8 @@ class HyloPreferencesRepository @Inject constructor(
                 isDemoModeActive = isDemoModeActive,
                 inboxGroupByJob = inboxGroupByJob,
                 inboxSortOrder = inboxSortOrder,
+                showInboxTabInNav = showInboxTabInNav,
+                showConversationMinimap = showConversationMinimap,
             )
         }
 
@@ -939,6 +945,18 @@ class HyloPreferencesRepository @Inject constructor(
         }
     }
 
+    suspend fun setShowInboxTabInNav(show: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_SHOW_INBOX_TAB_IN_NAV] = show
+        }
+    }
+
+    suspend fun setShowConversationMinimap(show: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_SHOW_CONVERSATION_MINIMAP] = show
+        }
+    }
+
     companion object {
         const val MIN_TTS_SPEECH_RATE: Float = 0.75f
         const val MAX_TTS_SPEECH_RATE: Float = 1.75f
@@ -1010,6 +1028,8 @@ class HyloPreferencesRepository @Inject constructor(
         private val KEY_DEMO_MODE_ACTIVE = booleanPreferencesKey("demo_mode_active")
         private val KEY_INBOX_GROUP_BY_JOB = booleanPreferencesKey("inbox_group_by_job")
         private val KEY_INBOX_SORT_ORDER = stringPreferencesKey("inbox_sort_order")
+        private val KEY_SHOW_INBOX_TAB_IN_NAV = booleanPreferencesKey("show_inbox_tab_in_nav")
+        private val KEY_SHOW_CONVERSATION_MINIMAP = booleanPreferencesKey("show_conversation_minimap")
 
         private fun decodeOverrides(raw: String?): Map<String, ChatDisplayOverrides> {
             if (raw.isNullOrBlank()) return emptyMap()

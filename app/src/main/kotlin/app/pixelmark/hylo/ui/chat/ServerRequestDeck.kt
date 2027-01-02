@@ -52,6 +52,7 @@ import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.QuestionAnswer
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Visibility
@@ -151,6 +152,7 @@ fun ServerRequestDeck(
     onWakeConnection: (opId: String) -> Unit = {},
     onTakeBrowserControl: (request: PendingServerRequest, params: BrowserHandoffRequestParams) -> Unit = { _, _ -> },
     onCancelBrowserHandoff: (requestId: String) -> Unit = {},
+    onDeclineUnsupported: (requestId: String) -> Unit = {},
     profileName: String = "default",
 ) {
     val totalCount = inlineRequests.size + inlineConnectionOperations.size
@@ -161,7 +163,8 @@ fun ServerRequestDeck(
     val supportedPayload = frontRequest?.payload?.takeIf {
         it is ServerRequestPayload.Approval ||
             it is ServerRequestPayload.Clarify ||
-            it is ServerRequestPayload.BrowserHandoff
+            it is ServerRequestPayload.BrowserHandoff ||
+            it is ServerRequestPayload.Unsupported
     }
     if (frontRequest != null && supportedPayload == null) return
 
@@ -185,7 +188,10 @@ fun ServerRequestDeck(
     }
     var approvalDenyReason by rememberSaveable(frontRequestKey) { mutableStateOf("") }
 
-    val liveRegionMode = if (supportedPayload is ServerRequestPayload.Clarify) {
+    val liveRegionMode = if (
+        supportedPayload is ServerRequestPayload.Clarify ||
+        supportedPayload is ServerRequestPayload.Unsupported
+    ) {
         LiveRegionMode.Polite
     } else {
         LiveRegionMode.Assertive
@@ -302,6 +308,20 @@ fun ServerRequestDeck(
                     )
                 }
 
+                is ServerRequestPayload.Unsupported -> {
+                    UnsupportedServerRequestCard(
+                        requestId = frontRequest.id,
+                        method = frontRequest.method,
+                        queueIndex = 0,
+                        queueTotal = totalCount,
+                        onDecline = { onDeclineUnsupported(frontRequest.id) },
+                        onMinimize = {
+                            haptics(HyloHapticEvent.TAP)
+                            isCollapsed = true
+                        },
+                    )
+                }
+
                 else -> Unit
             }
         }
@@ -360,6 +380,7 @@ private fun rememberCollapsedPillSpec(
                 ApprovalKind.COMMAND -> Icons.Rounded.Terminal
                 ApprovalKind.NETWORK -> Icons.Rounded.Language
                 ApprovalKind.ACCESS -> Icons.Rounded.Shield
+                ApprovalKind.SCHEDULE, ApprovalKind.SCHEDULE_EDIT -> Icons.Rounded.Schedule
             }
             val summary = when (kind) {
                 ApprovalKind.ACCESS -> {
@@ -367,11 +388,20 @@ private fun rememberCollapsedPillSpec(
                     "${params.path.orEmpty()} ($mode)"
                 }
                 ApprovalKind.NETWORK -> params.host.orEmpty()
+                ApprovalKind.SCHEDULE -> params.label?.takeIf { it.isNotBlank() }
+                    ?: params.command.ifBlank { params.description.ifBlank { "Schedule routine" } }
+                ApprovalKind.SCHEDULE_EDIT -> params.label?.takeIf { it.isNotBlank() }
+                    ?: params.command.ifBlank { params.description.ifBlank { "Edit schedule" } }
                 ApprovalKind.COMMAND -> params.command.ifBlank { params.description }
+            }
+            val title = when (kind) {
+                ApprovalKind.SCHEDULE -> "Schedule routine approval"
+                ApprovalKind.SCHEDULE_EDIT -> "Edit schedule approval"
+                ApprovalKind.COMMAND, ApprovalKind.ACCESS, ApprovalKind.NETWORK -> "Approval needed"
             }
             CollapsedPillSpec(
                 icon = icon,
-                title = "Approval needed",
+                title = title,
                 subtitle = summary,
                 subtitleMonospace = true,
                 isHighRisk = params.isHighRiskApproval(),
@@ -402,6 +432,17 @@ private fun rememberCollapsedPillSpec(
                 subtitleMonospace = false,
                 isHighRisk = false,
                 accentBorder = true,
+            )
+        }
+
+        is ServerRequestPayload.Unsupported -> {
+            CollapsedPillSpec(
+                icon = Icons.Rounded.Shield,
+                title = "Unsupported request",
+                subtitle = frontRequest.method.ifBlank { "Unsupported request" },
+                subtitleMonospace = true,
+                isHighRisk = false,
+                accentBorder = false,
             )
         }
 
@@ -561,6 +602,79 @@ private fun MinimizeRequestIconButton(
             contentDescription = "Minimize request",
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+@Composable
+private fun UnsupportedServerRequestCard(
+    requestId: String,
+    method: String,
+    onDecline: () -> Unit,
+    modifier: Modifier = Modifier,
+    queueIndex: Int = 0,
+    queueTotal: Int = 1,
+    onMinimize: (() -> Unit)? = null,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag(ChatTestTags.SERVER_REQ_UNSUPPORTED_CARD),
+        shape = HyloShapeTokens.LargeIncreased,
+        color = colorScheme.surfaceContainerHigh,
+        contentColor = colorScheme.onSurface,
+        border = BorderStroke(1.dp, colorScheme.outlineVariant),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Shield,
+                    contentDescription = null,
+                    tint = colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+                Text(
+                    text = "Unsupported request",
+                    style = MaterialTheme.typography.titleSmallEmphasized,
+                    color = colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                if (queueTotal > 1) {
+                    QueueCounterBadge(index = queueIndex, total = queueTotal)
+                }
+                if (onMinimize != null) {
+                    MinimizeRequestIconButton(onClick = onMinimize)
+                }
+            }
+            Text(
+                text = "This host sent '$method', which isn't supported on Android yet. Decline it to let the turn continue.",
+                style = MaterialTheme.typography.bodySmall,
+                color = colorScheme.onSurfaceVariant,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                OutlinedButton(
+                    onClick = onDecline,
+                    shape = HyloShapeTokens.Full,
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = HyloMotion.MinimumTouchTarget)
+                        .testTag(ChatTestTags.SERVER_REQ_UNSUPPORTED_DECLINE_BUTTON),
+                ) {
+                    Text("Decline")
+                }
+            }
+        }
     }
 }
 
@@ -815,6 +929,10 @@ fun ApprovalCard(
                 "${params.path.orEmpty()} ($mode)"
             }
             ApprovalKind.NETWORK -> params.host.orEmpty()
+            ApprovalKind.SCHEDULE -> params.label?.takeIf { it.isNotBlank() }
+                ?: params.command.ifBlank { params.description.ifBlank { "Schedule routine" } }
+            ApprovalKind.SCHEDULE_EDIT -> params.label?.takeIf { it.isNotBlank() }
+                ?: params.command.ifBlank { params.description.ifBlank { "Edit schedule" } }
             ApprovalKind.COMMAND -> params.command.ifBlank { params.description }
         }
     }
@@ -850,13 +968,18 @@ fun ApprovalCard(
                         ApprovalKind.COMMAND -> Icons.Rounded.Terminal
                         ApprovalKind.NETWORK -> Icons.Rounded.Language
                         ApprovalKind.ACCESS -> Icons.Rounded.Shield
+                        ApprovalKind.SCHEDULE, ApprovalKind.SCHEDULE_EDIT -> Icons.Rounded.Schedule
                     },
                     contentDescription = null,
                     tint = if (isHighRisk) colorScheme.error else colorScheme.primary,
                     modifier = Modifier.size(20.dp),
                 )
                 Text(
-                    text = "Approval needed",
+                    text = when (kind) {
+                        ApprovalKind.SCHEDULE -> "Schedule routine approval"
+                        ApprovalKind.SCHEDULE_EDIT -> "Edit schedule approval"
+                        ApprovalKind.COMMAND, ApprovalKind.ACCESS, ApprovalKind.NETWORK -> "Approval needed"
+                    },
                     style = MaterialTheme.typography.titleSmallEmphasized,
                     color = colorScheme.onSurface,
                     modifier = Modifier.weight(1f),
@@ -921,7 +1044,19 @@ fun ApprovalCard(
                     color = colorScheme.surfaceContainerLowest,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Column(modifier = Modifier.padding(10.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .padding(10.dp)
+                            .then(
+                                if (showFullPayload) {
+                                    Modifier
+                                        .heightIn(max = 220.dp)
+                                        .verticalScroll(rememberScrollState())
+                                } else {
+                                    Modifier
+                                },
+                            ),
+                    ) {
                         Text(
                             text = payloadSummary,
                             style = MaterialTheme.typography.bodySmall.copy(
@@ -1596,8 +1731,6 @@ fun SecretVaultSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .imePadding()
                 .padding(horizontal = 20.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {

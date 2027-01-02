@@ -1360,11 +1360,15 @@ class Wave5SystemIntegrationTest {
         assertEquals("Subject\nBody text", textAction?.initialText)
         assertTrue(textAction?.requiresConfirmation == true)
 
+        val pdfUri = Uri.parse("content://external.provider/report.pdf")
         val pdfShare = Intent(Intent.ACTION_SEND).apply {
             type = "application/pdf"
-            putExtra(Intent.EXTRA_STREAM, Uri.parse("content://external.provider/report.pdf"))
+            putExtra(Intent.EXTRA_STREAM, pdfUri)
         }
-        assertNull(HyloSystemIntents.parseSystemAction(context, pdfShare))
+        val pdfAction = HyloSystemIntents.parseSystemAction(context, pdfShare) as? HyloSystemAction.StartNewChat
+        assertNotNull(pdfAction)
+        assertTrue(pdfAction?.sharedImageUris?.isEmpty() == true)
+        assertEquals(listOf(pdfUri), pdfAction?.sharedFileUris)
 
         val sixImages = ArrayList(
             (1..6).map { Uri.parse("content://external.provider/img/$it.jpg") },

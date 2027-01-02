@@ -153,11 +153,16 @@ object DarkModeHtmlAdapter {
         """(?i)(?<![a-z0-9-])(color|background-color|background|border-color|border-top-color|border-bottom-color|border-left-color|border-right-color|border-top|border-bottom|border-left|border-right|border)\s*:\s*([^;}{"']+)""",
     )
     private val COLOR_TOKEN_RE = Regex(
-        """(?i)(#[0-9a-f]{3,6}\b|rgba?\(\s*\d+\s*,\s*\d+\s*,\s*\d+(?:\s*,\s*[\d.]+)?\s*\)|\b(?:black|white|gray|grey|dimgray|dimgrey|darkgray|darkgrey|silver|lightgray|lightgrey|gainsboro|whitesmoke|ivory|snow|ghostwhite|aliceblue|navy|darkslategray|darkslategrey)\b)""",
+        """(?i)(#[0-9a-f]{3,8}\b|rgba?\(\s*\d+\s*,\s*\d+\s*,\s*\d+(?:\s*,\s*[\d.]+)?\s*\)|hsla?\(\s*[\d.]+\s*,\s*[\d.]+%\s*,\s*[\d.]+%(?:\s*,\s*[\d.]+)?\s*\)|\b(?:black|white|gray|grey|dimgray|dimgrey|darkgray|darkgrey|silver|lightgray|lightgrey|gainsboro|whitesmoke|ivory|snow|ghostwhite|aliceblue|navy|darkslategray|darkslategrey)\b)""",
     )
     private val RGB_RE = Regex(
         """(?i)rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)""",
     )
+    private val HSL_RE = Regex(
+        """(?i)hsla?\(\s*([\d.]+)\s*,\s*([\d.]+)%\s*,\s*([\d.]+)%(?:\s*,\s*([\d.]+))?\s*\)""",
+    )
+    private val BGCOLOR_ATTR_RE = Regex("""(?is)(\bbgcolor\s*=\s*)(["']?)([^"'\s>]+)\2""")
+    private val FONT_COLOR_ATTR_RE = Regex("""(?is)(<font\b[^>]*\bcolor\s*=\s*)(["']?)([^"'\s>]+)\2""")
 
     private val NAMED_COLORS: Map<String, Triple<Int, Int, Int>> = mapOf(
         "black" to Triple(0, 0, 0),
@@ -183,12 +188,33 @@ object DarkModeHtmlAdapter {
     )
 
     fun adapt(html: String): String {
-        if (isAlreadyDarkAuthored(html)) return html
-        var out = STYLE_BLOCK_RE.replace(html) { m ->
-            m.groupValues[1] + adaptCssBlock(m.groupValues[2]) + m.groupValues[3]
+        val alreadyDark = isAlreadyDarkAuthored(html)
+        val hasInlineLegacyAttrs = BGCOLOR_ATTR_RE.containsMatchIn(html) || FONT_COLOR_ATTR_RE.containsMatchIn(html)
+        if (alreadyDark && !hasInlineLegacyAttrs) return html
+        var out = html
+        if (!alreadyDark) {
+            out = STYLE_BLOCK_RE.replace(out) { m ->
+                m.groupValues[1] + adaptCssBlock(m.groupValues[2]) + m.groupValues[3]
+            }
+            out = STYLE_ATTR_RE.replace(out) { m ->
+                m.groupValues[1] + m.groupValues[2] + adaptCssBlock(m.groupValues[3]) + m.groupValues[2]
+            }
         }
-        out = STYLE_ATTR_RE.replace(out) { m ->
-            m.groupValues[1] + m.groupValues[2] + adaptCssBlock(m.groupValues[3]) + m.groupValues[2]
+        out = BGCOLOR_ATTR_RE.replace(out) { m ->
+            val rawColor = m.groupValues[3]
+            val parsed = parseColor(rawColor) ?: return@replace m.value
+            val remapped = remapBackground(parsed.first, parsed.second, parsed.third, parseAlpha(rawColor))
+                ?: return@replace m.value
+            val quote = m.groupValues[2].ifEmpty { "\"" }
+            m.groupValues[1] + quote + remapped + quote
+        }
+        out = FONT_COLOR_ATTR_RE.replace(out) { m ->
+            val rawColor = m.groupValues[3]
+            val parsed = parseColor(rawColor) ?: return@replace m.value
+            val remapped = remapForeground(parsed.first, parsed.second, parsed.third, parseAlpha(rawColor))
+                ?: return@replace m.value
+            val quote = m.groupValues[2].ifEmpty { "\"" }
+            m.groupValues[1] + quote + remapped + quote
         }
         return out
     }
@@ -276,12 +302,12 @@ object DarkModeHtmlAdapter {
         if (t.startsWith("#")) {
             val hex = t.substring(1)
             return when (hex.length) {
-                3 -> Triple(
+                3, 4 -> Triple(
                     hex.substring(0, 1).repeat(2).toInt(16),
                     hex.substring(1, 2).repeat(2).toInt(16),
                     hex.substring(2, 3).repeat(2).toInt(16),
                 )
-                6 -> Triple(
+                6, 8 -> Triple(
                     hex.substring(0, 2).toInt(16),
                     hex.substring(2, 4).toInt(16),
                     hex.substring(4, 6).toInt(16),
@@ -289,18 +315,43 @@ object DarkModeHtmlAdapter {
                 else -> null
             }
         }
-        val m = RGB_RE.matchEntire(t) ?: return null
-        return Triple(
-            m.groupValues[1].toInt().coerceIn(0, 255),
-            m.groupValues[2].toInt().coerceIn(0, 255),
-            m.groupValues[3].toInt().coerceIn(0, 255),
-        )
+        RGB_RE.matchEntire(t)?.let { m ->
+            return Triple(
+                m.groupValues[1].toInt().coerceIn(0, 255),
+                m.groupValues[2].toInt().coerceIn(0, 255),
+                m.groupValues[3].toInt().coerceIn(0, 255),
+            )
+        }
+        val hsl = HSL_RE.matchEntire(t) ?: return null
+        val h = ((hsl.groupValues[1].toDoubleOrNull() ?: return null) % 360.0 + 360.0) % 360.0 / 360.0
+        val s = (hsl.groupValues[2].toDoubleOrNull() ?: return null).coerceIn(0.0, 100.0) / 100.0
+        val l = (hsl.groupValues[3].toDoubleOrNull() ?: return null).coerceIn(0.0, 100.0) / 100.0
+        return hslToRgb(h, s, l)
     }
 
     private fun parseAlpha(token: String): Double? {
-        val m = RGB_RE.matchEntire(token.trim()) ?: return null
-        val a = m.groupValues[4]
-        return if (a.isNotBlank()) a.toDoubleOrNull()?.coerceIn(0.0, 1.0) else null
+        val t = token.trim().lowercase(Locale.US)
+        if (t.startsWith("#")) {
+            val hex = t.substring(1)
+            if (hex.length == 4) {
+                val a = hex.substring(3, 4).repeat(2).toIntOrNull(16) ?: return null
+                return (a / 255.0).coerceIn(0.0, 1.0)
+            }
+            if (hex.length == 8) {
+                val a = hex.substring(6, 8).toIntOrNull(16) ?: return null
+                return (a / 255.0).coerceIn(0.0, 1.0)
+            }
+            return null
+        }
+        RGB_RE.matchEntire(t)?.let { m ->
+            val a = m.groupValues[4]
+            return if (a.isNotBlank()) a.toDoubleOrNull()?.coerceIn(0.0, 1.0) else null
+        }
+        HSL_RE.matchEntire(t)?.let { m ->
+            val a = m.groupValues[4]
+            return if (a.isNotBlank()) a.toDoubleOrNull()?.coerceIn(0.0, 1.0) else null
+        }
+        return null
     }
 
     private fun applyAlpha(hex: String, alpha: Double?): String {
@@ -585,9 +636,9 @@ fun SandboxedHtmlWebView(
                         blockNetworkImage = true
                         cacheMode = WebSettings.LOAD_NO_CACHE
                         mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                        useWideViewPort = false
+                        useWideViewPort = true
                         loadWithOverviewMode = true
-                        builtInZoomControls = false
+                        builtInZoomControls = true
                         displayZoomControls = false
                     }
                     webViewClient = SafeHtmlSanitizer.createHardenedWebViewClient(
