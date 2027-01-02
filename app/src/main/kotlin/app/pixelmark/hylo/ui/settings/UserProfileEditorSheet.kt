@@ -36,7 +36,6 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -75,6 +74,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.pixelmark.hylo.core.database.prefs.UserProfile
 import app.pixelmark.hylo.core.designsystem.component.HyloBottomSheet
+import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator
 import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedListDefaults
 import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedListGroup
 import app.pixelmark.hylo.core.designsystem.component.hyloSegmentedListItem
@@ -389,10 +389,10 @@ internal fun UserProfileEditorSheet(
                                 .background(colorScheme.scrim.copy(alpha = 0.45f)),
                             contentAlignment = Alignment.Center,
                         ) {
-                            CircularProgressIndicator(
+                            HyloLoadingIndicator(
                                 modifier = Modifier.size(24.dp),
-                                strokeWidth = 2.5.dp,
                                 color = colorScheme.onPrimary,
+                                contentDescription = "Importing profile photo",
                             )
                         }
                     } else {

@@ -507,7 +507,12 @@ class Phase2B3ChatBubblesTest {
         assertTrue("Chat Replies channel must allow bubbles", channel.canBubble())
 
         val notifId = HyloLiveUpdateManager.completionNotificationId("reply:m-1:sess-register")
-        val posted = shadowNm.getNotification(notifId)
+        var posted = shadowNm.getNotification(notifId)
+        val deadline = System.currentTimeMillis() + 3_000L
+        while (posted == null && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10L)
+            posted = shadowNm.getNotification(notifId)
+        }
         assertNotNull("Must post valid bubble notification to register capability with Android", posted)
         assertNotNull(posted!!.bubbleMetadata)
         assertFalse(posted.bubbleMetadata!!.autoExpandBubble)

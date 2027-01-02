@@ -1,7 +1,10 @@
 package app.pixelmark.hylo.ui.inbox
 
 import app.pixelmark.hylo.core.database.dao.HermesInboxDao
+import app.pixelmark.hylo.core.database.dao.INBOX_DEFAULT_LIST_LIMIT
 import app.pixelmark.hylo.core.database.entity.InboxItemEntity
+import app.pixelmark.hylo.core.database.entity.InboxItemListRow
+import app.pixelmark.hylo.core.database.entity.InboxListItem
 import app.pixelmark.hylo.core.database.entity.InboxJobRuleEntity
 import app.pixelmark.hylo.core.database.entity.InboxNotificationEventEntity
 import app.pixelmark.hylo.core.database.entity.InboxPendingMutationEntity
@@ -36,9 +39,12 @@ import app.pixelmark.hylo.core.network.inbox.InboxSummaryResponse
 import app.pixelmark.hylo.core.network.inbox.InboxSyncHintKind
 import app.pixelmark.hylo.core.security.CredentialVault
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -58,6 +64,7 @@ import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -89,6 +96,7 @@ class HermesInboxRepository internal constructor(
     private val apiClient: HermesInboxApiClient,
     private val sseClient: HermesInboxSseClient,
     private val nowEpochMs: () -> Long,
+    private val backgroundDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
     @Inject
     constructor(
@@ -101,6 +109,7 @@ class HermesInboxRepository internal constructor(
         apiClient = HermesInboxApiClient(baseOkHttpClient = okHttpClient),
         sseClient = HermesInboxSseClient(baseOkHttpClient = okHttpClient),
         nowEpochMs = { System.currentTimeMillis() },
+        backgroundDispatcher = Dispatchers.Default,
     )
 
     internal constructor(
@@ -112,11 +121,16 @@ class HermesInboxRepository internal constructor(
         okHttpClient = defaultInboxOkHttpClient(),
     )
 
-    private val syncMutexes = ConcurrentHashMap<String, Mutex>()
+    private val outboxMutexes = ConcurrentHashMap<String, Mutex>()
+    private val deltaSyncMutexes = ConcurrentHashMap<String, Mutex>()
+    private val activeDeltaFlushedItemIds = ConcurrentHashMap<String, MutableSet<Long>>()
     private val autoArchiveLockedByMachine = ConcurrentHashMap<String, MutableStateFlow<Boolean>>()
 
-    private fun syncMutexFor(machineId: String): Mutex =
-        syncMutexes.computeIfAbsent(machineId) { Mutex() }
+    private fun outboxMutexFor(machineId: String): Mutex =
+        outboxMutexes.computeIfAbsent(machineId) { Mutex() }
+
+    private fun deltaSyncMutexFor(machineId: String): Mutex =
+        deltaSyncMutexes.computeIfAbsent(machineId) { Mutex() }
 
     private fun autoArchiveLockedFlowFor(machineId: String): MutableStateFlow<Boolean> =
         autoArchiveLockedByMachine.computeIfAbsent(machineId) { MutableStateFlow(false) }
@@ -171,7 +185,7 @@ class HermesInboxRepository internal constructor(
         machineId: String,
         limit: Int = 20,
         nowSec: Double = currentEpochSec(),
-    ): Flow<List<InboxItemEntity>> = dao.observeUnreadExplicitItems(
+    ): Flow<List<InboxItemListRow>> = dao.observeUnreadExplicitItems(
         machineId = machineId,
         nowSec = nowSec,
         limit = limit,
@@ -185,87 +199,90 @@ class HermesInboxRepository internal constructor(
         searchQuery: String = "",
         nowSec: Double = currentEpochSec(),
         typeFilter: String? = null,
-    ): Flow<List<InboxItemEntity>> {
+        limit: Int = INBOX_DEFAULT_LIST_LIMIT,
+    ): Flow<List<InboxItemListRow>> {
         val normalizedLane = lane.trim().lowercase(Locale.ROOT)
         val normalizedFilter = filter.trim().lowercase(Locale.ROOT)
         val normalizedType = typeFilter?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() && it != "all" }
         val normalizedProfile = profile?.trim()?.takeIf { it.isNotEmpty() && !it.equals("all", ignoreCase = true) }
         val trimmedQuery = searchQuery.trim()
+        val safeLimit = limit.coerceAtLeast(1)
 
-        val baseFlow: Flow<List<InboxItemEntity>> = when (normalizedLane) {
-            InboxItemEntity.LANE_DELIVERY -> when (normalizedFilter) {
-                FILTER_STARRED -> dao.observeStarredItemsByLane(machineId, InboxItemEntity.LANE_DELIVERY, nowSec)
-                FILTER_ARCHIVE -> dao.observeArchivedItemsByLane(machineId, InboxItemEntity.LANE_DELIVERY)
-                FILTER_DIGESTS -> dao.observeDigests(machineId, nowSec)
-                    .map { items -> items.filter(::isDigestCategoryOnly) }
-                FILTER_REPORTS -> dao.observeDigests(machineId, nowSec)
-                    .map { items -> items.filter { isCategoryMatch(it, "report", "reports") } }
-                FILTER_BRIEFINGS -> dao.observeDigests(machineId, nowSec)
-                    .map { items -> items.filter { isCategoryMatch(it, "briefing", "briefings") } }
-                else -> dao.observeDigests(machineId, nowSec)
-            }
+        val hasExtraPredicates = normalizedProfile != null ||
+            trimmedQuery.isNotEmpty() ||
+            (normalizedType != null && normalizedLane != InboxItemEntity.LANE_ACTIVITY)
 
-            InboxItemEntity.LANE_ACTIVITY -> when (normalizedFilter) {
-                FILTER_ATTENTION -> dao.observeAttentionItemsByLane(machineId, InboxItemEntity.LANE_ACTIVITY, nowSec)
-                FILTER_STARRED -> dao.observeStarredItemsByLane(machineId, InboxItemEntity.LANE_ACTIVITY, nowSec)
-                FILTER_ARCHIVE -> dao.observeArchivedItemsByLane(machineId, InboxItemEntity.LANE_ACTIVITY)
-                FILTER_SNOOZED -> dao.observeSnoozedItems(machineId, nowSec)
-                    .map { items -> items.filter { it.lane == InboxItemEntity.LANE_ACTIVITY } }
-                else -> dao.observeItemsByLane(machineId, InboxItemEntity.LANE_ACTIVITY, nowSec)
-            }
+        if (!hasExtraPredicates) {
+            return when (normalizedLane) {
+                InboxItemEntity.LANE_DELIVERY -> when (normalizedFilter) {
+                    FILTER_STARRED -> dao.observeStarredItemsByLane(machineId, InboxItemEntity.LANE_DELIVERY, nowSec, safeLimit)
+                    FILTER_ARCHIVE -> dao.observeArchivedItemsByLane(machineId, InboxItemEntity.LANE_DELIVERY, safeLimit)
+                    FILTER_DIGESTS, FILTER_REPORTS, FILTER_BRIEFINGS -> dao.observeFilteredItems(
+                        machineId = machineId,
+                        lane = normalizedLane,
+                        filter = normalizedFilter,
+                        profile = null,
+                        typeFilter = null,
+                        searchQuery = "",
+                        nowSec = nowSec,
+                        limit = safeLimit,
+                    )
+                    else -> dao.observeDigests(machineId, nowSec, safeLimit)
+                }
 
-            else -> when (normalizedFilter) {
-                FILTER_UNREAD -> dao.observeUnifiedInboxItems(machineId, nowSec)
-                    .map { items -> items.filter { !it.read } }
-                FILTER_ATTENTION -> dao.observeAttentionItems(machineId, nowSec)
-                FILTER_KANBAN -> dao.observeUnifiedInboxItems(machineId, nowSec)
-                    .map { items -> items.filter { matchesContentType(it, TYPE_KANBAN) } }
-                FILTER_FILES -> dao.observeUnifiedInboxItems(machineId, nowSec)
-                    .map { items -> items.filter { matchesContentType(it, TYPE_FILES) } }
-                FILTER_STARRED -> dao.observeStarredExplicitItems(machineId, nowSec)
-                FILTER_SNOOZED -> dao.observeSnoozedItems(machineId, nowSec)
-                FILTER_ARCHIVE -> dao.observeArchivedExplicitItems(machineId)
-                FILTER_DIGESTS -> dao.observeUnifiedInboxItems(machineId, nowSec)
-                    .map { items -> items.filter { matchesContentType(it, TYPE_DIGEST) } }
-                FILTER_REPORTS -> dao.observeUnifiedInboxItems(machineId, nowSec)
-                    .map { items -> items.filter { matchesContentType(it, TYPE_REPORT) } }
-                FILTER_BRIEFINGS -> dao.observeUnifiedInboxItems(machineId, nowSec)
-                    .map { items -> items.filter { matchesContentType(it, TYPE_BRIEFING) } }
-                else -> dao.observeUnifiedInboxItems(machineId, nowSec)
-            }
-        }
+                InboxItemEntity.LANE_ACTIVITY -> when (normalizedFilter) {
+                    FILTER_ATTENTION -> dao.observeAttentionItemsByLane(machineId, InboxItemEntity.LANE_ACTIVITY, nowSec, safeLimit)
+                    FILTER_STARRED -> dao.observeStarredItemsByLane(machineId, InboxItemEntity.LANE_ACTIVITY, nowSec, safeLimit)
+                    FILTER_ARCHIVE -> dao.observeArchivedItemsByLane(machineId, InboxItemEntity.LANE_ACTIVITY, safeLimit)
+                    FILTER_SNOOZED -> dao.observeFilteredItems(
+                        machineId = machineId,
+                        lane = normalizedLane,
+                        filter = normalizedFilter,
+                        profile = null,
+                        typeFilter = null,
+                        searchQuery = "",
+                        nowSec = nowSec,
+                        limit = safeLimit,
+                    )
+                    else -> dao.observeItemsByLane(machineId, InboxItemEntity.LANE_ACTIVITY, nowSec, safeLimit)
+                }
 
-        return baseFlow.map { baseItems ->
-            val typeFiltered = if (normalizedType == null || normalizedLane == InboxItemEntity.LANE_ACTIVITY) {
-                baseItems
-            } else {
-                baseItems.filter { matchesContentType(it, normalizedType) }
-            }
-            val profileFiltered = if (normalizedProfile == null) {
-                typeFiltered
-            } else {
-                typeFiltered.filter { it.profileName.trim().equals(normalizedProfile, ignoreCase = true) }
-            }
-            if (trimmedQuery.isEmpty()) {
-                profileFiltered
-            } else {
-                val ftsRemoteIds = dao.searchItems(machineId, trimmedQuery, limit = FTS_SEARCH_LIMIT)
-                    .asSequence()
-                    .map { it.remoteId }
-                    .toHashSet()
-                val lowerQuery = trimmedQuery.lowercase(Locale.ROOT)
-                profileFiltered.filter { item ->
-                    item.remoteId in ftsRemoteIds ||
-                        item.title.lowercase(Locale.ROOT).contains(lowerQuery) ||
-                        item.summary.lowercase(Locale.ROOT).contains(lowerQuery) ||
-                        item.groupLabel.lowercase(Locale.ROOT).contains(lowerQuery) ||
-                        item.profileName.lowercase(Locale.ROOT).contains(lowerQuery) ||
-                        item.source.lowercase(Locale.ROOT).contains(lowerQuery) ||
-                        item.category.lowercase(Locale.ROOT).contains(lowerQuery) ||
-                        (item.body?.lowercase(Locale.ROOT)?.contains(lowerQuery) == true)
+                else -> when (normalizedFilter) {
+                    FILTER_ATTENTION -> dao.observeAttentionItems(machineId, nowSec, safeLimit)
+                    FILTER_STARRED -> dao.observeStarredExplicitItems(machineId, nowSec, safeLimit)
+                    FILTER_SNOOZED -> dao.observeSnoozedItems(machineId, nowSec, safeLimit)
+                    FILTER_ARCHIVE -> dao.observeArchivedExplicitItems(machineId, safeLimit)
+                    FILTER_UNREAD,
+                    FILTER_KANBAN,
+                    FILTER_FILES,
+                    FILTER_DIGESTS,
+                    FILTER_REPORTS,
+                    FILTER_BRIEFINGS,
+                    -> dao.observeFilteredItems(
+                        machineId = machineId,
+                        lane = normalizedLane,
+                        filter = normalizedFilter,
+                        profile = null,
+                        typeFilter = null,
+                        searchQuery = "",
+                        nowSec = nowSec,
+                        limit = safeLimit,
+                    )
+                    else -> dao.observeUnifiedInboxItems(machineId, nowSec, safeLimit)
                 }
             }
         }
+
+        return dao.observeFilteredItems(
+            machineId = machineId,
+            lane = normalizedLane,
+            filter = normalizedFilter,
+            profile = normalizedProfile,
+            typeFilter = normalizedType,
+            searchQuery = trimmedQuery,
+            nowSec = nowSec,
+            limit = safeLimit,
+        )
     }
 
     fun observeItemDetail(
@@ -411,7 +428,7 @@ class HermesInboxRepository internal constructor(
         machineId: String,
         includeRulesAndEvents: Boolean = true,
     ): Result<Unit> {
-        val (server, config) = syncMutexFor(machineId).withLock {
+        val (server, config) = deltaSyncMutexFor(machineId).withLock {
             val server = dao.getServer(machineId)
                 ?: return Result.failure(
                     IllegalStateException("Hermes Inbox is not paired for machine $machineId"),
@@ -425,9 +442,15 @@ class HermesInboxRepository internal constructor(
                 return Result.failure(err)
             }
 
+            val flushedDuringDelta = ConcurrentHashMap.newKeySet<Long>()
             try {
-                // 1. Flush crash-durable offline mutation outbox before pulling deltas.
-                flushPendingMutationsLocked(machineId, config)
+                // 1. Flush crash-durable offline mutation outbox before pulling deltas,
+                //    then release outboxMutexFor so user triage actions can flush concurrently
+                //    with multi-page delta fetches.
+                outboxMutexFor(machineId).withLock {
+                    flushPendingMutationsLocked(machineId, config)
+                    activeDeltaFlushedItemIds[machineId] = flushedDuringDelta
+                }
 
                 // 2. Bounded delta sync loop over GET /api/sync?since_rev=...
                 var cursorRev = server.lastSyncRev
@@ -456,6 +479,7 @@ class HermesInboxRepository internal constructor(
                         dao.mergeSyncedItemsPage(
                             machineId = machineId,
                             remoteIds = response.items.map { it.id },
+                            protectedIds = flushedDuringDelta,
                         ) { pendingItemIds, existingByRemoteId ->
                             response.items.map { dto ->
                                 mapListDtoToEntity(
@@ -495,13 +519,15 @@ class HermesInboxRepository internal constructor(
             } catch (throwable: Throwable) {
                 recordSyncError(server, throwable)
                 return Result.failure(throwable)
+            } finally {
+                activeDeltaFlushedItemIds.remove(machineId, flushedDuringDelta)
             }
 
             server to config
         }
 
-        // 3. Concurrent post-delta metadata fan-out outside syncMutexFor(machineId) so offline
-        // outbox flushes in tryFlushPendingMutations do not block behind optional HTTP fetches.
+        // 3. Concurrent post-delta metadata fan-out outside deltaSyncMutexFor(machineId) so
+        // subsequent syncs and offline outbox flushes do not block behind optional HTTP fetches.
         return try {
             val metadata = coroutineScope {
                 val summaryDeferred = async {
@@ -700,9 +726,11 @@ class HermesInboxRepository internal constructor(
         remoteId = remoteId,
         request = InboxMutationRequest(read = read),
         transformLocal = { item ->
+            val nextWoke = if (read) null else item.wokeAtEpochSec
             item.copy(
                 read = read,
-                wokeAtEpochSec = if (read) null else item.wokeAtEpochSec,
+                wokeAtEpochSec = nextWoke,
+                effectiveSortSec = InboxItemEntity.computeEffectiveSortSec(item.tsEpochSec, nextWoke),
             )
         },
     )
@@ -727,11 +755,13 @@ class HermesInboxRepository internal constructor(
         remoteId = remoteId,
         request = InboxMutationRequest(archived = archived),
         transformLocal = { item ->
+            val nextWoke = if (archived) null else item.wokeAtEpochSec
             item.copy(
                 archived = archived,
                 snoozedUntilEpochSec = if (archived) null else item.snoozedUntilEpochSec,
-                wokeAtEpochSec = if (archived) null else item.wokeAtEpochSec,
+                wokeAtEpochSec = nextWoke,
                 autoArchiveExempt = if (!archived) true else item.autoArchiveExempt,
+                effectiveSortSec = InboxItemEntity.computeEffectiveSortSec(item.tsEpochSec, nextWoke),
             )
         },
     )
@@ -752,10 +782,12 @@ class HermesInboxRepository internal constructor(
             remoteId = remoteId,
             request = request,
             transformLocal = { item ->
+                val nextWoke = if (cleanUntil != null) null else item.wokeAtEpochSec
                 item.copy(
                     snoozedUntilEpochSec = cleanUntil,
-                    wokeAtEpochSec = if (cleanUntil != null) null else item.wokeAtEpochSec,
+                    wokeAtEpochSec = nextWoke,
                     autoArchiveExempt = if (cleanUntil == null) true else item.autoArchiveExempt,
+                    effectiveSortSec = InboxItemEntity.computeEffectiveSortSec(item.tsEpochSec, nextWoke),
                 )
             },
         )
@@ -1062,66 +1094,88 @@ class HermesInboxRepository internal constructor(
     fun startForegroundSse(
         machineId: String,
         scope: CoroutineScope,
-    ): Job = scope.launch {
-        var lastEventId: Long? = null
-        var backoffMs = SSE_INITIAL_BACKOFF_MS
+    ): Job = scope.launch(backgroundDispatcher) {
+        val syncSignal = Channel<Unit>(Channel.CONFLATED)
+        val pendingIncludeRulesAndEvents = AtomicBoolean(false)
 
-        while (isActive) {
-            val server = dao.getServer(machineId) ?: break
-            val config = buildServerConfig(machineId, server)
-            if (config.bearerToken.isNullOrBlank()) {
-                break
+        fun requestCoalescedSync(includeRulesAndEvents: Boolean) {
+            if (includeRulesAndEvents) {
+                pendingIncludeRulesAndEvents.set(true)
             }
+            syncSignal.trySend(Unit)
+        }
 
-            var stopReconnects = false
-            try {
-                sseClient.observeEvents(
-                    lastEventId = lastEventId,
-                    serverConfig = config,
-                ).collect { event ->
-                    when (event) {
-                        is HermesInboxSseEvent.Connected -> {
-                            backoffMs = SSE_INITIAL_BACKOFF_MS
-                            event.cursor?.let { lastEventId = it }
-                            val latestRev = event.rev
-                            val cachedServer = dao.getServer(machineId)
-                            if (latestRev != null && cachedServer != null && latestRev > cachedServer.lastSyncRev) {
-                                syncNow(machineId, includeRulesAndEvents = false)
-                            }
-                        }
+        val syncWorker = launch {
+            for (signal in syncSignal) {
+                val includeRules = pendingIncludeRulesAndEvents.getAndSet(false)
+                syncNow(machineId, includeRulesAndEvents = includeRules)
+            }
+        }
 
-                        is HermesInboxSseEvent.SyncHint -> {
-                            backoffMs = SSE_INITIAL_BACKOFF_MS
-                            event.eventId?.let { lastEventId = it }
-                            val includeRules = event.kind == InboxSyncHintKind.RULES ||
-                                event.kind == InboxSyncHintKind.NOTIFICATION
-                            syncNow(machineId, includeRulesAndEvents = includeRules)
-                        }
+        try {
+            var lastEventId: Long? = null
+            var backoffMs = SSE_INITIAL_BACKOFF_MS
 
-                        is HermesInboxSseEvent.Ping -> Unit
-
-                        is HermesInboxSseEvent.Error -> {
-                            if (event.cause is HermesInboxApiException.Unauthorized ||
-                                event.cause is HermesInboxApiException.SecurityBlocked
-                            ) {
-                                stopReconnects = true
-                            }
-                        }
-
-                        is HermesInboxSseEvent.Disconnected -> Unit
-                    }
+            while (isActive) {
+                val server = dao.getServer(machineId) ?: break
+                val config = buildServerConfig(machineId, server)
+                if (config.bearerToken.isNullOrBlank()) {
+                    break
                 }
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (_: Throwable) {
-                // Transient stream failure; loop retries with exponential backoff.
-            }
 
-            if (stopReconnects || !isActive) {
-                break
+                var stopReconnects = false
+                try {
+                    sseClient.observeEvents(
+                        lastEventId = lastEventId,
+                        serverConfig = config,
+                    ).collect { event ->
+                        when (event) {
+                            is HermesInboxSseEvent.Connected -> {
+                                backoffMs = SSE_INITIAL_BACKOFF_MS
+                                event.cursor?.let { lastEventId = it }
+                                val latestRev = event.rev
+                                val cachedServer = dao.getServer(machineId)
+                                if (latestRev != null && cachedServer != null && latestRev > cachedServer.lastSyncRev) {
+                                    requestCoalescedSync(includeRulesAndEvents = false)
+                                }
+                            }
+
+                            is HermesInboxSseEvent.SyncHint -> {
+                                backoffMs = SSE_INITIAL_BACKOFF_MS
+                                event.eventId?.let { lastEventId = it }
+                                val includeRules = event.kind == InboxSyncHintKind.RULES ||
+                                    event.kind == InboxSyncHintKind.NOTIFICATION
+                                requestCoalescedSync(includeRulesAndEvents = includeRules)
+                            }
+
+                            is HermesInboxSseEvent.Ping -> Unit
+
+                            is HermesInboxSseEvent.Error -> {
+                                if (event.cause is HermesInboxApiException.Unauthorized ||
+                                    event.cause is HermesInboxApiException.SecurityBlocked
+                                ) {
+                                    stopReconnects = true
+                                }
+                            }
+
+                            is HermesInboxSseEvent.Disconnected -> Unit
+                        }
+                    }
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Throwable) {
+                    // Transient stream failure; loop retries with exponential backoff.
+                }
+
+                if (stopReconnects || !isActive) {
+                    break
+                }
+                delay(backoffMs)
+                backoffMs = (backoffMs * 2L).coerceAtMost(SSE_MAX_BACKOFF_MS)
             }
-            delay(backoffMs)
-            backoffMs = (backoffMs * 2L).coerceAtMost(SSE_MAX_BACKOFF_MS)
+        } finally {
+            syncSignal.close()
+            syncWorker.cancel()
         }
     }
 
@@ -1160,7 +1214,7 @@ class HermesInboxRepository internal constructor(
     }
 
     private suspend fun tryFlushPendingMutations(machineId: String) {
-        syncMutexFor(machineId).withLock {
+        outboxMutexFor(machineId).withLock {
             val server = dao.getServer(machineId) ?: return
             val config = buildServerConfig(machineId, server)
             if (config.bearerToken.isNullOrBlank()) return
@@ -1185,6 +1239,12 @@ class HermesInboxRepository internal constructor(
             for (mutation in batch) {
                 try {
                     replaySingleMutation(machineId, mutation, config)
+                    activeDeltaFlushedItemIds[machineId]?.let { flushedIds ->
+                        val affectedIds = extractAffectedItemIds(mutation)
+                        if (affectedIds.isNotEmpty()) {
+                            flushedIds.addAll(affectedIds)
+                        }
+                    }
                     dao.deleteMutation(mutation.mutationId)
                 } catch (cancel: CancellationException) {
                     throw cancel
@@ -1211,6 +1271,21 @@ class HermesInboxRepository internal constructor(
                 break
             }
         }
+    }
+
+    private fun extractAffectedItemIds(mutation: InboxPendingMutationEntity): List<Long> {
+        mutation.remoteItemId?.let { return listOf(it) }
+        if (mutation.kind == InboxPendingMutationEntity.KIND_BULK_READ ||
+            mutation.kind == InboxPendingMutationEntity.KIND_BULK_ACTION
+        ) {
+            return runCatching {
+                HermesInboxJson.decodeFromString(
+                    InboxBulkMutationRequest.serializer(),
+                    mutation.payloadJson,
+                ).ids.orEmpty()
+            }.getOrDefault(emptyList())
+        }
+        return emptyList()
     }
 
     private suspend fun replaySingleMutation(
@@ -1476,6 +1551,10 @@ class HermesInboxRepository internal constructor(
             wokeAtEpochSec = if (local != null) local.wokeAtEpochSec else dto.wokeAt?.takeIf { it > 0.0 },
             readAtEpochSec = dto.readAt?.takeIf { it > 0.0 } ?: existing?.readAtEpochSec,
             autoArchiveExempt = local?.autoArchiveExempt ?: (dto.autoArchiveExempt?.let { it != 0 } ?: false),
+            effectiveSortSec = InboxItemEntity.computeEffectiveSortSec(
+                tsEpochSec = dto.ts,
+                wokeAtEpochSec = if (local != null) local.wokeAtEpochSec else dto.wokeAt?.takeIf { it > 0.0 },
+            ),
         )
     }
 
@@ -1531,6 +1610,10 @@ class HermesInboxRepository internal constructor(
             wokeAtEpochSec = if (local != null) local.wokeAtEpochSec else dto.wokeAt?.takeIf { it > 0.0 },
             readAtEpochSec = dto.readAt?.takeIf { it > 0.0 } ?: existing?.readAtEpochSec,
             autoArchiveExempt = local?.autoArchiveExempt ?: (dto.autoArchiveExempt?.let { it != 0 } ?: false),
+            effectiveSortSec = InboxItemEntity.computeEffectiveSortSec(
+                tsEpochSec = dto.ts,
+                wokeAtEpochSec = if (local != null) local.wokeAtEpochSec else dto.wokeAt?.takeIf { it > 0.0 },
+            ),
         )
     }
 
@@ -1764,10 +1847,10 @@ class HermesInboxRepository internal constructor(
             }
         }
 
-        internal fun isDigestItem(item: InboxItemEntity): Boolean =
+        internal fun isDigestItem(item: InboxListItem): Boolean =
             item.lane == InboxItemEntity.LANE_DELIVERY
 
-        internal fun matchesContentType(item: InboxItemEntity, type: String): Boolean {
+        internal fun matchesContentType(item: InboxListItem, type: String): Boolean {
             val cat = item.category.trim().lowercase(Locale.ROOT)
             val src = item.source.trim().lowercase(Locale.ROOT)
             return when (type.trim().lowercase(Locale.ROOT)) {
@@ -1784,25 +1867,11 @@ class HermesInboxRepository internal constructor(
             }
         }
 
-        private fun isDigestCategoryOnly(item: InboxItemEntity): Boolean {
-            val cat = item.category.trim().lowercase(Locale.ROOT)
-            return cat == "digest" || cat == "digests"
-        }
-
-        private fun isCategoryMatch(
-            item: InboxItemEntity,
-            singular: String,
-            plural: String,
-        ): Boolean {
-            val cat = item.category.lowercase(Locale.ROOT)
-            return cat == singular || cat == plural
-        }
-
         /**
          * Builds a concise, context-rich Hylo chat prompt for discussing an inbox report, digest,
          * or attention item with the active agent.
          */
-        fun buildDiscussInChatPrompt(item: InboxItemEntity): String {
+        fun buildDiscussInChatPrompt(item: InboxListItem): String {
             val kindLabel = when {
                 item.category.equals("digest", ignoreCase = true) -> "digest"
                 item.category.equals("report", ignoreCase = true) -> "report"
@@ -1837,9 +1906,10 @@ class HermesInboxRepository internal constructor(
                     append(cleanSummary)
                 }
 
-                val rawBody = item.body?.trim().orEmpty()
+                val fullEntity = item as? InboxItemEntity
+                val rawBody = fullEntity?.body?.trim().orEmpty()
                 if (rawBody.isNotEmpty()) {
-                    val readableBody = if (item.bodyContentType == InboxItemEntity.BODY_TYPE_HTML) {
+                    val readableBody = if (fullEntity?.bodyContentType == InboxItemEntity.BODY_TYPE_HTML) {
                         stripHtmlTags(rawBody)
                     } else {
                         rawBody

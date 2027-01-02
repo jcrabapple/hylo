@@ -24,7 +24,9 @@ import androidx.core.graphics.toColorInt
 import androidx.core.net.toUri
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -128,6 +130,7 @@ class HyloLiveUpdateManager private constructor(
     private val preferencesRepository: HyloPreferencesRepository?,
     private val monotonicClockMs: () -> Long,
     private val routineHydrationDebounceMs: Long,
+    private val ioDispatcher: CoroutineDispatcher,
     @Suppress("UNUSED_PARAMETER") unusedConstructorTag: Boolean,
 ) {
     @Inject
@@ -149,6 +152,7 @@ class HyloLiveUpdateManager private constructor(
         preferencesRepository = preferencesRepository,
         monotonicClockMs = { SystemClock.elapsedRealtime() },
         routineHydrationDebounceMs = ROUTINE_HYDRATION_DEBOUNCE_MS,
+        ioDispatcher = Dispatchers.IO,
         unusedConstructorTag = false,
     )
 
@@ -162,6 +166,7 @@ class HyloLiveUpdateManager private constructor(
         restClient: HermesGatewayRestClient? = null,
         preferencesRepository: HyloPreferencesRepository? = null,
         routineHydrationDebounceMs: Long = ROUTINE_HYDRATION_DEBOUNCE_MS,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     ) : this(
         context = context,
         machineDao = machineDao,
@@ -172,6 +177,7 @@ class HyloLiveUpdateManager private constructor(
         preferencesRepository = preferencesRepository,
         monotonicClockMs = monotonicClockMs,
         routineHydrationDebounceMs = routineHydrationDebounceMs,
+        ioDispatcher = ioDispatcher,
         unusedConstructorTag = true,
     )
 
@@ -2576,18 +2582,20 @@ class HyloLiveUpdateManager private constructor(
         val allowedBySystem = areBubblesSupportedAndAllowed(context)
         val allowAllBubbles = areAllBubblesAllowed(context)
         val notifId = completionNotificationId("reply:$machineId:$sessionId")
-        val notification = buildBubbleChatNotification(
-            machineId = machineId,
-            profileName = profileName,
-            sessionId = sessionId,
-            title = title,
-            summary = summary,
-            model = model,
-            notificationId = notifId,
-            autoExpandBubble = allowedBySystem,
-            suppressNotification = allowAllBubbles,
-        )
-        postNotificationSafely(notifId, notification)
+        scope.launch(ioDispatcher) {
+            val notification = buildBubbleChatNotification(
+                machineId = machineId,
+                profileName = profileName,
+                sessionId = sessionId,
+                title = title,
+                summary = summary,
+                model = model,
+                notificationId = notifId,
+                autoExpandBubble = allowedBySystem,
+                suppressNotification = allowAllBubbles,
+            )
+            postNotificationSafely(notifId, notification)
+        }
         return allowedBySystem
     }
 

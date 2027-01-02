@@ -48,9 +48,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
 import app.pixelmark.hylo.core.designsystem.type.HyloMonoFontFamily
 import app.pixelmark.hylo.core.genui.model.ChartKind
@@ -156,29 +156,30 @@ fun GenUiChartBlockView(
                         verticalArrangement = Arrangement.SpaceBetween,
                         horizontalAlignment = Alignment.End,
                     ) {
+                        val axisLabelStyle = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = HyloMonoFontFamily,
+                            fontFeatureSettings = "tnum",
+                        )
                         Text(
                             text = GenUiNumberFormatter.formatNumber(yExtent.second),
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = HyloMonoFontFamily,
-                                fontSize = 10.sp,
-                            ),
+                            style = axisLabelStyle,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         Text(
                             text = GenUiNumberFormatter.formatNumber((yExtent.first * 0.5) + (yExtent.second * 0.5)),
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = HyloMonoFontFamily,
-                                fontSize = 10.sp,
-                            ),
+                            style = axisLabelStyle,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         Text(
                             text = GenUiNumberFormatter.formatNumber(yExtent.first),
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = HyloMonoFontFamily,
-                                fontSize = 10.sp,
-                            ),
+                            style = axisLabelStyle,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
@@ -243,32 +244,33 @@ fun GenUiChartBlockView(
                     val firstLabel = chart.xLabels.first()
                     val midLabel = chart.xLabels[chart.xLabels.size / 2]
                     val lastLabel = chart.xLabels.last()
+                    val xAxisLabelStyle = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = HyloMonoFontFamily,
+                        fontFeatureSettings = "tnum",
+                    )
                     Text(
                         text = firstLabel,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = HyloMonoFontFamily,
-                            fontSize = 10.sp,
-                        ),
+                        style = xAxisLabelStyle,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     if (chart.xLabels.size > 2) {
                         Text(
                             text = midLabel,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = HyloMonoFontFamily,
-                                fontSize = 10.sp,
-                            ),
+                            style = xAxisLabelStyle,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                     if (chart.xLabels.size > 1) {
                         Text(
                             text = lastLabel,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = HyloMonoFontFamily,
-                                fontSize = 10.sp,
-                            ),
+                            style = xAxisLabelStyle,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }

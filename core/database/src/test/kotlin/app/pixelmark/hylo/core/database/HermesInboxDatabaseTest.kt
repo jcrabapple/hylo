@@ -1082,6 +1082,327 @@ class HermesInboxDatabaseTest {
         assertEquals(setOf(10L, 20L, 21L, 30L, 31L), inboxDao.collectAllPendingItemIds("machine-pending"))
     }
 
+    @Test
+    fun migration9To10_backfillsEffectiveSortSecDiffCountsAddsIndicesAndPreservesRowsAndFts4() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbFile = File(tempFolder.newFolder("room-migration-v9-v10"), "hylo-v9.db")
+        val driver = HyloDatabase.defaultDriver()
+
+        driver.open(dbFile.absolutePath).use { conn ->
+            conn.execSQL("PRAGMA foreign_keys = ON")
+            conn.execSQL(
+                "CREATE TABLE IF NOT EXISTS `machines` (`machineId` TEXT NOT NULL, `displayName` TEXT NOT NULL, `baseUrl` TEXT NOT NULL, `authKind` TEXT NOT NULL, `authProviderName` TEXT NOT NULL, `allowPrivateCleartext` INTEGER NOT NULL, `activeProfileName` TEXT NOT NULL, `isPrimary` INTEGER NOT NULL, `lastConnectedAtEpochMs` INTEGER, `createdAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`machineId`))",
+            )
+            conn.execSQL(
+                "CREATE TABLE IF NOT EXISTS `agent_profiles` (`machineId` TEXT NOT NULL, `profileName` TEXT NOT NULL, `displayName` TEXT NOT NULL, `description` TEXT NOT NULL, `modelName` TEXT NOT NULL, `providerName` TEXT NOT NULL, `seedColorArgb` INTEGER NOT NULL, `shapeId` TEXT NOT NULL, `isActiveOnHost` INTEGER NOT NULL, `updatedAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`machineId`, `profileName`), FOREIGN KEY(`machineId`) REFERENCES `machines`(`machineId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+            )
+            conn.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_agent_profiles_machineId` ON `agent_profiles` (`machineId`)",
+            )
+            HyloDatabase.MIGRATION_1_2.migrate(conn)
+            HyloDatabase.MIGRATION_2_3.migrate(conn)
+            HyloDatabase.MIGRATION_3_4.migrate(conn)
+            HyloDatabase.MIGRATION_4_5.migrate(conn)
+            HyloDatabase.MIGRATION_5_6.migrate(conn)
+            HyloDatabase.MIGRATION_6_7.migrate(conn)
+            HyloDatabase.MIGRATION_7_8.migrate(conn)
+            HyloDatabase.MIGRATION_8_9.migrate(conn)
+            conn.execSQL("CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)")
+            conn.execSQL(
+                "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'b3954c1eb9d07d016098662a215e353c')",
+            )
+            conn.execSQL(
+                "INSERT INTO `machines` VALUES ('machine-v9', 'Aurora V9', 'https://aurora.snakepit.us', 'NATIVE_PKCE', 'nous', 0, 'default', 1, 1797500000000, 1797100000000)",
+            )
+            conn.execSQL(
+                "INSERT INTO `inbox_items` (`machineId`, `remoteId`, `source`, `sourceRef`, `lane`, `category`, `title`, `summary`, `body`, `bodyContentType`, `status`, `attention`, `noise`, `groupKey`, `groupLabel`, `profileName`, `tsEpochSec`, `read`, `starred`, `archived`, `snoozedUntilEpochSec`, `model`, `costUsd`, `tokensIn`, `tokensOut`, `diffJson`, `extraJson`, `rev`, `touchAtEpochSec`, `hasFullBody`, `wokeAtEpochSec`, `readAtEpochSec`, `autoArchiveExempt`) " +
+                    "VALUES ('machine-v9', 91, 'cron', 'job-91', 'results', 'routine', 'Woken V9 Item', 'UniqueMigrationToken910', 'Preserved body payload', 'markdown', 'info', 0, 0, 'job-91', 'Nightly', 'ops', 100.0, 0, 0, 0, NULL, NULL, NULL, NULL, NULL, '{\"added_n\":14,\"removed_n\":3,\"hunks\":[]}', '{}', 10, 100.0, 1, 500.0, NULL, 0)",
+            )
+            conn.execSQL(
+                "INSERT INTO `inbox_items` (`machineId`, `remoteId`, `source`, `sourceRef`, `lane`, `category`, `title`, `summary`, `body`, `bodyContentType`, `status`, `attention`, `noise`, `groupKey`, `groupLabel`, `profileName`, `tsEpochSec`, `read`, `starred`, `archived`, `snoozedUntilEpochSec`, `model`, `costUsd`, `tokensIn`, `tokensOut`, `diffJson`, `extraJson`, `rev`, `touchAtEpochSec`, `hasFullBody`, `wokeAtEpochSec`, `readAtEpochSec`, `autoArchiveExempt`) " +
+                    "VALUES ('machine-v9', 92, 'delivery', 'job-92', 'delivery', 'digest', 'Unwoken V9 Digest', 'Digest summary', 'Digest body', 'markdown', 'info', 0, 0, 'job-92', 'Digest', 'default', 300.0, 0, 0, 0, NULL, NULL, NULL, NULL, NULL, NULL, '{}', 11, 300.0, 1, NULL, NULL, 0)",
+            )
+            conn.execSQL("PRAGMA user_version = 9")
+        }
+
+        val migratedDb = HyloDatabase.build(
+            context = context,
+            databaseName = dbFile.absolutePath,
+            driver = driver,
+        )
+        try {
+            val item91 = migratedDb.hermesInboxDao().getItemByRemoteId("machine-v9", 91L)
+            val item92 = migratedDb.hermesInboxDao().getItemByRemoteId("machine-v9", 92L)
+            assertNotNull(item91)
+            assertNotNull(item92)
+            assertEquals(500.0, item91!!.effectiveSortSec, 0.001)
+            assertEquals(14, item91.diffAddedN)
+            assertEquals(3, item91.diffRemovedN)
+            assertEquals("Preserved body payload", item91.body)
+            assertEquals(300.0, item92!!.effectiveSortSec, 0.001)
+            assertNull(item92.diffAddedN)
+            assertNull(item92.diffRemovedN)
+
+            // List projection returns woken item first and carries diffAddedN/diffRemovedN.
+            val listRows = migratedDb.hermesInboxDao().observeUnifiedInboxItems("machine-v9", nowSec = 1_000.0).first()
+            assertEquals(listOf(91L, 92L), listRows.map { it.remoteId })
+            assertEquals(14, listRows.first().diffAddedN)
+            assertEquals(3, listRows.first().diffRemovedN)
+
+            // FTS4 external-content rows remain intact after migration.
+            assertEquals(
+                listOf(91L),
+                migratedDb.hermesInboxDao().searchItems("machine-v9", "UniqueMigrationToken910").map { it.remoteId },
+            )
+        } finally {
+            migratedDb.close()
+        }
+
+        // Also exercise the SupportSQLiteDatabase overload directly.
+        val supportFile = File(tempFolder.newFolder("room-migration-v9-v10-support"), "hylo-v9-support.db")
+        val openHelper = androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory().create(
+            androidx.sqlite.db.SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(supportFile.absolutePath)
+                .callback(
+                    object : androidx.sqlite.db.SupportSQLiteOpenHelper.Callback(10) {
+                        override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) = Unit
+                        override fun onUpgrade(
+                            db: androidx.sqlite.db.SupportSQLiteDatabase,
+                            oldVersion: Int,
+                            newVersion: Int,
+                        ) = Unit
+                    },
+                )
+                .build(),
+        )
+        try {
+            val supportDb = openHelper.writableDatabase
+            supportDb.execSQL(
+                "CREATE TABLE IF NOT EXISTS `machines` (`machineId` TEXT NOT NULL, `displayName` TEXT NOT NULL, `baseUrl` TEXT NOT NULL, `authKind` TEXT NOT NULL, `authProviderName` TEXT NOT NULL, `allowPrivateCleartext` INTEGER NOT NULL, `activeProfileName` TEXT NOT NULL, `isPrimary` INTEGER NOT NULL, `lastConnectedAtEpochMs` INTEGER, `createdAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`machineId`))",
+            )
+            supportDb.execSQL(
+                "CREATE TABLE IF NOT EXISTS `agent_profiles` (`machineId` TEXT NOT NULL, `profileName` TEXT NOT NULL, `displayName` TEXT NOT NULL, `description` TEXT NOT NULL, `modelName` TEXT NOT NULL, `providerName` TEXT NOT NULL, `seedColorArgb` INTEGER NOT NULL, `shapeId` TEXT NOT NULL, `isActiveOnHost` INTEGER NOT NULL, `updatedAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`machineId`, `profileName`), FOREIGN KEY(`machineId`) REFERENCES `machines`(`machineId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+            )
+            HyloDatabase.MIGRATION_1_2.migrate(supportDb)
+            HyloDatabase.MIGRATION_2_3.migrate(supportDb)
+            HyloDatabase.MIGRATION_3_4.migrate(supportDb)
+            HyloDatabase.MIGRATION_4_5.migrate(supportDb)
+            HyloDatabase.MIGRATION_5_6.migrate(supportDb)
+            HyloDatabase.MIGRATION_6_7.migrate(supportDb)
+            HyloDatabase.MIGRATION_7_8.migrate(supportDb)
+            HyloDatabase.MIGRATION_8_9.migrate(supportDb)
+            supportDb.execSQL(
+                "INSERT INTO `machines` VALUES ('m-s', 'S', 'https://s', 'NATIVE_PKCE', 'nous', 0, 'default', 1, 1, 1)",
+            )
+            supportDb.execSQL(
+                "INSERT INTO `inbox_items` (`machineId`, `remoteId`, `source`, `sourceRef`, `lane`, `category`, `title`, `summary`, `body`, `bodyContentType`, `status`, `attention`, `noise`, `groupKey`, `groupLabel`, `profileName`, `tsEpochSec`, `read`, `starred`, `archived`, `snoozedUntilEpochSec`, `model`, `costUsd`, `tokensIn`, `tokensOut`, `diffJson`, `extraJson`, `rev`, `touchAtEpochSec`, `hasFullBody`, `wokeAtEpochSec`, `readAtEpochSec`, `autoArchiveExempt`) " +
+                    "VALUES ('m-s', 1, 'cron', '', 'results', 'cron', 'T', 'S', 'B', 'markdown', 'info', 0, 0, '', '', 'default', 250.0, 0, 0, 0, NULL, NULL, NULL, NULL, NULL, '{\"added_n\":7,\"removed_n\":2}', '{}', 1, 250.0, 1, 600.0, NULL, 0)",
+            )
+            HyloDatabase.MIGRATION_9_10.migrate(supportDb)
+
+            supportDb.query("SELECT effectiveSortSec, diffAddedN, diffRemovedN FROM inbox_items WHERE remoteId = 1").use { c ->
+                assertTrue(c.moveToNext())
+                assertEquals(600.0, c.getDouble(0), 0.001)
+                assertEquals(7, c.getInt(1))
+                assertEquals(2, c.getInt(2))
+            }
+
+            val indexNames = mutableSetOf<String>()
+            supportDb.query("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'inbox_items'").use { c ->
+                while (c.moveToNext()) indexNames.add(c.getString(0))
+            }
+            assertTrue(indexNames.contains("index_inbox_items_machineId_archived_lane_effectiveSortSec_remoteId"))
+            assertTrue(indexNames.contains("index_inbox_items_machineId_archived_effectiveSortSec_remoteId"))
+            assertTrue(indexNames.contains("index_inbox_items_machineId_archived_snoozedUntilEpochSec_remoteId"))
+        } finally {
+            openHelper.close()
+        }
+    }
+
+    @Test
+    fun explainQueryPlan_primaryListQueriesUseEffectiveSortIndexWithoutTempBTree() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbFile = File(tempFolder.newFolder("room-eqp"), "eqp.db")
+        val diskDb = HyloDatabase.build(context = context, databaseName = dbFile.absolutePath)
+        try {
+            diskDb.machineDao().upsert(sampleMachine(id = "m-eqp", isPrimary = true))
+            diskDb.hermesInboxDao().upsertItems(
+                (1L..25L).map { id ->
+                    InboxItemEntity(
+                        machineId = "m-eqp",
+                        remoteId = id,
+                        source = if (id % 3L == 0L) "delivery" else "cron",
+                        lane = if (id % 3L == 0L) InboxItemEntity.LANE_DELIVERY else InboxItemEntity.LANE_RESULTS,
+                        category = if (id % 3L == 0L) "digest" else "cron",
+                        title = "Item $id",
+                        tsEpochSec = 1_000.0 + id,
+                        snoozedUntilEpochSec = if (id == 25L) 9_999.0 else null,
+                    )
+                },
+            )
+        } finally {
+            diskDb.close()
+        }
+
+        val queries = mapOf(
+            "unified_inbox" to "SELECT localId FROM inbox_items WHERE machineId = 'm-eqp' AND archived = 0 AND lane IN ('results', 'delivery') AND (snoozedUntilEpochSec IS NULL OR snoozedUntilEpochSec <= 2000.0) ORDER BY effectiveSortSec DESC, remoteId DESC LIMIT 200",
+            "single_lane_results" to "SELECT localId FROM inbox_items WHERE machineId = 'm-eqp' AND archived = 0 AND lane = 'results' AND (snoozedUntilEpochSec IS NULL OR snoozedUntilEpochSec <= 2000.0) ORDER BY effectiveSortSec DESC, remoteId DESC LIMIT 200",
+            "digests_lane" to "SELECT localId FROM inbox_items WHERE machineId = 'm-eqp' AND archived = 0 AND lane = 'delivery' AND (snoozedUntilEpochSec IS NULL OR snoozedUntilEpochSec <= 2000.0) ORDER BY effectiveSortSec DESC, remoteId DESC LIMIT 200",
+            "snoozed_items" to "SELECT localId FROM inbox_items WHERE machineId = 'm-eqp' AND archived = 0 AND snoozedUntilEpochSec IS NOT NULL AND snoozedUntilEpochSec > 2000.0 ORDER BY snoozedUntilEpochSec ASC, remoteId DESC LIMIT 200",
+        )
+
+        val sqliteDb = android.database.sqlite.SQLiteDatabase.openDatabase(
+            dbFile.absolutePath,
+            null,
+            android.database.sqlite.SQLiteDatabase.OPEN_READONLY,
+        )
+        try {
+            for ((name, sql) in queries) {
+                val planLines = mutableListOf<String>()
+                sqliteDb.rawQuery("EXPLAIN QUERY PLAN $sql", null).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        planLines.add(cursor.getString(3))
+                    }
+                }
+                val combinedPlan = planLines.joinToString(" | ")
+                assertFalse(
+                    "Query '$name' must not use TEMP B-TREE FOR ORDER BY, plan=$combinedPlan",
+                    combinedPlan.contains("USE TEMP B-TREE FOR ORDER BY", ignoreCase = true),
+                )
+                assertTrue(
+                    "Query '$name' must use an effectiveSortSec or snoozedUntilEpochSec index, plan=$combinedPlan",
+                    combinedPlan.contains("effectiveSortSec", ignoreCase = true) ||
+                        combinedPlan.contains("snoozedUntilEpochSec", ignoreCase = true),
+                )
+            }
+        } finally {
+            sqliteDb.close()
+        }
+    }
+
+    @Test
+    fun effectiveSortSec_staysSynchronizedAcrossUpsertReadArchiveAndSnooze() = runTest {
+        machineDao.upsert(sampleMachine(id = "m-sync-sort", isPrimary = true))
+        inboxDao.upsertItems(
+            listOf(
+                InboxItemEntity(
+                    machineId = "m-sync-sort",
+                    remoteId = 1L,
+                    source = "cron",
+                    lane = InboxItemEntity.LANE_RESULTS,
+                    title = "Sort item",
+                    tsEpochSec = 100.0,
+                    wokeAtEpochSec = 400.0,
+                    // Intentionally pass stale effectiveSortSec to confirm DAO normalizes it on upsert.
+                    effectiveSortSec = 0.0,
+                ),
+            ),
+        )
+        assertEquals(400.0, inboxDao.getItemByRemoteId("m-sync-sort", 1L)!!.effectiveSortSec, 0.001)
+
+        // Marking read clears wokeAtEpochSec and resets effectiveSortSec back to tsEpochSec.
+        inboxDao.markItemsReadByRemoteIds("m-sync-sort", listOf(1L))
+        assertEquals(100.0, inboxDao.getItemByRemoteId("m-sync-sort", 1L)!!.effectiveSortSec, 0.001)
+
+        // Full local state update with new wokeAtEpochSec updates effectiveSortSec.
+        inboxDao.updateItemLocalStateFull(
+            machineId = "m-sync-sort",
+            remoteId = 1L,
+            read = false,
+            starred = false,
+            archived = false,
+            snoozedUntilEpochSec = null,
+            wokeAtEpochSec = 700.0,
+            autoArchiveExempt = false,
+        )
+        assertEquals(700.0, inboxDao.getItemByRemoteId("m-sync-sort", 1L)!!.effectiveSortSec, 0.001)
+
+        // Snoozing clears wokeAtEpochSec and resets effectiveSortSec to tsEpochSec.
+        inboxDao.markItemsSnoozedByRemoteIds("m-sync-sort", listOf(1L), snoozedUntilEpochSec = 9_000.0)
+        assertEquals(100.0, inboxDao.getItemByRemoteId("m-sync-sort", 1L)!!.effectiveSortSec, 0.001)
+
+        // Archiving clears wokeAtEpochSec and keeps effectiveSortSec at tsEpochSec.
+        inboxDao.updateItemLocalStateFull("m-sync-sort", 1L, false, false, false, null, 800.0, false)
+        assertEquals(800.0, inboxDao.getItemByRemoteId("m-sync-sort", 1L)!!.effectiveSortSec, 0.001)
+        inboxDao.markItemsArchivedByRemoteIds("m-sync-sort", listOf(1L))
+        assertEquals(100.0, inboxDao.getItemByRemoteId("m-sync-sort", 1L)!!.effectiveSortSec, 0.001)
+    }
+
+    @Test
+    fun listProjection_extractsDiffCountsOmitsBodyAndExtraJsonAndEnforcesLimit() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val recording = AtomicBoolean(false)
+        val recordedSql = CopyOnWriteArrayList<String>()
+        val inspectedDb = Room.inMemoryDatabaseBuilder(context, HyloDatabase::class.java)
+            .setQueryCallback(
+                RoomDatabase.QueryCallback { sqlQuery, _ ->
+                    if (recording.get()) {
+                        recordedSql.add(sqlQuery)
+                    }
+                },
+                Executor { it.run() },
+            )
+            .allowMainThreadQueries()
+            .build()
+        try {
+            inspectedDb.machineDao().upsert(sampleMachine(id = "m-proj", isPrimary = true))
+            val dao = inspectedDb.hermesInboxDao()
+            dao.upsertItems(
+                listOf(
+                    InboxItemEntity(
+                        machineId = "m-proj",
+                        remoteId = 1L,
+                        source = "cron",
+                        lane = InboxItemEntity.LANE_RESULTS,
+                        category = "cron",
+                        title = "Projected Card",
+                        summary = "Card summary",
+                        body = "HUGE_BODY_PAYLOAD_SHOULD_NOT_BE_PROJECTED",
+                        diffJson = """{"added_n":21,"removed_n":5,"hunks":["..."]}""",
+                        extraJson = """{"secret_blob":"SHOULD_NOT_BE_PROJECTED"}""",
+                        tsEpochSec = 500.0,
+                        hasFullBody = true,
+                    ),
+                ),
+            )
+
+            recordedSql.clear()
+            recording.set(true)
+            val rows = dao.observeUnifiedInboxItems("m-proj", nowSec = 1_000.0, limit = 50).first()
+            val filtered = dao.observeFilteredItems(
+                machineId = "m-proj",
+                lane = "inbox",
+                filter = "all",
+                profile = "default",
+                searchQuery = "Projected",
+                nowSec = 1_000.0,
+                limit = 50,
+            ).first()
+            recording.set(false)
+
+            assertEquals(1, rows.size)
+            assertEquals(21, rows.first().diffAddedN)
+            assertEquals(5, rows.first().diffRemovedN)
+            assertEquals(listOf(1L), filtered.map { it.remoteId })
+
+            val listSelects = recordedSql.filter {
+                it.trimStart().startsWith("SELECT", ignoreCase = true) &&
+                    it.contains("FROM inbox_items", ignoreCase = true)
+            }
+            assertTrue("Expected list SELECT statements to be recorded", listSelects.size >= 2)
+            for (sql in listSelects) {
+                val selectClause = sql.substringBefore("FROM inbox_items")
+                assertFalse("List query must not select body: $sql", selectClause.contains("body", ignoreCase = true) && !selectClause.contains("hasFullBody", ignoreCase = true))
+                assertFalse("List query must not select diffJson: $sql", selectClause.contains("diffJson", ignoreCase = true))
+                assertFalse("List query must not select extraJson: $sql", selectClause.contains("extraJson", ignoreCase = true))
+                assertFalse("List query must not use SELECT *: $sql", selectClause.contains("*"))
+                assertTrue("List query must include LIMIT: $sql", sql.contains("LIMIT", ignoreCase = true))
+            }
+        } finally {
+            inspectedDb.close()
+        }
+    }
+
     private fun sampleMachine(
         id: String,
         isPrimary: Boolean,

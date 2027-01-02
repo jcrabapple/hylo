@@ -7,8 +7,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -17,6 +19,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.CoroutineScope
@@ -645,8 +648,14 @@ class InChatFindBarTest {
         // Docked find bar is visible with counter, navigation buttons, and Load older matches pill
         composeTestRule.onNodeWithTag(ChatTestTags.CHAT_FIND_BAR).assertIsDisplayed()
         composeTestRule.onNodeWithTag(ChatTestTags.CHAT_FIND_COUNTER).assertTextEquals("2 of 3")
-        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_FIND_PREV_BUTTON).performClick()
-        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_FIND_NEXT_BUTTON).performClick()
+        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_FIND_PREV_BUTTON)
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_FIND_NEXT_BUTTON)
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
         composeTestRule.onNodeWithTag(ChatTestTags.CHAT_FIND_LOAD_OLDER_BUTTON).assertIsDisplayed().performClick()
 
         assertEquals(1, prevClicks)
@@ -654,7 +663,10 @@ class InChatFindBarTest {
         assertEquals(1, loadOlderClicks)
 
         // Closing hides the find bar
-        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_FIND_CLOSE_BUTTON).performClick()
+        composeTestRule.onNodeWithTag(ChatTestTags.CHAT_FIND_CLOSE_BUTTON)
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
         composeTestRule.onNodeWithTag(ChatTestTags.CHAT_FIND_BAR).assertDoesNotExist()
     }
 }

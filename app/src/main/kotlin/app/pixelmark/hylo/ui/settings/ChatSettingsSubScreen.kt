@@ -832,7 +832,7 @@ private fun ChatStylePreviewCard(
     val containerColor = if (selected) colorScheme.surfaceContainerHigh else colorScheme.surfaceContainerLow
 
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = HyloShapeTokens.LargeIncreased,
         color = containerColor,
         border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor),
         onClick = onClick,
@@ -843,7 +843,7 @@ private fun ChatStylePreviewCard(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = HyloShapeTokens.Small,
                 color = colorScheme.surface,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -856,10 +856,10 @@ private fun ChatStylePreviewCard(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     val userPreviewShape = RoundedCornerShape(
-                        topStart = 3.dp,
-                        topEnd = 8.dp,
-                        bottomEnd = 8.dp,
-                        bottomStart = 3.dp,
+                        topStart = HyloShapeTokens.ExtraSmallRadius,
+                        topEnd = HyloShapeTokens.SmallRadius,
+                        bottomEnd = HyloShapeTokens.SmallRadius,
+                        bottomStart = HyloShapeTokens.ExtraSmallRadius,
                     )
                     val primaryAccent = colorScheme.primary
                     Surface(

@@ -347,7 +347,7 @@ private fun AnalyticsMetricTile(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = HyloShapeTokens.Medium,
         color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = modifier,
     ) {
@@ -631,7 +631,7 @@ private fun MaintenanceAndControlsSubPane(
         uiState.activeOpsAction?.let { action ->
             item(key = "ops_action_output") {
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
+                    shape = HyloShapeTokens.Large,
                     color = MaterialTheme.colorScheme.surfaceContainerHighest,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.fillMaxWidth(),
