@@ -3504,7 +3504,7 @@ private fun ChatInlineFindBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 44.dp)
+                    .heightIn(min = HyloMotion.MinimumTouchTarget)
                     .padding(start = 12.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -3583,54 +3583,56 @@ private fun ChatInlineFindBar(
                     color = colorScheme.outlineVariant.copy(alpha = 0.45f),
                 )
 
-                IconButton(
-                    onClick = onPreviousMatch,
-                    enabled = hasMatches,
-                    modifier = Modifier
-                        .size(34.dp)
-                        .testTag(ChatTestTags.CHAT_FIND_PREV_BUTTON),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowUp,
-                        contentDescription = "Previous match",
-                        tint = if (hasMatches) {
-                            colorScheme.onSurfaceVariant
-                        } else {
-                            colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-                        },
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-                IconButton(
-                    onClick = onNextMatch,
-                    enabled = hasMatches,
-                    modifier = Modifier
-                        .size(34.dp)
-                        .testTag(ChatTestTags.CHAT_FIND_NEXT_BUTTON),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = "Next match",
-                        tint = if (hasMatches) {
-                            colorScheme.onSurfaceVariant
-                        } else {
-                            colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-                        },
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-                IconButton(
-                    onClick = onClose,
-                    modifier = Modifier
-                        .size(34.dp)
-                        .testTag(ChatTestTags.CHAT_FIND_CLOSE_BUTTON),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Close find bar",
-                        tint = colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onPreviousMatch,
+                        enabled = hasMatches,
+                        modifier = Modifier
+                            .size(HyloMotion.MinimumTouchTarget)
+                            .testTag(ChatTestTags.CHAT_FIND_PREV_BUTTON),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowUp,
+                            contentDescription = "Previous match",
+                            tint = if (hasMatches) {
+                                colorScheme.onSurfaceVariant
+                            } else {
+                                colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                            },
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    IconButton(
+                        onClick = onNextMatch,
+                        enabled = hasMatches,
+                        modifier = Modifier
+                            .size(HyloMotion.MinimumTouchTarget)
+                            .testTag(ChatTestTags.CHAT_FIND_NEXT_BUTTON),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = "Next match",
+                            tint = if (hasMatches) {
+                                colorScheme.onSurfaceVariant
+                            } else {
+                                colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                            },
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    IconButton(
+                        onClick = onClose,
+                        modifier = Modifier
+                            .size(HyloMotion.MinimumTouchTarget)
+                            .testTag(ChatTestTags.CHAT_FIND_CLOSE_BUTTON),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close find bar",
+                            tint = colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
             }
         }

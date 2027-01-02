@@ -16,7 +16,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -616,7 +618,10 @@ class ChatUxRefreshTest {
 
         // Star a model -> Favorites section appears
         val starKey = modelStarKey("anthropic", "claude-opus-4-6")
-        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_MODEL_STAR_PREFIX}$starKey").performClick()
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_MODEL_STAR_PREFIX}$starKey")
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("FAVORITES").assertIsDisplayed()
 
@@ -803,7 +808,10 @@ class ChatUxRefreshTest {
 
         composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_SUBAGENT_GROUP_PREFIX}del-1").assertIsDisplayed()
         composeTestRule.onNodeWithText("1 subagent").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_SUBAGENT_STOP_PREFIX}sub-42").performClick()
+        composeTestRule.onNodeWithTag("${ChatTestTags.CHAT_SUBAGENT_STOP_PREFIX}sub-42")
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
         assertEquals(listOf("sub-42"), stoppedIds)
 
         // Tap row to peek, then tap "Inspect ›" to open in-place inspector sheet
