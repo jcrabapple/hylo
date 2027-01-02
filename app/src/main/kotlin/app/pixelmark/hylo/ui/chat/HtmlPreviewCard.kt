@@ -45,7 +45,6 @@ import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -79,6 +78,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import app.pixelmark.hylo.core.designsystem.color.HyloSyntaxPalette
+import app.pixelmark.hylo.core.designsystem.component.HyloLoadingIndicator
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
 import app.pixelmark.hylo.core.designsystem.type.HyloMonoFontFamily
@@ -556,10 +556,10 @@ internal fun HtmlPreviewCard(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
-                                        CircularProgressIndicator(
+                                        HyloLoadingIndicator(
                                             modifier = Modifier.size(18.dp),
-                                            strokeWidth = 2.dp,
                                             color = colorScheme.primary,
+                                            contentDescription = "Loading HTML preview",
                                         )
                                         Text(
                                             text = "Loading preview…",

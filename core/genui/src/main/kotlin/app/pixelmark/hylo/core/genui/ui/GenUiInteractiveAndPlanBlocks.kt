@@ -35,8 +35,6 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -75,6 +73,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
+import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedDropdownMenu
+import app.pixelmark.hylo.core.designsystem.component.HyloSegmentedMenuItem
 import app.pixelmark.hylo.core.designsystem.motion.HyloMotion
 import app.pixelmark.hylo.core.designsystem.shape.HyloShapeTokens
 import app.pixelmark.hylo.core.designsystem.type.HyloMonoFontFamily
@@ -516,13 +516,13 @@ internal fun GenUiFormBlockView(
                                 ) {
                                     Text(text = selectedLabel, modifier = Modifier.weight(1f))
                                 }
-                                DropdownMenu(
+                                HyloSegmentedDropdownMenu(
                                     expanded = menuOpen,
                                     onDismissRequest = { menuOpen = false },
                                 ) {
                                     for (opt in field.options) {
-                                        DropdownMenuItem(
-                                            text = { Text(opt.label) },
+                                        HyloSegmentedMenuItem(
+                                            text = opt.label,
                                             onClick = {
                                                 stateHolder.updateFormField(
                                                     form,
